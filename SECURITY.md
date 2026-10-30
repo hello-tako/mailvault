@@ -233,10 +233,16 @@ their provenance are stored in `messages.auth_verdict` and `auth_json`.
   failure. No verified DMARC result is supplied, so raw `dmarc=fail` does not reject
   delivery. The stored per-domain `OFF`/`WARN`/`REJECT` preference remains, but `REJECT` has
   no effect until a verified DMARC result is supplied.
-- **Unverified inbound content is withheld, not just labelled.** The inbox hides previews
-  and extracted codes; the detail hides the body, codes, links, and attachments behind an
-  explicit "Show anyway". Replies require `TRUSTED`. Unsubscribe and push detail are also
-  available only for `TRUSTED` messages.
+- **Only `SPOOFED` content is withheld.** The list, the detail view, the push content and replies
+  treat a verified authentication failure as the hostile case: preview, body, codes, links and
+  attachments stay behind an explicit "Show anyway". `UNVERIFIED` hides nothing, because it says
+  only that *MailVault* could not prove the sender — and with no verified DKIM evidence reaching
+  this deployment (measured 2026-10-30: fresh mail is `UNVERIFIED` too), gating on it meant every
+  message cost a click to read its own OTP, and a warning on everything is a warning on nothing.
+  What `UNVERIFIED` does and does not claim is stated in the folded sender-auth panel instead.
+- **Unsubscribe is the deliberate exception.** It still requires `TRUSTED`, because clicking it is
+  an outbound request to a party this app cannot verify, and it confirms to them that the alias is
+  live. Displaying somebody their own code asks nothing of the sender; this does.
 - **Historical inbound verdicts were revoked.** Migration `0016` resets every inbound verdict
   to `UNVERIFIED` and clears its assessment JSON because prior rows have no trustworthy
   provenance. Outbound verdict metadata is left unchanged.

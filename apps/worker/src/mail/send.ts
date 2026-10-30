@@ -263,12 +263,13 @@ export async function sendOutbound(
   const parent = req.replyToMessageId ? await getMessageRow(db, req.replyToMessageId) : null;
   if (req.replyToMessageId && !parent)
     return fail("NOT_FOUND", "The message being answered no longer exists.");
-  if (parent && isUntrustedIncoming(parent)) {
+  // Answering a spoofed message writes to whoever claimed to be the sender, so it is refused.
+  // An unverified one is not: `UNVERIFIED` only says MailVault could not prove the sender itself,
+  // and gating on it refused every reply in the mailbox while telling the owner nothing.
+  if (parent && isSpoofedIncoming(parent)) {
     return fail(
-      parent.auth_verdict === AuthVerdict.Spoofed ? "SPOOFED_PARENT" : "UNVERIFIED_PARENT",
-      parent.auth_verdict === AuthVerdict.Spoofed
-        ? "That message failed sender authentication, so answering it would write to an impostor."
-        : "That sender is not authenticated, so answering could write to an impostor.",
+      "SPOOFED_PARENT",
+      "That message failed sender authentication, so answering it would write to an impostor.",
     );
   }
 
@@ -629,8 +630,8 @@ async function replayOutbound(
   };
 }
 
-function isUntrustedIncoming(row: MessageRow): boolean {
-  return row.direction === MessageDirection.In && row.auth_verdict !== AuthVerdict.Trusted;
+function isSpoofedIncoming(row: MessageRow): boolean {
+  return row.direction === MessageDirection.In && row.auth_verdict === AuthVerdict.Spoofed;
 }
 
 function readReferences(raw: string | null | undefined): string[] {

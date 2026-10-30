@@ -68,8 +68,10 @@ self.addEventListener("fetch", (event) => {
  * the Access gate exactly like the inbox does and a push service sees only an empty POST.
  *
  * Three rules keep that useful rather than leaking:
- * - only a TRUSTED sender (SPF/DKIM/DMARC aligned with From) is ever quoted, because a
- *   spoofed message choosing its own lock-screen text is precisely the attack;
+ * - a SPOOFED sender is never quoted, because a message choosing its own lock-screen text is
+ *   precisely the attack. UNVERIFIED is quoted: it only means MailVault could not prove the
+ *   sender itself, and Cloudflare refuses to deliver mail that passes neither SPF nor DKIM —
+ *   withholding every notification on that basis would have the owner mute the channel;
  * - only sender and subject — never the body, and a code or URL inside the subject is
  *   masked, because "Your verification code is 55905149" is a real subject line;
  * - only mail that arrived in the last few minutes, so a ping delivered after a laptop
@@ -120,7 +122,7 @@ function pickNewMail(items, now) {
   let best = null;
   let bestAt = 0;
   for (const item of items || []) {
-    if (!item || item.isRead || item.authVerdict !== "TRUSTED") continue;
+    if (!item || item.isRead || item.authVerdict === "SPOOFED") continue;
     const at = Date.parse(item.receivedAt || "");
     if (!Number.isFinite(at) || now - at > NEW_MAIL_WINDOW_MS || at > now + 60_000) continue;
     if (at > bestAt) {

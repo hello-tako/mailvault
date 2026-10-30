@@ -23,7 +23,6 @@ const ERROR_KEYS: Record<string, string> = {
   TOO_MANY_RECIPIENTS: "send.err.tooMany",
   DAILY_LIMIT: "send.err.dailyLimit",
   SPOOFED_PARENT: "send.err.spoofedParent",
-  UNVERIFIED_PARENT: "send.err.unverifiedParent",
   EMPTY_BODY: "send.err.empty",
   TOO_LARGE: "send.err.tooLarge",
   BAD_ADDRESS: "send.err.badAddress",

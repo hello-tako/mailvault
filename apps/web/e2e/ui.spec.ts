@@ -136,7 +136,7 @@ test("phone: the inbox is a card list, searchable, and never shows a forged code
   await expect(list.locator(".msg-code")).toHaveCount(2);
   await expect(list.locator(".msg", { hasText: "verification code" }).locator(".msg-code")).toHaveText(/55905149/);
   await expect(list.locator(".msg", { hasText: "Urgent" }).locator(".msg-code")).toHaveCount(0);
-  await expect(list.locator(".msg", { hasText: "Urgent" }).getByText("unverified sender")).toBeVisible();
+  await expect(list.locator(".msg", { hasText: "Urgent" }).getByText("spoofed sender")).toBeVisible();
 
   // Two lines and nothing else: the card this replaces was ~120px, and the row's height is
   // what decides how much mail a phone screen holds.
@@ -156,7 +156,7 @@ test("phone: opening spoofed mail explains it before showing anything clickable 
   await openInbox(page);
   await page.locator(".msg", { hasText: "Urgent" }).locator("a").click();
 
-  await expect(page.getByText("Unverified message content is hidden.")).toBeVisible();
+  await expect(page.getByText("This sender failed authentication")).toBeVisible();
   await expect(page.locator(".code-card")).toHaveCount(0);
   await expect(page.locator(".link-card")).toHaveCount(0);
   await page.screenshot({ path: "e2e-screens/message-spoofed.png" });

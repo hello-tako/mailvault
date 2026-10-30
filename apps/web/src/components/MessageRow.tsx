@@ -80,9 +80,12 @@ export function MsgItem({
   // Inside one mailbox every row arrived at the same place, so the alias is only said where
   // it tells two rows apart.
   const arrival = sent ? null : arrivalLabel(m, scoped);
-  // Fail closed, the way main hardened it: anything not provably from the claimed sender —
-  // spoofed *or merely unverified* — gets the warning, and its content stays out of the list.
-  const unverified = !sent && m.authVerdict !== AuthVerdict.Trusted;
+  // SPOOFED is the verdict with evidence behind it — a DMARC failure somebody authoritative
+  // reported. UNVERIFIED only means *MailVault* could not prove the sender, while Cloudflare
+  // refuses to deliver mail that passes neither SPF nor DKIM. Treating that as hostile hid the
+  // code and preview of every message in the mailbox, which is not protection, it is a tax —
+  // and it teaches the owner to wave away the warning that does mean something.
+  const spoofed = !sent && m.authVerdict === AuthVerdict.Spoofed;
   return (
     <li
       className={`msg ${m.isRead ? "" : "unread"} ${fresh ? "is-live" : ""} ${active ? "is-active" : ""} ${sent ? "is-sent" : ""} ${selected ? "is-selected" : ""} ${onSelect ? "is-selectable" : ""}`}
@@ -160,13 +163,13 @@ export function MsgItem({
                 {m.threadCount}
               </span>
             ) : null}
-            {unverified ? (
-              // Never echo an unverified sender's payload in the list — but say plainly that
-              // the row is not what it claims. Colour alone would not carry it.
-              <span className="msg-warn">{t("inbox.unverified")}</span>
+            {spoofed ? (
+              // Never echo a spoofed sender's payload in the list — but say plainly that the row
+              // is not what it claims. Colour alone would not carry it.
+              <span className="msg-warn">{t("inbox.spoofed")}</span>
             ) : null}
             <span className="msg-subject">{m.subject || t("inbox.noSubject")}</span>
-            {m.preview && (sent || m.authVerdict === AuthVerdict.Trusted) ? <span className="msg-preview">{m.preview}</span> : null}
+            {m.preview && !spoofed ? <span className="msg-preview">{m.preview}</span> : null}
             {/* Where it arrived, after the words rather than before them: the subject is what a
                 row is scanned for, and this is the fact that tells two rows in one list apart —
                 the alias inside a mailbox, the mailbox across all of them. It takes its width
@@ -189,9 +192,9 @@ export function MsgItem({
             {arrival && !m.preview ? <span className="msg-alias">{arrival}</span> : null}
           </Link>
           {/* Getting the code is this app's main job; opening the message to reach it is a
-              round trip the row can skip. Only an authenticated sender's code is shown,
-              exactly as main hardened it — unverified is not good enough here. */}
-          {m.authVerdict === AuthVerdict.Trusted && !sent && m.primaryCode ? <CodeChip code={m.primaryCode} /> : null}
+              round trip the row can skip. A spoofed message is the one case where the number
+              itself is the payload a phisher wanted somebody to type, so it stays inside. */}
+          {!spoofed && !sent && m.primaryCode ? <CodeChip code={m.primaryCode} /> : null}
         </span>
         <span className="msg-time">{relativeTime(m.receivedAt)}</span>
       </div>

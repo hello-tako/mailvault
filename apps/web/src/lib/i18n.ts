@@ -126,7 +126,7 @@ export const en: Dict = {
   "inbox.newer": "← Newer",
   "inbox.older": "Older →",
   "inbox.noSubject": "(no subject)",
-  "inbox.unverified": "⚠ unverified sender",
+  "inbox.spoofed": "⚠ spoofed sender",
   "inbox.filedTag": "Filed by a rule",
   "inbox.arrivedAt": "Arrived at",
   "inbox.codeTitle": "Detected code",
@@ -160,17 +160,15 @@ export const en: Dict = {
   "msg.authVouches": "(* vouches for the sender domain)",
   "msg.authNoVouch": "— none of it vouches for the sender domain",
   "msg.authTrusted": "Sender authenticated",
-  "msg.authUnverified": "Sender not verified",
-  "msg.authAssessmentUnavailable": "No trustworthy assessment is stored for this older message.",
-  "msg.authSourceUntrusted":
-    "Authentication results are part of the sender-controlled message headers. Cloudflare's Worker API provides no separate verified sender verdict, so these results do not establish who sent this message.",
+  "msg.authUnverifiedMeans":
+    "The results above are what the message says about itself; MailVault has no independent verdict to compare them with. The message still had to pass SPF or DKIM at Cloudflare to be delivered at all — what stays unproven is whether the domain in “From” is the one that passed.",
   "msg.authSpoofed": "Unauthenticated sender — treat this message as an attempt to impersonate.",
   "msg.authWhy": "Why: {reasons}",
   "msg.filedAuto": "Filed automatically — {note}.",
   "msg.reviewRules": "Review rules",
-  "msg.secretsHidden": "Unverified message content is hidden.",
+  "msg.secretsHidden": "This sender failed authentication — its content is hidden.",
   "msg.secretsHiddenBody":
-    " This sender has not been authenticated. Anyone who knows an alias address could forge the message, so its body, codes, links and attachments stay hidden until you choose to look.",
+    " Verified evidence says the message did not pass the sender domain's own DMARC policy, so its body, codes, links and attachments stay hidden until you choose to look.",
   "msg.showAnyway": "Show anyway ({n})",
   "msg.codes": "Codes",
   "msg.links": "Verification links",
@@ -750,7 +748,6 @@ export const en: Dict = {
   "send.err.dailyLimit": "You have reached today's sending limit.",
   "send.err.spoofedParent":
     "That message failed sender authentication — answering it would write straight to an impostor.",
-  "send.err.unverifiedParent": "You can’t reply because this sender has not been authenticated.",
   "send.err.empty": "Write something first.",
   "send.err.tooLarge": "The message is larger than one email may be.",
   "send.err.badAddress": "One of the addresses is not valid.",
@@ -949,7 +946,7 @@ export const vi: Dict = {
   "inbox.newer": "← Mới hơn",
   "inbox.older": "Cũ hơn →",
   "inbox.noSubject": "(không chủ đề)",
-  "inbox.unverified": "⚠ người gửi chưa xác minh",
+  "inbox.spoofed": "⚠ người gửi giả mạo",
   "inbox.filedTag": "Do quy tắc xếp loại",
   "inbox.arrivedAt": "Nhận tại",
   "inbox.codeTitle": "Mã đã nhận diện",
@@ -983,18 +980,15 @@ export const vi: Dict = {
   "msg.authVouches": "(* bảo lãnh cho tên miền người gửi)",
   "msg.authNoVouch": "— không có kết quả nào bảo lãnh cho tên miền người gửi",
   "msg.authTrusted": "Người gửi đã xác minh",
-  "msg.authUnverified": "Người gửi chưa xác minh",
-  "msg.authAssessmentUnavailable":
-    "Không có đánh giá xác thực đáng tin cậy được lưu cho thư cũ này.",
-  "msg.authSourceUntrusted":
-    "Kết quả xác thực nằm trong header do người gửi kiểm soát. API Worker của Cloudflare không cung cấp verdict xác thực người gửi riêng, nên các kết quả này không chứng minh ai đã gửi thư.",
+  "msg.authUnverifiedMeans":
+    "Các kết quả ở trên là những gì chính bức thư khai; MailVault không có nguồn xác thực độc lập để đối chiếu. Thư vẫn phải qua SPF hoặc DKIM tại Cloudflare thì mới được giao — điều chưa chứng minh được là domain trong “From” có phải domain đã vượt qua hay không.",
   "msg.authSpoofed": "Người gửi không xác minh được — hãy coi thư này là một nỗ lực giả mạo.",
   "msg.authWhy": "Lý do: {reasons}",
   "msg.filedAuto": "Được xếp tự động — {note}.",
   "msg.reviewRules": "Xem lại quy tắc",
-  "msg.secretsHidden": "Nội dung thư chưa được xác thực đang bị ẩn.",
+  "msg.secretsHidden": "Người gửi này không vượt qua xác thực — nội dung đang bị ẩn.",
   "msg.secretsHiddenBody":
-    " Người gửi này chưa được xác thực. Bất kỳ ai biết địa chỉ bí danh đều có thể giả mạo thư, nên nội dung, mã, liên kết và tệp đính kèm sẽ bị ẩn cho tới khi bạn chủ động xem.",
+    " Bằng chứng đã xác minh cho thấy thư không vượt qua policy DMARC của chính domain người gửi, nên nội dung, mã, liên kết và tệp đính kèm bị ẩn cho tới khi bạn chủ động xem.",
   "msg.showAnyway": "Vẫn hiển thị ({n})",
   "msg.codes": "Mã",
   "msg.links": "Liên kết xác minh",
@@ -1575,7 +1569,6 @@ export const vi: Dict = {
   "send.err.dailyLimit": "Bạn đã tới hạn mức gửi thư trong ngày.",
   "send.err.spoofedParent":
     "Thư đó không vượt qua xác thực người gửi — trả lời tức là viết thẳng cho kẻ mạo danh.",
-  "send.err.unverifiedParent": "Bạn không thể trả lời vì người gửi này chưa được xác thực.",
   "send.err.empty": "Hãy viết nội dung trước.",
   "send.err.tooLarge": "Thư lớn hơn mức một email cho phép.",
   "send.err.badAddress": "Một trong các địa chỉ không hợp lệ.",

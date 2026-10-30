@@ -71,6 +71,13 @@ describe("which message may be quoted", () => {
     expect(api().pickNewMail([spoofed, mail("y")], NOW)?.id).toBe("y");
   });
 
+  it("quotes an unverified sender, because that verdict is not an accusation", () => {
+    // Cloudflare refuses to deliver mail that passes neither SPF nor DKIM, so "MailVault could
+    // not prove it" is not grounds to stay silent — it would silence every notification.
+    const unverified = mail("u", { authVerdict: "UNVERIFIED", subject: "Your code" });
+    expect(api().pickNewMail([unverified], NOW)?.id).toBe("u");
+  });
+
   it("ignores read mail, clock-skewed futures, and junk rows", () => {
     expect(api().pickNewMail([mail("r", { isRead: true })], NOW)).toBeNull();
     expect(api().pickNewMail([mail("f", { receivedAt: new Date(NOW + 10 * MINUTE).toISOString() })], NOW)).toBeNull();
@@ -135,7 +142,7 @@ describe("building the notification", () => {
     expect(generic.body).toBe("New mail arrived");
     expect(await note(() => new Response("nope", { status: 403 }))).toEqual(generic);
     expect(await note(() => Promise.reject(new Error("offline")))).toEqual(generic);
-    expect(await note(() => Response.json({ items: [mail("m9", { authVerdict: "UNVERIFIED" })] }))).toEqual(generic);
+    expect(await note(() => Response.json({ items: [mail("m9", { authVerdict: "SPOOFED" })] }))).toEqual(generic);
     expect(await note(() => new Response("<html>Access</html>"))).toEqual(generic);
   });
 

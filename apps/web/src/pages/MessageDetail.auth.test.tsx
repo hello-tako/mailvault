@@ -22,7 +22,7 @@ vi.mock("../lib/useOutbox", () => ({
   useOutbox: () => ({ capabilities: null, aliases: [], reload: () => undefined }),
 }));
 
-function unverifiedMessage(id: string): MessageDetailData {
+function message(id: string, authVerdict: AuthVerdict): MessageDetailData {
   return {
     id,
     aliasId: "alias-1",
@@ -60,7 +60,7 @@ function unverifiedMessage(id: string): MessageDetailData {
     textBody: "The body contains verification code 123456.",
     parseDegraded: false,
     auth: null,
-    authVerdict: AuthVerdict.Unverified,
+    authVerdict,
     oneClickUnsubscribe: false,
     listUnsubscribe: null,
     appliedRuleNote: null,
@@ -74,7 +74,7 @@ function unverifiedMessage(id: string): MessageDetailData {
 
 describe("MessageDetail sender-auth content gating", () => {
   beforeEach(() => {
-    mockState.message = unverifiedMessage("message-1");
+    mockState.message = message("message-1", AuthVerdict.Spoofed);
     // The reader asks Settings whether its panels start open; a deterministic store keeps
     // that answer out of whatever the host environment happens to provide.
     const store = new Map<string, string>();
@@ -90,7 +90,7 @@ describe("MessageDetail sender-auth content gating", () => {
     vi.unstubAllGlobals();
   });
 
-  it("hides the body, extracted secrets and links until explicit reveal", () => {
+  it("hides a spoofed sender's body, secrets and links until explicit reveal", () => {
     render(<MessageDetail id="message-1" />);
 
     expect(
@@ -110,11 +110,23 @@ describe("MessageDetail sender-auth content gating", () => {
     fireEvent.click(screen.getByRole("button", { name: /Show anyway/i }));
     expect(screen.getByText("The body contains verification code 123456.")).toBeInTheDocument();
 
-    mockState.message = unverifiedMessage("message-2");
+    mockState.message = message("message-2", AuthVerdict.Spoofed);
     rerender(<MessageDetail id="message-2" />);
 
     expect(
       screen.queryByText("The body contains verification code 123456."),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows an unverified sender's code and body without asking", () => {
+    // This is the whole mailbox in production: `UNVERIFIED` means MailVault could not prove the
+    // sender itself, and gating on it made every message cost a click to read its own code.
+    mockState.message = message("message-3", AuthVerdict.Unverified);
+
+    render(<MessageDetail id="message-3" />);
+
+    expect(screen.getByText("The body contains verification code 123456.")).toBeInTheDocument();
+    expect(screen.getByText("Verify")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Show anyway/i })).not.toBeInTheDocument();
   });
 });

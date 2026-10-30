@@ -40,12 +40,23 @@ function renderRow(authVerdict: AuthVerdict) {
 }
 
 describe("MessageRow sender-auth content gating", () => {
-  it("hides previews and inline codes until the inbound sender is trusted", () => {
+  it("shows previews and inline codes for an unverified sender", () => {
+    // `UNVERIFIED` is what every real message in this mailbox carries: it says MailVault could
+    // not prove the sender, not that the sender is fake. Hiding the code behind it cost a click
+    // per OTP while warning about nothing.
     renderRow(AuthVerdict.Unverified);
+
+    expect(screen.getByText("Your code is 123456")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
+    expect(screen.queryByText(/spoofed sender/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps a spoofed sender's preview and code out of the list", () => {
+    renderRow(AuthVerdict.Spoofed);
 
     expect(screen.queryByText("Your code is 123456")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Copy code" })).not.toBeInTheDocument();
-    expect(screen.getByText(/unverified sender/i)).toBeInTheDocument();
+    expect(screen.getByText(/spoofed sender/i)).toBeInTheDocument();
   });
 
   it("shows previews and inline codes for trusted inbound mail", () => {

@@ -115,34 +115,20 @@ function outcomeLabel(auth: MessageAuth | null): string {
 }
 
 /**
- * The one-line verdict. What it was measured against is `AuthDetail`, which sits folded under
- * the message: the conclusion belongs where a reader can see it without asking, the evidence
- * belongs where they can ask. The one exception main hardened and its test demands: an
- * UNVERIFIED verdict explains *why* it cannot vouch — header results alone establish nothing.
+ * The one-line verdict, and only where it is a fact worth reading. TRUSTED and SPOOFED are the
+ * two verdicts with evidence behind them, so they get the ribbon. UNVERIFIED means "MailVault
+ * could not prove this itself", which is true of every message the app receives — a ribbon on
+ * each one is noise, and noise is what makes a real warning get skipped. What *was* measured
+ * stays in `AuthDetail`, folded under the message, with the platform guarantee spelled out.
  */
 export function AuthBanner({ verdict, auth }: { verdict: AuthVerdict; auth?: MessageAuth | null }) {
-  const head =
-    verdict === AuthVerdict.Trusted
-      ? "msg.authTrusted"
-      : verdict === AuthVerdict.Spoofed
-        ? "msg.authSpoofed"
-        : "msg.authUnverified";
-  const cls =
-    verdict === AuthVerdict.Trusted
-      ? "trusted"
-      : verdict === AuthVerdict.Spoofed
-        ? "spoofed"
-        : "unverified";
+  if (verdict === AuthVerdict.Unverified) return null;
+  const head = verdict === AuthVerdict.Trusted ? "msg.authTrusted" : "msg.authSpoofed";
+  const cls = verdict === AuthVerdict.Trusted ? "trusted" : "spoofed";
   return (
     <div className={`ribbon ${cls}`} role="status">
       <span className="dot" aria-hidden="true" />
       <span className="head">{t(head)}</span>
-      {verdict === AuthVerdict.Unverified ? (
-        <>
-          {!auth ? <span className="ribbon-note">{t("msg.authAssessmentUnavailable")}</span> : null}
-          <span className="ribbon-note">{t("msg.authSourceUntrusted")}</span>
-        </>
-      ) : null}
       {verdict === AuthVerdict.Spoofed && auth?.reasons.length ? (
         <span className="ribbon-note">{t("msg.authWhy", { reasons: auth.reasons.join("; ") })}</span>
       ) : null}
@@ -155,6 +141,11 @@ export function AuthDetail({ verdict, auth }: { verdict: AuthVerdict; auth: Mess
   return (
     <div className="stack">
       <p className="mono-note">{outcomeLabel(auth)}</p>
+      {verdict === AuthVerdict.Unverified ? (
+        <p className="muted" style={{ margin: 0 }}>
+          {t("msg.authUnverifiedMeans")}
+        </p>
+      ) : null}
       {verdict === AuthVerdict.Spoofed && auth?.reasons.length ? (
         <p className="muted" style={{ margin: 0 }}>
           {t("msg.authWhy", { reasons: auth.reasons.join("; ") })}

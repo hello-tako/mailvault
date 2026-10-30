@@ -81,7 +81,7 @@ test("phone: a forged code is still not offered for copying @mobile", async ({ p
   await page.reload();
   const spoofed = page.locator(".msg", { hasText: "Urgent" });
   await expect(spoofed.locator(".msg-code")).toHaveCount(0);
-  await expect(spoofed.getByText("unverified sender")).toBeVisible();
+  await expect(spoofed.getByText("spoofed sender")).toBeVisible();
 });
 
 test("desktop: a message opens beside the list, and the list survives", async ({ page }) => {

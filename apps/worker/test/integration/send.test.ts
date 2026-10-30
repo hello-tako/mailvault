@@ -515,7 +515,10 @@ describe("replying inside a conversation", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("will not answer an inbound message whose sender is unverified", async () => {
+  it("answers an inbound message whose sender is merely unverified", async () => {
+    // Every real message in this mailbox is UNVERIFIED: the verdict says MailVault could not
+    // prove the sender, not that the sender is fake. Refusing the reply made real mail
+    // unanswerable while telling the owner nothing about the message.
     const parentId = await seedIncoming({ verdict: "UNVERIFIED" });
     const res = await worker.fetch(
       req(`/api/messages/${parentId}/reply`, {
@@ -526,8 +529,8 @@ describe("replying inside a conversation", () => {
       TEST_ENV,
       CTX,
     );
-    expect((await j(res)).error.code).toBe("UNVERIFIED_PARENT");
-    expect(sent).toHaveLength(0);
+    expect(res.status).toBe(201);
+    expect(sent).toHaveLength(1);
   });
 
   it("does not let the request choose who is answered or who answers", async () => {

@@ -131,11 +131,12 @@ export function MessageDetail({
   const codes = useMemo(() => sortCodes(data?.extractedCodes ?? []), [data]);
   const links = useMemo(() => sortLinks(data?.verificationLinks ?? []), [data]);
   const sent = data?.direction === MessageDirection.Out;
-  // Only authenticated inbound mail may surface extracted codes, verification links, files
-  // or the body by default: anything short of TRUSTED keeps its payload behind an explicit
-  // "show anyway", because a forged code or link is exactly what a phisher wants read.
-  const hidingSecrets =
-    !!data && !sent && data.authVerdict !== AuthVerdict.Trusted && revealedUnverifiedId !== id;
+  // A SPOOFED message is the one whose contents are the attack: its code, links, files and body
+  // stay behind an explicit "show anyway". UNVERIFIED does not get that treatment — it means
+  // MailVault could not prove the sender, not that the sender is fake, and Cloudflare has already
+  // refused anything that passed neither SPF nor DKIM. Gating on it hid every code in the mailbox.
+  const spoofed = !!data && !sent && data.authVerdict === AuthVerdict.Spoofed;
+  const hidingSecrets = spoofed && revealedUnverifiedId !== id;
   // Reply-all (C8): everyone this message named, minus ourselves — the composer's To stays
   // the sender, exactly as a plain reply, and this line becomes the copy line.
   const replyAllCc = useMemo(() => {
@@ -580,6 +581,9 @@ export function MessageDetail({
           )}
 
           {!sent && data.listUnsubscribe ? (
+            // Unsubscribe stays gated on TRUSTED, unlike reading a code: clicking it sends a
+            // request to a party this app cannot verify, and confirms to them that the address
+            // is live. Showing somebody their own OTP asks nothing of the sender.
             data.authVerdict === AuthVerdict.Trusted ? (
               <div className="mt">
                 <Fold title={t("msg.unsubscribeTitle")} open={insights}>
