@@ -25,7 +25,7 @@ import {
   IconSparkles,
   IconUsers,
 } from "../components/Icons";
-import { ErrorBanner, Loading } from "../components/ui";
+import { ErrorBanner, Loading, SkeletonCards } from "../components/ui";
 
 const Domains = lazy(() => import("./Domains").then((m) => ({ default: m.Domains })));
 const Aliases = lazy(() => import("./Aliases").then((m) => ({ default: m.Aliases })));
@@ -72,6 +72,9 @@ function ConsoleOverview({
         </Link>
       </div>
 
+      {billing.loading && fleet.loading ? (
+        <SkeletonCards count={4} />
+      ) : (
       <div className="kpi-grid">
         <div className="kpi-card">
           <span className="faint" style={{ fontSize: 12.5 }}>{t("console.kpiPlan")}</span>
@@ -108,6 +111,7 @@ function ConsoleOverview({
           </span>
         </div>
       </div>
+      )}
 
       <div className="console-tiles">
         <Link to="/console/byoc" className="console-tile">

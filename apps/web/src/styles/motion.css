@@ -1,5 +1,6 @@
 /*
- * Motion primitives — fast Material Design 3 easing and strict reduced-motion respect.
+ * Motion primitives — tactile micro-interactions, directional shimmer skeletons,
+ * and strict prefers-reduced-motion compliance.
  */
 
 @keyframes spin {
@@ -11,7 +12,7 @@
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(5px);
   }
   to {
     opacity: 1;
@@ -19,13 +20,22 @@
   }
 }
 
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
 @keyframes pulseSkel {
   0%,
   100% {
-    opacity: 0.45;
+    opacity: 0.55;
   }
   50% {
-    opacity: 0.85;
+    opacity: 0.92;
   }
 }
 

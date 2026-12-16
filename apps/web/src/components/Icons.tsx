@@ -403,6 +403,26 @@ export function IconAuto(p: IconProps) {
   );
 }
 
+export function IconEye(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </Icon>
+  );
+}
+
+export function IconEyeOff(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M3 3l18 18" />
+      <path d="M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5" />
+      <path d="M6.7 6.7C4.2 8.3 2.5 12 2.5 12s3.5 6.5 9.5 6.5c1.8 0 3.4-.5 4.8-1.3" />
+      <path d="M9.9 5.7A9.7 9.7 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16.5 16.5 0 0 1-2.5 3.3" />
+    </Icon>
+  );
+}
+
 /* ── Empty-state line art ───────────────────────────────────────────────── */
 
 /* Drawn on a 96x64 grid so it holds the width of a phone card without dominating it. */

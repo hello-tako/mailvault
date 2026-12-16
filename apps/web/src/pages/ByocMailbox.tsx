@@ -17,7 +17,7 @@ import {
   IconTrash,
 } from "../components/Icons";
 import { MessageHtml } from "../components/MessageHtml";
-import { Loading, Modal } from "../components/ui";
+import { Modal, SkeletonList } from "../components/ui";
 
 export type ByocFolder = "inbox" | "unread" | "starred" | "archived" | "trash";
 
@@ -386,7 +386,7 @@ export function ByocMailbox({
               <div className="banner error">{error}</div>
             </div>
           ) : loading ? (
-            <Loading />
+            <SkeletonList rows={6} />
           ) : items.length === 0 ? (
             <div className="byoc-empty-state">
               <div
@@ -470,7 +470,7 @@ export function ByocMailbox({
                       <button
                         type="button"
                         className="icon-btn"
-                        style={{ width: 28, height: 28, color: m.starred ? "#d97706" : "var(--faint)" }}
+                        style={{ color: m.starred ? "var(--warn)" : "var(--faint)", margin: "-6px -8px -6px 0" }}
                         aria-label="Star"
                         onClick={(e) => {
                           e.stopPropagation();
@@ -510,7 +510,7 @@ export function ByocMailbox({
               </p>
             </div>
           ) : detailLoading || !detail ? (
-            <Loading />
+            <SkeletonList rows={4} />
           ) : (
             <>
               <div className="byoc-reader-bar">

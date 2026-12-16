@@ -20,6 +20,7 @@ import {
   IconSent,
   IconShieldAlert,
   IconSliders,
+  IconSparkles,
   IconStar,
   IconSun,
   IconTrash,
@@ -434,6 +435,19 @@ function GmailWorkspaceShell({
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
               />
+              {searchInput ? (
+                <button
+                  type="button"
+                  className="search-clear-btn"
+                  aria-label={t("common.clearSearch")}
+                  onClick={() => {
+                    setSearchInput("");
+                    navigate("/inbox");
+                  }}
+                >
+                  ✕
+                </button>
+              ) : null}
               {!isByocMailSurface ? <span className="kbd-hint hide-mobile">⌘K</span> : null}
             </div>
           </form>
@@ -475,7 +489,7 @@ function GmailWorkspaceShell({
           >
             {currentTheme === "paper" ? <IconMoon size={18} /> : <IconSun size={18} />}
           </button>
-          <Link to="/settings" className="icon-btn" aria-label={t("nav.settings")}>
+          <Link to="/settings" className="icon-btn hide-mobile" aria-label={t("nav.settings")}>
             <IconSliders size={18} />
           </Link>
           {session?.user ? (
@@ -506,29 +520,6 @@ function GmailWorkspaceShell({
           ) : null}
         </div>
       </header>
-
-      {!inMailSurface ? (
-        <nav className="gmail-mobile-subnav" aria-label="Workspace navigation">
-          {!isControlPlaneOnly ? (
-            <Link to="/inbox" className="btn ghost small">
-              <IconArrowLeft size={15} />
-              <span>{t("console.backToMail")}</span>
-            </Link>
-          ) : (
-            <>
-              <Link to="/inbox" className={`btn small ${path === "/inbox" ? "tonal" : "ghost"}`}>
-                {t("byocmail.mailboxTab")}
-              </Link>
-              <Link to="/onboarding" className={`btn small ${isOnboarding ? "tonal" : "ghost"}`}>
-                {t("console.launch60s")}
-              </Link>
-              <Link to="/console/byoc" className={`btn small ${consoleSection ? "tonal" : "ghost"}`}>
-                {t("console.title")}
-              </Link>
-            </>
-          )}
-        </nav>
-      ) : null}
 
       {showVerifyBanner && session?.user ? (
         <div className="verify-strip" role="status">
@@ -692,6 +683,29 @@ function GmailWorkspaceShell({
           <Suspense fallback={<Loading />}>{renderMainContent()}</Suspense>
         </ErrorBoundary>
       )}
+
+      {/* Thumb-friendly sticky Mobile Bottom Navigation Bar (<= 820px) */}
+      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+        <Link to="/inbox" className={`mobile-bottom-link${inMailSurface ? " active" : ""}`}>
+          <IconInbox size={20} />
+          <span>{t("nav.mailShort")}</span>
+        </Link>
+        <Link to="/onboarding" className={`mobile-bottom-link${isOnboarding ? " active" : ""}`}>
+          <IconSparkles size={20} />
+          <span>{t("nav.setupShort")}</span>
+        </Link>
+        <Link
+          to={isControlPlaneOnly ? "/console/byoc" : "/console"}
+          className={`mobile-bottom-link${consoleSection ? " active" : ""}`}
+        >
+          <IconCloud size={20} />
+          <span>{t("nav.consoleShort")}</span>
+        </Link>
+        <Link to="/settings" className={`mobile-bottom-link${isSettings ? " active" : ""}`}>
+          <IconSliders size={20} />
+          <span>{t("nav.settings")}</span>
+        </Link>
+      </nav>
 
       {help ? (
         <Modal title={t("help.title")} onClose={() => setHelp(false)}>

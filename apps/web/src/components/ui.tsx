@@ -54,6 +54,16 @@ export function SkeletonList({ rows = 4 }: { rows?: number }) {
   );
 }
 
+export function SkeletonCards({ count = 4 }: { count?: number }) {
+  return (
+    <div className="skeleton-card-grid" role="status" aria-label={t("common.loading")}>
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="skeleton skeleton--card" />
+      ))}
+    </div>
+  );
+}
+
 export function ErrorBanner({ message }: { message: string }) {
   return <div className="banner error">{message}</div>;
 }

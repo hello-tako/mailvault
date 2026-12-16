@@ -5,7 +5,7 @@
  * second, unaccessed copy of private mail. Navigations are network-first and fall back
  * to the cached shell only when offline.
  */
-const CACHE = "mailvault-shell-v7";
+const CACHE = "mailvault-shell-v8";
 const SHELL_URLS = ["/", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {

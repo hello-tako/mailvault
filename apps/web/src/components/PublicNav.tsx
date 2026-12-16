@@ -1,17 +1,19 @@
+import { useState } from "react";
 import { Link, useRoute } from "../lib/router";
 import { lang, setLang, t } from "../lib/i18n";
 import { setTheme, theme } from "../lib/theme";
-import { IconMoon, IconSun, VaultMark } from "./Icons";
+import { IconMenu, IconMoon, IconSun, VaultMark } from "./Icons";
 
 export function PublicNav({ authenticated = false }: { authenticated?: boolean }) {
   const { path } = useRoute();
+  const [menuOpen, setMenuOpen] = useState(false);
   const currentLang = lang();
   const currentTheme = theme();
 
   return (
     <header className="mkt-nav">
       <div className="mkt-nav-inner">
-        <Link to="/" className="mkt-brand">
+        <Link to="/" className="mkt-brand" onClick={() => setMenuOpen(false)}>
           <VaultMark size={28} />
           <span>MailVault</span>
         </Link>
@@ -48,7 +50,7 @@ export function PublicNav({ authenticated = false }: { authenticated?: boolean }
             </Link>
           ) : (
             <>
-              <Link to="/login" className="btn ghost small">
+              <Link to="/login" className="btn ghost small btn-hide-sm">
                 {t("mkt.signIn")}
               </Link>
               <Link to="/register" className="btn primary small">
@@ -56,8 +58,59 @@ export function PublicNav({ authenticated = false }: { authenticated?: boolean }
               </Link>
             </>
           )}
+          <button
+            type="button"
+            className="icon-btn mkt-mobile-menu-btn"
+            aria-label={t("nav.menu")}
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
+          >
+            <IconMenu size={21} />
+          </button>
         </div>
       </div>
+
+      {menuOpen ? (
+        <nav className="mkt-mobile-drawer fade-in" aria-label="Mobile menu">
+          <Link
+            to="/"
+            className={path === "/" ? "active" : ""}
+            onClick={() => setMenuOpen(false)}
+          >
+            {t("mkt.navProduct")}
+          </Link>
+          <Link
+            to="/pricing"
+            className={path === "/pricing" ? "active" : ""}
+            onClick={() => setMenuOpen(false)}
+          >
+            {t("mkt.navPricing")}
+          </Link>
+          <a href="/privacy" onClick={() => setMenuOpen(false)}>
+            {t("mkt.navPrivacy")}
+          </a>
+          {!authenticated ? (
+            <Link to="/login" onClick={() => setMenuOpen(false)}>
+              {t("mkt.signIn")}
+            </Link>
+          ) : null}
+          <div className="mkt-mobile-drawer-controls">
+            <button
+              type="button"
+              onClick={() => setLang(currentLang === "vi" ? "en" : "vi")}
+            >
+              {currentLang === "vi" ? "English (EN)" : "Tiếng Việt (VI)"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme(currentTheme === "paper" ? "graphite" : "paper")}
+            >
+              {currentTheme === "paper" ? <IconMoon size={17} /> : <IconSun size={17} />}
+              <span>{currentTheme === "paper" ? t("theme.graphite") : t("theme.paper")}</span>
+            </button>
+          </div>
+        </nav>
+      ) : null}
     </header>
   );
 }

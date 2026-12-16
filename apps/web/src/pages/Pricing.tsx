@@ -36,16 +36,16 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
                 key={p.tier}
                 className={`pricing-card${isPopular ? " is-popular" : ""}`}
               >
-                <div className="row spread">
-                  <h2 style={{ fontSize: 18 }}>{p.name}</h2>
+                <div className="pricing-head">
                   {isPopular ? (
                     <span className="pill accent">{t("cloud.recommendedBadge")}</span>
                   ) : null}
+                  <h2>{p.name}</h2>
                 </div>
 
                 <div className="pricing-price">
                   {p.priceUsdMonthly === 0 ? (
-                    <strong>{t("cloud.freePrice")}</strong>
+                    <strong style={{ fontSize: 22 }}>{t("cloud.freePrice")}</strong>
                   ) : (
                     <>
                       <strong>${p.priceUsdMonthly}</strong>
@@ -77,6 +77,7 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
                   <Link
                     to={targetUrl}
                     className={`btn block ${isPopular ? "primary" : ""}`}
+                    aria-label={p.name}
                   >
                     {p.tier === "FREE" ? t("mkt.planStartFree") : t("mkt.planSelect", { name: p.tier })}
                   </Link>

@@ -58,7 +58,11 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
                 <img
                   src="/images/hero-workspace.jpg"
                   alt={t("mkt.heroVisualAlt")}
+                  width={1280}
+                  height={800}
                   loading="eager"
+                  decoding="async"
+                  fetchPriority="high"
                 />
                 <div className="mkt-floating-badge">
                   <span className="mkt-live-dot" aria-hidden="true" />
@@ -103,7 +107,10 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
                   <img
                     src="/images/byoc-sovereign.jpg"
                     alt={t("mkt.show1Title")}
+                    width={1024}
+                    height={768}
                     loading="lazy"
+                    decoding="async"
                   />
                 </div>
                 <div className="mkt-showcase-copy">
@@ -136,7 +143,10 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
                   <img
                     src="/images/ai-dual-brain.jpg"
                     alt={t("mkt.show2Title")}
+                    width={1024}
+                    height={768}
                     loading="lazy"
+                    decoding="async"
                   />
                 </div>
                 <div className="mkt-showcase-copy">
@@ -169,7 +179,10 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
                   <img
                     src="/images/enterprise-security.jpg"
                     alt={t("mkt.show3Title")}
+                    width={1024}
+                    height={768}
                     loading="lazy"
+                    decoding="async"
                   />
                 </div>
                 <div className="mkt-showcase-copy">

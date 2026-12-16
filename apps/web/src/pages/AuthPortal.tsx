@@ -6,6 +6,8 @@ import { Link, navigate, useRoute } from "../lib/router";
 import { setTheme, theme } from "../lib/theme";
 import {
   IconCheckCircle,
+  IconEye,
+  IconEyeOff,
   IconGoogle,
   IconMoon,
   IconSun,
@@ -70,6 +72,7 @@ export function AuthPortal({
   const [workspaceName, setWorkspaceName] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -387,6 +390,7 @@ export function AuthPortal({
                     type="email"
                     required
                     autoComplete="email"
+                    enterKeyHint="next"
                     placeholder="you@company.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -398,27 +402,38 @@ export function AuthPortal({
                     <button
                       type="button"
                       className="ghost small"
-                      style={{ minHeight: 24, padding: "0 4px", fontSize: 12.5 }}
+                      style={{ minHeight: 30, padding: "0 6px", fontSize: 13 }}
                       onClick={() => switchMode("forgot")}
                     >
                       {t("auth.forgotLink")}
                     </button>
                   </div>
-                  <input
-                    id="auth-login-pw"
-                    type="password"
-                    required
-                    autoComplete="current-password"
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
+                  <div className="pw-wrap">
+                    <input
+                      id="auth-login-pw"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      autoComplete="current-password"
+                      enterKeyHint="go"
+                      placeholder="••••••••"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="pw-toggle"
+                      aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
+                      onClick={() => setShowPassword((v) => !v)}
+                    >
+                      {showPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                    </button>
+                  </div>
                 </div>
-                {error ? <div className="banner error">{error}</div> : null}
+                {error ? <div className="banner error" role="alert">{error}</div> : null}
                 <button
                   type="submit"
-                  className="primary block"
-                  disabled={busy || !email.trim() || !password}
+                  className="primary block auth-submit-btn"
+                  disabled={busy}
                 >
                   {busy ? t("common.working") : t("saas.submitLogin")}
                 </button>
@@ -432,6 +447,7 @@ export function AuthPortal({
                     type="email"
                     required
                     autoComplete="email"
+                    enterKeyHint="next"
                     placeholder="you@company.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -439,32 +455,44 @@ export function AuthPortal({
                 </div>
                 <div className="field">
                   <label htmlFor="auth-reg-pw">{t("saas.password")}</label>
-                  <input
-                    id="auth-reg-pw"
-                    type="password"
-                    required
-                    minLength={8}
-                    autoComplete="new-password"
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
+                  <div className="pw-wrap">
+                    <input
+                      id="auth-reg-pw"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      enterKeyHint="next"
+                      placeholder="••••••••"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="pw-toggle"
+                      aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
+                      onClick={() => setShowPassword((v) => !v)}
+                    >
+                      {showPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                    </button>
+                  </div>
                 </div>
                 <div className="field">
                   <label htmlFor="auth-reg-ws">{t("saas.workspaceName")}</label>
                   <input
                     id="auth-reg-ws"
                     type="text"
+                    enterKeyHint="go"
                     placeholder="Acme Mail"
                     value={workspaceName}
                     onChange={(e) => setWorkspaceName(e.target.value)}
                   />
                 </div>
-                {error ? <div className="banner error">{error}</div> : null}
+                {error ? <div className="banner error" role="alert">{error}</div> : null}
                 <button
                   type="submit"
-                  className="primary block"
-                  disabled={busy || !email.trim() || password.length < 8}
+                  className="primary block auth-submit-btn"
+                  disabled={busy}
                 >
                   {busy ? t("common.working") : t("saas.submitRegister")}
                 </button>
