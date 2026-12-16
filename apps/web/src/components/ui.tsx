@@ -260,28 +260,40 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
   const [left, setLeft] = useState(false);
+  const [coords, setCoords] = useState<{ top?: number; bottom?: number; left?: number; right?: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setCoords(null);
+      return;
+    }
     const pop = popRef.current;
     const trigger = triggerRef.current;
 
-    // A row near the bottom of a phone has no room below it; flip instead of clipping.
-    // The bottom tab bar is fixed and paints over content, so on phones it — not the
-    // viewport edge — is the real bottom boundary a popover has to clear.
+    // Portal + viewport-fixed placement ensures popovers are never clipped by horizontally
+    // scrollable action strips (such as mobile `.mail-actions`) or `.card` overflow boundaries.
     if (pop && trigger) {
       const rect = trigger.getBoundingClientRect();
-      const popHeight = pop.offsetHeight;
+      const popHeight = pop.offsetHeight || 180;
+      const popWidth = Math.max(pop.offsetWidth || 196, 196);
       const bar = document.querySelector<HTMLElement>(".sidebar")?.getBoundingClientRect();
       const overlaysBottom = !!bar && bar.top > window.innerHeight / 2 && bar.bottom >= window.innerHeight - 1;
       const floor = overlaysBottom && bar ? bar.top : window.innerHeight;
-      setUp(floor - rect.bottom < popHeight + 16 && rect.top > popHeight + 16);
-      // Anchored to the trigger's right edge by default; on a narrow window the trigger
-      // can sit so far left that the panel would hang off-screen instead.
-      setLeft(rect.right - pop.offsetWidth < 8);
+      const openUp = floor - rect.bottom < popHeight + 16 && rect.top > popHeight + 16;
+      const alignLeft = rect.right - popWidth < 8;
+      setUp(openUp);
+      setLeft(alignLeft);
+      setCoords({
+        ...(openUp
+          ? { bottom: Math.max(8, window.innerHeight - rect.top + 6) }
+          : { top: Math.min(floor - 48, rect.bottom + 6) }),
+        ...(alignLeft
+          ? { left: Math.max(8, Math.min(rect.left, window.innerWidth - popWidth - 8)) }
+          : { right: Math.max(8, window.innerWidth - rect.right) }),
+      });
       pop.querySelector<HTMLButtonElement>("[role='menuitem']:not([disabled])")?.focus();
     }
 
@@ -290,7 +302,8 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
       triggerRef.current?.focus();
     };
     const onPointerDown = (e: PointerEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) close();
+      const target = e.target as Node;
+      if (!wrapRef.current?.contains(target) && !popRef.current?.contains(target)) close();
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -330,24 +343,38 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
       >
         {label ?? t("common.more")}
       </button>
-      {open && (
-        <div ref={popRef} role="menu" className={`menu-pop ${up ? "menu-up" : ""} ${left ? "menu-left" : ""}`}>
-          {items.map((item) => (
-            <button
-              key={item.label}
-              role="menuitem"
-              className={item.danger ? "danger" : ""}
-              disabled={item.disabled}
-              onClick={() => {
-                setOpen(false);
-                item.onSelect();
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={popRef}
+            role="menu"
+            className={`menu-pop ${up ? "menu-up" : ""} ${left ? "menu-left" : ""}`}
+            style={{
+              position: "fixed",
+              zIndex: 60,
+              top: coords?.top ?? "auto",
+              bottom: coords?.bottom ?? "auto",
+              left: coords?.left ?? "auto",
+              right: coords?.right ?? "auto",
+            }}
+          >
+            {items.map((item) => (
+              <button
+                key={item.label}
+                role="menuitem"
+                className={item.danger ? "danger" : ""}
+                disabled={item.disabled}
+                onClick={() => {
+                  setOpen(false);
+                  item.onSelect();
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

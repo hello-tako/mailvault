@@ -1,17 +1,18 @@
-# Local development only. Copy to `.dev.vars` (gitignored) then edit.
-# `wrangler dev` loads this file automatically; it is NEVER deployed.
+# Local overrides for MailVault Worker (copy to .dev.vars; never commit .dev.vars).
+# In production, set these as Worker Secrets/Variables via:
+#   npx wrangler secret put ALLOWED_EMAILS
+#   npx wrangler secret put DOMAIN_DENYLIST
+ALLOWED_EMAILS=owner@example.com
+DOMAIN_DENYLIST=
 
-# Cloudflare API token used for domain discovery + Email Routing provisioning.
-# Least-privilege token: Zone Read, Zone Settings Write, DNS Read/Write scoped to
-# the zones you will enable. Do NOT use your Global API Key.
-CLOUDFLARE_API_TOKEN = ""
+# Commercial BYOC SaaS Control Plane
+SAAS_PUBLIC_SIGNUP=false
+ENCRYPTION_MASTER_KEY=replace-with-32-byte-random-base64-secret
 
-# Set to "true" to skip Cloudflare Access verification during local development.
-# MUST be unset/false in production. The Worker refuses to start mutations when the
-# environment is not explicitly ENVIRONMENT=development and this is true.
-DEV_AUTH_BYPASS = "true"
-
-# Local plaintext mirrors of wrangler vars you may want to override:
-# CF_ACCOUNT_ID = ""
-# CF_ACCESS_TEAM_DOMAIN = "https://your-team.cloudflareaccess.com"
-# CF_ACCESS_AUD = "replace-with-access-application-aud-tag"
+# Dual-Brain AI: System 2 (FPT AI Factory) & System 1 (TypeSafe AI Jev)
+FPT_AI_API_KEY=
+FPT_AI_BASE_URL=https://token-api.fpt.ai/v1
+FPT_AI_MODEL=DeepSeek-V4.1-Flash-1214
+TYPESAFE_API_KEY=
+TYPESAFE_BASE_URL=https://api.typesafe.ai/v1/systemone
+TYPESAFE_MODEL=jev-latest

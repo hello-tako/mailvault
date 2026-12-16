@@ -11,6 +11,21 @@ import { getObject } from "../storage/r2";
  */
 
 const CID_IMG = /<img\b[^>]*\bsrc="cid:([^"]+)"[^>]*>/gi;
+const SAFE_CID_RASTER = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+]);
+
+function safeDecodeCid(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
 const EACH_CAP = 512 * 1024;
 const TOTAL_CAP = 4 * 1024 * 1024;
 
@@ -47,9 +62,11 @@ export async function embedCidImages(
   for (const match of html.matchAll(CID_IMG)) {
     const tag = match[0];
     if (swaps.has(tag)) continue;
-    const cid = (match[1] ?? "").replace(/^<|>$/g, "").toLowerCase();
-    const att = byCid.get(cid);
-    if (!att || !att.contentType.startsWith("image/") || att.size > EACH_CAP) {
+    const rawCid = (match[1] ?? "").replace(/^<|>$/g, "");
+    const cid = safeDecodeCid(rawCid).toLowerCase();
+    const att = byCid.get(cid) ?? byCid.get(rawCid.toLowerCase());
+    const baseMime = (att?.contentType ?? "").split(";")[0]!.trim().toLowerCase();
+    if (!att || !SAFE_CID_RASTER.has(baseMime) || att.size > EACH_CAP) {
       swaps.set(tag, "");
       continue;
     }
@@ -66,7 +83,10 @@ export async function embedCidImages(
     }
     spent += bytes.length;
     const alt = /\balt="([^"]*)"/i.exec(tag)?.[1]?.replace(/"/g, "&quot;") ?? "";
-    swaps.set(tag, `<img src="data:${att.contentType.split(";")[0]};base64,${toBase64(bytes)}" alt="${alt}">`);
+    const width = /\bwidth="(\d{1,4})"/i.exec(tag)?.[1];
+    const height = /\bheight="(\d{1,4})"/i.exec(tag)?.[1];
+    const dims = `${width ? ` width="${width}"` : ""}${height ? ` height="${height}"` : ""}`;
+    swaps.set(tag, `<img src="data:${baseMime};base64,${toBase64(bytes)}" alt="${alt}"${dims}>`);
   }
 
   let out = html;

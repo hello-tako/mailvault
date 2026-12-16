@@ -52,12 +52,14 @@ export function Link({
   to: string;
   className?: string;
   children: React.ReactNode;
-  onClick?: () => void;
+  onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const handle = useCallback(
-    (e: React.MouseEvent) => {
+    (e: React.MouseEvent<HTMLAnchorElement>) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      onClick?.(e);
+      if (e.defaultPrevented) return;
       e.preventDefault();
-      onClick?.();
       navigate(to);
     },
     [to, onClick],

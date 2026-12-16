@@ -23,7 +23,7 @@ function securityHeaders(env: Env | undefined, url: string): Array<[string, stri
     ["X-Frame-Options", "DENY"],
     ["Cross-Origin-Resource-Policy", "same-origin"],
     ["Cross-Origin-Opener-Policy", "same-origin"],
-    ["Permissions-Policy", "camera=(), microphone=(), geolocation=(), interest-cohort=()"],
+    ["Permissions-Policy", "camera=(), microphone=(), geolocation=()"],
     [
       "Content-Security-Policy",
       [
@@ -34,10 +34,10 @@ function securityHeaders(env: Env | undefined, url: string): Array<[string, stri
         "form-action 'none'",
         "script-src 'self'",
         "style-src 'self' 'unsafe-inline'", // inline style attributes for the SPA
-        "img-src 'self' data: blob:",
+        "img-src 'self' data: blob: https:",
         "font-src 'self' data:",
         "connect-src 'self'",
-        "frame-src 'self' blob: data:", // sandboxed email iframe
+        "frame-src 'self' blob:", // sandboxed email iframe
       ].join("; "),
     ],
   ];
@@ -91,10 +91,14 @@ export function checkCsrf(c: Context): { ok: true } | { ok: false; reason: strin
 
   const allowedOrigins = new Set<string>([reqOrigin]);
   if (configured) {
-    try {
-      allowedOrigins.add(new URL(configured).origin);
-    } catch {
-      /* ignore malformed APP_ORIGIN */
+    for (const part of configured.split(",")) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      try {
+        allowedOrigins.add(new URL(trimmed).origin);
+      } catch {
+        /* ignore malformed APP_ORIGIN entry */
+      }
     }
   }
 

@@ -52,9 +52,26 @@ export interface MxAssessment {
   providers: string[];
 }
 
-export function assessMx(records: Array<{ content: string; priority?: number | null }>): MxAssessment {
+/**
+ * True when a Cloudflare DNS record `name` belongs to the zone apex `domainName`
+ * (treating undefined or `@` from test stubs as apex, and rejecting subdomains like
+ * `cf-bounce.send.example.com` or `mail.example.com`).
+ */
+export function isApexDnsRecord(recordName: string | undefined | null, domainName?: string | null): boolean {
+  if (!recordName || recordName === "@" || !domainName) return true;
+  const actual = recordName.trim().replace(/\.$/, "").toLowerCase();
+  const expected = domainName.trim().replace(/\.$/, "").toLowerCase();
+  if (actual === expected) return true;
+  if (actual.endsWith(`.${expected}`)) return false;
+  return true;
+}
+
+export function assessMx(
+  records: Array<{ name?: string | null; content: string; priority?: number | null }>,
+  domainName?: string | null,
+): MxAssessment {
   const mx = records
-    .filter((r) => (r.content ?? "").trim().length > 0)
+    .filter((r) => isApexDnsRecord(r.name, domainName) && (r.content ?? "").trim().length > 0)
     .map((r) => ({ exchange: r.content.trim().replace(/\.$/, ""), priority: Number(r.priority ?? 0) }));
 
   const foreign: MxAssessment["foreign"] = [];

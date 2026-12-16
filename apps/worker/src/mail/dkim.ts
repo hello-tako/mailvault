@@ -1,7 +1,12 @@
-import { promises as dns } from "node:dns";
 import { dkimVerify } from "mailauth/lib/dkim/verify";
 import { log } from "../lib/logging";
-import { AuthOutcome, type VerifiedAuthEvidence } from "./auth";
+import {
+  AuthOutcome,
+  bareDomain,
+  domainsAlign,
+  registrableDomain,
+  type VerifiedAuthEvidence,
+} from "./auth";
 
 /**
  * Receiver-side DKIM verification (MAILVAULT-SENDER-AUTH-V1). The only producer of
@@ -34,7 +39,7 @@ export const DKIM_LIMITS: DkimLimits = {
 };
 
 export interface VerifyDkimOptions {
-  /** Key lookups. Omitted in production, where the Worker's node:dns resolver is used. */
+  /** Key lookups. Omitted in production, where the DNS-over-HTTPS resolver below is used. */
   resolveTxt?: TxtResolver;
   limits?: Partial<DkimLimits>;
 }
@@ -75,7 +80,7 @@ export async function verifyDkim(
     log.warn("mail_dkim_unverified", { reason: "too_many_signatures" });
     return [];
   }
-  const resolver = boundedTxtResolver(options.resolveTxt ?? resolveWithNodeDns, limits);
+  const resolver = boundedTxtResolver(options.resolveTxt ?? dohTxtResolver(), limits);
   try {
     const verified = await withTimeout(
       dkimVerify(Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength), {
@@ -86,8 +91,11 @@ export async function verifyDkim(
       limits.deadlineMs,
       "EDEADLINE",
     );
+    const multiFrom =
+      typeof (verified as { fromFields?: unknown }).fromFields === "number" &&
+      (verified as { fromFields: number }).fromFields > 1;
     return (verified.results as DkimResult[]).flatMap((result) => {
-      const item = normalize(result);
+      const item = normalize(result, multiFrom);
       return item ? [item] : [];
     });
   } catch (err) {
@@ -162,9 +170,17 @@ function checkAnswer(answer: unknown, limits: DkimLimits): string[][] {
   return answer as string[][];
 }
 
-function normalize(result: DkimResult): VerifiedAuthEvidence | null {
+function normalize(result: DkimResult, multiFrom = false): VerifiedAuthEvidence | null {
   const mapped = OUTCOME_BY_RESULT.get(result.status.result);
   if (!mapped) return null;
+  if (multiFrom && mapped === AuthOutcome.Pass) {
+    return {
+      mechanism: "dkim",
+      outcome: AuthOutcome.PermError,
+      domain: signingDomainOf(result.signingDomain),
+      source: "cryptographic-verifier",
+    };
+  }
   // A pass that does not cover the whole message says nothing about the rest: a testing (t=y)
   // key is treated as unsigned (RFC 6376 section 3.6.1), and an l= limit leaves bytes unsigned.
   const partial = result.status.testing === true || (result.status.underSized ?? 0) > 0;
@@ -174,6 +190,77 @@ function normalize(result: DkimResult): VerifiedAuthEvidence | null {
     domain: signingDomainOf(result.signingDomain),
     source: "cryptographic-verifier",
   };
+}
+
+/**
+ * Evaluates authoritative DMARC spoofing when an aligned DKIM signature cryptographically FAILED
+ * (with zero aligned passes) and the author's domain publishes a `p=reject` or `p=quarantine`
+ * DMARC policy. Makes zero DNS queries on aligned passes or unsigned/unaligned messages.
+ */
+export async function verifyDmarcOnAlignedDkimFail(
+  authorFrom: string | null,
+  dkimEvidence: VerifiedAuthEvidence[],
+  options: VerifyDkimOptions = {},
+): Promise<VerifiedAuthEvidence[]> {
+  const fromDomain = bareDomain(authorFrom);
+  const fromOrg = registrableDomain(fromDomain);
+  if (!fromDomain || !fromOrg) return [];
+
+  const hasAlignedPass = dkimEvidence.some(
+    (item) =>
+      item.mechanism === "dkim" &&
+      item.outcome === AuthOutcome.Pass &&
+      domainsAlign(registrableDomain(item.domain), fromOrg),
+  );
+  if (hasAlignedPass) return [];
+
+  const hasAlignedFail = dkimEvidence.some(
+    (item) =>
+      item.mechanism === "dkim" &&
+      item.outcome === AuthOutcome.Fail &&
+      domainsAlign(registrableDomain(item.domain), fromOrg),
+  );
+  if (!hasAlignedFail) return [];
+
+  const limits: DkimLimits = { ...DKIM_LIMITS, ...options.limits };
+  const resolver = boundedTxtResolver(options.resolveTxt ?? dohTxtResolver(), limits);
+
+  const candidates =
+    fromDomain !== fromOrg
+      ? [`_dmarc.${fromDomain}`, `_dmarc.${fromOrg}`]
+      : [`_dmarc.${fromDomain}`];
+
+  for (const qname of candidates) {
+    try {
+      const records = await resolver(qname, "TXT");
+      for (const chunks of records) {
+        const joined = chunks.join("").trim();
+        if (!/^v\s*=\s*dmarc1\s*;/i.test(joined)) continue;
+        const isSubdomainFallback = qname === `_dmarc.${fromOrg}` && fromDomain !== fromOrg;
+        const spMatch = /(?:^|;)\s*sp\s*=\s*([a-z]+)/i.exec(joined);
+        const pMatch = /(?:^|;)\s*p\s*=\s*([a-z]+)/i.exec(joined);
+        const policy = (
+          isSubdomainFallback && spMatch ? spMatch[1] : pMatch?.[1]
+        )?.toLowerCase();
+        if (policy === "reject" || policy === "quarantine") {
+          return [
+            {
+              mechanism: "dmarc",
+              outcome: AuthOutcome.Fail,
+              domain: fromDomain,
+              source: "cryptographic-verifier",
+            },
+          ];
+        }
+        return [];
+      }
+    } catch (err) {
+      const code = codeOf(err);
+      if (code === "ENOTFOUND" || code === "ENODATA") continue;
+      return [];
+    }
+  }
+  return [];
 }
 
 /** The signing domain as a lower-case ASCII name, or null when it is not a usable domain. */
@@ -188,7 +275,82 @@ function signingDomainOf(value: string | undefined): string | null {
   }
 }
 
-const resolveWithNodeDns: TxtResolver = (name) => dns.resolveTxt(name);
+const DOH_ENDPOINT = "https://1.1.1.1/dns-query";
+const DNS_TXT = 16;
+const DNS_NXDOMAIN = 3;
+
+interface DohAnswer {
+  Status?: number;
+  Answer?: { type?: number; data?: string }[];
+}
+
+/**
+ * Production key lookups, over DNS-over-HTTPS JSON to Cloudflare's resolver by address: no zone,
+ * secret or new permission. `node:dns` works in production but is unavailable under `wrangler dev`,
+ * so this is the path a workerd test can exercise against a local server.
+ */
+export function dohTxtResolver(endpoint: string = DOH_ENDPOINT): TxtResolver {
+  return async (name) => {
+    const response = await fetch(`${endpoint}?name=${encodeURIComponent(name)}&type=TXT`, {
+      headers: { accept: "application/dns-json" },
+    });
+    if (!response.ok) throw failure("EDNSHTTP");
+    const answer = (await response.json()) as DohAnswer;
+    if (answer.Status === DNS_NXDOMAIN) throw failure("ENOTFOUND");
+    if (answer.Status !== 0) throw failure("EDNSRESP");
+    const records: string[][] = [];
+    for (const entry of answer.Answer ?? []) {
+      // A CNAME chain arrives alongside the TXT records; only the TXT rdata is a key.
+      if (entry.type === DNS_TXT && typeof entry.data === "string") {
+        records.push(txtChunks(entry.data));
+      }
+    }
+    if (records.length === 0) throw failure("ENODATA");
+    // mailauth inspects list[0] for DKIM keys; prioritize records carrying a `p=` tag.
+    records.sort((a, b) => {
+      const ap = /(?:^|;)\s*p\s*=/i.test(a.join("")) ? 0 : 1;
+      const bp = /(?:^|;)\s*p\s*=/i.test(b.join("")) ? 0 : 1;
+      return ap - bp;
+    });
+    return records;
+  };
+}
+
+/** One TXT rdata split into its character-strings, decoding RFC 1035 \" \\ and \DDD escapes. */
+function txtChunks(data: string): string[] {
+  if (!data.startsWith('"')) return data ? [data] : [];
+  const chunks: string[] = [];
+  let current = "";
+  let quoted = false;
+  for (let i = 0; i < data.length; i += 1) {
+    const char = data.charAt(i);
+    if (!quoted) {
+      if (char === '"') {
+        quoted = true;
+        current = "";
+      }
+    } else if (char === "\\") {
+      const ddd = data.slice(i + 1, i + 4);
+      if (/^\d{3}$/.test(ddd)) {
+        const octet = Number.parseInt(ddd, 10);
+        if (octet >= 0 && octet <= 255) {
+          current += String.fromCharCode(octet);
+          i += 3;
+          continue;
+        }
+      }
+      i += 1;
+      current += data.charAt(i);
+    } else if (char === '"') {
+      chunks.push(current);
+      quoted = false;
+    } else {
+      current += char;
+    }
+  }
+  if (quoted) chunks.push(current);
+  return chunks;
+}
 
 function withTimeout<T>(work: Promise<T>, ms: number, code: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;

@@ -430,6 +430,18 @@ async function stageAliasChunk(db: D1Database, job: DeletionJobRow): Promise<voi
     return;
   }
 
+  const childFailed = await db
+    .prepare(
+      `SELECT 1 AS hit FROM deletion_jobs d
+         JOIN messages m ON m.id = d.message_id
+        WHERE m.alias_id = ?1 AND d.job_type = 'MESSAGE' AND d.state = 'FAILED' LIMIT 1`,
+    )
+    .bind(job.alias_id)
+    .first<{ hit: number }>();
+  if (childFailed) {
+    throw new Error("CHILD_MESSAGE_DELETE_FAILED");
+  }
+
   await db
     .prepare(
       `UPDATE deletion_jobs SET state = 'PENDING', next_attempt_at = ?2, lease_until = NULL, updated_at = ?2

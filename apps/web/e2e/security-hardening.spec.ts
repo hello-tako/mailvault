@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 
+// The CSRF guard compares Origin with the host actually served, and E2E_PORT moves that host.
+const ORIGIN = process.env.E2E_BASE_URL ?? `http://localhost:${process.env.E2E_PORT ?? 8787}`;
+
 test("desktop: real WebAuthn gates deletion and last-passkey removal", async ({
   page,
   context,
@@ -42,7 +45,7 @@ test("desktop: real WebAuthn gates deletion and last-passkey removal", async ({
   const security = await page.request.get("/api/security/status");
   const key = (await security.json()).passkeys[0];
   const refused = await page.request.delete(`/api/security/passkeys/${key.id}`, {
-    headers: { origin: "http://localhost:8787", "x-mailvault": "1" },
+    headers: { origin: ORIGIN, "x-mailvault": "1" },
   });
   expect(refused.status()).toBe(403);
   expect((await refused.json()).error.details.stepUpRequired).toBe(true);
@@ -61,7 +64,7 @@ test("desktop: real WebAuthn gates deletion and last-passkey removal", async ({
   const messageId = await row.getAttribute("data-msg-id");
   expect(messageId).toBeTruthy();
   const denied = await page.request.delete(`/api/messages/${messageId}`, {
-    headers: { origin: "http://localhost:8787", "x-mailvault": "1" },
+    headers: { origin: ORIGIN, "x-mailvault": "1" },
   });
   expect(denied.status()).toBe(403);
   await row.getByRole("link").click();

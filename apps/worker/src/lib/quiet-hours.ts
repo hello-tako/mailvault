@@ -42,15 +42,19 @@ export function isQuietAt(qh: QuietHours, now: Date): boolean {
     : m >= qh.startMin || m < qh.endMin; // wraps midnight
 }
 
+/** Local calendar date YYYY-MM-DD in the owner's timezone. */
+export function localDay(now: Date, tzOffsetMin: number): string {
+  return new Date(now.getTime() + tzOffsetMin * 60_000).toISOString().slice(0, 10);
+}
+
 /**
  * The digest moment: the first hour after the window ends. The hourly cron checks this —
- * one payload-free push that lets the phone say what piled up, deduped per day.
+ * one payload-free push that lets the phone say what piled up, deduped per local day.
  */
 export function digestDueAt(qh: QuietHours, now: Date, lastDigestDay: string | null): boolean {
   if (isQuietAt(qh, now)) return false;
-  const end = localMinutes(new Date(now.getTime()), qh.tzOffsetMin);
+  const end = localMinutes(now, qh.tzOffsetMin);
   const minutesSinceEnd = ((end - qh.endMin) % 1440 + 1440) % 1440;
   if (minutesSinceEnd >= 60) return false;
-  const day = now.toISOString().slice(0, 10);
-  return lastDigestDay !== day;
+  return lastDigestDay !== localDay(now, qh.tzOffsetMin);
 }

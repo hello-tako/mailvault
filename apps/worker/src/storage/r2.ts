@@ -55,19 +55,20 @@ export async function getObject(bucket: R2Bucket, key: string): Promise<R2Object
 export async function deleteKeys(bucket: R2Bucket, keys: string[]): Promise<{ attempted: number; failed: string[] }> {
   const unique = [...new Set(keys.filter(Boolean))];
   if (unique.length === 0) return { attempted: 0, failed: [] };
-  try {
-    await bucket.delete(unique);
-    return { attempted: unique.length, failed: [] };
-  } catch {
-    // fall back to per-key so one failure doesn't abandon the rest
-    const failed: string[] = [];
-    for (const k of unique) {
-      try {
-        await bucket.delete(k);
-      } catch {
-        failed.push(k);
+  const failed: string[] = [];
+  for (let start = 0; start < unique.length; start += 1000) {
+    const chunk = unique.slice(start, start + 1000);
+    try {
+      await bucket.delete(chunk);
+    } catch {
+      for (const k of chunk) {
+        try {
+          await bucket.delete(k);
+        } catch {
+          failed.push(k);
+        }
       }
     }
-    return { attempted: unique.length, failed };
   }
+  return { attempted: unique.length, failed };
 }

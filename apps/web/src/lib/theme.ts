@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { t as tr } from "./i18n";
 
 /**
  * Theme choice, mirroring lib/i18n.ts: a display preference, so localStorage is the right
@@ -24,9 +25,9 @@ export function resolveTheme(choice: ThemeChoice, prefersLight: boolean): Theme 
 function readStored(): ThemeChoice {
   try {
     const v = localStorage.getItem(STORAGE_KEY);
-    return v === "graphite" || v === "paper" || v === "system" ? v : "system";
+    return v === "graphite" || v === "paper" || v === "system" ? v : "paper";
   } catch {
-    return "system";
+    return "paper";
   }
 }
 
@@ -76,7 +77,7 @@ export function setTheme(next: ThemeChoice): void {
 }
 
 export function themeName(t: Theme): string {
-  return t === "paper" ? "Paper" : "Graphite";
+  return tr(t === "paper" ? "theme.paper" : "theme.graphite");
 }
 
 /** Re-renders the tree when the theme changes. */

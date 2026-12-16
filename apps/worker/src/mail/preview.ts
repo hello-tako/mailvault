@@ -3,14 +3,27 @@
 
 export function stripHtmlToText(html: string): string {
   return html
-    .replace(/<\s*(script|style)[\s\S]*?<\s*\/\s*\1\s*>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<\s*(script|style|title|xml)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, " ")
+    .replace(/<\s*(?:o|v|w):[a-zA-Z0-9_-]+\b[^>]*>[\s\S]*?<\s*\/\s*(?:o|v|w):[a-zA-Z0-9_-]+\s*>/gi, " ")
+    .replace(/<(?:"[^"]*"|'[^']*'|[^>"'])*>/g, " ")
     .replace(/&nbsp;/gi, " ")
+    .replace(/&(zwnj|zwj|shy);/gi, "")
+    .replace(/&apos;/gi, "'")
+    .replace(/&(mdash|ndash);/gi, " - ")
     .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
-    .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCharCode(Number(dec)))
+    .replace(/&#x([0-9a-f]{1,6});/gi, (_m, hex: string) => {
+      const cp = Number.parseInt(hex, 16);
+      return cp >= 32 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : " ";
+    })
+    .replace(/&#(\d{1,7});/g, (_m, dec: string) => {
+      const cp = Number.parseInt(dec, 10);
+      return cp >= 32 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : " ";
+    })
+    .replace(/(?:\u200B|\u200C|\u200D|\u200E|\u200F|\u034F|\uFEFF)+/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }

@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import { maxMessageBytes } from "../env";
+import { maxMessageBytes, trustedArcSealers } from "../env";
 import { sha256Hex, newId, nowIso } from "../lib/util";
 import { sanitizeFilename } from "../lib/filename";
 import { log } from "../lib/logging";
@@ -10,6 +10,7 @@ import { listEnabledRules } from "../db/rules";
 import { applyRules, NO_RULES, type AppliedRules } from "./rules";
 import { insertMessage, findThreadRoot } from "../db/messages";
 import type { InsertMessageInput, InsertAttachmentInput } from "../db/messages";
+import { bumpMessagesSync } from "../db/sync";
 import {
   completeIngest,
   markInboundStagingCommitted,
@@ -37,9 +38,12 @@ import {
   deleteKeys,
 } from "../storage/r2";
 import { parseMime } from "./parse";
-import { assessAuth, type VerifiedAuthEvidence } from "./auth";
-import { verifyDkim, type TxtResolver } from "./dkim";
-import { AuthPolicy, AuthVerdict, type MessageAuth } from "@mailvault/shared";
+import { assessAuth, bareDomain, type VerifiedAuthEvidence } from "./auth";
+import { DEFAULT_TRUSTED_ARC_SEALERS, verifyArcChain } from "./arc";
+import { resolveVerifiedBimi } from "./bimi";
+import { correlateInboundDsn, parseInboundDsn, type InboundDsnReport } from "./dsn";
+import { verifyDkim, verifyDmarcOnAlignedDkimFail, type TxtResolver } from "./dkim";
+import { AuthPolicy, AuthVerdict, type ArcAssessment, type MessageAuth } from "@mailvault/shared";
 import { extractOtp } from "./otp";
 import { extractLinks } from "./links";
 import { buildPreview, stripHtmlToText } from "./preview";
@@ -47,7 +51,7 @@ import { normalizeLookupAddress, splitAddress } from "./normalize";
 import { indexIfEnabled, semanticEnabled } from "../lib/semantic";
 
 export type IngestResult =
-  | { status: "stored"; messageId: string; verdict: AuthVerdict }
+  | { status: "stored"; messageId: string; verdict: AuthVerdict; dsnFailedOutboundId?: string | null }
   | { status: "duplicate" }
   | {
       status: "rejected";
@@ -73,9 +77,11 @@ export interface IngestJob {
   envelopeTo: string;
 }
 
-/** DKIM key lookups. Omitted in production, where the Worker's node:dns resolver is used. */
+/** DKIM key lookups. Omitted in production, where the DNS-over-HTTPS resolver is used. */
 export interface IngestOptions {
   resolveTxt?: TxtResolver;
+  /** Force default._bimi.<domain> DNS lookup even when no BIMI-Selector header was sent. */
+  resolveBimi?: boolean;
 }
 
 const INBOUND_STAGING_LEASE_MS = 5 * 60 * 1000;
@@ -96,6 +102,7 @@ async function deletedIngestDuplicate(job: IngestJob, env?: Env): Promise<Ingest
 interface StagedParse {
   subject: string | null;
   from: string | null;
+  authorAddress?: string | null;
   to: string | null;
   cc: string | null;
   receivedAt: string;
@@ -114,6 +121,11 @@ interface StagedParse {
   attachments: InsertAttachmentInput[];
   /** Verifier output, judged once at staging. Absent on records staged before DKIM was wired in. */
   verifiedAuthEvidence?: VerifiedAuthEvidence[];
+  verifiedArc?: ArcAssessment | null;
+  bimiLogoUrl?: string | null;
+  protectedDomains?: string[];
+  rootContentType?: string | null;
+  dsnReport?: InboundDsnReport | null;
 }
 
 async function ingestRecordCoreComplete(
@@ -284,6 +296,7 @@ export async function stageEmail(
   let html: string | null = null;
   let subject: string | null = null;
   let headerFrom: string | null = null;
+  let authorAddress: string | null | undefined = undefined;
   let headerTo: string | null = null;
   let headerCc: string | null = null;
   let providerMessageId: string | null = null;
@@ -300,6 +313,8 @@ export async function stageEmail(
     bytes: Uint8Array;
   }[] = [];
   let authResults: string[] = [];
+  let bimiSelector: string | null = null;
+  let rootContentType: string | null = null;
   let degraded = false;
   try {
     const parsed = await parseMime(bytes);
@@ -307,6 +322,7 @@ export async function stageEmail(
     html = parsed.html;
     subject = parsed.subject;
     headerFrom = parsed.headerFrom;
+    authorAddress = parsed.authorAddress;
     headerTo = parsed.headerTo;
     headerCc = parsed.headerCc;
     providerMessageId = parsed.messageId;
@@ -321,6 +337,8 @@ export async function stageEmail(
     }
     parsedAttachments = parsed.attachments;
     authResults = parsed.authResults;
+    bimiSelector = parsed.bimiSelector;
+    rootContentType = parsed.rootContentType;
   } catch (err) {
     degraded = true;
     log.warn("mail_parse_failed", {
@@ -330,23 +348,60 @@ export async function stageEmail(
     headerTo = message.to;
   }
 
+  const dsnReport = !degraded
+    ? parseInboundDsn(bytes, {
+        envelopeFrom: message.from,
+        headerFrom,
+        subject,
+        inReplyTo,
+        references,
+        rootContentType,
+      })
+    : null;
+
   // Judged before anything is stored: a spoofed message must never reach the owner
   // looking like a verified one, and its "code"/"verify link" are what a phisher forges.
-  const verifiedAuthEvidence = await verifyDkim(bytes, { resolveTxt: options.resolveTxt });
+  const effectiveAuthor = authorAddress !== undefined ? authorAddress : headerFrom;
+  const [dkimEvidence, verifiedArc] = await Promise.all([
+    verifyDkim(bytes, { resolveTxt: options.resolveTxt }),
+    verifyArcChain(bytes, effectiveAuthor, {
+      resolveTxt: options.resolveTxt,
+      trustedSealers: trustedArcSealers(env, DEFAULT_TRUSTED_ARC_SEALERS),
+    }),
+  ]);
+  const dmarcEvidence = await verifyDmarcOnAlignedDkimFail(
+    effectiveAuthor,
+    dkimEvidence,
+    { resolveTxt: options.resolveTxt },
+  );
+  const verifiedAuthEvidence = [...dkimEvidence, ...dmarcEvidence];
+  const domainRow = await getDomainById(db, alias.domainId);
+  const protectedDomains = domainRow ? [domainRow.name] : [];
   const auth = assessAuth({
     authResults,
     headerFrom,
+    ...(authorAddress !== undefined ? { authorAddress } : {}),
     envelopeFrom: message.from,
     verifiedEvidence: verifiedAuthEvidence,
+    arc: verifiedArc,
+    protectedDomains,
   });
   if (auth.verdict === AuthVerdict.Spoofed) {
-    const domain = await getDomainById(db, alias.domainId);
-    if (domain?.authPolicy === AuthPolicy.Reject) {
+    if (domainRow?.authPolicy === AuthPolicy.Reject) {
       message.setReject("sender authentication failed");
       log.warn("mail_rejected", { reason: "unauthenticated", aliasId: alias.id });
       return { status: "rejected", result: { status: "rejected", reason: "unauthenticated" } };
     }
   }
+  const bimi =
+    auth.verdict === AuthVerdict.Trusted && (bimiSelector !== null || options.resolveBimi)
+      ? await resolveVerifiedBimi(db, {
+          verdict: auth.verdict,
+          authorFrom: effectiveAuthor,
+          bimiSelector,
+          resolveTxt: options.resolveTxt,
+        })
+      : null;
 
   const messageId = newId();
   const rawKey = buildRawKey(alias.domainId, alias.id, receivedAt, messageId);
@@ -409,6 +464,7 @@ export async function stageEmail(
     const staged: StagedParse = {
       subject,
       from: headerFrom,
+      authorAddress,
       to: headerTo,
       cc: headerCc,
       receivedAt,
@@ -426,6 +482,11 @@ export async function stageEmail(
       authResults,
       attachments: attachmentRows,
       verifiedAuthEvidence,
+      verifiedArc,
+      bimiLogoUrl: bimi?.logoUrl ?? null,
+      protectedDomains,
+      rootContentType,
+      dsnReport,
     };
     await putParsed(bucket, parsedKey, staged);
     if (!(await finishInboundStaging(db, messageId, leaseToken))) {
@@ -496,9 +557,12 @@ export async function commitIngest(
     assessAuth({
       authResults: staged.authResults,
       headerFrom: staged.from,
+      ...(staged.authorAddress !== undefined ? { authorAddress: staged.authorAddress } : {}),
       envelopeFrom: job.envelopeFrom,
       // Staged before DKIM verification was wired in: nothing was verified, so nothing is trusted.
       verifiedEvidence: staged.verifiedAuthEvidence ?? [],
+      arc: staged.verifiedArc ?? null,
+      protectedDomains: staged.protectedDomains ?? [],
     }),
   );
 
@@ -509,7 +573,7 @@ export async function commitIngest(
     providerMessageId: staged.messageId,
     // The reply chain decides which conversation this belongs to; a message that quotes
     // nothing we have never seen starts its own.
-    threadRootId: await findThreadRoot(db, [staged.inReplyTo, ...staged.references]),
+    threadRootId: await findThreadRoot(db, [staged.inReplyTo, ...staged.references], job.aliasId),
     inReplyTo: staged.inReplyTo,
     references: staged.references,
     replyTo: staged.replyTo,
@@ -534,6 +598,10 @@ export async function commitIngest(
     links,
     authVerdict: auth.verdict,
     auth,
+    arcStatus: staged.verifiedArc?.status ?? null,
+    arcSealer: staged.verifiedArc?.sealerDomain ?? null,
+    bimiLogoUrl: staged.bimiLogoUrl ?? null,
+    homograph: auth.homograph ?? null,
   };
 
   if (record && record.dedupeKey !== job.dedupeKey) throw new Error("ingest_message_id_conflict");
@@ -583,6 +651,10 @@ export async function commitIngest(
     return { status: "duplicate" };
   }
 
+  const ftsBody = (
+    staged.text?.trim() ? staged.text : stripHtmlToText(staged.html ?? "")
+  ).slice(0, 20_000);
+
   if (wasCommitted) {
     if (await isIngestDeletionBlocked(db, job.messageId, job.dedupeKey, job.aliasId))
       return deletedIngestDuplicate(job, env);
@@ -590,7 +662,7 @@ export async function commitIngest(
       subject: staged.subject,
       preview,
       sender: staged.from,
-      body: (staged.text ?? "").slice(0, 20_000),
+      body: ftsBody,
     });
     if (!(await ingestCoreComplete(db, record, staged.attachments))) {
       throw new Error("ingest_core_reconciliation_failed");
@@ -605,7 +677,7 @@ export async function commitIngest(
       subject: staged.subject,
       preview,
       sender: staged.from,
-      body: (staged.text ?? "").slice(0, 20_000),
+      body: ftsBody,
     });
     record = await findIngestById(db, job.messageId);
     if (!record) throw new Error("ingest_message_missing_after_core");
@@ -619,6 +691,9 @@ export async function commitIngest(
     if (rules.length > 0) {
       filed = applyRules(rules, {
         senderDomain: senderDomainOf(job.envelopeFrom),
+        authorDomain: bareDomain(
+          staged.authorAddress !== undefined ? staged.authorAddress : staged.from,
+        ),
         subject: staged.subject,
         aliasId: job.aliasId,
         domainId: job.domainId,
@@ -652,6 +727,24 @@ export async function commitIngest(
   }
 
   await markInboundStagingCommitted(db, job.messageId);
+
+  let dsnFailedOutboundId: string | null = null;
+  if (staged.dsnReport) {
+    try {
+      const correlated = await correlateInboundDsn(db, job.messageId, staged.dsnReport);
+      if (correlated.matchedOutboundId && correlated.terminalFailed) {
+        dsnFailedOutboundId = correlated.matchedOutboundId;
+      }
+    } catch (err) {
+      log.warn("inbound_dsn_correlation_failed", {
+        messageId: job.messageId,
+        error: err instanceof Error ? err.message : "dsn_error",
+      });
+    }
+  }
+
+  await bumpMessagesSync(db, [job.messageId], "upsert").catch(() => undefined);
+
   log.info("mail_stored", {
     aliasId: job.aliasId,
     domainId: job.domainId,
@@ -663,7 +756,12 @@ export async function commitIngest(
     auth: auth.verdict,
     rule: filed.ruleId,
   });
-  return { status: "stored", messageId: job.messageId, verdict: auth.verdict };
+  return {
+    status: "stored",
+    messageId: job.messageId,
+    verdict: auth.verdict,
+    ...(dsnFailedOutboundId ? { dsnFailedOutboundId } : {}),
+  };
 }
 
 /**

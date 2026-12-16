@@ -1,32 +1,36 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { UpdateContactInputSchema, UpsertContactInputSchema } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
-import { deleteContact, listContacts, upsertContact } from "../db/contacts";
+import { deleteContact, listContacts, updateContact, upsertContact } from "../db/contacts";
 import { actorOf, asApiError, readJson } from "./_helpers";
 import { log } from "../lib/logging";
 
-const ContactBody = z.object({
-  address: z.string().trim().toLowerCase().regex(/^[^@\s]+@[^@\s]+$/, "one email address"),
-  name: z.string().trim().max(120).nullable().optional(),
-  note: z.string().max(2000).nullable().optional(),
-});
 const IdParam = z.object({ id: z.string().min(1) });
 
-/** The owner's kept addresses (B10). */
+/** The owner's kept addresses & VIP Contacts Hub (B10 + Phase 4). */
 export const contactsRoute = new Hono<AppEnv>()
   .get("/api/contacts", async (c) => {
     try {
       const q = c.req.query("q") || undefined;
-      return c.json({ items: await listContacts(c.env.DB, q) });
+      const vipOnly = ["1", "true"].includes((c.req.query("vip") ?? "").toLowerCase());
+      return c.json({ items: await listContacts(c.env.DB, q, { vipOnly }) });
     } catch (err) {
       throw asApiError(err);
     }
   })
   .post("/api/contacts", async (c) => {
-    const body = await readJson(c, ContactBody);
+    const body = await readJson(c, UpsertContactInputSchema);
     const contact = await upsertContact(c.env.DB, body);
-    log.info("contact_saved", { actor: actorOf(c).email, address: contact.address });
+    log.info("contact_saved", { actor: actorOf(c).email, address: contact.address, vip: contact.isVip });
     return c.json(contact, 201);
+  })
+  .patch("/api/contacts/:id", async (c) => {
+    const { id } = IdParam.parse({ id: c.req.param("id") });
+    const patch = await readJson(c, UpdateContactInputSchema);
+    const updated = await updateContact(c.env.DB, id, patch);
+    log.info("contact_updated", { actor: actorOf(c).email, contactId: id, vip: updated.isVip });
+    return c.json(updated);
   })
   .delete("/api/contacts/:id", async (c) => {
     const { id } = IdParam.parse({ id: c.req.param("id") });

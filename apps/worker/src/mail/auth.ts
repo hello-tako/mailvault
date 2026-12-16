@@ -1,5 +1,6 @@
-import { AuthVerdict } from "@mailvault/shared";
+import { AuthVerdict, type ArcAssessment, type HomographRisk } from "@mailvault/shared";
 import { getDomain } from "tldts";
+import { analyzeHomographSpoofing } from "./homograph";
 
 /**
  * Sender authentication assessment (SPF / DKIM / DMARC).
@@ -21,10 +22,11 @@ export const AuthOutcome = {
 export type AuthOutcome = (typeof AuthOutcome)[keyof typeof AuthOutcome];
 
 export type AuthMechanism = "spf" | "dkim" | "dmarc";
+export type AnyAuthMechanism = AuthMechanism | "arc";
 export type VerifiedAuthSource = "cryptographic-verifier" | "trusted-runtime-metadata";
 
 export interface AuthEvidence {
-  mechanism: AuthMechanism;
+  mechanism: AnyAuthMechanism;
   outcome: AuthOutcome;
   /** Domain the result vouches for or was verified against. */
   domain: string | null;
@@ -56,6 +58,8 @@ export interface AuthAssessment {
   /** No recognized authentication result was parsed. */
   observed: boolean;
   reasons: string[];
+  arc?: ArcAssessment | null;
+  homograph?: HomographRisk | null;
 }
 
 const OUTCOMES = new Set<string>(Object.values(AuthOutcome));
@@ -63,8 +67,16 @@ const VERIFIED_SOURCES = new Set<string>(["cryptographic-verifier", "trusted-run
 
 export function bareDomain(value: string | null | undefined): string | null {
   if (!value) return null;
-  const fromAngle = /<\s*([^>\s]+@[^>\s]+)\s*>/.exec(value);
-  let raw = (fromAngle?.[1] ?? value).trim().toLowerCase();
+  // Strip RFC 5322 quoted display-name segments so `"Evil <a@evil.com>" <victim@bank.com>`
+  // never resolves to the display name's embedded address. If multiple unquoted `<...>`
+  // angle-addrs remain, treat the header as ambiguous and refuse to extract a domain.
+  const unquoted = value.replace(/"(?:\\.|[^"\\])*"/g, " ");
+  const angleMatches = [...unquoted.matchAll(/<\s*([^<>\s]+@[^<>\s]+)\s*>/g)];
+  if (angleMatches.length > 1) return null;
+  let raw = (angleMatches[0]?.[1] ?? unquoted).trim().toLowerCase();
+  if (!angleMatches[0] && (raw.includes("<") || raw.includes(">") || (raw.match(/@/g)?.length ?? 0) > 1)) {
+    return null;
+  }
   const at = raw.lastIndexOf("@");
   if (at >= 0) raw = raw.slice(at + 1);
   raw = raw.replace(/^\.+|\.+$/g, "").trim();
@@ -107,14 +119,66 @@ function domainLabel(raw: string): string {
   return (bareDomain(candidate) ?? candidate).toLowerCase();
 }
 
+function stripRfcCommentsAndSplitSemicolons(line: string): string[] {
+  let cleaned = "";
+  let inQuotes = false;
+  let commentDepth = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (ch === "\\") {
+      if (commentDepth === 0) cleaned += line.slice(i, i + 2);
+      i += 1;
+      continue;
+    }
+    if (commentDepth === 0 && ch === '"') {
+      inQuotes = !inQuotes;
+      cleaned += ch;
+      continue;
+    }
+    if (!inQuotes) {
+      if (ch === "(") {
+        commentDepth += 1;
+        cleaned += " ";
+        continue;
+      }
+      if (ch === ")" && commentDepth > 0) {
+        commentDepth -= 1;
+        cleaned += " ";
+        continue;
+      }
+    }
+    if (commentDepth === 0) cleaned += ch;
+  }
+
+  const parts: string[] = [];
+  let current = "";
+  inQuotes = false;
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i]!;
+    if (ch === "\\") {
+      current += cleaned.slice(i, i + 2);
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      current += ch;
+    } else if (ch === ";" && !inQuotes) {
+      if (current.trim()) parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+
 function parseLine(line: string): {
   pss: string | null;
   pairs: Array<{ mech: string; outcome: AuthOutcome; value: string | null }>;
 } {
-  const parts = line
-    .split(";")
-    .map((p) => p.trim())
-    .filter(Boolean);
+  const parts = stripRfcCommentsAndSplitSemicolons(line);
   const pss = parts.length > 0 ? bareDomain(parts[0]) : null;
   const pairs: Array<{ mech: string; outcome: AuthOutcome; value: string | null }> = [];
   for (const segment of parts.slice(1)) {
@@ -143,11 +207,10 @@ function collect(authResults: string[], fromDomain: string | null): AuthEvidence
   for (const line of authResults) {
     const { pss, pairs } = parseLine(line);
     for (const pair of pairs) {
+      if (pair.mech !== "spf" && pair.mech !== "dkim" && pair.mech !== "dmarc") continue;
       const vouched = pair.value ? domainLabel(pair.value) : pss;
       evidence.push({
-        mechanism: (["spf", "dkim", "dmarc"].includes(pair.mech)
-          ? pair.mech
-          : "dkim") as AuthMechanism,
+        mechanism: pair.mech,
         outcome: pair.outcome,
         domain: vouched || null,
         aligned:
@@ -211,11 +274,20 @@ function pick(list: AuthOutcome[]): AuthOutcome | null {
 export function assessAuth(input: {
   authResults: string[];
   headerFrom: string | null;
+  /** Optional unambiguous author addr-spec from RFC 5322 parser; overrides headerFrom regex when supplied. */
+  authorAddress?: string | null;
   envelopeFrom: string | null;
   /** Independent verifier output only; this must never be populated from MIME headers. */
   verifiedEvidence?: VerifiedAuthEvidence[];
+  /** Optional verified RFC 8617 ARC chain evaluation. */
+  arc?: ArcAssessment | null;
+  /** Optional workspace domains for cousin-domain BEC homograph detection. */
+  protectedDomains?: readonly string[];
 }): AuthAssessment {
-  const fromDomain = bareDomain(input.headerFrom);
+  const fromDomain =
+    input.authorAddress !== undefined
+      ? bareDomain(input.authorAddress)
+      : bareDomain(input.headerFrom);
   const envelopeDomain = bareDomain(input.envelopeFrom);
   const headerEvidence = collect(input.authResults, fromDomain);
   const verifiedEvidence = collectVerified(input.verifiedEvidence ?? [], fromDomain);
@@ -223,7 +295,13 @@ export function assessAuth(input: {
   const alignedPass: Record<AuthMechanism, boolean> = { spf: false, dkim: false, dmarc: false };
 
   for (const item of verifiedEvidence) {
-    if (item.outcome === AuthOutcome.Pass && item.aligned) alignedPass[item.mechanism] = true;
+    if (
+      item.outcome === AuthOutcome.Pass &&
+      item.aligned &&
+      item.mechanism !== "arc"
+    ) {
+      alignedPass[item.mechanism] = true;
+    }
   }
 
   const result = {} as Record<AuthMechanism, AuthOutcome | null>;
@@ -241,16 +319,34 @@ export function assessAuth(input: {
       ? registrableDomain(fromDomain) !== registrableDomain(envelopeDomain)
       : false;
 
+  const trustedArcPass =
+    input.arc?.status === "pass" &&
+    input.arc.trustedSealer === true &&
+    input.arc.preForwardAuthPass === true;
+
+  if (input.arc && input.arc.status !== "none") {
+    evidence.push({
+      mechanism: "arc",
+      outcome: input.arc.status === "pass" ? AuthOutcome.Pass : AuthOutcome.Fail,
+      domain: input.arc.sealerDomain,
+      aligned: Boolean(trustedArcPass),
+      source: "cryptographic-verifier",
+      reporter: null,
+    });
+  }
+
   const reasons: string[] = [];
   let verdict: AuthVerdict = AuthVerdict.Unverified;
-  const trustedDmarcFailure = verifiedEvidence.some(
-    (item) => item.mechanism === "dmarc" && item.outcome === AuthOutcome.Fail && item.aligned,
-  );
+  const trustedDmarcFailure =
+    !trustedArcPass &&
+    verifiedEvidence.some(
+      (item) => item.mechanism === "dmarc" && item.outcome === AuthOutcome.Fail && item.aligned,
+    );
   if (trustedDmarcFailure) {
     verdict = AuthVerdict.Spoofed;
     reasons.push("dmarc=fail");
   }
-  if (!alignedPass.dmarc && !alignedPass.dkim && !alignedPass.spf) {
+  if (!alignedPass.dmarc && !alignedPass.dkim && !alignedPass.spf && !trustedArcPass) {
     if (verdict !== AuthVerdict.Spoofed) {
       reasons.push(
         headerEvidence.length > 0
@@ -263,8 +359,24 @@ export function assessAuth(input: {
     if (alignedPass.dmarc) reasons.push("dmarc pass, aligned");
     if (alignedPass.dkim) reasons.push("dkim pass, aligned");
     if (alignedPass.spf) reasons.push("spf pass, aligned");
+    if (trustedArcPass && !alignedPass.dmarc && !alignedPass.dkim && !alignedPass.spf) {
+      reasons.push(`arc pass via ${input.arc?.sealerDomain ?? "trusted forwarder"}`);
+    }
+  }
+  if (input.arc?.status === "fail") {
+    reasons.push("arc=fail");
   }
   if (envelopeMismatch) reasons.push("envelope from khác domain người gửi");
+
+  const homograph = analyzeHomographSpoofing({
+    headerFrom: input.headerFrom,
+    authorAddress: input.authorAddress,
+    envelopeFrom: input.envelopeFrom,
+    protectedDomains: input.protectedDomains,
+  });
+  if (homograph.suspicious) {
+    for (const r of homograph.reasons) reasons.push(r.slice(0, 120));
+  }
 
   return {
     verdict,
@@ -276,5 +388,7 @@ export function assessAuth(input: {
     envelopeMismatch,
     observed: evidence.length > 0,
     reasons,
+    ...(input.arc && input.arc.status !== "none" ? { arc: input.arc } : {}),
+    ...(homograph.suspicious || homograph.isPunycode ? { homograph } : {}),
   };
 }

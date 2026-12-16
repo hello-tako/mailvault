@@ -12,8 +12,10 @@ import { useAsync } from "./useAsync";
  * refusal after the message has been written.
  */
 export interface SendableAlias {
+  id: string;
   address: string;
   label: string | null;
+  signatureHtml: string | null;
   /**
    * Where a message from this alias actually leaves. Equal to `address` unless the domain was
    * pointed at one of its zone's sending subdomains, in which case the local part carries over
@@ -42,8 +44,10 @@ export function useOutbox(): Outbox {
       .map((a) => {
         const via = sendable.get(a.domainId) ?? null;
         return {
+          id: a.id,
           address: a.address,
           label: a.label,
+          signatureHtml: a.signatureHtml ?? null,
           sendingAddress: via ? `${a.address.slice(0, a.address.lastIndexOf("@"))}@${via}` : a.address,
         };
       });

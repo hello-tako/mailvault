@@ -1,73 +1,82 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { t } from "../lib/i18n";
 import { useTheme } from "../lib/theme";
 
 /**
- * Renders sanitized email HTML inside a `sandbox=""` iframe loaded from a Blob URL.
- * The parent document never contains email markup (section 19); an iframe CSP meta
- * plus the empty sandbox attribute are defense-in-depth on top of the server-side
- * sanitizer. Blob URLs are used (not srcdoc) so the Worker's `frame-src 'self' blob:`
- * policy allows the frame.
+ * Renders sanitized email HTML inside a sandboxed `srcDoc` iframe.
  *
- * The injected `<meta viewport>` is not decoration: a frame document without one is laid
- * out at ~980px on a handset, which pushes an ordinary email off the right edge.
+ * Why `srcDoc` instead of `blob:` URLs:
+ * iOS Safari / WKWebView blocks parent-origin `blob:` URLs inside opaque-origin sandboxed
+ * iframes (`sandbox` without `allow-same-origin`), painting a blank white box. `srcDoc`
+ * keeps the exact same opaque-origin isolation (`allow-popups allow-popups-to-escape-sandbox`,
+ * zero scripts, zero same-origin DOM/cookie access) while rendering reliably on iOS Safari,
+ * iOS PWA, Android Chrome, and every desktop browser with zero async flicker.
+ *
+ * Why no `html { filter: invert(1) }` hack in dark mode:
+ * On iOS WebKit, root-level CSS `filter: invert(1)` on a composited scrolling iframe triggers
+ * blank GPU tiles and breaks dark-logo / inline-color emails. Rendering on soft neutral paper
+ * (`#f8fafc` in graphite mode, `#ffffff` in paper mode) keeps every email crisp and readable.
  */
-export function MessageHtml({ html }: { html: string }) {
-  const [url, setUrl] = useState<string | null>(null);
-  // Mail is written on white; the graphite theme would glare around it. The frame follows
-  // the app theme by inverting the page and re-inverting the pictures, so photographs stay
-  // photographs and only the paper turns (C3). Nothing is fetched and no script runs for
-  // this — it is one style rule inside the same sandboxed document as before.
+export function MessageHtml({
+  html,
+  fontSize = 14,
+  allowRemoteImages = false,
+}: {
+  html: string;
+  fontSize?: number;
+  allowRemoteImages?: boolean;
+}) {
   const { choice } = useTheme();
   const dark =
     choice === "graphite" ||
     (choice === "system" &&
       typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
       !window.matchMedia("(prefers-color-scheme: light)").matches);
 
   const doc = useMemo(() => {
     const csp = [
       "default-src 'none'",
-      "img-src data: blob: https:",
+      `img-src ${allowRemoteImages ? "data: blob: https:" : "data: blob:"}`,
       "style-src 'unsafe-inline'",
       "font-src data:",
-      "sandbox allow-popups",
     ].join("; ");
+    const paperBg = dark ? "#f4f6f9" : "#ffffff";
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<base target="_blank">
 <style>
-html{color-scheme:light}
-body{font:14px/1.55 system-ui,sans-serif;color:#111;background:#fff;margin:14px;overflow-wrap:break-word}
-img,table,pre,video{max-width:100%}
-img{height:auto}
-table{border-collapse:collapse}
-/* Legacy mail layout is a table of cells with width="300" attributes. A table's used width
-   is at least its preferred width, so those hints make a 700px mail overflow a 360px frame
-   even with wrapping on — the attribute has to go, not just be capped. */
-table[width],td[width],th[width]{width:auto}
-td,th{overflow-wrap:anywhere;word-break:normal}
-pre{white-space:pre-wrap;overflow-wrap:anywhere}
-a{color:#0a58ca;overflow-wrap:break-word}
+*,*::before,*::after{box-sizing:border-box}
+html{color-scheme:light;max-width:100%;overflow-x:hidden;-webkit-text-size-adjust:100%}
+body{margin:0;padding:14px;max-width:100%;overflow-x:hidden;font:${fontSize}px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;color:#111827;background:${paperBg};overflow-wrap:break-word;word-wrap:break-word}
+img,table,pre,video,figure,div,section,center,header,footer,article,main{max-width:100%!important}
+img{height:auto!important}
+table{border-collapse:collapse;max-width:100%!important;min-width:0!important}
+/* Legacy mail layout uses width="600" attributes and inline min-width/width styles that push
+   commercial newsletters off a 360px-390px phone viewport unless reset to fluid width. */
+table[width],td[width],th[width]{width:auto!important;min-width:0!important}
+td,th{min-width:0!important;max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}
+pre,code{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}
+blockquote{margin:8px 0;padding-left:10px;border-left:3px solid #cbd5e1;color:#475569}
+a{color:#0a58ca;overflow-wrap:anywhere}
+@media (max-width:520px){
+  body{padding:12px}
+  table[style*="width"],td[style*="width"],th[style*="width"],div[style*="width"]{width:auto!important;min-width:0!important;max-width:100%!important}
+}
 </style>
-${dark ? `<style>
-html{filter:invert(1) hue-rotate(180deg);background:#fff}
-img,video,picture,svg{filter:invert(1) hue-rotate(180deg)}
-</style>` : ""}
 </head><body>${html}</body></html>`;
-  }, [html, dark]);
+  }, [html, dark, fontSize, allowRemoteImages]);
 
-  useEffect(() => {
-    const blob = new Blob([doc], { type: "text/html;charset=utf-8" });
-    const objectUrl = URL.createObjectURL(blob);
-    setUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [doc]);
-
-  if (!url) return <div className="email-frame" />;
-  // sandbox="" => no scripts, no same-origin, no forms. allow-popups lets a link
-  // (if any survived sanitization) open in a new tab without touching our origin.
-  return <iframe className="email-frame" title={t("msg.frameTitle")} sandbox="" src={url} referrerPolicy="no-referrer" />;
+  // sandbox="allow-popups allow-popups-to-escape-sandbox" keeps scripts, same-origin, and forms
+  // completely disabled while letting sanitized <a target="_blank"> links open in a new tab.
+  return (
+    <iframe
+      className="email-frame"
+      title={t("msg.frameTitle")}
+      sandbox="allow-popups allow-popups-to-escape-sandbox"
+      srcDoc={doc}
+      referrerPolicy="no-referrer"
+    />
+  );
 }

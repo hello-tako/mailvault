@@ -1,63 +1,58 @@
-import { Suspense, lazy, useEffect, useState } from "react";
-import { Link, matchRoute, useRoute } from "./lib/router";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Link, matchRoute, navigate, useRoute } from "./lib/router";
+import type { ByocMailboxAlias, MessageCounters, SaasSessionView } from "@mailvault/shared";
 import { NEW_MAIL_EVENT, connectLive } from "./lib/live";
-import { api } from "./lib/api";
+import { ApiClientError, SESSION_EXPIRED_EVENT, api } from "./lib/api";
 import { t, useLang } from "./lib/i18n";
-import { useTheme } from "./lib/theme";
-import { IconAlias, IconGauge, IconGlobe, IconInbox, IconSearch, IconSliders, VaultMark } from "./components/Icons";
+import { setTheme, theme, useTheme } from "./lib/theme";
+import {
+  IconAlias,
+  IconArchive,
+  IconArrowLeft,
+  IconClock,
+  IconCloud,
+  IconCompose,
+  IconInbox,
+  IconLogOut,
+  IconMenu,
+  IconMoon,
+  IconSearch,
+  IconSent,
+  IconShieldAlert,
+  IconSliders,
+  IconStar,
+  IconSun,
+  IconTrash,
+  VaultMark,
+} from "./components/Icons";
+import { ComposeDockProvider, useComposeDock } from "./lib/composeDock";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { CommandPalette } from "./components/CommandPalette";
 import { Loading, Modal } from "./components/ui";
 import { NewMailToast } from "./components/NewMailToast";
 import { MailboxRail } from "./components/mail/MailboxRail";
-import { Dashboard } from "./pages/Dashboard";
+import { AuthPortal } from "./pages/AuthPortal";
+import { Landing } from "./pages/Landing";
+import { Pricing } from "./pages/Pricing";
 import { Inbox } from "./pages/Inbox";
+import type { ConsoleSection } from "./pages/Console";
+import type { ByocFolder, ByocMailboxCounts } from "./pages/ByocMailbox";
 
-// Screens beyond the two the app opens on travel in their own chunks: a first visit pays
-// for the dashboard and the inbox, not for the settings page it may never open. The
-// command palette stays eager: it answers ⌘K within the same tick, before any chunk
-// could arrive, and a keystroke racing a lazy load is a palette that ignores its owner.
-const Domains = lazy(() => import("./pages/Domains").then((m) => ({ default: m.Domains })));
-const Aliases = lazy(() => import("./pages/Aliases").then((m) => ({ default: m.Aliases })));
+const Onboarding = lazy(() => import("./pages/Onboarding").then((m) => ({ default: m.Onboarding })));
+const ByocMailbox = lazy(() => import("./pages/ByocMailbox").then((m) => ({ default: m.ByocMailbox })));
+const Console = lazy(() => import("./pages/Console").then((m) => ({ default: m.Console })));
 const AliasDetail = lazy(() => import("./pages/AliasDetail").then((m) => ({ default: m.AliasDetail })));
 const MessageDetail = lazy(() => import("./pages/MessageDetail").then((m) => ({ default: m.MessageDetail })));
 const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
 
-const NAV = [
-  { to: "/", key: "nav.dashboard", Icon: IconGauge },
-  { to: "/domains", key: "nav.domains", Icon: IconGlobe },
-  { to: "/aliases", key: "nav.aliases", Icon: IconAlias },
-  { to: "/inbox", key: "nav.inbox", Icon: IconInbox },
-  { to: "/settings", key: "nav.settings", Icon: IconSliders },
-];
+const AUTH_ROUTES = new Set([
+  "/login",
+  "/register",
+  "/forgot-password",
+  "/reset-password",
+  "/verify-email",
+]);
 
-function isActive(path: string, to: string): boolean {
-  if (to === "/") return path === "/";
-  return path === to || path.startsWith(to + "/");
-}
-
-function Route() {
-  const { path, query } = useRoute();
-  const msg = matchRoute("/messages/:id", path);
-  if (msg?.id) return <MessageDetail id={msg.id} />;
-  const alias = matchRoute("/aliases/:id", path);
-  if (alias?.id) return <AliasDetail id={alias.id} />;
-  if (path === "/domains") return <Domains />;
-  if (path === "/aliases") return <Aliases openNew={query.get("new") === "1"} />;
-  if (path === "/inbox") return <Inbox aliasId={query.get("alias") ?? undefined} domainId={query.get("domain") ?? undefined} />;
-  if (path === "/settings") return <Settings />;
-  if (path === "/" || path === "") return <Dashboard />;
-  return (
-    <div className="page">
-      <h1>{t("common.notFound")}</h1>
-      <p className="muted">
-        <Link to="/">{t("common.backToDashboard")}</Link>
-      </p>
-    </div>
-  );
-}
-
-/** The keyboard, on one screen (C5): what ? answers. Kept in sync with the handlers above. */
 const SHORTCUTS: Array<[string, string]> = [
   ["⌘K", "help.palette"],
   ["/", "help.search"],
@@ -72,31 +67,114 @@ const SHORTCUTS: Array<[string, string]> = [
   ["?", "help.help"],
 ];
 
-export function App() {
+function resolveConsoleSection(path: string, query: URLSearchParams): ConsoleSection | null {
+  if (path === "/console") return "overview";
+  if (path === "/console/byoc") return "byoc";
+  if (path === "/console/billing" || path === "/billing" || path === "/upgrade") return "billing";
+  if (path === "/console/team") return "team";
+  if (path === "/console/ai") return "ai";
+  if (path === "/console/security") return "security";
+  if (path === "/console/domains" || path === "/domains") return "domains";
+  if (path === "/console/aliases" || path === "/aliases") return "aliases";
+  if (path === "/console/contacts" || path === "/contacts") return "contacts";
+  if (path === "/cloud") {
+    const tab = query.get("tab");
+    if (tab === "pricing") return "billing";
+    if (tab === "team") return "team";
+    if (tab === "fleet") return "byoc";
+    return "byoc";
+  }
+  return null;
+}
+
+function GmailWorkspaceShell({
+  session,
+  onSignedOut,
+  onSessionRefresh,
+}: {
+  session: SaasSessionView | null;
+  onSignedOut: () => void;
+  onSessionRefresh: () => void;
+}) {
   const { path, query } = useRoute();
-  useLang();
-  useTheme();
+  const { openCompose } = useComposeDock();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [searchInput, setSearchInput] = useState(() => query.get("q") ?? "");
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
-  // The mailboxes are one screen's sub-navigation, not a global section, so they appear in
-  // the rail only while that screen is on screen.
-  const onInbox = path === "/inbox";
+  const [counters, setCounters] = useState<MessageCounters | null>(null);
+  const [byocCounts, setByocCounts] = useState<ByocMailboxCounts>({
+    inbox: 0,
+    unread: 0,
+    starred: 0,
+    archived: 0,
+    trash: 0,
+  });
+  const [byocAliases, setByocAliases] = useState<ByocMailboxAlias[]>([]);
+  const [byocMeta, setByocMeta] = useState<{
+    primaryAlias: string | null;
+    primaryDomain: string | null;
+    nodeUrl: string | null;
+  }>({ primaryAlias: null, primaryDomain: null, nodeUrl: null });
+  const [addAliasTick, setAddAliasTick] = useState(0);
+  const [sendTestTick, setSendTestTick] = useState(0);
+  const [signingOut, setSigningOut] = useState(false);
+  const [resendingVerify, setResendingVerify] = useState(false);
+  const [verifyBannerMsg, setVerifyBannerMsg] = useState<string | null>(null);
 
-  useEffect(() => connectLive().stop, []);
+  const isControlPlaneOnly = Boolean(session?.controlPlaneOnly);
+  const byocReady = Boolean(session?.byoc?.d1DatabaseId && session?.byoc?.hasStoredToken);
+  const consoleSection = resolveConsoleSection(path, query);
+  const isOnboarding = path === "/onboarding";
+  const isSettings = path === "/settings";
+  const isOwnerMailSurface = !isControlPlaneOnly && !consoleSection && !isOnboarding && !isSettings;
+  const isByocMailSurface =
+    isControlPlaneOnly &&
+    !consoleSection &&
+    !isOnboarding &&
+    !isSettings &&
+    (path === "/inbox" || (path === "/" && byocReady));
+  const inMailSurface = isOwnerMailSurface || isByocMailSurface;
 
-  // The unread count is the app's, not one screen's: a badge set only while the Inbox is
-  // mounted goes stale the moment the owner opens Settings. Refreshed on load and on every
-  // new-mail nudge; a failed count is cosmetic, never worth an error banner.
+  const activeView = query.get("view") ?? "all";
+  const byocFolderParam = query.get("folder") ?? "inbox";
+  const byocFolder: ByocFolder =
+    byocFolderParam === "unread" ||
+    byocFolderParam === "starred" ||
+    byocFolderParam === "archived" ||
+    byocFolderParam === "trash"
+      ? byocFolderParam
+      : "inbox";
+  const activeDomain = query.get("domain");
+  const currentTheme = theme();
+
   useEffect(() => {
+    setDrawerOpen(false);
+  }, [path, activeView, activeDomain]);
+
+  useEffect(() => {
+    setSearchInput(query.get("q") ?? "");
+  }, [query]);
+
+  useEffect(() => {
+    if (isControlPlaneOnly) return;
+    return connectLive().stop;
+  }, [isControlPlaneOnly]);
+
+  useEffect(() => {
+    if (isControlPlaneOnly) return;
     let stopped = false;
     const refresh = () => {
       void api
         .messageCounters()
         .then((c) => {
-          if (stopped || !("setAppBadge" in navigator)) return;
-          const unread = c.inbox?.unread ?? 0;
-          if (unread > 0) void navigator.setAppBadge(unread);
-          else void navigator.clearAppBadge();
+          if (stopped) return;
+          setCounters(c);
+          if ("setAppBadge" in navigator) {
+            const unread = c.inbox?.unread ?? 0;
+            if (unread > 0) void navigator.setAppBadge(unread);
+            else void navigator.clearAppBadge();
+          }
         })
         .catch(() => undefined);
     };
@@ -106,7 +184,7 @@ export function App() {
       stopped = true;
       window.removeEventListener(NEW_MAIL_EVENT, refresh);
     };
-  }, []);
+  }, [isControlPlaneOnly, path, activeView]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -117,92 +195,619 @@ export function App() {
       }
       if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const el = document.activeElement;
-        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return;
+        if (
+          el instanceof HTMLInputElement ||
+          el instanceof HTMLTextAreaElement ||
+          el instanceof HTMLSelectElement
+        ) {
+          return;
+        }
         e.preventDefault();
         setHelp(true);
-        return;
-      }
-      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const el = document.activeElement;
-        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return;
-        e.preventDefault();
-        setPalette(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  async function handleSignOut() {
+    setSigningOut(true);
+    try {
+      await api.saasLogout();
+    } catch {
+      /* ignore */
+    } finally {
+      setSigningOut(false);
+      onSignedOut();
+    }
+  }
+
+  async function handleResendVerification() {
+    setResendingVerify(true);
+    setVerifyBannerMsg(null);
+    try {
+      const res = await api.saasResendVerification();
+      if (res.alreadyVerified) {
+        setVerifyBannerMsg(t("auth.resendVerifyAlready"));
+        onSessionRefresh();
+      } else if (res.cooldown) {
+        setVerifyBannerMsg(t("auth.resendVerifyCooldown"));
+      } else {
+        setVerifyBannerMsg(t("auth.resendVerifySent"));
+      }
+    } catch (err) {
+      setVerifyBannerMsg(err instanceof ApiClientError ? err.message : t("common.error"));
+    } finally {
+      setResendingVerify(false);
+    }
+  }
+
+  function handleSearchSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = searchInput.trim();
+    navigate(cleaned ? `/inbox?q=${encodeURIComponent(cleaned)}` : "/inbox");
+  }
+
+  const mailFolders = [
+    {
+      id: "all",
+      to: "/inbox",
+      label: t("nav.inbox"),
+      Icon: IconInbox,
+      count: counters?.inbox?.unread ?? 0,
+      unreadStyle: true,
+      active: (path === "/inbox" || path === "/") && !activeDomain && (activeView === "all" || activeView === "unread"),
+    },
+    {
+      id: "starred",
+      to: "/inbox?view=starred",
+      label: t("inbox.starredTab"),
+      Icon: IconStar,
+      count: counters?.starred?.total ?? 0,
+      unreadStyle: false,
+      active: path === "/inbox" && activeView === "starred",
+    },
+    {
+      id: "snoozed",
+      to: "/inbox?view=snoozed",
+      label: t("inbox.snoozedTab"),
+      Icon: IconClock,
+      count: counters?.snoozed?.total ?? 0,
+      unreadStyle: false,
+      active: path === "/inbox" && activeView === "snoozed",
+    },
+    {
+      id: "sent",
+      to: "/inbox?view=sent",
+      label: t("inbox.sentTab"),
+      Icon: IconSent,
+      count: 0,
+      unreadStyle: false,
+      active: path === "/inbox" && activeView === "sent",
+    },
+    {
+      id: "spam",
+      to: "/inbox?view=spam",
+      label: t("inbox.spamTab"),
+      Icon: IconShieldAlert,
+      count: counters?.spam?.total ?? 0,
+      unreadStyle: false,
+      active: path === "/inbox" && activeView === "spam",
+    },
+    {
+      id: "trash",
+      to: "/inbox?view=trash",
+      label: t("inbox.trashTab"),
+      Icon: IconTrash,
+      count: counters?.trash?.total ?? 0,
+      unreadStyle: false,
+      active: path === "/inbox" && activeView === "trash",
+    },
+  ];
+
+  const showVerifyBanner = Boolean(
+    session?.authenticated &&
+      session.authMode === "saas-session" &&
+      session.user?.emailVerified === false,
+  );
+
+  const userInitial = (
+    session?.user?.displayName?.[0] ??
+    session?.user?.email?.[0] ??
+    "M"
+  ).toUpperCase();
+
+  const byocMailFolders = [
+    {
+      id: "inbox",
+      to: "/inbox",
+      label: t("byocmail.navInbox"),
+      Icon: IconInbox,
+      count: byocCounts.inbox,
+      unreadStyle: byocCounts.unread > 0,
+      active: byocFolder === "inbox",
+    },
+    {
+      id: "unread",
+      to: "/inbox?folder=unread",
+      label: t("byocmail.navUnread"),
+      Icon: IconInbox,
+      count: byocCounts.unread,
+      unreadStyle: true,
+      active: byocFolder === "unread",
+    },
+    {
+      id: "starred",
+      to: "/inbox?folder=starred",
+      label: t("byocmail.navStarred"),
+      Icon: IconStar,
+      count: byocCounts.starred,
+      unreadStyle: false,
+      active: byocFolder === "starred",
+    },
+    {
+      id: "archived",
+      to: "/inbox?folder=archived",
+      label: t("byocmail.navArchived"),
+      Icon: IconArchive,
+      count: byocCounts.archived,
+      unreadStyle: false,
+      active: byocFolder === "archived",
+    },
+    {
+      id: "trash",
+      to: "/inbox?folder=trash",
+      label: t("byocmail.navTrash"),
+      Icon: IconTrash,
+      count: byocCounts.trash,
+      unreadStyle: false,
+      active: byocFolder === "trash",
+    },
+  ];
+
+  const renderMainContent = () => {
+    if (isOnboarding) return <Onboarding onComplete={onSessionRefresh} />;
+    if (isSettings) return <Settings />;
+    if (consoleSection) return <Console section={consoleSection} session={session} />;
+
+    if (isControlPlaneOnly) {
+      if (path === "/inbox" || byocReady) {
+        return (
+          <ByocMailbox
+            session={session}
+            folder={byocFolder}
+            searchQuery={query.get("q") ?? ""}
+            onCountsChange={setByocCounts}
+            onAliasesChange={setByocAliases}
+            onMetaChange={setByocMeta}
+            triggerAddAliasSignal={addAliasTick}
+            triggerTestEmailSignal={sendTestTick}
+          />
+        );
+      }
+      return <Onboarding onComplete={onSessionRefresh} />;
+    }
+
+    const msgMatch = matchRoute("/messages/:id", path);
+    if (msgMatch?.id) return <MessageDetail key={msgMatch.id} id={msgMatch.id} />;
+    const aliasMatch = matchRoute("/aliases/:id", path);
+    if (aliasMatch?.id) return <AliasDetail id={aliasMatch.id} />;
+
+    return (
+      <Inbox
+        aliasId={query.get("alias") ?? undefined}
+        domainId={query.get("domain") ?? undefined}
+      />
+    );
+  };
+
   return (
-    <div className="app">
-      <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-mark">
-            <VaultMark />
-          </span>
-          <span className="brand-text">
-            <b>MailVault</b>
-          </span>
+    <div className="gmail-shell">
+      {/* Unified 64px Google Workspace / Gmail Top Bar */}
+      <header className="gmail-topbar">
+        <div className="gmail-topbar-left">
+          {inMailSurface ? (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={t("nav.menu")}
+              onClick={() => setDrawerOpen((v) => !v)}
+            >
+              <IconMenu size={20} />
+            </button>
+          ) : null}
+          <Link to={isControlPlaneOnly && !byocReady ? "/onboarding" : "/inbox"} className="gmail-brand">
+            <VaultMark size={28} />
+            <span>MailVault</span>
+          </Link>
         </div>
-        <button className="rail-search" onClick={() => setPalette(true)}>
-          <IconSearch size={16} />
-          {t("pal.trigger")}
-          <kbd>/</kbd>
-        </button>
-        <nav className="nav" aria-label={t("nav.menu")}>
-          {NAV.map((n) => {
-            const Icon = n.Icon;
-            return (
-              <Link key={n.to} to={n.to} className={isActive(path, n.to) ? "active" : ""}>
-                <Icon />
-                {t(n.key)}
+
+        {/* Center M3 Pill Search Bar in Mailbox; clean section context in Console */}
+        {inMailSurface ? (
+          <form className="gmail-topbar-center" onSubmit={handleSearchSubmit}>
+            <div className="search-pill">
+              <IconSearch size={18} style={{ color: "var(--faint)", flexShrink: 0 }} />
+              <input
+                type="search"
+                aria-label={t("inbox.searchPlaceholder")}
+                placeholder={t("inbox.searchPlaceholder")}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+              />
+              {!isByocMailSurface ? <span className="kbd-hint hide-mobile">⌘K</span> : null}
+            </div>
+          </form>
+        ) : (
+          <div className="gmail-topbar-center gmail-topbar-tabs row" style={{ gap: 8 }}>
+            {!isControlPlaneOnly ? (
+              <Link to="/inbox" className="btn ghost small">
+                <IconArrowLeft size={15} />
+                <span>{t("console.backToMail")}</span>
               </Link>
-            );
-          })}
+            ) : (
+              <>
+                <Link to="/inbox" className={`btn small ${path === "/inbox" ? "tonal" : "ghost"}`}>
+                  {t("byocmail.mailboxTab")}
+                </Link>
+                <Link to="/onboarding" className={`btn small ${isOnboarding ? "tonal" : "ghost"}`}>
+                  {t("console.launch60s")}
+                </Link>
+                <Link to="/console/byoc" className={`btn small ${consoleSection ? "tonal" : "ghost"}`}>
+                  {t("console.title")}
+                </Link>
+              </>
+            )}
+          </div>
+        )}
+
+        <div className="gmail-topbar-right">
+          {inMailSurface ? (
+            <Link to="/console" className="btn ghost small hide-mobile">
+              <IconCloud size={16} />
+              <span>{t("console.title")}</span>
+            </Link>
+          ) : null}
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={t("set.themeLabel")}
+            onClick={() => setTheme(currentTheme === "paper" ? "graphite" : "paper")}
+          >
+            {currentTheme === "paper" ? <IconMoon size={18} /> : <IconSun size={18} />}
+          </button>
+          <Link to="/settings" className="icon-btn" aria-label={t("nav.settings")}>
+            <IconSliders size={18} />
+          </Link>
+          {session?.user ? (
+            <div className="row" style={{ gap: 6 }}>
+              <span
+                className="avatar sm"
+                title={session.user.email}
+              >
+                {session.user.avatarUrl ? (
+                  <img src={session.user.avatarUrl} alt="" />
+                ) : (
+                  userInitial
+                )}
+              </span>
+              {session.authMode === "saas-session" ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={signingOut}
+                  aria-label={t("saas.signOut")}
+                  title={t("saas.signOut")}
+                  onClick={() => void handleSignOut()}
+                >
+                  <IconLogOut size={17} />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </header>
+
+      {!inMailSurface ? (
+        <nav className="gmail-mobile-subnav" aria-label="Workspace navigation">
+          {!isControlPlaneOnly ? (
+            <Link to="/inbox" className="btn ghost small">
+              <IconArrowLeft size={15} />
+              <span>{t("console.backToMail")}</span>
+            </Link>
+          ) : (
+            <>
+              <Link to="/inbox" className={`btn small ${path === "/inbox" ? "tonal" : "ghost"}`}>
+                {t("byocmail.mailboxTab")}
+              </Link>
+              <Link to="/onboarding" className={`btn small ${isOnboarding ? "tonal" : "ghost"}`}>
+                {t("console.launch60s")}
+              </Link>
+              <Link to="/console/byoc" className={`btn small ${consoleSection ? "tonal" : "ghost"}`}>
+                {t("console.title")}
+              </Link>
+            </>
+          )}
         </nav>
-        {onInbox ? <MailboxRail current={query.get("domain") ?? undefined} /> : null}
-      </aside>
-      <main className="main">
+      ) : null}
+
+      {showVerifyBanner && session?.user ? (
+        <div className="verify-strip" role="status">
+          <span>
+            {verifyBannerMsg ?? t("auth.unverifiedBanner", { email: session.user.email })}
+          </span>
+          <button
+            type="button"
+            className="small"
+            disabled={resendingVerify}
+            onClick={() => void handleResendVerification()}
+          >
+            {resendingVerify ? t("common.working") : t("auth.resendVerifyBtn")}
+          </button>
+        </div>
+      ) : null}
+
+      {inMailSurface ? (
+        <div className="gmail-body">
+          <div
+            className={`drawer-backdrop${drawerOpen ? " is-open" : ""}`}
+            onClick={() => setDrawerOpen(false)}
+          />
+          <aside className={`gmail-rail${drawerOpen ? " is-open" : ""}`} aria-label={t("nav.mailGroup")}>
+            {isByocMailSurface ? (
+              <>
+                <button
+                  type="button"
+                  className="gmail-compose-fab"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    setSendTestTick((n) => n + 1);
+                  }}
+                >
+                  <IconSent size={17} />
+                  <span>{t("byocmail.sendTestBtn")}</span>
+                </button>
+
+                <nav className="rail-nav">
+                  {byocMailFolders.map(({ id, to, label, Icon, count, unreadStyle, active }) => (
+                    <Link key={id} to={to} className={`rail-link${active ? " active" : ""}`}>
+                      <Icon size={18} />
+                      <span className="rail-link-label">{label}</span>
+                      {count > 0 ? (
+                        <span className={`rail-count${unreadStyle ? " is-unread" : ""}`}>{count}</span>
+                      ) : null}
+                    </Link>
+                  ))}
+                </nav>
+
+                <div className="rail-divider" role="separator" />
+                <div className="row spread" style={{ padding: "2px 12px" }}>
+                  <span className="rail-heading" style={{ padding: 0 }}>
+                    {t("byocmail.aliasesHeading")}
+                  </span>
+                  <button
+                    type="button"
+                    className="ghost small"
+                    style={{ minHeight: 24, padding: "0 8px", fontSize: 12 }}
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      setAddAliasTick((n) => n + 1);
+                    }}
+                  >
+                    + {t("byocmail.addAliasBtn")}
+                  </button>
+                </div>
+                <div className="stack" style={{ gap: 2, padding: "2px 4px" }}>
+                  {byocAliases.length > 0 ? (
+                    byocAliases.slice(0, 6).map((al) => (
+                      <div key={al.address} className="rail-link" style={{ height: 34, fontSize: 12.5 }}>
+                        <IconAlias size={14} />
+                        <span className="rail-link-label">{al.address}</span>
+                      </div>
+                    ))
+                  ) : byocMeta.primaryAlias ? (
+                    <div className="rail-link" style={{ height: 34, fontSize: 12.5 }}>
+                      <IconAlias size={14} />
+                      <span className="rail-link-label">{byocMeta.primaryAlias}</span>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="gmail-rail-footer">
+                  {byocMeta.nodeUrl ? (
+                    <a
+                      href={byocMeta.nodeUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rail-link"
+                    >
+                      <IconCloud size={17} />
+                      <span className="rail-link-label">{t("onboard.openStandaloneNode")} ↗</span>
+                    </a>
+                  ) : null}
+                  <Link to="/console/byoc" className="rail-link">
+                    <IconCloud size={17} />
+                    <span className="rail-link-label">{t("console.title")}</span>
+                    <span className="pill accent">{session?.workspace?.plan ?? "FREE"}</span>
+                  </Link>
+                  <Link to="/settings" className="rail-link">
+                    <IconSliders size={17} />
+                    <span className="rail-link-label">{t("nav.settings")}</span>
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="gmail-compose-fab"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    openCompose();
+                  }}
+                >
+                  <IconCompose size={18} />
+                  <span>{t("inbox.compose")}</span>
+                </button>
+
+                <nav className="rail-nav">
+                  {mailFolders.map(({ id, to, label, Icon, count, unreadStyle, active }) => (
+                    <Link key={id} to={to} className={`rail-link${active ? " active" : ""}`}>
+                      <Icon size={18} />
+                      <span className="rail-link-label">{label}</span>
+                      {count > 0 ? (
+                        <span className={`rail-count${unreadStyle ? " is-unread" : ""}`}>{count}</span>
+                      ) : null}
+                    </Link>
+                  ))}
+                </nav>
+
+                <div className="rail-divider" role="separator" />
+                <MailboxRail current={activeDomain ?? undefined} />
+
+                <div className="gmail-rail-footer">
+                  <Link to="/console" className="rail-link">
+                    <IconCloud size={17} />
+                    <span className="rail-link-label">{t("console.title")}</span>
+                    <span className="pill accent">{session?.workspace?.plan ?? "PRO"}</span>
+                  </Link>
+                  <Link to="/settings" className="rail-link">
+                    <IconSliders size={17} />
+                    <span className="rail-link-label">{t("nav.settings")}</span>
+                  </Link>
+                </div>
+              </>
+            )}
+          </aside>
+
+          <main className="gmail-main">
+            <div className="gmail-sheet">
+              <ErrorBoundary>
+                <Suspense fallback={<Loading />}>{renderMainContent()}</Suspense>
+              </ErrorBoundary>
+            </div>
+          </main>
+        </div>
+      ) : (
         <ErrorBoundary>
-          <Suspense fallback={<RouteFallback />} >
-            <Route />
-          </Suspense>
+          <Suspense fallback={<Loading />}>{renderMainContent()}</Suspense>
         </ErrorBoundary>
-      </main>
+      )}
+
       {help ? (
-
         <Modal title={t("help.title")} onClose={() => setHelp(false)}>
-
           <ul className="help-list">
-
             {SHORTCUTS.map(([keys, label]) => (
-
               <li key={keys}>
-
                 <kbd>{keys}</kbd>
-
                 <span>{t(label)}</span>
-
               </li>
-
             ))}
-
           </ul>
-
         </Modal>
-
       ) : null}
 
       {palette ? <CommandPalette onClose={() => setPalette(false)} /> : null}
-      <NewMailToast />
+      {!isControlPlaneOnly ? <NewMailToast /> : null}
     </div>
   );
 }
 
-function RouteFallback() {
-  return (
-    <div className="page" aria-busy="true">
-      <Loading />
-    </div>
+export function App() {
+  const { path } = useRoute();
+  useLang();
+  useTheme();
+
+  const [sessionChecked, setSessionChecked] = useState(false);
+  const [session, setSession] = useState<SaasSessionView | null>(null);
+
+  const inspectSession = useCallback(() => {
+    void api
+      .saasSession()
+      .then((s) => {
+        setSession(s);
+        setSessionChecked(true);
+      })
+      .catch(() => {
+        setSessionChecked(true);
+      });
+  }, []);
+
+  useEffect(() => {
+    inspectSession();
+    const onExpired = () => inspectSession();
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, [inspectSession]);
+
+  const isAuthRoute = AUTH_ROUTES.has(path);
+
+  const handleAuthenticated = useCallback(
+    (targetPath?: string) => {
+      const dest = targetPath ?? "/console";
+      if (typeof window !== "undefined" && window.location.search) {
+        window.history.replaceState({}, "", `${window.location.pathname}#${dest}`);
+      }
+      navigate(dest, true);
+      inspectSession();
+    },
+    [inspectSession],
   );
+
+  const handleSignedOut = useCallback(() => {
+    setSession((prev) =>
+      prev
+        ? { ...prev, authenticated: false, authMode: "unauthenticated", user: null, workspace: null }
+        : {
+            authenticated: false,
+            authMode: "unauthenticated",
+            saasRegistrationOpen: true,
+            user: null,
+            workspace: null,
+            byoc: null,
+          },
+    );
+    navigate("/", true);
+    inspectSession();
+  }, [inspectSession]);
+
+  if (!sessionChecked) {
+    return (
+      <div className="auth-loading" aria-busy="true">
+        <VaultMark size={40} />
+      </div>
+    );
+  }
+
+  // Dedicated public Pricing page accessible both before & after login
+  if (path === "/pricing") {
+    return <Pricing authenticated={Boolean(session?.authenticated)} />;
+  }
+
+  // Explicit auth routes render pure centered AuthPortal
+  if (isAuthRoute) {
+    return <AuthPortal session={session} onAuthenticated={handleAuthenticated} />;
+  }
+
+  // Unauthenticated visitor routing: strict separation between Landing (`/`) and Auth (`/login`)
+  if (session?.authenticated === false) {
+    if (session.saasRegistrationOpen && (path === "/" || path === "")) {
+      return <Landing authenticated={false} />;
+    }
+    return <AuthPortal session={session} onAuthenticated={handleAuthenticated} />;
+  }
+
+  const shell = (
+    <GmailWorkspaceShell
+      session={session}
+      onSignedOut={handleSignedOut}
+      onSessionRefresh={inspectSession}
+    />
+  );
+
+  // Only mount ComposeDockProvider (which fetches owner /api/outbox/capabilities) for Data Plane owners.
+  if (session?.controlPlaneOnly) {
+    return shell;
+  }
+
+  return <ComposeDockProvider>{shell}</ComposeDockProvider>;
 }

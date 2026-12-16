@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MessageSummarySchema } from "./message";
 import { MailStatus } from "./enums";
+import { InboxCategoryTabSchema, MessageFolderSchema } from "./mail-v3";
 
 /** Structured error envelope returned by every API failure (section 30/47). */
 export const ApiErrorSchema = z.object({
@@ -84,6 +85,12 @@ export const MessageListQuerySchema = z.object({
    * the query is a search or a threaded view — those keep offset semantics.
    */
   before: z.string().max(120).optional(),
+  /** Phase 3: Folder selector (`inbox` default, `trash`, `spam`, `snoozed`, `all`). */
+  folder: MessageFolderSchema.optional(),
+  /** Phase 3: Filter messages belonging to a specific multi-label ID. */
+  labelId: z.string().min(1).optional(),
+  /** Phase 3: Filter Inbox by one of the 5 automatic TypeSafe Jev category tabs. */
+  category: InboxCategoryTabSchema.optional(),
 });
 export type MessageListQuery = z.infer<typeof MessageListQuerySchema>;
 
@@ -102,6 +109,10 @@ export const BulkMessageAction = {
   Unstar: "unstar",
   Archive: "archive",
   Unarchive: "unarchive",
+  Trash: "trash",
+  Untrash: "untrash",
+  Spam: "spam",
+  NotSpam: "not_spam",
   Delete: "delete",
 } as const;
 export type BulkMessageAction = (typeof BulkMessageAction)[keyof typeof BulkMessageAction];
@@ -139,6 +150,12 @@ export const MessageCountersSchema = z.object({
   starred: CountSchema,
   filed: CountSchema,
   mailboxes: z.array(z.object({ domainId: z.string(), unread: z.number().int().nonnegative() })).default([]),
+  /** Phase 3 optional counters for Trash, Spam, Snoozed, Follow-up Nudges, and 5 Jev tabs. */
+  trash: CountSchema.optional(),
+  spam: CountSchema.optional(),
+  snoozed: CountSchema.optional(),
+  nudges: z.number().int().nonnegative().optional(),
+  categories: z.record(z.string(), CountSchema).optional(),
 });
 export type MessageCounters = z.infer<typeof MessageCountersSchema>;
 

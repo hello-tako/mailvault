@@ -1,10 +1,8 @@
-import type { SVGProps } from "react";
+import { useId, type ReactNode, type SVGProps } from "react";
 
 /**
- * The whole icon set, drawn here rather than installed: twenty-some paths, no dependency,
- * no icon font, and every one of them inherits `currentColor` so a single token change
- * re-colours the set. Decorative by definition — anything that carries meaning has its own
- * text label next to it.
+ * Bespoke crisp 1.75px-stroke SVG icon set + MailVault sovereign emblem.
+ * No external icon font or bundle overhead; every monochrome icon inherits `currentColor`.
  */
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
@@ -17,7 +15,7 @@ function Icon({ size = 20, children, ...rest }: IconProps) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.7}
+      strokeWidth={1.75}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -29,15 +27,58 @@ function Icon({ size = 20, children, ...rest }: IconProps) {
   );
 }
 
-/* The mark: an envelope held inside a closed arch — mail that stays put. */
-export function VaultMark({ size = 18, ...rest }: IconProps) {
+/**
+ * Sovereign MailVault emblem: geometric vault shield folded around a modern envelope wing
+ * with emerald/jade identity gradient. Matches `/favicon.svg` 1:1.
+ */
+export function VaultMark({ size = 28, ...rest }: IconProps) {
+  const gradId = useId();
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...rest}>
-      <path d="M4 20V10a8 8 0 0 1 16 0v10" />
-      <path d="M8 14h8M8 17.5h5" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+      {...rest}
+    >
+      <defs>
+        <linearGradient id={gradId} x1="4" y1="3" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#35d6a4" />
+          <stop offset="55%" stopColor="#0ea371" />
+          <stop offset="100%" stopColor="#065f46" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M16 2.2 27.6 6.5c.6.2 1 .8 1 1.5v7.5c0 6.9-4.7 12.4-11.8 14.6-.5.1-1.1.1-1.6 0C8.1 27.9 3.4 22.4 3.4 15.5V8c0-.7.4-1.3 1-1.5L16 2.2Z"
+        fill={`url(#${gradId})`}
+      />
+      <path
+        d="M16 3.3 26.6 7.3c.4.1.7.5.7 1v7.2c0 6.2-4.2 11.2-10.6 13.3-.4.1-.9.1-1.4 0C8.9 26.7 4.7 21.7 4.7 15.5V8.3c0-.5.3-.9.7-1L16 3.3Z"
+        stroke="#ffffff"
+        strokeOpacity="0.22"
+        strokeWidth="0.9"
+      />
+      <path d="M10.1 9.8h11.8L16 13.9 10.1 9.8Z" fill="#a7f3d0" fillOpacity="0.6" />
+      <path
+        d="M8.8 11.4c0-.9.8-1.4 1.6-.9L16 14.4l5.6-3.9c.8-.5 1.6 0 1.6.9v8.4c0 1-.8 1.8-1.8 1.8H10.6c-1 0-1.8-.8-1.8-1.8v-8.4Z"
+        fill="#ffffff"
+        fillOpacity="0.96"
+      />
+      <path
+        d="m9.4 12.3 6.6 4.4 6.6-4.4"
+        stroke="#065f46"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M16 15.2 17.5 16.7 16 18.2 14.5 16.7 16 15.2Z" fill="#0ea371" />
     </svg>
   );
 }
+
+/* ── Navigation & Workspace Icons ───────────────────────────────────────── */
 
 export function IconGauge(p: IconProps) {
   return (
@@ -87,6 +128,17 @@ export function IconSliders(p: IconProps) {
   );
 }
 
+export function IconUsers(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <circle cx="9" cy="8.5" r="3.2" />
+      <path d="M3.5 19a5.5 5.5 0 0 1 11 0" />
+      <circle cx="16.5" cy="9.5" r="2.4" />
+      <path d="M16 14.5a4.5 4.5 0 0 1 4.5 4.5" />
+    </Icon>
+  );
+}
+
 export function IconSearch(p: IconProps) {
   return (
     <Icon {...p}>
@@ -95,6 +147,234 @@ export function IconSearch(p: IconProps) {
     </Icon>
   );
 }
+
+/* ── Gmail / Outlook Mail Actions & Commercial SaaS Icons ───────────────── */
+
+export function IconCompose(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+    </Icon>
+  );
+}
+
+export function IconStar(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="m12 3.2 2.6 5.3 5.9.9-4.3 4.2 1 5.9L12 16.7 6.8 19.5l1-5.9-4.3-4.2 5.9-.9L12 3.2Z" />
+    </Icon>
+  );
+}
+
+export function IconSent(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="m21 3-9.8 9.8" />
+      <path d="m21 3-6.5 18-3.3-7.2L4 10.5 21 3Z" />
+    </Icon>
+  );
+}
+
+export function IconClock(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3.2 1.8" />
+    </Icon>
+  );
+}
+
+export function IconShieldAlert(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M12 3 4.5 6.2v5.4c0 4.8 3.2 8.7 7.5 9.9 4.3-1.2 7.5-5.1 7.5-9.9V6.2L12 3Z" />
+      <path d="M12 8.5v4" />
+      <circle cx="12" cy="15.8" r="0.8" fill="currentColor" stroke="none" />
+    </Icon>
+  );
+}
+
+export function IconTrash(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M4 6.5h16" />
+      <path d="M9.5 6.5V4.8c0-.7.6-1.3 1.3-1.3h2.4c.7 0 1.3.6 1.3 1.3v1.7" />
+      <path d="M6.5 6.5 7.4 19a1.8 1.8 0 0 0 1.8 1.6h5.6a1.8 1.8 0 0 0 1.8-1.6l.9-12.5" />
+      <path d="M10 10.8v5.8M14 10.8v5.8" />
+    </Icon>
+  );
+}
+
+export function IconCloud(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M7 18.5h10.2a4.3 4.3 0 0 0 .8-8.5A6 6 0 0 0 6.5 8.5a4.5 4.5 0 0 0 .5 10Z" />
+    </Icon>
+  );
+}
+
+export function IconSparkles(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M12 3.5 13.7 8.3 18.5 10 13.7 11.7 12 16.5 10.3 11.7 5.5 10 10.3 8.3 12 3.5Z" />
+      <path d="M18.5 15.5 19.3 17.7 21.5 18.5 19.3 19.3 18.5 21.5 17.7 19.3 15.5 18.5 17.7 17.7 18.5 15.5Z" />
+    </Icon>
+  );
+}
+
+/** Official 4-color Google "G" emblem for OAuth sign-in buttons. */
+export function IconGoogle({ size = 18, ...rest }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+      {...rest}
+    >
+      <path
+        d="M21.8 12.23c0-.72-.06-1.42-.18-2.09H12v3.96h5.5a4.7 4.7 0 0 1-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.52Z"
+        fill="#4285F4"
+      />
+      <path
+        d="M12 22.2c2.76 0 5.07-.91 6.76-2.45l-3.3-2.56c-.91.61-2.08.98-3.46.98-2.66 0-4.91-1.8-5.72-4.21H2.87v2.64A10.2 10.2 0 0 0 12 22.2Z"
+        fill="#34A853"
+      />
+      <path
+        d="M6.28 13.96a6.12 6.12 0 0 1 0-3.92V7.4H2.87a10.2 10.2 0 0 0 0 9.2l3.41-2.64Z"
+        fill="#FBBC05"
+      />
+      <path
+        d="M12 5.83c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.06 2.78 14.76 1.8 12 1.8A10.2 10.2 0 0 0 2.87 7.4l3.41 2.64C7.09 7.63 9.34 5.83 12 5.83Z"
+        fill="#EA4335"
+      />
+    </svg>
+  );
+}
+
+export function IconCheckCircle(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m8.6 12.2 2.3 2.3 4.6-4.8" />
+    </Icon>
+  );
+}
+
+export function IconKey(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <circle cx="8.5" cy="14.5" r="4" />
+      <path d="M11.5 11.5 19.5 3.5" />
+      <path d="M16.5 6.5 19 9" />
+      <path d="M14 9 16 11" />
+    </Icon>
+  );
+}
+
+export function IconLock(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <rect x="5" y="10.5" width="14" height="9.5" rx="2.2" />
+      <path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" />
+    </Icon>
+  );
+}
+
+export function IconLogOut(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M9 20H5.5A1.8 1.8 0 0 1 3.7 18.2V5.8A1.8 1.8 0 0 1 5.5 4H9" />
+      <path d="M15.5 16.5 20 12l-4.5-4.5" />
+      <path d="M20 12H9" />
+    </Icon>
+  );
+}
+
+export function IconChevronDown(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+    </Icon>
+  );
+}
+
+export function IconFilter(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M4 6h16" />
+      <path d="M7 12h10" />
+      <path d="M10 18h4" />
+    </Icon>
+  );
+}
+
+export function IconTag(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M3.8 11.4V5.5A1.7 1.7 0 0 1 5.5 3.8h5.9a1.7 1.7 0 0 1 1.2.5l7.2 7.2a1.7 1.7 0 0 1 0 2.4l-5.9 5.9a1.7 1.7 0 0 1-2.4 0l-7.2-7.2a1.7 1.7 0 0 1-.5-1.2Z" />
+      <circle cx="8.2" cy="8.2" r="1.1" fill="currentColor" stroke="none" />
+    </Icon>
+  );
+}
+
+export function IconArchive(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <rect x="3.5" y="4.5" width="17" height="4" rx="1" />
+      <path d="M5 8.5v9.7a1.8 1.8 0 0 0 1.8 1.8h10.4a1.8 1.8 0 0 0 1.8-1.8V8.5" />
+      <path d="M10 13h4" />
+    </Icon>
+  );
+}
+
+export function IconRefresh(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M20 11a8 8 0 1 0-2 5.3" />
+      <path d="M20 5.5V11h-5.5" />
+    </Icon>
+  );
+}
+
+export function IconMenu(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </Icon>
+  );
+}
+
+export function IconArrowLeft(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M19 12H5m6 6-6-6 6-6" />
+    </Icon>
+  );
+}
+
+export function IconCreditCard(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+      <path d="M2.5 10h19M7 15h4" />
+    </Icon>
+  );
+}
+
+export function IconShieldCheck(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M12 2.5 19.5 5.5v6c0 5-3.2 8.9-7.5 10.5C7.7 20.4 4.5 16.5 4.5 11.5v-6L12 2.5Z" />
+      <path d="m8.8 12.2 2.2 2.2 4.3-4.6" />
+    </Icon>
+  );
+}
+
+/* ── Theme Icons ────────────────────────────────────────────────────────── */
 
 export function IconSun(p: IconProps) {
   return (
@@ -125,8 +405,8 @@ export function IconAuto(p: IconProps) {
 
 /* ── Empty-state line art ───────────────────────────────────────────────── */
 
-/* Drawn on a 96×64 grid so it holds the width of a phone card without dominating it. */
-function Art({ children }: { children: React.ReactNode }) {
+/* Drawn on a 96x64 grid so it holds the width of a phone card without dominating it. */
+function Art({ children }: { children: ReactNode }) {
   return (
     <svg width="96" height="64" viewBox="0 0 96 64" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {children}

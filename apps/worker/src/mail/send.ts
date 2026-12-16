@@ -11,7 +11,7 @@ import type { Env } from "../env";
 import { maxSendsPerDay } from "../env";
 import { badRequest } from "../lib/errors";
 import { sanitizeFilename } from "../lib/filename";
-import { sanitizeEmailHtml } from "../security/sanitize-html";
+import { sanitizeEmailHtmlAsync } from "../security/sanitize-html";
 import { markdownToHtml } from "./markdown";
 import { log } from "../lib/logging";
 import { newId, sha256Hex } from "../lib/util";
@@ -26,6 +26,8 @@ import { findAttachment,
   insertMessage,
 } from "../db/messages";
 import { listRecipients } from "../db/recipients";
+import { claimStagedAttachments, getStagedAttachment } from "../db/staged-attachments";
+import { bumpMessagesSync } from "../db/sync";
 import { getObject } from "../storage/r2";
 import type { InsertAttachmentInput, InsertMessageInput } from "../db/messages";
 import {
@@ -51,7 +53,7 @@ import {
   putRaw,
 } from "../storage/r2";
 import { addressesOf, normalizeLookupAddress, splitAddress } from "./normalize";
-import { buildPreview } from "./preview";
+import { buildPreview, stripHtmlToText } from "./preview";
 import { buildOutboundMime } from "./mime";
 
 /** The compose request as the caller stated it, before anything is looked up. */
@@ -72,6 +74,8 @@ export interface OutboundRequest {
   attachments?: ComposeAttachment[];
   /** Files already in the vault to copy along (B2). */
   attachmentRefs?: Array<{ messageId: string; attachmentId: string }>;
+  /** Binary-streamed staged R2 attachment IDs (`PUT /api/attachments/stage`). */
+  stagedAttachmentIds?: string[];
 }
 
 export type SendResult =
@@ -273,22 +277,25 @@ export async function sendOutbound(
     );
   }
 
-  const baseSubject = (req.subject || parent?.subject || "").slice(0, SEND_LIMITS.maxSubjectChars);
-  const subject =
-    parent && baseSubject && !/^re:/i.test(baseSubject) ? `Re: ${baseSubject}` : baseSubject;
+  const rawBaseSubject = req.subject || parent?.subject || "";
+  const subject = (
+    parent && rawBaseSubject && !/^(?:re|aw|sv):/i.test(rawBaseSubject)
+      ? `Re: ${rawBaseSubject}`
+      : rawBaseSubject
+  ).slice(0, SEND_LIMITS.maxSubjectChars);
   if (req.html) {
     // Outbound HTML is sanitized the moment it enters the vault — the schema has promised
     // "sanitised server-side the same way received HTML is", and the stored .eml is what a
     // later download hands out. https images survive: they are the owner's own choice in a
     // message being sent, unlike a stranger's tracking pixels in one being read.
-    req.html = sanitizeEmailHtml(req.html, { allowRemoteImages: true, keepCidImages: true });
+    req.html = await sanitizeEmailHtmlAsync(req.html, { allowRemoteImages: true, keepCidImages: true });
   }
   // Markdown writes itself into the alternative part (B2): the plain text stays exactly
   // what the owner typed, and the HTML those same keystrokes become is generated here and
   // passes the sanitizer below like any other body. Explicit HTML, when a client sends it,
   // always wins.
   if (!req.html && req.text.trim()) {
-    req.html = sanitizeEmailHtml(markdownToHtml(req.text), { allowRemoteImages: true, keepCidImages: true });
+    req.html = await sanitizeEmailHtmlAsync(markdownToHtml(req.text), { allowRemoteImages: true, keepCidImages: true });
   }
   if (!req.text.trim() && !req.html?.trim()) return fail("EMPTY_BODY", "Write something first.");
 
@@ -307,6 +314,25 @@ export async function sendOutbound(
     });
   }
 
+  for (const stageId of req.stagedAttachmentIds ?? []) {
+    const staged = await getStagedAttachment(db, stageId);
+    if (!staged) {
+      return fail("BAD_ATTACHMENT", "A staged attachment expired or could not be found.");
+    }
+    const obj = await getObject(bucket, staged.r2_key);
+    if (!obj) {
+      return fail("BAD_ATTACHMENT", "A staged attachment object could not be read from R2.");
+    }
+    attachments.push({
+      filename: staged.filename,
+      type: staged.content_type || "application/octet-stream",
+      content: encodeBase64(new Uint8Array(await obj.arrayBuffer())),
+      ...(staged.is_inline === 1 && staged.cid_token
+        ? { inline: true, cidToken: staged.cid_token }
+        : {}),
+    });
+  }
+
   const prepared = prepareFiles(attachments);
   if (!prepared.ok) return fail(prepared.refusal.code, prepared.refusal.message);
   const files = prepared.files;
@@ -316,6 +342,15 @@ export async function sendOutbound(
     ...readReferences(parent?.references_json),
     ...(inReplyTo ? [inReplyTo] : []),
   ];
+  const fileDigests = await Promise.all(
+    files.map(async (f) => ({
+      filename: f.input.filename,
+      type: f.input.type,
+      inline: f.input.inline ?? false,
+      cidToken: f.input.cidToken ?? null,
+      sha256: await sha256Hex(f.bytes),
+    })),
+  );
   const key = await sha256Hex(req.idempotencyKey ?? newId());
   const hash = await sha256Hex(
     JSON.stringify({
@@ -328,7 +363,9 @@ export async function sendOutbound(
       fromName: req.fromName ?? null,
       replyTo: replyTo ?? null,
       parent: req.replyToMessageId ?? null,
-      attachments: req.attachments ?? [],
+      files: fileDigests,
+      attachmentRefs: req.attachmentRefs ?? [],
+      stagedAttachmentIds: req.stagedAttachmentIds ?? [],
     }),
   );
   const { job, lease } = await reserveOutbound(db, key, hash, maxSendsPerDay(env));
@@ -367,8 +404,11 @@ export async function sendOutbound(
         references,
         attachments: files.map((f) => ({
           filename: f.safeName,
+          originalFilename: f.input.filename,
           contentType: f.input.type,
           contentBase64: f.input.content,
+          inline: Boolean(f.input.inline && f.input.cidToken),
+          contentId: f.input.inline && f.input.cidToken ? f.input.cidToken : null,
         })),
       }),
     );
@@ -381,7 +421,7 @@ export async function sendOutbound(
     }
 
     const threadRoot =
-      (await findThreadRoot(db, [inReplyTo, ...references])) ??
+      (await findThreadRoot(db, [inReplyTo, ...references], alias.id)) ??
       parent?.thread_root_id ??
       parent?.id ??
       null;
@@ -465,6 +505,9 @@ export async function sendOutbound(
     // The bytes were already put; these rows are what makes them reachable again, through the
     // same authenticated download route that serves received attachments.
     await insertAttachments(db, storedId, attachmentRows);
+    if (req.stagedAttachmentIds && req.stagedAttachmentIds.length > 0) {
+      await claimStagedAttachments(db, req.stagedAttachmentIds, storedId);
+    }
     if (!(await completeOutboundStaging(db, key, lease)))
       throw new Error("Outbound staging manifest could not be completed");
     await indexMessage(db, storedId, {
@@ -472,11 +515,12 @@ export async function sendOutbound(
       preview,
       // Sent mail is found by who it went to, since there is no external sender to match.
       sender: [...lists.to, ...lists.cc].join(", "),
-      body: req.text.slice(0, 20_000),
+      body: (req.text.trim() ? req.text : stripHtmlToText(req.html ?? "")).slice(0, 20_000),
     });
     // Every destination starts as `queued` here rather than appearing only when it reports
     // back, so a message whose recipients never answer still shows who it was addressed to.
     await recordRecipients(db, storedId, lists);
+    await bumpMessagesSync(db, [storedId], "upsert").catch(() => undefined);
 
     let response: { messageId: string } | { error: Error };
     const extraHeaders = replyHeaders(inReplyTo, references);
@@ -537,16 +581,30 @@ export async function sendOutbound(
 
     if ("error" in response) {
       const code = (response.error as Error & { code?: string }).code;
+      const KNOWN_PROVIDER_REFUSALS = new Set([
+        "E_RECIPIENT_SUPPRESSED",
+        "E_SENDER_NOT_VERIFIED",
+        "E_DAILY_LIMIT_EXCEEDED",
+        "E_TOO_MANY_RECIPIENTS",
+        "E_CONTENT_TOO_LARGE",
+        "E_INVALID_ADDRESS",
+      ]);
       // Only a documented explicit refusal proves non-acceptance; network errors do not.
-      if (code !== "E_RECIPIENT_SUPPRESSED") {
+      if (!code || !KNOWN_PROVIDER_REFUSALS.has(code)) {
         log.warn("mail_send_acceptance_unknown", { messageId: storedId });
         return unknownOutcome(storedId);
       }
+      const status = code === "E_RECIPIENT_SUPPRESSED" ? SendStatus.Suppressed : SendStatus.Failed;
       await finishOutbound(db, key, "FAILED", null, code);
-      await setSendResult(db, storedId, null, SendStatus.Suppressed, code);
+      await setSendResult(db, storedId, null, status, code);
       writeMetric(env, "sending", { outcome: "failed", reason: code });
-      log.warn("mail_send_refused", { messageId: storedId });
-      return fail(code, "Cloudflare refused a suppressed recipient.");
+      log.warn("mail_send_refused", { messageId: storedId, code });
+      return fail(
+        code,
+        code === "E_RECIPIENT_SUPPRESSED"
+          ? "Cloudflare refused a suppressed recipient."
+          : response.error.message || `Cloudflare refused the send (${code}).`,
+      );
     }
 
     // The binding resolves once Email Sending has accepted the message. What the recipient's
@@ -703,6 +761,7 @@ export async function resendMessage(
   env: Env,
   db: D1Database,
   bucket: R2Bucket,
+  idempotencyKey?: string,
 ): Promise<SendResult> {
   const row = await getMessageRow(db, messageId);
   if (!row) return fail("NOT_FOUND", "That message is gone.");
@@ -717,41 +776,51 @@ export async function resendMessage(
   if (!terminalFailure.has(row.send_status ?? SendStatus.Unknown))
     return fail("NOT_FAILED", "Only a delivery that actually failed can be sent again.");
 
-  // The body comes back from the vault's own copy, and attachments are re-read from R2
-  // server-side — nothing round-trips through the browser.
   const parsed = row.parsed_r2_key
     ? await getObject(bucket, row.parsed_r2_key)
         .then((obj) => (obj ? (obj.json() as Promise<{ text?: string; html?: string }>) : null))
         .catch(() => null)
     : null;
   const fileRows = await db
-    .prepare(`SELECT filename, content_type, r2_key FROM attachments WHERE message_id = ?1`)
+    .prepare(`SELECT filename, content_type, content_id, r2_key FROM attachments WHERE message_id = ?1`)
     .bind(messageId)
-    .all<{ filename: string; content_type: string | null; r2_key: string }>();
+    .all<{ filename: string; content_type: string | null; content_id: string | null; r2_key: string }>();
   const attachments: ComposeAttachment[] = [];
   for (const f of fileRows.results ?? []) {
     const obj = await getObject(bucket, f.r2_key);
-    if (!obj) continue; // a file the vault no longer holds cannot ride along; the rest still go
+    if (!obj) continue;
     attachments.push({
       filename: f.filename,
       type: f.content_type ?? "application/octet-stream",
       content: encodeBase64(new Uint8Array(await obj.arrayBuffer())),
+      ...(f.content_id ? { inline: true, cidToken: f.content_id } : {}),
     });
   }
 
   const recipients = await listRecipients(db, messageId);
-  const to = recipients.filter((r) => r.list === "to").map((r) => r.address);
-  const cc = recipients.filter((r) => r.list === "cc").map((r) => r.address);
-  const bcc = recipients.filter((r) => r.list === "bcc").map((r) => r.address);
+  // Do not re-send to recipients that already confirmed DELIVERED on a partial bounce.
+  const retryable = recipients.some((r) => r.status === SendStatus.Delivered)
+    ? recipients.filter((r) => r.status !== SendStatus.Delivered)
+    : recipients;
+  let to = retryable.filter((r) => r.list === "to").map((r) => r.address);
+  let cc = retryable.filter((r) => r.list === "cc").map((r) => r.address);
+  const bcc = retryable.filter((r) => r.list === "bcc").map((r) => r.address);
+  if (to.length === 0 && cc.length > 0) {
+    to = [cc[0]!];
+    cc = cc.slice(1);
+  }
   if (to.length === 0)
-    return fail("NO_TARGET", "That message kept no recipient addresses to send to again.");
+    return fail("NO_TARGET", "That message kept no failed recipient addresses to send to again.");
 
   return sendOutbound(
     {
+      idempotencyKey,
       fromAddress: row.alias_address ?? "",
       to,
       cc: cc.length ? cc : undefined,
       bcc: bcc.length ? bcc : undefined,
+      replyTo: row.reply_to ?? undefined,
+      replyToMessageId: row.in_reply_to ? (row.thread_root_id ?? undefined) : undefined,
       subject: row.subject ?? "",
       text: parsed?.text ?? "",
       html: parsed?.html,
@@ -763,23 +832,21 @@ export async function resendMessage(
   );
 }
 
-/**
- * Hand one stored message to somebody new (B2). The intro is the owner's own words; the
- * original rides along either quoted as text — through the same markdown the composer uses,
- * so its quote lines fold into a real blockquote — or as the untouched .eml, which is the
- * honest way to hand over a message without re-speaking for it.
- */
 export async function forwardMessage(
   messageId: string,
   req: {
     idempotencyKey?: string;
     fromAddress: string;
+    fromName?: string;
     to: string[];
     cc?: string[];
     bcc?: string[];
     subject?: string;
     intro?: string;
     attachOriginal?: boolean;
+    attachments?: ComposeAttachment[];
+    attachmentRefs?: Array<{ messageId: string; attachmentId: string }>;
+    stagedAttachmentIds?: string[];
   },
   env: Env,
   db: D1Database,
@@ -790,20 +857,25 @@ export async function forwardMessage(
 
   const parsed = row.parsed_r2_key
     ? await getObject(bucket, row.parsed_r2_key)
-        .then((obj) => (obj ? (obj.json() as Promise<{ text?: string }>) : null))
+        .then((obj) => (obj ? (obj.json() as Promise<{ text?: string; html?: string }>) : null))
         .catch(() => null)
     : null;
+  const bodyPlain = parsed?.text?.trim()
+    ? parsed.text
+    : parsed?.html
+      ? stripHtmlToText(parsed.html)
+      : "";
   const forwarded = [
     `── Forwarded ──`,
     `From: ${row.header_from ?? row.envelope_from ?? ""}`,
     `Subject: ${row.subject ?? ""}`,
     `Date: ${row.received_at}`,
     "",
-    (parsed?.text ?? "").slice(0, 60_000),
+    bodyPlain.slice(0, 60_000),
   ].join("\n");
   const text = req.intro?.trim() ? `${req.intro.trim()}\n\n${forwarded}` : forwarded;
 
-  const attachments: ComposeAttachment[] = [];
+  const attachments: ComposeAttachment[] = [...(req.attachments ?? [])];
   if (req.attachOriginal !== false) {
     const raw = await getObject(bucket, row.raw_r2_key);
     if (raw) {
@@ -816,18 +888,24 @@ export async function forwardMessage(
   }
 
   const base = req.subject?.trim() || row.subject || "";
-  const subject = (/^fwd:/i.test(base) ? base : `Fwd: ${base}`).slice(0, SEND_LIMITS.maxSubjectChars);
+  const subject = (/^(?:fwd?|wg|tr):/i.test(base) ? base : `Fwd: ${base}`).slice(
+    0,
+    SEND_LIMITS.maxSubjectChars,
+  );
 
   return sendOutbound(
     {
       idempotencyKey: req.idempotencyKey,
       fromAddress: req.fromAddress,
+      fromName: req.fromName,
       to: req.to,
       cc: req.cc,
       bcc: req.bcc,
       subject,
       text,
       attachments,
+      attachmentRefs: req.attachmentRefs,
+      stagedAttachmentIds: req.stagedAttachmentIds,
     },
     env,
     db,
@@ -845,6 +923,8 @@ export async function sendReply(
     fromName?: string;
     cc?: string[];
     attachments?: ComposeAttachment[];
+    attachmentRefs?: Array<{ messageId: string; attachmentId: string }>;
+    stagedAttachmentIds?: string[];
   },
   env: Env,
   db: D1Database,
@@ -862,11 +942,18 @@ export async function sendReply(
   }
 
   const ourAlias = normalizeLookupAddress(from);
-  const candidates =
-    parent.direction === MessageDirection.Out
-      ? addressesOf(parent.header_to)
-      : addressesOf(parent.reply_to ?? parent.header_from ?? parent.header_to);
-  const to = candidates.filter((a) => a !== ourAlias);
+  const ourEnvelope = parent.direction === MessageDirection.Out ? normalizeLookupAddress(parent.envelope_from ?? "") : "";
+  let candidates: string[];
+  if (parent.direction === MessageDirection.Out) {
+    const storedTo = (await listRecipients(db, parentId))
+      .filter((r) => r.list === "to")
+      .map((r) => normalizeLookupAddress(r.address))
+      .filter(Boolean);
+    candidates = storedTo.length > 0 ? storedTo : addressesOf(parent.header_to);
+  } else {
+    candidates = addressesOf(parent.reply_to ?? parent.header_from ?? parent.header_to);
+  }
+  const to = candidates.filter((a) => a !== ourAlias && (!ourEnvelope || a !== ourEnvelope));
   if (to.length === 0) {
     return fail(
       "NO_TARGET",
@@ -886,6 +973,8 @@ export async function sendReply(
       fromName: req.fromName,
       replyToMessageId: parentId,
       attachments: req.attachments,
+      attachmentRefs: req.attachmentRefs,
+      stagedAttachmentIds: req.stagedAttachmentIds,
     },
     env,
     db,

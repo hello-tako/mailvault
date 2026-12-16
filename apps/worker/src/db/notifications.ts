@@ -1,4 +1,5 @@
 import { newId, nowIso } from "../lib/util";
+import { bareDomain } from "../mail/auth";
 
 /**
  * Notification preferences (plan D1). Muting is a filter on the *interruption*, never on
@@ -44,34 +45,30 @@ export async function upsertNotificationPref(
   scope: { scopeType: "alias" | "sender_domain"; scopeValue: string },
   action: "all" | "mute",
 ): Promise<NotificationPref> {
-  const existing = await db
-    .prepare(`SELECT * FROM notification_prefs WHERE scope_type = ?1 AND scope_value = ?2`)
-    .bind(scope.scopeType, scope.scopeValue.toLowerCase())
-    .first<PrefRow>();
   const now = nowIso();
-  if (existing) {
-    await db
-      .prepare(`UPDATE notification_prefs SET action = ?3, updated_at = ?4 WHERE id = ?1`)
-      .bind(existing.id, scope.scopeType, action, now)
-      .run();
-    return toPref({ ...existing, action, updated_at: now });
-  }
-  const pref: NotificationPref = {
-    id: newId(),
-    scopeType: scope.scopeType,
-    scopeValue: scope.scopeValue.toLowerCase(),
-    action,
-    createdAt: now,
-    updatedAt: now,
-  };
-  await db
+  const normalizedValue = scope.scopeValue.toLowerCase();
+  const id = newId();
+  const row = await db
     .prepare(
       `INSERT INTO notification_prefs (id, scope_type, scope_value, action, created_at, updated_at)
-       VALUES (?1,?2,?3,?4,?5,?6)`,
+       VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+       ON CONFLICT(scope_type, scope_value)
+       DO UPDATE SET action = excluded.action, updated_at = excluded.updated_at
+       RETURNING *`,
     )
-    .bind(pref.id, pref.scopeType, pref.scopeValue, pref.action, pref.createdAt, pref.updatedAt)
-    .run();
-  return pref;
+    .bind(id, scope.scopeType, normalizedValue, action, now)
+    .first<PrefRow>();
+  if (!row) {
+    return {
+      id,
+      scopeType: scope.scopeType,
+      scopeValue: normalizedValue,
+      action,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+  return toPref(row);
 }
 
 export async function deleteNotificationPref(db: D1Database, id: string): Promise<boolean> {
@@ -87,17 +84,19 @@ const domainOf = (address: string): string => address.split("@")[1]?.toLowerCase
  */
 export async function isNotificationMuted(
   db: D1Database,
-  mail: { aliasId: string; envelopeFrom: string },
+  mail: { aliasId: string; envelopeFrom: string; headerFrom?: string | null },
 ): Promise<boolean> {
+  const envDomain = domainOf(mail.envelopeFrom);
+  const authorDomain = mail.headerFrom ? (bareDomain(mail.headerFrom)?.toLowerCase() ?? "") : "";
   const row = await db
     .prepare(
       `SELECT 1 AS x FROM notification_prefs
        WHERE action = 'mute'
          AND ((scope_type = 'alias' AND scope_value = ?1)
-           OR (scope_type = 'sender_domain' AND scope_value = ?2))
+           OR (scope_type = 'sender_domain' AND (scope_value = ?2 OR (?3 <> '' AND scope_value = ?3))))
        LIMIT 1`,
     )
-    .bind(mail.aliasId, domainOf(mail.envelopeFrom))
+    .bind(mail.aliasId, envDomain, authorDomain)
     .first<{ x: number }>();
   return !!row;
 }

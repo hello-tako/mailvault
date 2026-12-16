@@ -1,24 +1,56 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { withStepUp } from "../lib/passkeys";
-import { api, attachmentHref, rawMessageHref } from "../lib/api";
+import { api, attachmentHref, bimiLogoHref, rawMessageHref } from "../lib/api";
 import { Link, navigate } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
 import { useOutbox } from "../lib/useOutbox";
 import { formatBytes, fullTime, senderName } from "../lib/format";
 import { htmlHasContent } from "../lib/bodies";
 import { insightsOpen } from "../lib/insights";
+import { decryptArmoredMessage, hasArmoredPgpMessage } from "../lib/pgp";
 import { t, lang } from "../lib/i18n";
 import { MessageHtml } from "../components/MessageHtml";
 import { TextBody } from "../components/TextBody";
-import { ConfirmDialog, ErrorBanner, Loading, Menu } from "../components/ui";
+import { ConfirmDialog, ErrorBanner, Loading, Menu, type MenuItem } from "../components/ui";
+import { IconSparkles, IconTrash } from "../components/Icons";
 import { AuthBanner, AuthDetail, CodeCard, LinkCard, sortCodes, sortLinks } from "../components/mail/MailInsights";
 import { Fold } from "../components/mail/Fold";
+import { AttachmentPreviewModal } from "../components/mail/AttachmentPreviewModal";
 import { DeliveryReport } from "../components/mail/DeliveryReport";
 import { UnsubscribeCard, parseUnsubscribe } from "../components/mail/UnsubscribeCard";
-import { AuthVerdict, BulkMessageAction, MessageDirection, SendStatus } from "@mailvault/shared";
+import {
+  AuthVerdict,
+  BulkMessageAction,
+  MessageDirection,
+  SendStatus,
+  type AiGenerationOutcome,
+  type Attachment,
+  type CalendarRsvpStatus,
+  type Label,
+  type MessageAiDecision,
+  type MessageAssignment,
+  type MessageDetail as MessageDetailDto,
+  type MessageInternalNote,
+  type SharedTicketStatus,
+  type SmartReplyOption,
+} from "@mailvault/shared";
 
 // The editor is needed only when a reply starts; the reader should not carry it.
 const Composer = lazy(() => import("../components/Composer").then((m) => ({ default: m.Composer })));
+
+const SAFE_INLINE_IMAGE_RE = /^image\/(png|jpeg|gif|webp|avif)$/i;
+
+function extractAddresses(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const out: string[] = [];
+  const withoutQuotes = raw.replace(/"(?:\\.|[^"\\])*"/g, " ");
+  for (const part of withoutQuotes.split(/[,;]+/)) {
+    const angle = /<\s*([^<>\s]+@[^<>\s]+)\s*>/.exec(part);
+    const candidate = (angle ? angle[1] : part)?.trim().toLowerCase() ?? "";
+    if (/^[^@\s<>]+@[^@\s<>]+$/.test(candidate)) out.push(candidate);
+  }
+  return out;
+}
 
 /**
  * One message, read.
@@ -36,6 +68,7 @@ export function MessageDetail({
   onRead,
   onOpenMessage,
   onDeleted,
+  onTrashed,
 }: {
   id: string;
   /** Rendered inside the inbox's reading pane rather than as its own screen. */
@@ -47,6 +80,8 @@ export function MessageDetail({
   onOpenMessage?: (id: string) => void;
   /** A delete from the pane must also leave the list, or the row outlives the mail. */
   onDeleted?: () => void;
+  /** Moving to 30-day Trash lets the parent show an instant Undo toast. */
+  onTrashed?: (id: string) => void;
 }) {
   const [remoteImages, setRemoteImages] = useState(false);
   const [showText, setShowText] = useState(false);
@@ -58,19 +93,57 @@ export function MessageDetail({
   const [confirmResend, setConfirmResend] = useState(false);
   const [replying, setReplying] = useState(false);
   const [replyAllCcValue, setReplyAllCcValue] = useState("");
+  const [smartReplyDraft, setSmartReplyDraft] = useState("");
   const [forwarding, setForwarding] = useState(false);
+  // Dual-Brain AI: System 1 (TypeSafe AI Jev) + System 2 (FPT AI Factory + Workers AI)
+  const [localDecision, setLocalDecision] = useState<MessageAiDecision | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [aiSummary, setAiSummary] = useState<
+    AiGenerationOutcome<{ summary: string; keyPoints: string[]; actionItems: string[] }> | null
+  >(null);
+  const [summarizing, setSummarizing] = useState(false);
+  const [smartReplies, setSmartReplies] = useState<
+    AiGenerationOutcome<{ replies: SmartReplyOption[] }> | null
+  >(null);
+  const [draftingReplies, setDraftingReplies] = useState(false);
   // C11: one translation at a time, for this reader only. C7: the raw header block,
   // fetched from the .eml itself when asked for. C6: three text sizes, remembered.
   const [translated, setTranslated] = useState<{ to: string; text: string } | null>(null);
   const [translating, setTranslating] = useState(false);
   const [headers, setHeaders] = useState<string | null>(null);
+  const [bimiBroken, setBimiBroken] = useState(false);
   const [zoom, setZoom] = useState<number>(() => Number(localStorage.getItem("mailvault-zoom") ?? 1));
   const [threadExcerpts, setThreadExcerpts] = useState<Record<string, string>>({});
+  const [labelPanelOpen, setLabelPanelOpen] = useState(false);
+  const [availableLabels, setAvailableLabels] = useState<Label[]>([]);
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const [customSnoozeAt, setCustomSnoozeAt] = useState("");
+  const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
+  const [rsvpBusy, setRsvpBusy] = useState(false);
+  const [localRsvpStatus, setLocalRsvpStatus] = useState<CalendarRsvpStatus | null>(null);
+  const [stackedThread, setStackedThread] = useState(false);
+  const [stackedDetails, setStackedDetails] = useState<Record<string, MessageDetailDto>>({});
+  const [expandedStackIds, setExpandedStackIds] = useState<Set<string>>(() => new Set());
+  const [teamOpen, setTeamOpen] = useState(false);
+  const [assignment, setAssignment] = useState<MessageAssignment | null>(null);
+  const [internalNotes, setInternalNotes] = useState<MessageInternalNote[]>([]);
+  const [assigneeInput, setAssigneeInput] = useState("");
+  const [ticketStatus, setTicketStatus] = useState<SharedTicketStatus>("OPEN");
+  const [noteDraft, setNoteDraft] = useState("");
+  const [pgpPass, setPgpPass] = useState("");
+  const [pgpDecrypted, setPgpDecrypted] = useState<string | null>(null);
   const markedRef = useRef<string | null>(null);
 
   const { data, error, loading, reload } = useAsync(() => api.getMessage(id, remoteImages), [id, remoteImages]);
-  // The sender's domain, lowercase, is the mute scope — one noisy sender, one switch.
-  const senderDomain = (data?.envelopeFrom ?? "").split("@")[1]?.toLowerCase() ?? "";
+  const authorAddress = useMemo(
+    () => extractAddresses(data?.headerFrom)[0] ?? (data?.envelopeFrom ?? "").trim().toLowerCase(),
+    [data?.headerFrom, data?.envelopeFrom],
+  );
+  // Prefer the author's From domain over shared ESP bounce domains (e.g. amazonses.com).
+  const senderDomain =
+    authorAddress.split("@")[1]?.toLowerCase() ||
+    (data?.envelopeFrom ?? "").split("@")[1]?.toLowerCase() ||
+    "";
   const { data: notifPrefs, reload: reloadNotifPrefs } = useAsync(
     () => api.listNotificationPrefs(),
     [],
@@ -118,6 +191,29 @@ export function MessageDetail({
   const isRead = readLocal ?? data?.isRead ?? false;
   useEffect(() => {
     setReadLocal(null);
+    setRemoteImages(false);
+    setShowText(false);
+    setTranslated(null);
+    setHeaders(null);
+    setNotice(null);
+    setLocalDecision(null);
+    setAiSummary(null);
+    setSmartReplies(null);
+    setSmartReplyDraft("");
+    setBimiBroken(false);
+    setLabelPanelOpen(false);
+    setSnoozeOpen(false);
+    setPreviewAttachment(null);
+    setLocalRsvpStatus(null);
+    setStackedThread(false);
+    setStackedDetails({});
+    setExpandedStackIds(new Set([id]));
+    setTeamOpen(false);
+    setAssignment(null);
+    setInternalNotes([]);
+    setNoteDraft("");
+    setPgpPass("");
+    setPgpDecrypted(null);
   }, [id]);
   useEffect(() => {
     if (!data || data.isRead || markedRef.current === data.id) return;
@@ -141,11 +237,17 @@ export function MessageDetail({
   // the sender, exactly as a plain reply, and this line becomes the copy line.
   const replyAllCc = useMemo(() => {
     if (!data || sent) return "";
-    const own = data.aliasAddress.toLowerCase();
-    const addrs = `${data.headerTo ?? ""}, ${data.cc ?? ""}`
-      .split(/[,\s]+/)
-      .map((a) => a.trim().toLowerCase())
-      .filter((a) => a.includes("@") && a !== own && a !== (data.envelopeFrom ?? "").toLowerCase());
+    const excluded = new Set(
+      [
+        data.aliasAddress.toLowerCase(),
+        (data.envelopeFrom ?? "").toLowerCase(),
+        ...extractAddresses(data.headerFrom),
+        ...extractAddresses(data.replyTo),
+      ].filter(Boolean),
+    );
+    const addrs = [...extractAddresses(data.headerTo), ...extractAddresses(data.cc)].filter(
+      (a) => !excluded.has(a),
+    );
     return [...new Set(addrs)].join(", ");
   }, [data, sent]);
   const canReply = !!data?.aliasAddress && outbox.aliases.some((a) => a.address === data.aliasAddress);
@@ -194,6 +296,196 @@ export function MessageDetail({
     }
   }
 
+  async function moveToTrash() {
+    if (!data) return;
+    setNotice(null);
+    try {
+      await api.trashMessage(data.id);
+      if (pane && onClose) onClose();
+      if (onTrashed) onTrashed(data.id);
+      else onDeleted?.();
+      if (!pane) navigate("/inbox");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : t("common.updateFail"));
+    }
+  }
+
+  async function restoreFromTrash() {
+    if (!data) return;
+    setNotice(null);
+    try {
+      await api.restoreMessage(data.id);
+      setNotice(t("trash.restoredToast"));
+      reload();
+      onDeleted?.();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : t("common.updateFail"));
+    }
+  }
+
+  async function toggleSpam(nextSpam: boolean) {
+    if (!data) return;
+    setNotice(null);
+    try {
+      await api.markSpam(data.id, nextSpam);
+      if (nextSpam && pane && onClose) onClose();
+      reload();
+      onDeleted?.();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : t("common.updateFail"));
+    }
+  }
+
+  async function applySnooze(untilIso: string) {
+    if (!data) return;
+    setNotice(null);
+    try {
+      const res = await api.snoozeMessage(data.id, untilIso);
+      setSnoozeOpen(false);
+      setNotice(t("snooze.done", { at: fullTime(res.snoozedUntil) }));
+      reload();
+      onDeleted?.();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : t("common.updateFail"));
+    }
+  }
+
+  async function cancelSnooze() {
+    if (!data) return;
+    setNotice(null);
+    try {
+      await api.unsnoozeMessage(data.id);
+      setNotice(t("snooze.cancelled"));
+      reload();
+      onDeleted?.();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : t("common.updateFail"));
+    }
+  }
+
+  async function openLabelPanel() {
+    const next = !labelPanelOpen;
+    setLabelPanelOpen(next);
+    if (next) {
+      try {
+        const res = await api.listLabels();
+        setAvailableLabels(res.items);
+      } catch {
+        setAvailableLabels([]);
+      }
+    }
+  }
+
+  async function toggleMessageLabel(lblId: string, currentlyApplied: boolean) {
+    if (!data) return;
+    try {
+      await api.patchMessageLabels(
+        data.id,
+        currentlyApplied ? { removeLabelIds: [lblId] } : { addLabelIds: [lblId] },
+      );
+      reload();
+      onDeleted?.();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : t("common.updateFail"));
+    }
+  }
+
+  async function sendRsvp(status: CalendarRsvpStatus) {
+    if (!data || rsvpBusy) return;
+    setRsvpBusy(true);
+    setNotice(null);
+    try {
+      const res = await api.rsvpCalendarInvite(data.id, { status });
+      setLocalRsvpStatus(res.rsvp.status);
+      setNotice(
+        res.sentMessageId
+          ? t("msg.rsvpSent", { status: res.rsvp.status })
+          : t("msg.rsvpSaved", { status: res.rsvp.status }),
+      );
+      reload();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : t("common.updateFail"));
+    } finally {
+      setRsvpBusy(false);
+    }
+  }
+
+  async function toggleStackedThread() {
+    const next = !stackedThread;
+    setStackedThread(next);
+    if (!next || !thread?.items) return;
+    const allIds = new Set(thread.items.map((m) => m.id));
+    setExpandedStackIds(allIds);
+    for (const item of thread.items) {
+      if (item.id === data?.id || stackedDetails[item.id]) continue;
+      void api
+        .getMessage(item.id, false)
+        .then((full) => {
+          setStackedDetails((cur) => ({ ...cur, [item.id]: full }));
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  async function toggleTeamPanel() {
+    const next = !teamOpen;
+    setTeamOpen(next);
+    if (next && data) {
+      try {
+        const res = await api.getMessageCollaboration(data.id);
+        setAssignment(res.assignment);
+        setInternalNotes(res.notes);
+        setAssigneeInput(res.assignment?.assigneeEmail ?? "");
+        setTicketStatus(res.assignment?.status ?? "OPEN");
+      } catch {
+        setInternalNotes([]);
+      }
+    }
+  }
+
+  async function saveTeamAssignment() {
+    if (!data) return;
+    try {
+      const saved = await api.setMessageAssignment(data.id, {
+        assigneeEmail: assigneeInput.trim() || null,
+        status: ticketStatus,
+      });
+      setAssignment(saved);
+      setNotice(t("common.saved"));
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : t("common.updateFail"));
+    }
+  }
+
+  async function postTeamNote() {
+    if (!data || !noteDraft.trim()) return;
+    try {
+      const created = await api.addInternalNote(data.id, noteDraft.trim());
+      setInternalNotes((prev) => [...prev, created]);
+      setNoteDraft("");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : t("common.saveFail"));
+    }
+  }
+
+  async function decryptPgpBody() {
+    if (!data?.textBody || !pgpPass) return;
+    setNotice(null);
+    try {
+      const { items } = await api.listPgpKeys();
+      const primary = items.find((k) => k.encryptedPrivateKey);
+      if (!primary?.encryptedPrivateKey) {
+        setNotice(t("eco.pgpDecryptFail"));
+        return;
+      }
+      const plain = await decryptArmoredMessage(primary.encryptedPrivateKey, pgpPass, data.textBody);
+      setPgpDecrypted(plain);
+      setPgpPass("");
+    } catch {
+      setNotice(t("eco.pgpDecryptFail"));
+    }
+  }
+
   async function remove() {
     try {
       // Deleting the only copy is irreversible, so it carries the passkey step-up the rest
@@ -209,44 +501,52 @@ export function MessageDetail({
   }
 
   return (
-    <div className={pane ? "pane-body" : "page"}>
-      {pane ? (
-        <div className="pane-bar">
-          {/* No "MESSAGE" label above the subject: the subject is the label, and the pane is
-              already inside a screen that says what it is. */}
-          <button className="ghost small" aria-label={t("common.close")} onClick={onClose}>
-            ✕
+    <div className="reader-shell">
+      <div className="reader-bar">
+        {pane ? (
+          <button type="button" className="ghost small" aria-label={t("common.close")} onClick={onClose}>
+            ✕ {t("common.close")}
           </button>
-        </div>
-      ) : (
-        <div className="backrow">
-          <Link className="backlink" to="/inbox">{t("msg.back")}</Link>
-        </div>
-      )}
+        ) : (
+          <Link className="btn ghost small" to="/inbox">
+            ← {t("msg.back")}
+          </Link>
+        )}
+      </div>
 
+      <div className="reader-content">
       {notice && <div className="banner ok">{notice}</div>}
       {error && <ErrorBanner message={error} />}
       {loading && !data && <Loading />}
 
       {data && (
         <>
-          {/* The message first: who and what it says in two lines, the actions in one row, and
-              nothing else on the screen until the body has been read. */}
-          <header className="mail-head">
-            <h1>{data.subject || t("inbox.noSubject")}</h1>
-            <div className="mail-meta">
-              <span className="who">{sent ? t("msg.youSent") : senderName(data.headerFrom, data.envelopeFrom)}</span>
-              {/* Your own alias is not a header worth unpicking; on received mail the address
-                  behind the display name is the thing worth reading. */}
-              {!sent && <span className="addr">{data.envelopeFrom}</span>}
+          <header className="stack" style={{ gap: 10 }}>
+            <h1 className="reader-subject">{data.subject || t("inbox.noSubject")}</h1>
+            <div className="row wrap muted" style={{ fontSize: 13.5, gap: 8 }}>
+              {!sent &&
+              data.authVerdict === AuthVerdict.Trusted &&
+              data.bimiLogoUrl &&
+              !bimiBroken ? (
+                <img
+                  src={bimiLogoHref(data.id)}
+                  alt={t("msg.bimiAlt")}
+                  width={20}
+                  height={20}
+                  style={{ borderRadius: 4, verticalAlign: "middle" }}
+                  onError={() => setBimiBroken(true)}
+                />
+              ) : null}
+              <b style={{ color: "var(--text)" }}>
+                {sent ? t("msg.youSent") : senderName(data.headerFrom, data.envelopeFrom)}
+              </b>
+              {!sent && <span className="addr">&lt;{data.envelopeFrom}&gt;</span>}
               <span>{fullTime(data.receivedAt)}</span>
-              {/* The alias is said once. A `To:` that only repeats it is the same address twice
-                  on one screen, so it stays only when it says more than the alias does. */}
               <span>
                 {sent
                   ? t("msg.sentFrom", { address: data.aliasAddress })
                   : t("msg.arrivedAt", { address: data.aliasAddress })}
-                {data.aliasLabel ? ` · ${data.aliasLabel}` : ""}
+                {data.aliasLabel ? ` (${data.aliasLabel})` : ""}
               </span>
               {data.headerTo && (sent || data.headerTo !== data.aliasAddress) ? (
                 <span>
@@ -254,6 +554,19 @@ export function MessageDetail({
                 </span>
               ) : null}
             </div>
+            {data.labels && data.labels.length > 0 ? (
+              <div className="row wrap" style={{ gap: 6, marginTop: 6 }}>
+                {data.labels.map((lbl) => (
+                  <span
+                    key={lbl.id}
+                    className="pill"
+                    style={{ borderColor: lbl.color, color: lbl.color }}
+                  >
+                    {lbl.name}
+                  </span>
+                ))}
+              </div>
+            ) : null}
             <div className="row wrap mail-actions">
               <button
                 className="small primary"
@@ -263,47 +576,131 @@ export function MessageDetail({
               >
                 {t("msg.reply")}
               </button>
-              <button className="small" onClick={toggleRead}>
-                {t(isRead ? "msg.markUnread" : "msg.markRead")}
+              <button
+                className="small"
+                disabled={summarizing}
+                onClick={() => {
+                  setSummarizing(true);
+                  void api
+                    .summarizeMessage(id, { lang: lang() === "vi" ? "vi" : "en", includeThread: true })
+                    .then(setAiSummary)
+                    .catch((e: unknown) => setNotice(e instanceof Error ? e.message : t("common.error")))
+                    .finally(() => setSummarizing(false));
+                }}
+              >
+                <IconSparkles size={14} />
+                <span>{summarizing ? t("common.working") : t("ai.summarizeBtn")}</span>
               </button>
-              {replyAllCc ? (
-                <button
-                  className="small"
-                  onClick={() => {
-                    setReplyAllCcValue(replyAllCc);
-                    setReplying(true);
-                  }}
-                >
-                  {t("msg.replyAll")}
+              {data.trashedAt ? (
+                <button className="small" onClick={() => void restoreFromTrash()}>
+                  {t("msg.restoreFromTrash")}
                 </button>
-              ) : null}
+              ) : (
+                <button className="small ghost" onClick={() => void moveToTrash()}>
+                  <IconTrash size={14} />
+                  <span>{t("bulk.trash")}</span>
+                </button>
+              )}
               <Menu
                 small
-                label={t("common.more")}
-                items={[
+                label={`${t("common.more")} ⋯`}
+                items={([
+                  replyAllCc
+                    ? {
+                        label: t("msg.replyAll"),
+                        onSelect: () => {
+                          setReplyAllCcValue(replyAllCc);
+                          setReplying(true);
+                        },
+                      }
+                    : null,
+                  {
+                    label: t(isRead ? "msg.markUnread" : "msg.markRead"),
+                    onSelect: () => void toggleRead(),
+                  },
+                  {
+                    label: t(data.starred ? "msg.unstar" : "msg.star"),
+                    onSelect: () => void toggleStar(),
+                  },
+                  !sent
+                    ? {
+                        label: draftingReplies ? t("common.working") : t("ai.smartReplyBtn"),
+                        disabled: draftingReplies,
+                        onSelect: () => {
+                          setDraftingReplies(true);
+                          void api
+                            .smartReplyMessage(id, { lang: lang() === "vi" ? "vi" : "en" })
+                            .then(setSmartReplies)
+                            .catch((e: unknown) =>
+                              setNotice(e instanceof Error ? e.message : t("common.error")),
+                            )
+                            .finally(() => setDraftingReplies(false));
+                        },
+                      }
+                    : null,
+                  !sent
+                    ? {
+                        label: analyzing ? t("common.working") : t("ai.analyzeBtn"),
+                        disabled: analyzing,
+                        onSelect: () => {
+                          setAnalyzing(true);
+                          void api
+                            .analyzeMessage(id)
+                            .then((r) => setLocalDecision(r.decision))
+                            .catch((e: unknown) =>
+                              setNotice(e instanceof Error ? e.message : t("common.error")),
+                            )
+                            .finally(() => setAnalyzing(false));
+                        },
+                      }
+                    : null,
+                  { label: t("labels.manage"), onSelect: () => void openLabelPanel() },
+                  { label: t("snooze.btn"), onSelect: () => setSnoozeOpen((s) => !s) },
+                  { label: t("team.btn"), onSelect: () => void toggleTeamPanel() },
                   { label: t("msg.forward"), onSelect: () => setForwarding(true) },
-                  { label: t("msg.print"), onSelect: () => window.print() },
+                  {
+                    label: t(data.isSpam ? "msg.notSpam" : "msg.reportSpam"),
+                    onSelect: () => void toggleSpam(!data.isSpam),
+                  },
                   !sent
                     ? {
                         label: t("msg.translate"),
                         onSelect: () => {
                           if (translating) return;
+                          const targetLang: "vi" | "en" = translated
+                            ? translated.to === "vi"
+                              ? "en"
+                              : "vi"
+                            : lang() === "vi"
+                              ? "vi"
+                              : "en";
                           setTranslating(true);
                           void api
-                            .translateMessage(id, lang() === "vi" ? "en" : "vi")
+                            .translateMessage(id, targetLang)
                             .then(setTranslated)
-                            .catch(() => undefined)
+                            .catch((e: unknown) =>
+                              setNotice(e instanceof Error ? e.message : t("common.error")),
+                            )
                             .finally(() => setTranslating(false));
                         },
                       }
                     : null,
+                  { label: t("msg.print"), onSelect: () => window.print() },
                   !sent && !headers
                     ? {
                         label: t("msg.fullHeaders"),
                         onSelect: () => {
                           void fetch(rawMessageHref(id))
-                            .then((r) => r.text())
-                            .then((raw) => setHeaders(raw.slice(0, raw.indexOf("\r\n\r\n") > 0 ? raw.indexOf("\r\n\r\n") : 4000)))
+                            .then((r) => {
+                              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                              return r.text();
+                            })
+                            .then((raw) => {
+                              const crlf = raw.indexOf("\r\n\r\n");
+                              const lf = raw.indexOf("\n\n");
+                              const end = crlf > 0 ? crlf : lf > 0 ? lf : 4000;
+                              setHeaders(raw.slice(0, end));
+                            })
                             .catch(() => setHeaders(null));
                         },
                       }
@@ -322,15 +719,15 @@ export function MessageDetail({
                         },
                       }
                     : null,
-                  ...(!sent && data.envelopeFrom
+                  ...(!sent && authorAddress
                     ? [
                         {
                           label: t("msg.saveContact"),
                           onSelect: () => {
                             void api
                               .saveContact({
-                                address: data.envelopeFrom,
-                                name: senderName(data.headerFrom, data.envelopeFrom),
+                                address: authorAddress,
+                                name: senderName(data.headerFrom, authorAddress),
                               })
                               .then(() => setNotice(t("msg.contactSaved")))
                               .catch(() => undefined);
@@ -354,7 +751,6 @@ export function MessageDetail({
                         },
                       ]
                     : []),
-                  { label: t(data.starred ? "msg.unstar" : "msg.star"), onSelect: () => void toggleStar() },
                   {
                     label: t("msg.downloadEml"),
                     onSelect: () => {
@@ -362,18 +758,326 @@ export function MessageDetail({
                     },
                   },
                   { label: t("msg.delete"), onSelect: () => setConfirmDelete(true), danger: true },
-                ].filter(Boolean as never)}
+                ] as Array<MenuItem | null>).filter((item): item is MenuItem => item !== null)}
               />
             </div>
           </header>
 
           {data.parseDegraded && <div className="banner error mt">{t("msg.degraded")}</div>}
 
+          {data.trashedAt ? (
+            <div className="banner mt row spread wrap" style={{ gap: 8 }}>
+              <span>{t("msg.trashBanner")}</span>
+              <button type="button" className="small primary" onClick={() => void restoreFromTrash()}>
+                {t("msg.restoreFromTrash")}
+              </button>
+            </div>
+          ) : null}
+
+          {data.isSpam ? (
+            <div className="banner error mt row spread wrap" style={{ gap: 8 }}>
+              <span>{t("msg.spamBanner")}</span>
+              <button type="button" className="small" onClick={() => void toggleSpam(false)}>
+                {t("msg.notSpam")}
+              </button>
+            </div>
+          ) : null}
+
+          {data.snoozedUntil ? (
+            <div className="banner mt row spread wrap" style={{ gap: 8 }}>
+              <span>{t("snooze.banner", { at: fullTime(data.snoozedUntil) })}</span>
+              <button type="button" className="small" onClick={() => void cancelSnooze()}>
+                {t("snooze.cancel")}
+              </button>
+            </div>
+          ) : null}
+
+          {labelPanelOpen ? (
+            <div className="card mt" style={{ padding: 12 }}>
+              <div className="row spread" style={{ marginBottom: 8 }}>
+                <b>{t("labels.manage")}</b>
+                <button type="button" className="ghost small" onClick={() => setLabelPanelOpen(false)}>
+                  ✕
+                </button>
+              </div>
+              {availableLabels.length === 0 ? (
+                <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                  {t("labels.empty")}
+                </p>
+              ) : (
+                <div className="row wrap" style={{ gap: 6 }}>
+                  {availableLabels.map((lbl) => {
+                    const active = Boolean(data.labels?.some((x) => x.id === lbl.id));
+                    return (
+                      <button
+                        key={lbl.id}
+                        type="button"
+                        className={`small ${active ? "primary" : "ghost"}`}
+                        style={{
+                          borderColor: lbl.color,
+                          ...(active ? { background: lbl.color, color: "#fff" } : { color: lbl.color }),
+                        }}
+                        onClick={() => void toggleMessageLabel(lbl.id, active)}
+                      >
+                        {active ? "✓ " : "+ "}
+                        {lbl.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {teamOpen ? (
+            <div className="card mt stack" style={{ padding: 12, gap: 10 }}>
+              <div className="row spread">
+                <b>{t("team.title")}</b>
+                <button type="button" className="ghost small" onClick={() => setTeamOpen(false)}>
+                  ✕
+                </button>
+              </div>
+              <div className="row wrap" style={{ gap: 6 }}>
+                <input
+                  className="search"
+                  type="email"
+                  placeholder={t("team.assignee")}
+                  value={assigneeInput}
+                  onChange={(e) => setAssigneeInput(e.target.value)}
+                  style={{ flex: "1 1 200px", fontSize: 13 }}
+                />
+                <select
+                  value={ticketStatus}
+                  onChange={(e) => setTicketStatus(e.target.value as SharedTicketStatus)}
+                >
+                  <option value="OPEN">OPEN</option>
+                  <option value="PENDING">PENDING</option>
+                  <option value="RESOLVED">RESOLVED</option>
+                </select>
+                <button type="button" className="small primary" onClick={() => void saveTeamAssignment()}>
+                  {t("team.saveAssign")}
+                </button>
+              </div>
+              {assignment ? (
+                <div className="faint" style={{ fontSize: 12 }}>
+                  Status: {assignment.status} | Assignee: {assignment.assigneeEmail ?? "Unassigned"}
+                </div>
+              ) : null}
+              <div className="stack" style={{ gap: 6 }}>
+                {internalNotes.length === 0 ? (
+                  <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+                    {t("team.noNotes")}
+                  </p>
+                ) : (
+                  internalNotes.map((n) => (
+                    <div key={n.id} className="banner row spread" style={{ gap: 8 }}>
+                      <div>
+                        <b style={{ fontSize: 12 }}>{n.authorEmail}</b>
+                        <div style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{n.body}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className="ghost small"
+                        onClick={() => {
+                          if (!data) return;
+                          void api.deleteInternalNote(data.id, n.id).then(() => {
+                            setInternalNotes((prev) => prev.filter((x) => x.id !== n.id));
+                          });
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))
+                )}
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <input
+                    className="search"
+                    placeholder={t("team.notePlaceholder")}
+                    value={noteDraft}
+                    onChange={(e) => setNoteDraft(e.target.value)}
+                    style={{ flex: "1 1 220px", fontSize: 13 }}
+                  />
+                  <button
+                    type="button"
+                    className="small"
+                    disabled={!noteDraft.trim()}
+                    onClick={() => void postTeamNote()}
+                  >
+                    {t("team.addNote")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {snoozeOpen ? (
+            <div className="card mt" style={{ padding: 12 }}>
+              <div className="row spread" style={{ marginBottom: 8 }}>
+                <b>{t("snooze.title")}</b>
+                <button type="button" className="ghost small" onClick={() => setSnoozeOpen(false)}>
+                  ✕
+                </button>
+              </div>
+              <div className="row wrap" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() =>
+                    void applySnooze(new Date(Date.now() + 3 * 3_600_000).toISOString())
+                  }
+                >
+                  {t("snooze.laterToday")}
+                </button>
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => {
+                    const d = new Date();
+                    d.setDate(d.getDate() + 1);
+                    d.setHours(9, 0, 0, 0);
+                    void applySnooze(d.toISOString());
+                  }}
+                >
+                  {t("snooze.tomorrow")}
+                </button>
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() =>
+                    void applySnooze(new Date(Date.now() + 7 * 86_400_000).toISOString())
+                  }
+                >
+                  {t("snooze.nextWeek")}
+                </button>
+                <input
+                  type="datetime-local"
+                  value={customSnoozeAt}
+                  onChange={(e) => setCustomSnoozeAt(e.target.value)}
+                  style={{ fontSize: 12, padding: "4px 6px" }}
+                />
+                <button
+                  type="button"
+                  className="small primary"
+                  disabled={!customSnoozeAt}
+                  onClick={() => {
+                    const ms = Date.parse(customSnoozeAt);
+                    if (!Number.isNaN(ms)) void applySnooze(new Date(ms).toISOString());
+                  }}
+                >
+                  {t("snooze.apply")}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {data.dsnForMessageId ? (
+            <div className="banner error mt">
+              <span>{t("msg.dsnNotice")}</span>{" "}
+              <Link to={`/messages/${data.dsnForMessageId}`}>{t("msg.dsnViewSent")}</Link>
+            </div>
+          ) : null}
+
           {/* Our own outgoing mail has no external sender to authenticate: Email Sending signs
               it with this domain's own key, so a verdict banner would only confuse. */}
           {!sent && showAuth ? (
             <div className="mt">
-              <AuthBanner verdict={data.authVerdict} />
+              <AuthBanner verdict={data.authVerdict} auth={data.auth} />
+            </div>
+          ) : null}
+
+          {(() => {
+            const dec = localDecision ?? data.aiDecision ?? null;
+            if (!dec) return null;
+            const highRisk = dec.phishingProb >= 0.45;
+            return (
+              <div className={`banner ${highRisk ? "error" : ""} mt`}>
+                <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
+                  <b>{t("ai.jevStripTitle")}:</b>
+                  <span className="pill accent">{dec.category.toUpperCase()}</span>
+                  <span className={`pill ${dec.urgencyLabel === "critical" || dec.urgencyLabel === "high" ? "conflict" : "neutral"}`}>
+                    {t("ai.urgency", { level: dec.urgencyLabel })}
+                  </span>
+                  <span className={`pill ${highRisk ? "error" : "ready"}`}>
+                    {t("ai.phishingRisk", { pct: Math.round(dec.phishingProb * 100) })}
+                  </span>
+                  <span className="pill neutral">
+                    {dec.needsReply
+                      ? t("ai.needsReplyYes", { pct: Math.round(dec.needsReplyProb * 100) })
+                      : t("ai.needsReplyNo")}
+                  </span>
+                  <span className="faint addr" style={{ fontSize: 12 }}>
+                    ({dec.engine === "typesafe-jev" ? `TypeSafe ${dec.model}` : "Calibrated Fallback"})
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
+          {aiSummary ? (
+            <div className="mt">
+              <Fold
+                title={`${t("ai.summaryTitle")} (${aiSummary.provider} - ${aiSummary.latencyMs}ms)`}
+                open
+              >
+                <div className="stack" style={{ gap: 8 }}>
+                  <div>{aiSummary.data.summary}</div>
+                  {aiSummary.data.keyPoints.length > 0 ? (
+                    <div>
+                      <b>{t("ai.keyPoints")}:</b>
+                      <ul style={{ margin: "4px 0 0 18px" }}>
+                        {aiSummary.data.keyPoints.map((pt, idx) => (
+                          <li key={idx}>{pt}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {aiSummary.data.actionItems.length > 0 ? (
+                    <div>
+                      <b>{t("ai.actionItems")}:</b>
+                      <ul style={{ margin: "4px 0 0 18px" }}>
+                        {aiSummary.data.actionItems.map((act, idx) => (
+                          <li key={idx}>{act}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              </Fold>
+            </div>
+          ) : null}
+
+          {smartReplies ? (
+            <div className="mt">
+              <Fold
+                title={`${t("ai.smartRepliesTitle")} (${smartReplies.provider} - ${smartReplies.latencyMs}ms)`}
+                open
+              >
+                <div className="stack" style={{ gap: 8 }}>
+                  {smartReplies.data.replies.map((opt, idx) => (
+                    <div key={`${opt.tone}-${idx}`} className="card" style={{ padding: 10 }}>
+                      <div className="row spread wrap" style={{ marginBottom: 6 }}>
+                        <div>
+                          <span className="pill accent">{opt.tone}</span>{" "}
+                          <b>{opt.label}</b>
+                        </div>
+                        <button
+                          type="button"
+                          className="small primary"
+                          disabled={!canReply}
+                          onClick={() => {
+                            setSmartReplyDraft(opt.body);
+                            setReplying(true);
+                          }}
+                        >
+                          {t("ai.useDraft")}
+                        </button>
+                      </div>
+                      <div style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{opt.body}</div>
+                    </div>
+                  ))}
+                </div>
+              </Fold>
             </div>
           ) : null}
 
@@ -404,6 +1108,39 @@ export function MessageDetail({
               >
                 {t("msg.showAnyway", { n: codes.length + links.length })}
               </button>
+            </div>
+          ) : null}
+
+          {!hidingSecrets && hasArmoredPgpMessage(data.textBody) ? (
+            <div className="banner mt stack" style={{ gap: 8 }}>
+              <b>🔒 {t("eco.pgpEncryptedBanner")}</b>
+              {pgpDecrypted ? (
+                <div>
+                  <div className="faint" style={{ fontSize: 12, marginBottom: 4 }}>
+                    {t("eco.pgpDecryptedTitle")}
+                  </div>
+                  <div style={{ whiteSpace: "pre-wrap" }}>{pgpDecrypted}</div>
+                </div>
+              ) : (
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <input
+                    className="search"
+                    type="password"
+                    placeholder={t("eco.pgpPassHint")}
+                    value={pgpPass}
+                    onChange={(e) => setPgpPass(e.target.value)}
+                    style={{ maxWidth: 240 }}
+                  />
+                  <button
+                    type="button"
+                    className="small primary"
+                    disabled={!pgpPass}
+                    onClick={() => void decryptPgpBody()}
+                  >
+                    {t("eco.pgpDecryptBtn")}
+                  </button>
+                </div>
+              )}
             </div>
           ) : null}
 
@@ -475,7 +1212,11 @@ export function MessageDetail({
                 <p className="muted">{t("msg.noBody")}</p>
               )
             ) : (
-              <MessageHtml html={html} />
+              <MessageHtml
+                html={html}
+                fontSize={[14, 15, 17][zoom] ?? 14}
+                allowRemoteImages={remoteImages}
+              />
             )}
           </section>
           )}
@@ -494,7 +1235,14 @@ export function MessageDetail({
                     <a className="small" href={attachmentHref(data.id, a.id)} rel="noreferrer">
                       {t("msg.download")}
                     </a>
-                    {a.contentType.startsWith("image/") ? (
+                    <button
+                      type="button"
+                      className="small ghost"
+                      onClick={() => setPreviewAttachment(a)}
+                    >
+                      {t("msg.preview")}
+                    </button>
+                    {SAFE_INLINE_IMAGE_RE.test(a.contentType) ? (
                       <a
                         className="small"
                         href={`${attachmentHref(data.id, a.id)}?inline=1`}
@@ -529,15 +1277,55 @@ export function MessageDetail({
             </div>
           ) : null}
 
-          {/* C9: an invite the mailbox can read, and a contact card it can keep. */}
+          {/* C9 + Phase 4: Interactive Calendar Invite & RFC 6047 iMIP RSVP */}
           {data.calendar ? (
             <div className="mt">
-              <Fold title={t("msg.inviteTitle")} open={insights}>
-                <div className="stack">
+              <Fold title={t("msg.inviteTitle")} open>
+                <div className="stack" style={{ gap: 8 }}>
                   {data.calendar.summary ? <div><b>{data.calendar.summary}</b></div> : null}
                   {data.calendar.startsAt ? <div>🕒 {data.calendar.startsAt}</div> : null}
                   {data.calendar.endsAt ? <div>→ {data.calendar.endsAt}</div> : null}
                   {data.calendar.location ? <div>📍 {data.calendar.location}</div> : null}
+                  {data.calendar.organizer ? (
+                    <div className="faint addr" style={{ fontSize: 12 }}>
+                      {t("msg.rsvpOrganizer", { email: data.calendar.organizer })}
+                    </div>
+                  ) : null}
+                  {localRsvpStatus ?? data.calendar.rsvpStatus ? (
+                    <div>
+                      <span className="pill accent">
+                        {t("msg.rsvpStatus", {
+                          status: (localRsvpStatus ?? data.calendar.rsvpStatus)!,
+                        })}
+                      </span>
+                    </div>
+                  ) : null}
+                  <div className="row wrap" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="small primary"
+                      disabled={rsvpBusy}
+                      onClick={() => void sendRsvp("ACCEPTED")}
+                    >
+                      ✓ {t("msg.rsvpAccept")}
+                    </button>
+                    <button
+                      type="button"
+                      className="small"
+                      disabled={rsvpBusy}
+                      onClick={() => void sendRsvp("TENTATIVE")}
+                    >
+                      ? {t("msg.rsvpTentative")}
+                    </button>
+                    <button
+                      type="button"
+                      className="small danger"
+                      disabled={rsvpBusy}
+                      onClick={() => void sendRsvp("DECLINED")}
+                    >
+                      ✕ {t("msg.rsvpDecline")}
+                    </button>
+                  </div>
                 </div>
               </Fold>
             </div>
@@ -588,9 +1376,11 @@ export function MessageDetail({
               <div className="mt">
                 <Fold title={t("msg.unsubscribeTitle")} open={insights}>
                   <UnsubscribeCard
+                    messageId={data.id}
                     url={parseUnsubscribe(data.listUnsubscribe).url}
                     mailto={parseUnsubscribe(data.listUnsubscribe).mailto}
                     oneClick={data.oneClickUnsubscribe}
+                    unsubscribedAt={data.unsubscribedAt}
                   />
                 </Fold>
               </div>
@@ -642,9 +1432,84 @@ export function MessageDetail({
       */}
       {data && thread && thread.items.length > 1 ? (
         <section className="thread mt">
-          <h2 className="thread-title">
-            {t("msg.threadTitle")} <span className="faint">{thread.items.length}</span>
-          </h2>
+          <div className="row spread wrap" style={{ marginBottom: 8 }}>
+            <h2 className="thread-title" style={{ margin: 0 }}>
+              {t("msg.threadTitle")} <span className="faint">{thread.items.length}</span>
+            </h2>
+            <button type="button" className="ghost small" onClick={() => void toggleStackedThread()}>
+              {t(stackedThread ? "msg.threadCollapseAll" : "msg.threadExpandAll")}
+            </button>
+          </div>
+          {stackedThread ? (
+            <div className="stack" style={{ gap: 10 }}>
+              {thread.items.map((m) => {
+                const outgoing = m.direction === MessageDirection.Out;
+                const full = m.id === data.id ? data : stackedDetails[m.id];
+                const isOpen = expandedStackIds.has(m.id);
+                const fullHtml = full?.htmlBody && htmlHasContent(full.htmlBody) ? full.htmlBody : null;
+                return (
+                  <article key={m.id} className="thread-stack-card">
+                    <button
+                      type="button"
+                      className="thread-stack-head"
+                      onClick={() => {
+                        setExpandedStackIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(m.id)) next.delete(m.id);
+                          else next.add(m.id);
+                          return next;
+                        });
+                        if (m.id !== data.id && !stackedDetails[m.id]) {
+                          void api
+                            .getMessage(m.id, false)
+                            .then((res) => setStackedDetails((cur) => ({ ...cur, [m.id]: res })))
+                            .catch(() => undefined);
+                        }
+                      }}
+                    >
+                      <span>
+                        <b>
+                          {outgoing
+                            ? `${t("msg.youSent")} -> ${m.headerTo || m.aliasAddress}`
+                            : senderName(m.headerFrom, m.envelopeFrom)}
+                        </b>
+                        {m.subject ? (
+                          <span className="muted" style={{ marginLeft: 8, fontSize: 13 }}>
+                            {m.subject}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="faint" style={{ fontSize: 12 }}>
+                        {fullTime(m.receivedAt)} {isOpen ? "▾" : "▸"}
+                      </span>
+                    </button>
+                    {isOpen ? (
+                      <div className="thread-stack-body">
+                        {!full ? (
+                          <Loading />
+                        ) : full.direction !== MessageDirection.Out &&
+                          full.authVerdict === AuthVerdict.Spoofed ? (
+                          <div className="banner error">
+                            <strong>{t("msg.secretsHidden")}</strong> {t("msg.secretsHiddenBody")}
+                          </div>
+                        ) : fullHtml ? (
+                          <MessageHtml
+                            html={fullHtml}
+                            fontSize={[14, 15, 17][zoom] ?? 14}
+                            allowRemoteImages={false}
+                          />
+                        ) : full.textBody ? (
+                          <TextBody text={full.textBody} />
+                        ) : (
+                          <p className="muted">{t("msg.noBody")}</p>
+                        )}
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
           <ol className="thread-list">
             {thread.items.map((m) => {
               const current = m.id === data.id;
@@ -694,7 +1559,16 @@ export function MessageDetail({
               );
             })}
           </ol>
+          )}
         </section>
+      ) : null}
+
+      {previewAttachment && data ? (
+        <AttachmentPreviewModal
+          messageId={data.id}
+          attachment={previewAttachment}
+          onClose={() => setPreviewAttachment(null)}
+        />
       ) : null}
 
       {forwarding ? (
@@ -721,13 +1595,15 @@ export function MessageDetail({
           <Composer
             replyTo={data}
             initialCc={replyAllCcValue}
+            initialBody={smartReplyDraft || undefined}
             sendableAliases={outbox.aliases}
             remaining={outbox.capabilities?.remaining ?? 0}
             bindingMissing={outbox.capabilities?.bindingMissing}
             onScheduled={() => setNotice(t("msg.scheduled"))}
-            onClose={() => { setReplying(false); setReplyAllCcValue(""); }}
+            onClose={() => { setReplying(false); setReplyAllCcValue(""); setSmartReplyDraft(""); }}
             onSent={() => {
               setReplying(false);
+              setSmartReplyDraft("");
               reload();
               reloadThread();
               // The day's budget moved with the send, and the composer shows it.
@@ -757,6 +1633,7 @@ export function MessageDetail({
           onClose={() => setConfirmDelete(false)}
         />
       )}
+      </div>
     </div>
   );
 }

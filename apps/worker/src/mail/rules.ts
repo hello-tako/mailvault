@@ -4,6 +4,7 @@ import { log } from "../lib/logging";
 /** What is known about a message at the moment rules run. */
 export interface RuleFacts {
   senderDomain: string;
+  authorDomain?: string | null;
   subject: string | null;
   aliasId: string;
   domainId: string;
@@ -11,13 +12,19 @@ export interface RuleFacts {
   hasAttachment: boolean;
 }
 
-/**
- * Every condition present must hold; conditions that were not set are not satisfied by
- * accident. An empty match would archive everything, which is why the schema refuses it
- * and this function mirrors that.
- */
+function domainMatches(expectedRaw: string, candidate: string | null | undefined): boolean {
+  if (!candidate) return false;
+  return candidate.toLowerCase() === expectedRaw.toLowerCase();
+}
+
 export function matches(match: RuleMatch, f: RuleFacts): boolean {
-  if (match.senderDomain && match.senderDomain.toLowerCase() !== f.senderDomain) return false;
+  if (
+    match.senderDomain &&
+    !domainMatches(match.senderDomain, f.authorDomain) &&
+    !domainMatches(match.senderDomain, f.senderDomain)
+  ) {
+    return false;
+  }
   if (match.subjectContains && !(f.subject ?? "").toLowerCase().includes(match.subjectContains.toLowerCase())) return false;
   if (match.aliasId && match.aliasId !== f.aliasId) return false;
   if (match.domainId && match.domainId !== f.domainId) return false;
@@ -71,6 +78,6 @@ export function applyRules(rules: Rule[], f: RuleFacts): AppliedRules {
     ruleIds: plan.matched.map((r) => r.id),
     note,
     archive: plan.archive,
-    tag: first.action.tag ?? null,
+    tag: plan.tag,
   };
 }

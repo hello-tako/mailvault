@@ -34,7 +34,7 @@ export const notificationsRoute = new Hono<AppEnv>()
       throw asApiError(err);
     }
   })
-  .put("/api/notifications/prefs", async (c) => {
+  .on(["PUT", "POST"], "/api/notifications/prefs", async (c) => {
     try {
       const body = await readJson(c, PrefBody);
       // An alias scope holds the alias's id, a sender scope the domain — never an address
@@ -59,7 +59,7 @@ export const notificationsRoute = new Hono<AppEnv>()
       throw asApiError(err);
     }
   })
-  .put("/api/notifications/quiet-hours", async (c) => {
+  .on(["PUT", "POST"], "/api/notifications/quiet-hours", async (c) => {
     try {
       const body = await readJson(c, QuietHoursBody);
       await setSetting(

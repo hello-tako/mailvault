@@ -122,13 +122,31 @@ function outcomeLabel(auth: MessageAuth | null): string {
  * stays in `AuthDetail`, folded under the message, with the platform guarantee spelled out.
  */
 export function AuthBanner({ verdict, auth }: { verdict: AuthVerdict; auth?: MessageAuth | null }) {
-  if (verdict === AuthVerdict.Unverified) return null;
+  const homograph = auth?.homograph?.suspicious ? auth.homograph : null;
+  if (verdict === AuthVerdict.Unverified && !homograph) return null;
+
+  if (homograph && verdict !== AuthVerdict.Spoofed) {
+    return (
+      <div className="ribbon spoofed" role="status">
+        <span className="dot" aria-hidden="true" />
+        <span className="head">
+          {t("msg.homographWarn", { reasons: homograph.reasons.join("; ") })}
+        </span>
+      </div>
+    );
+  }
+
   const head = verdict === AuthVerdict.Trusted ? "msg.authTrusted" : "msg.authSpoofed";
   const cls = verdict === AuthVerdict.Trusted ? "trusted" : "spoofed";
   return (
     <div className={`ribbon ${cls}`} role="status">
       <span className="dot" aria-hidden="true" />
       <span className="head">{t(head)}</span>
+      {verdict === AuthVerdict.Trusted && auth?.arc?.status === "pass" ? (
+        <span className="ribbon-note">
+          {t("msg.arcTrusted", { sealer: auth.arc.sealerDomain ?? "ARC" })}
+        </span>
+      ) : null}
       {verdict === AuthVerdict.Spoofed && auth?.reasons.length ? (
         <span className="ribbon-note">{t("msg.authWhy", { reasons: auth.reasons.join("; ") })}</span>
       ) : null}
@@ -141,6 +159,18 @@ export function AuthDetail({ verdict, auth }: { verdict: AuthVerdict; auth: Mess
   return (
     <div className="stack">
       <p className="mono-note">{outcomeLabel(auth)}</p>
+      {auth?.arc && auth.arc.status !== "none" ? (
+        <p className="muted" style={{ margin: 0 }}>
+          {auth.arc.status === "pass"
+            ? t("msg.arcTrusted", { sealer: auth.arc.sealerDomain ?? "ARC" })
+            : t("msg.arcFailed")}
+        </p>
+      ) : null}
+      {auth?.homograph?.suspicious ? (
+        <p className="muted" style={{ margin: 0 }}>
+          {t("msg.homographWarn", { reasons: auth.homograph.reasons.join("; ") })}
+        </p>
+      ) : null}
       {verdict === AuthVerdict.Unverified ? (
         <p className="muted" style={{ margin: 0 }}>
           {t("msg.authUnverifiedMeans")}

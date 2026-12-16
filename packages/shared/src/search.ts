@@ -14,11 +14,14 @@ export const SearchFolder = {
   Inbox: "inbox",
   Sent: "sent",
   Filed: "filed",
+  Trash: "trash",
+  Spam: "spam",
+  Snoozed: "snoozed",
   All: "all",
 } as const;
 
 export interface SearchToken {
-  kind: "from" | "to" | "has" | "is" | "in" | "after" | "before" | "subject";
+  kind: "from" | "to" | "has" | "is" | "in" | "after" | "before" | "subject" | "label" | "category";
   /** Normalised value, not what was typed: `has:FILES` becomes `attachment`. */
   value: string;
   /**
@@ -52,6 +55,12 @@ export interface SearchIntent {
   /** Filter by attachment flavour: pictures or documents (C12). */
   hasImage?: boolean;
   hasPdf?: boolean;
+  /** Phase 3: `in:trash`, `in:spam`, `in:snoozed` folder filters. */
+  folder?: "trash" | "spam" | "snoozed" | "all";
+  /** Phase 3: `label:<slug-or-name>` filter. */
+  label?: string;
+  /** Phase 3: `category:<primary|updates|finance|promotions|social>` Jev tab filter. */
+  category?: "primary" | "updates" | "finance" | "promotions" | "social";
 }
 
 const HAS_VALUES: Record<string, "attachment" | "code" | "image" | "pdf"> = {
@@ -79,8 +88,15 @@ const IN_VALUES: Record<string, (typeof SearchFolder)[keyof typeof SearchFolder]
   sent: SearchFolder.Sent,
   filed: SearchFolder.Filed,
   archive: SearchFolder.Filed,
+  trash: SearchFolder.Trash,
+  bin: SearchFolder.Trash,
+  spam: SearchFolder.Spam,
+  junk: SearchFolder.Spam,
+  snoozed: SearchFolder.Snoozed,
   all: SearchFolder.All,
 };
+
+const CATEGORY_VALUES = new Set(["primary", "updates", "finance", "promotions", "social"]);
 
 /**
  * `key:"a value"`, then `key:value`, then a quoted phrase, then a word. The operator
@@ -99,8 +115,18 @@ function toDate(raw: string, now: Date, endOfDay: boolean): string | null {
   }
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(lower);
   if (!iso) return null;
-  const day = new Date(Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])));
-  if (Number.isNaN(day.getTime())) return null;
+  const y = Number(iso[1]);
+  const m = Number(iso[2]);
+  const d = Number(iso[3]);
+  const day = new Date(Date.UTC(y, m - 1, d));
+  if (
+    Number.isNaN(day.getTime()) ||
+    day.getUTCFullYear() !== y ||
+    day.getUTCMonth() !== m - 1 ||
+    day.getUTCDate() !== d
+  ) {
+    return null;
+  }
   return endOfDay ? new Date(day.getTime() + 86_399_999).toISOString() : day.toISOString();
 }
 
@@ -167,9 +193,34 @@ export function parseSearchQuery(raw: string | undefined, now = new Date()): Sea
         }
         if (what === SearchFolder.Sent) intent.direction = "out";
         else if (what === SearchFolder.Inbox) intent.direction = "in";
-        else if (what === SearchFolder.All) intent.direction = "all";
-        else intent.filedOnly = true;
+        else if (what === SearchFolder.All) {
+          intent.direction = "all";
+          intent.folder = "all";
+        } else if (what === SearchFolder.Trash) {
+          intent.direction = "all";
+          intent.folder = "trash";
+        } else if (what === SearchFolder.Spam) {
+          intent.direction = "in";
+          intent.folder = "spam";
+        } else if (what === SearchFolder.Snoozed) {
+          intent.direction = "all";
+          intent.folder = "snoozed";
+        } else intent.filedOnly = true;
         intent.tokens.push({ kind: "in", value: what, raw: piece });
+        break;
+      }
+      case "label":
+        intent.label = value.toLowerCase();
+        intent.tokens.push({ kind: "label", value, raw: piece });
+        break;
+      case "category": {
+        const lowerCat = value.toLowerCase();
+        if (!CATEGORY_VALUES.has(lowerCat)) {
+          words.push(piece);
+          break;
+        }
+        intent.category = lowerCat as SearchIntent["category"];
+        intent.tokens.push({ kind: "category", value: lowerCat, raw: piece });
         break;
       }
       case "after": {
@@ -203,5 +254,5 @@ export function parseSearchQuery(raw: string | undefined, now = new Date()): Sea
 
 /** Whether the query carries any operator at all — the UI uses this to explain itself. */
 export function hasSearchOperators(raw: string | undefined): boolean {
-  return !!raw && /(^|\s)(from|to|has|is|in|after|before):/i.test(raw);
+  return !!raw && /(^|\s)(from|to|subject|has|is|in|after|before|label|category):/i.test(raw);
 }

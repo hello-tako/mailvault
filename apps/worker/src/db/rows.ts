@@ -41,6 +41,7 @@ export interface AliasRow {
   address: string;
   label: string | null;
   notes: string | null;
+  signature_html?: string | null;
   pinned: number;
   archived: number;
   status: AliasStatus;
@@ -90,6 +91,22 @@ export interface MessageRow {
   send_error: string | null;
   list_unsubscribe: string | null;
   list_unsubscribe_post: string | null;
+  ai_category?: string | null;
+  ai_urgency?: number | null;
+  ai_phishing_prob?: number | null;
+  ai_needs_reply?: number | null;
+  ai_decisions_json?: string | null;
+  arc_status?: string | null;
+  arc_sealer?: string | null;
+  bimi_logo_url?: string | null;
+  spoof_risk_json?: string | null;
+  unsubscribed_at?: string | null;
+  dsn_for_message_id?: string | null;
+  trashed_at?: string | null;
+  is_spam?: number | null;
+  snoozed_until?: string | null;
+  nudge_dismissed_at?: string | null;
+  mod_seq?: number | null;
   created_at: string;
   // Joined context columns
   alias_label?: string | null;

@@ -13,7 +13,7 @@ import { getDomainByZoneId, patchDomainProvisioning, recordProvisioningEvent } f
 import { log } from "../lib/logging";
 import { mapWithConcurrency, newId } from "../lib/util";
 import { preflightZone, verifyDeliveryPath } from "./preflight";
-import { assessMx } from "./mx";
+import { assessMx, isApexDnsRecord } from "./mx";
 
 export interface ProvisionOptions {
   /** Owner explicitly confirmed replacing a foreign catch-all. */
@@ -55,15 +55,17 @@ async function removeForeignMx(
   authorizeTakeover: ProvisionOptions["authorizeTakeover"],
 ): Promise<string[]> {
   const zoneId = domain.cloudflareZoneId;
-  const records = await client.listDnsRecords(zoneId, "MX");
-  const candidates = records.filter((r) => r.type === "MX" && !assessMx([r]).clearForUs);
+  const records = await client.listDnsRecords(zoneId, "MX", domain.name);
+  const candidates = records.filter(
+    (r) => r.type === "MX" && isApexDnsRecord(r.name, domain.name) && !assessMx([r], domain.name).clearForUs,
+  );
   const removed: string[] = [];
 
   for (const rec of candidates) {
-    const latest = await client.listDnsRecords(zoneId, "MX");
+    const latest = await client.listDnsRecords(zoneId, "MX", domain.name);
     const stillForeign =
-      latest.some((current) => current.id === rec.id) &&
-      assessMx(latest).foreign.some(
+      latest.some((current) => current.id === rec.id && isApexDnsRecord(current.name, domain.name)) &&
+      assessMx(latest, domain.name).foreign.some(
         (current) =>
           current.exchange.toLowerCase() === rec.content.trim().replace(/\.$/, "").toLowerCase(),
       );
@@ -271,8 +273,9 @@ export async function provisionDomain(
           throw err;
         }
       }
-      const mxAfter = await client.listDnsRecords(zoneId, "MX");
-      if (assessMx(mxAfter).cloudflareRouting === 0) {
+      const mxAfter = await client.listDnsRecords(zoneId, "MX", domain.name);
+      if (assessMx(mxAfter, domain.name).cloudflareRouting === 0) {
+        await patchDomainProvisioning(db, zoneId, { mailStatus: MailStatus.Failed });
         await recordProvisioningEvent(db, domain.id, "provision:enable_refused", "FAILED", {
           reason: "routing MX did not appear; foreign MX left untouched",
         });
@@ -301,9 +304,13 @@ export async function provisionDomain(
     // a needless write against a live zone.
     let routingOn = skipDns;
     if (!routingOn) {
-      let mxNow = await client.listDnsRecords(zoneId, "MX");
-      if (assessMx(mxNow).foreign.length > 0) {
+      let mxNow = await client.listDnsRecords(zoneId, "MX", domain.name);
+      if (assessMx(mxNow, domain.name).foreign.length > 0) {
         if (!opts.allowMxTakeover) {
+          await patchDomainProvisioning(db, zoneId, {
+            mailStatus: MailStatus.Conflict,
+            conflictType: ConflictType.Mx,
+          });
           return outcome(
             zoneId,
             domain.name,
@@ -314,9 +321,7 @@ export async function provisionDomain(
             steps,
           );
         }
-        // Same order as the take-over above: routing enabled and visible before the
-        // provider's MX is touched, so a refusal never strands the domain without MX.
-        if (assessMx(mxNow).cloudflareRouting === 0) {
+        if (assessMx(mxNow, domain.name).cloudflareRouting === 0) {
           try {
             await client.enableEmailRouting(zoneId);
           } catch (err) {
@@ -327,8 +332,12 @@ export async function provisionDomain(
           }
         }
         await removeForeignMx(db, client, domain, opts.authorizeTakeover);
-        mxNow = await client.listDnsRecords(zoneId, "MX");
-        if (assessMx(mxNow).foreign.length > 0) {
+        mxNow = await client.listDnsRecords(zoneId, "MX", domain.name);
+        if (assessMx(mxNow, domain.name).foreign.length > 0) {
+          await patchDomainProvisioning(db, zoneId, {
+            mailStatus: MailStatus.Conflict,
+            conflictType: ConflictType.Mx,
+          });
           return outcome(
             zoneId,
             domain.name,
@@ -340,7 +349,7 @@ export async function provisionDomain(
           );
         }
       }
-      routingOn = assessMx(mxNow).cloudflareRouting > 0;
+      routingOn = assessMx(mxNow, domain.name).cloudflareRouting > 0;
     }
 
     if (routingOn) {
@@ -358,6 +367,10 @@ export async function provisionDomain(
     const currentCatchAll = await client.getCatchAll(zoneId);
     if (isForeignCatchAll(currentCatchAll, workerName)) {
       if (!opts.allowCatchAllTakeover) {
+        await patchDomainProvisioning(db, zoneId, {
+          mailStatus: MailStatus.Conflict,
+          conflictType: ConflictType.CatchAll,
+        });
         return outcome(
           zoneId,
           domain.name,
@@ -387,7 +400,7 @@ export async function provisionDomain(
 
     // verify (section 33) — do not claim READY off a single 200. Re-read the whole
     // delivery path with the same judgement the watchdog uses.
-    const verified = await verifyDeliveryPath(client, zoneId, workerName);
+    const verified = await verifyDeliveryPath(client, zoneId, workerName, domain.name);
     const routingOk = verified.routing;
     const catchAllOk = verified.catchAllOurs;
     steps.push({
@@ -437,8 +450,10 @@ export async function provisionDomain(
       err.details !== null &&
       "stepUpRequired" in err.details &&
       err.details.stepUpRequired === true
-    )
+    ) {
+      await patchDomainProvisioning(db, zoneId, { mailStatus: domain.mailStatus });
       throw err;
+    }
     const kind = err instanceof CloudflareApiError ? err.kind : "error";
     const message = err instanceof CloudflareApiError ? err.message : "Provisioning error";
     if (err instanceof CloudflareApiError) {

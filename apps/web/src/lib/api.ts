@@ -1,26 +1,69 @@
 import type {
   AddressReuse,
+  AiConfigStatus,
+  AiGenerationOutcome,
   Alias,
   AliasDetail,
   AuthPolicy,
+  BillingCheckoutInput,
+  BillingInvoice,
+  BillingProvider,
   BulkMessageAction,
   BulkMessageResult,
+  ByocConnectInput,
+  ByocConnectionSummary,
+  ByocCreateAliasInput,
+  ByocExpressSetupInput,
+  ByocExpressSetupResult,
+  ByocMailboxAlias,
+  ByocMailboxMessage,
+  ByocPatchMessageInput,
+  ByocProvisionInput,
+  ByocProvisionStep,
+  CalendarRsvpInput,
+  CalendarRsvpRecord,
   ComposeInput,
+  ContactRecord,
   CreateAliasInput,
+  CreateJmapTokenInput,
+  CreateLabelInput,
+  CreateMailTemplateInput,
   CreatePortalLinkInput,
   DashboardStats,
+  DmarcAggregateReport,
   Domain,
+  DomainSecurityPolicy,
+  DomainSecurityPolicyInput,
   DriftReport,
+  FleetDeployInput,
+  FleetNode,
+  FleetRelease,
+  FleetRolloutInput,
+  FollowUpNudgeReason,
   Health,
+  ImportDmarcXmlInput,
+  JmapTokenSummary,
+  Label,
+  LabelTag,
+  MailTemplate,
+  MailboxShardInfo,
+  MessageAiDecision,
+  MessageAssignment,
+  MessageAssignmentInput,
   MessageDetail,
+  MessageInternalNote,
+  MessageLabelsPatch,
   MessageListQuery,
   MessageCounters,
   Paginated,
   Passkey,
+  PgpKeyRecord,
+  PlanEntitlements,
   PortalLink,
   PortalLinkCreated,
   PreflightResult,
   ProvisionOutcome,
+  PublishFleetReleaseInput,
   PushOutcome,
   MessageSummary,
   Rule,
@@ -31,9 +74,27 @@ import type {
   ImportAliasesInput,
   ImportAliasesResult,
   ForwardInput,
+  SaasLoginInput,
+  SaasRegisterInput,
+  SaasSessionView,
   SendOutcome,
   SendingPreview,
+  SmartReplyOption,
+  SmartReplyRequest,
+  StagedAttachmentSummary,
+  SummarizeRequest,
+  ThreadSummary,
+  UnsubscribeOutcome,
+  UpdateAiConfigInput,
   UpdateAliasInput,
+  UpdateContactInput,
+  UpdateLabelInput,
+  UpdateMailTemplateInput,
+  UploadPgpKeyInput,
+  UpsertContactInput,
+  WorkspaceBillingSummary,
+  WorkspaceInviteMemberInput,
+  WorkspaceRole,
 } from "@mailvault/shared";
 import { grantHeaders } from "./grant";
 
@@ -42,6 +103,8 @@ import { grantHeaders } from "./grant";
  * tied to `BufferSource`, which is not what JSON carries, so they stay loose here and the
  * WebAuthn library does the conversion at the boundary.
  */
+export type CheckoutProvider = BillingProvider | "dodo";
+
 export interface PasskeyOptions {
   options: unknown;
   challenge: string;
@@ -72,8 +135,16 @@ export class ApiClientError extends Error {
   }
 }
 
+export const SESSION_EXPIRED_EVENT = "mailvault:session-expired";
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(BASE + path, init);
+  const res = await fetch(BASE + path, { ...init, redirect: "manual" });
+  if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    }
+    throw new ApiClientError(401, "SESSION_EXPIRED", "Session expired — reload to sign in again");
+  }
   const text = await res.text();
   let body: unknown = null;
   if (text) {
@@ -84,6 +155,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
   }
   if (!res.ok) {
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    }
     const err = (body as { error?: { code?: string; message?: string; details?: unknown } })?.error;
     throw new ApiClientError(
       res.status,
@@ -106,15 +180,8 @@ export interface ScheduledSend {
   to: string | null;
 }
 
-/** An address the owner chose to keep (B10). */
-export interface Contact {
-  id: string;
-  address: string;
-  name: string | null;
-  note: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
+/** An address the owner chose to keep (B10 + Phase 4 VIP Contacts Hub). */
+export type Contact = ContactRecord;
 
 /** A draft as the vault keeps it (B4). */
 export interface Draft {
@@ -215,7 +282,7 @@ export const api = {
   /** Opt-in: Sync may itself enable mail on newly discovered zones preflight clears. */
   getAutoProvision: () => request<{ enabled: boolean }>("/domains/auto-provision"),
   setAutoProvision: (enabled: boolean) =>
-    request<{ enabled: boolean }>("/domains/auto-provision", mutation({ enabled })),
+    request<{ enabled: boolean }>("/domains/auto-provision", mutation({ enabled }, "PUT")),
   verifyDomains: () =>
     request<{ report: DriftReport; items: Domain[] }>("/domains/verify", mutation()),
   preflightDomains: (zoneIds: string[]) =>
@@ -320,15 +387,28 @@ export const api = {
   compose: (input: ComposeInput, key: string) =>
     request<SendOutcome>("/outbox", sendingMutation(input, key)),
   /** Mark everything the current list would show as unread, read (C5). */
-  markAllRead: (query: { filter?: string; domainId?: string; q?: string }) =>
+  markAllRead: (query: { filter?: string; domainId?: string; aliasId?: string; q?: string }) =>
     request<{ changed: number }>(
-      `/messages/read-all?${new URLSearchParams(Object.entries(query).filter(([, v]) => v) as [string, string][])}`,
+      `/messages/read-all${qs(query)}`,
       mutation(),
     ),
 
-  /** A send that waits its turn (B6): the whole request sleeps in the vault; undo cancels. */
-  scheduleSend: (kind: "compose" | "reply", input: Record<string, unknown>, delaySeconds: number) =>
-    request<{ id: string; sendAt: string }>("/outbox/schedule", mutation({ kind, input, delaySeconds })),
+  /** A send that waits its turn (B6 + Phase 3 365-day scheduling). */
+  scheduleSend: (
+    kind: "compose" | "reply" | "forward",
+    input: Record<string, unknown>,
+    delaySeconds?: number,
+    sendAt?: string,
+  ) =>
+    request<{ id: string; sendAt: string; engine?: string }>(
+      "/outbox/schedule",
+      mutation({
+        kind,
+        input,
+        ...(delaySeconds !== undefined ? { delaySeconds } : {}),
+        ...(sendAt ? { sendAt } : {}),
+      }),
+    ),
   scheduledList: () => request<{ items: ScheduledSend[] }>("/scheduled"),
   cancelScheduled: (id: string) =>
     request<{ cancelled: boolean }>(`/scheduled/${encodeURIComponent(id)}/cancel`, mutation()),
@@ -339,21 +419,136 @@ export const api = {
       "/notifications/quiet-hours",
     ),
   setQuietHours: (input: { startMin: number; endMin: number; tzOffsetMin: number }) =>
-    request<{ quietHours: typeof input }>("/notifications/quiet-hours", mutation(input)),
+    request<{ quietHours: typeof input }>("/notifications/quiet-hours", mutation(input, "PUT")),
   clearQuietHours: () =>
     request<{ quietHours: null }>("/notifications/quiet-hours", mutation(undefined, "DELETE")),
 
   /** Read a message in another language (C11): made on demand, never stored. */
-  translateMessage: (id: string, to: "vi" | "en") =>
-    request<{ to: string; text: string }>(`/messages/${encodeURIComponent(id)}/translate`, mutation({ to })),
+  translateMessage: (id: string, to: "vi" | "en" | "ja") =>
+    request<{ to: string; text: string; provider?: string; model?: string }>(
+      `/messages/${encodeURIComponent(id)}/translate`,
+      mutation({ to }),
+    ),
 
-  /** The owner's kept addresses (B10). */
-  listContacts: (q?: string) =>
-    request<{ items: Contact[] }>(`/contacts${q ? `?q=${encodeURIComponent(q)}` : ""}`),
-  saveContact: (input: { address: string; name?: string | null; note?: string | null }) =>
+  /** The owner's kept addresses & VIP Contacts Hub (B10 + Phase 4). */
+  listContacts: (q?: string, vipOnly = false) =>
+    request<{ items: Contact[] }>(`/contacts${qs({ q, vip: vipOnly ? "1" : "" })}`),
+  saveContact: (input: UpsertContactInput) =>
     request<Contact>("/contacts", mutation(input)),
+  updateContact: (id: string, patch: UpdateContactInput) =>
+    request<Contact>(`/contacts/${encodeURIComponent(id)}`, mutation(patch, "PATCH")),
   deleteContact: (id: string) =>
     request<{ removed: boolean }>(`/contacts/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
+
+  // Phase 4: Canned Mail Templates & Calendar RSVP iMIP
+  listTemplates: () => request<{ items: MailTemplate[] }>("/templates"),
+  createTemplate: (input: CreateMailTemplateInput) =>
+    request<MailTemplate>("/templates", mutation(input)),
+  updateTemplate: (id: string, patch: UpdateMailTemplateInput) =>
+    request<MailTemplate>(`/templates/${encodeURIComponent(id)}`, mutation(patch, "PATCH")),
+  deleteTemplate: (id: string) =>
+    request<{ removed: boolean }>(`/templates/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
+  rsvpCalendarInvite: (messageId: string, input: CalendarRsvpInput) =>
+    request<{
+      rsvp: CalendarRsvpRecord;
+      sentMessageId: string | null;
+      sendWarning: string | null;
+      ics: string | null;
+    }>(`/messages/${encodeURIComponent(messageId)}/rsvp`, mutation(input)),
+  listCalendarEvents: (limit = 100) =>
+    request<{ items: CalendarRsvpRecord[] }>(`/calendar/events${qs({ limit })}`),
+
+  // Phase 5: Commercial Billing, BYOC Fleet Bundle Uploader, Shared Team Inbox & SQLite Sharding
+  billingPlans: () => request<{ plans: PlanEntitlements[] }>("/billing/plans"),
+  billingStatus: () => request<WorkspaceBillingSummary>("/billing/status"),
+  billingCheckout: (input: Omit<BillingCheckoutInput, "provider"> & { provider: CheckoutProvider }) =>
+    request<BillingInvoice>("/billing/checkout", mutation(input)),
+  fleetStatus: () =>
+    request<{ node: FleetNode | null; releases: FleetRelease[]; fleetNodes: FleetNode[] }>(
+      "/fleet/status",
+    ),
+  fleetPublishRelease: (input: PublishFleetReleaseInput) =>
+    request<FleetRelease>("/fleet/releases", mutation(input)),
+  fleetDeploy: (input: Partial<FleetDeployInput>) =>
+    request<{
+      node: FleetNode;
+      version: string;
+      sha256: string;
+      scriptUploaded: boolean;
+      customDomainAttached: boolean;
+    }>("/fleet/deploy", mutation(input)),
+  fleetRollout: (input: FleetRolloutInput) =>
+    request<{
+      targetVersion: string;
+      dryRun: boolean;
+      candidates: number;
+      upgraded: string[];
+      failed: Array<{ workspaceId: string; error: string }>;
+    }>("/fleet/rollout", mutation(input)),
+  sharedInboxSummary: () =>
+    request<{
+      open: number;
+      pending: number;
+      resolved: number;
+      byAssignee: Array<{ assigneeEmail: string; open: number; pending: number; resolved: number }>;
+    }>("/shared-inbox/summary"),
+  getMessageCollaboration: (messageId: string) =>
+    request<{ assignment: MessageAssignment | null; notes: MessageInternalNote[] }>(
+      `/messages/${encodeURIComponent(messageId)}/collaboration`,
+    ),
+  setMessageAssignment: (messageId: string, input: MessageAssignmentInput) =>
+    request<MessageAssignment>(
+      `/messages/${encodeURIComponent(messageId)}/assignment`,
+      mutation(input, "PUT"),
+    ),
+  addInternalNote: (messageId: string, body: string) =>
+    request<MessageInternalNote>(
+      `/messages/${encodeURIComponent(messageId)}/notes`,
+      mutation({ body }),
+    ),
+  deleteInternalNote: (messageId: string, noteId: string) =>
+    request<{ removed: boolean }>(
+      `/messages/${encodeURIComponent(messageId)}/notes/${encodeURIComponent(noteId)}`,
+      mutation(undefined, "DELETE"),
+    ),
+  shardStatus: () =>
+    request<{
+      bindingAvailable: boolean;
+      shard: MailboxShardInfo | null;
+      d1Stats: { messageCount: number; bytesEstimated: number };
+    }>("/shards/status"),
+  migrateShard: () =>
+    request<{ shard: MailboxShardInfo; synced: number; engine: "D1" | "DO_SQLITE" }>(
+      "/shards/migrate",
+      mutation({}),
+    ),
+
+  // Phase 6: JMAP (RFC 8620/8621), Domain Reputation Suite (MTA-STS, TLS-RPT, DMARC XML) & OpenPGP E2E
+  listJmapTokens: () => request<{ items: JmapTokenSummary[] }>("/jmap/tokens"),
+  createJmapToken: (input: Partial<CreateJmapTokenInput> & { label: string }) =>
+    request<{ token: string; summary: JmapTokenSummary }>("/jmap/tokens", mutation(input)),
+  revokeJmapToken: (id: string) =>
+    request<{ removed: boolean }>(`/jmap/tokens/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
+  getDomainReputation: (domainId: string) =>
+    request<{ policy: DomainSecurityPolicy; reports: DmarcAggregateReport[] }>(
+      `/domains/${encodeURIComponent(domainId)}/reputation`,
+    ),
+  updateDomainReputation: (domainId: string, input: DomainSecurityPolicyInput) =>
+    request<DomainSecurityPolicy>(
+      `/domains/${encodeURIComponent(domainId)}/reputation`,
+      mutation(input, "PUT"),
+    ),
+  listDmarcReports: (domain?: string) =>
+    request<{ items: DmarcAggregateReport[] }>(`/dmarc/reports${qs({ domain })}`),
+  importDmarcXml: (input: ImportDmarcXmlInput) =>
+    request<DmarcAggregateReport>("/dmarc/reports/import", mutation(input)),
+  listPgpKeys: () => request<{ items: PgpKeyRecord[] }>("/pgp/keys"),
+  savePgpKey: (input: Partial<UploadPgpKeyInput> & { fingerprint: string; armoredPublicKey: string }) =>
+    request<PgpKeyRecord>("/pgp/keys", mutation(input)),
+  lookupPgpKey: (email: string) =>
+    request<{ key: PgpKeyRecord | null }>(`/pgp/lookup${qs({ email })}`),
+  deletePgpKey: (id: string) =>
+    request<{ removed: boolean }>(`/pgp/keys/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
 
   /** The compose-in-progress, kept in the vault (B4) so it follows the owner's devices. */
   getDraft: (id: string) =>
@@ -377,7 +572,7 @@ export const api = {
     scopeType: "alias" | "sender_domain";
     scopeValue: string;
     action: "all" | "mute";
-  }) => request<NotificationPref>("/notifications/prefs", mutation(input)),
+  }) => request<NotificationPref>("/notifications/prefs", mutation(input, "PUT")),
   deleteNotificationPref: (id: string) =>
     request<{ id: string }>(`/notifications/prefs/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
 
@@ -460,6 +655,249 @@ export const api = {
     ),
   semanticBackfill: () =>
     request<{ indexed: number; remaining: number }>("/semantic/backfill", mutation()),
+
+  // Commercial SaaS Auth, Workspace RBAC & BYOC Sovereign Cloud
+  saasSession: () => request<SaasSessionView>("/saas/session"),
+  saasRegister: (input: SaasRegisterInput) =>
+    request<{
+      user: { id: string; email: string; displayName: string | null };
+      workspace: { id: string; slug: string; name: string };
+      expiresAt: string;
+    }>("/saas/auth/register", mutation(input)),
+  saasLogin: (input: SaasLoginInput) =>
+    request<{
+      user: { id: string; email: string; displayName: string | null };
+      workspace: { id: string; slug: string; name: string };
+      expiresAt: string;
+    }>("/saas/auth/login", mutation(input)),
+  saasLogout: () => request<{ ok: boolean }>("/saas/auth/logout", mutation()),
+  saasForgotPassword: (email: string) =>
+    request<{ ok: boolean }>("/saas/auth/forgot-password", mutation({ email })),
+  saasResetPassword: (token: string, newPassword: string) =>
+    request<{ ok: boolean }>("/saas/auth/reset-password", mutation({ token, newPassword })),
+  saasVerifyEmail: (token: string) =>
+    request<{ verified: boolean }>("/saas/auth/verify-email", mutation({ token })),
+  saasResendVerification: () =>
+    request<{ sent: boolean; alreadyVerified?: boolean; cooldown?: boolean }>(
+      "/saas/auth/resend-verification",
+      mutation({}),
+    ),
+  saasChangePassword: (input: { currentPassword?: string; newPassword: string }) =>
+    request<{ ok: boolean }>("/saas/auth/change-password", mutation(input)),
+  workspaceMembers: () =>
+    request<{
+      workspace: { id: string; name: string; role: WorkspaceRole };
+      items: Array<{
+        userId: string;
+        email: string;
+        displayName: string | null;
+        role: WorkspaceRole;
+        createdAt: string;
+      }>;
+    }>("/saas/workspace/members"),
+  inviteWorkspaceMember: (input: WorkspaceInviteMemberInput) =>
+    request<{ userId: string; email: string; role: WorkspaceRole }>(
+      "/saas/workspace/members",
+      mutation(input),
+    ),
+  cloudflareGuide: () =>
+    request<{
+      dashboardUrl: string;
+      accountPermissions: string[];
+      zonePermissions: string[];
+      notes: string[];
+    }>("/saas/cloudflare/guide"),
+  cloudflareStatus: () => request<ByocConnectionSummary>("/saas/cloudflare/status"),
+  cloudflareConnect: (input: ByocConnectInput) =>
+    request<ByocConnectionSummary>("/saas/cloudflare/connect", mutation(input)),
+  cloudflareDisconnect: () =>
+    request<{ removed: boolean }>("/saas/cloudflare/connect", mutation(undefined, "DELETE")),
+  cloudflareProvision: (input: ByocProvisionInput) =>
+    request<{
+      deploymentId: string;
+      accountId: string;
+      status: "SUCCEEDED" | "PARTIAL" | "FAILED";
+      steps: ByocProvisionStep[];
+      resources: Record<string, unknown>;
+    }>("/saas/cloudflare/provision", mutation(input)),
+  cloudflareExpressSetup: (input: Partial<ByocExpressSetupInput>) =>
+    request<ByocExpressSetupResult>("/saas/cloudflare/express-setup", mutation(input)),
+  // Live Sovereign BYOC Mailbox (queries customer's own Cloudflare D1 directly)
+  byocListMessages: (opts: { folder?: string; q?: string; limit?: number } = {}) =>
+    request<{
+      items: ByocMailboxMessage[];
+      counts: { inbox: number; unread: number; starred: number; archived: number; trash: number };
+      meta: {
+        primaryDomain: string | null;
+        primaryAlias: string | null;
+        customDomain: string | null;
+        nodeUrl: string | null;
+      };
+    }>(`/saas/mailbox/messages${qs(opts)}`),
+  byocGetMessage: (id: string, opts: { remoteImages?: boolean } = {}) =>
+    request<ByocMailboxMessage>(
+      `/saas/mailbox/messages/${encodeURIComponent(id)}${opts.remoteImages ? "?remoteImages=1" : ""}`,
+    ),
+  byocPatchMessage: (id: string, patch: ByocPatchMessageInput) =>
+    request<{ updated: boolean }>(
+      `/saas/mailbox/messages/${encodeURIComponent(id)}`,
+      mutation(patch, "PATCH"),
+    ),
+  byocDeleteMessage: (id: string) =>
+    request<{ deleted: boolean }>(
+      `/saas/mailbox/messages/${encodeURIComponent(id)}`,
+      mutation(undefined, "DELETE"),
+    ),
+  byocSummarizeMessage: (id: string, lang: "vi" | "en" | "ja" = "vi") =>
+    request<AiGenerationOutcome<{ summary: string; keyPoints: string[]; actionItems: string[] }>>(
+      `/saas/mailbox/messages/${encodeURIComponent(id)}/summarize?lang=${lang}`,
+      mutation({}),
+    ),
+  byocListAliases: () =>
+    request<{ items: ByocMailboxAlias[]; primaryDomain: string | null }>("/saas/mailbox/aliases"),
+  byocCreateAlias: (input: ByocCreateAliasInput) =>
+    request<ByocMailboxAlias>("/saas/mailbox/aliases", mutation(input)),
+  byocSendTestEmail: (to?: string) =>
+    request<{ sent: boolean; to: string }>("/saas/mailbox/test-email", mutation(to ? { to } : {})),
+  cloudflareDeployments: () =>
+    request<{
+      items: Array<{
+        id: string;
+        cfAccountId: string;
+        targetDomain: string | null;
+        status: string;
+        steps: ByocProvisionStep[];
+        resources: Record<string, unknown>;
+        startedAt: string;
+        finishedAt: string | null;
+      }>;
+    }>("/saas/cloudflare/deployments"),
+
+  // Dual-Brain AI: System 1 (TypeSafe AI Jev) + System 2 (FPT AI Factory + Cloudflare Workers AI)
+  aiStatus: () => request<AiConfigStatus>("/ai/status"),
+  updateAiConfig: (input: UpdateAiConfigInput) =>
+    request<AiConfigStatus>("/ai/config", mutation(input, "PUT")),
+  testAiEngines: () =>
+    request<{
+      workersAi: { ok: boolean; configured: boolean; model: string; latencyMs: number; detail: string };
+      fptFactory: { ok: boolean; configured: boolean; model: string; latencyMs: number; detail: string };
+      typesafeJev: { ok: boolean; configured: boolean; model: string; latencyMs: number; detail: string };
+    }>("/ai/test", mutation()),
+  analyzeMessage: (id: string) =>
+    request<{ messageId: string; decision: MessageAiDecision }>(
+      `/messages/${encodeURIComponent(id)}/analyze`,
+      mutation({}),
+    ),
+  summarizeMessage: (id: string, input?: Partial<SummarizeRequest>) =>
+    request<AiGenerationOutcome<{ summary: string; keyPoints: string[]; actionItems: string[] }>>(
+      `/messages/${encodeURIComponent(id)}/summarize`,
+      mutation(input ?? {}),
+    ),
+  smartReplyMessage: (id: string, input?: Partial<SmartReplyRequest>) =>
+    request<AiGenerationOutcome<{ replies: SmartReplyOption[] }>>(
+      `/messages/${encodeURIComponent(id)}/smart-reply`,
+      mutation(input ?? {}),
+    ),
+
+  // Phase 2: Binary R2 Streaming Attachment Upload & Server-side RFC 8058 One-Click Unsubscribe
+  stageAttachment: (
+    file: Blob,
+    meta: { filename: string; contentType: string; inline?: boolean; cidToken?: string },
+  ) =>
+    request<StagedAttachmentSummary>("/attachments/stage", {
+      method: "PUT",
+      headers: {
+        "x-mailvault": "1",
+        "content-type": meta.contentType || "application/octet-stream",
+        "x-attachment-filename": encodeURIComponent(meta.filename),
+        "x-attachment-type": meta.contentType || "application/octet-stream",
+        ...(meta.inline ? { "x-attachment-inline": "1" } : {}),
+        ...(meta.cidToken ? { "x-attachment-cid": meta.cidToken } : {}),
+      },
+      body: file,
+    }),
+  deleteStagedAttachment: (id: string) =>
+    request<{ removed: boolean }>(
+      `/attachments/stage/${encodeURIComponent(id)}`,
+      mutation(undefined, "DELETE"),
+    ),
+  oneClickUnsubscribe: (messageId: string) =>
+    request<UnsubscribeOutcome>(
+      `/messages/${encodeURIComponent(messageId)}/unsubscribe`,
+      mutation({}),
+    ),
+
+  // Phase 3: Multi-Labels, 30-Day Trash, Spam/Quarantine, Snooze, Follow-up Nudges & Delta Sync
+  listLabels: () => request<{ items: Label[] }>("/labels"),
+  createLabel: (input: CreateLabelInput) => request<Label>("/labels", mutation(input)),
+  updateLabel: (id: string, patch: UpdateLabelInput) =>
+    request<Label>(`/labels/${encodeURIComponent(id)}`, mutation(patch, "PATCH")),
+  deleteLabel: (id: string) =>
+    request<{ removed: boolean }>(`/labels/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
+  patchMessageLabels: (messageId: string, patch: Partial<MessageLabelsPatch>) =>
+    request<{ messageId: string; labels: LabelTag[] }>(
+      `/messages/${encodeURIComponent(messageId)}/labels`,
+      mutation({ addLabelIds: patch.addLabelIds ?? [], removeLabelIds: patch.removeLabelIds ?? [] }, "PUT"),
+    ),
+  bulkModifyLabel: (messageIds: string[], labelId: string, action: "add" | "remove") =>
+    request<{ labelId: string; action: "add" | "remove"; affected: number }>(
+      "/messages/bulk/labels",
+      mutation({ messageIds, labelId, action }),
+    ),
+  trashMessage: (id: string) =>
+    request<{ id: string; trashed: boolean; affected: number }>(
+      `/messages/${encodeURIComponent(id)}/trash`,
+      mutation({}),
+    ),
+  restoreMessage: (id: string) =>
+    request<{ id: string; restored: boolean; affected: number }>(
+      `/messages/${encodeURIComponent(id)}/restore`,
+      mutation({}),
+    ),
+  emptyTrash: () => request<{ removed: number }>("/messages/trash/empty", mutation({})),
+  markSpam: (id: string, isSpam = true) =>
+    request<{ id: string; isSpam: boolean; affected: number }>(
+      `/messages/${encodeURIComponent(id)}/spam`,
+      mutation({ isSpam }),
+    ),
+  snoozeMessage: (id: string, until: string) =>
+    request<{ id: string; snoozedUntil: string }>(
+      `/messages/${encodeURIComponent(id)}/snooze`,
+      mutation({ until }),
+    ),
+  unsnoozeMessage: (id: string) =>
+    request<{ id: string; unsnoozed: boolean }>(
+      `/messages/${encodeURIComponent(id)}/snooze`,
+      mutation(undefined, "DELETE"),
+    ),
+  listNudges: (opts?: { minHours?: number; sentDays?: number; limit?: number }) =>
+    request<{
+      items: Array<{
+        message: MessageSummary;
+        reason: FollowUpNudgeReason;
+        confidence: number;
+        ageHours: number;
+      }>;
+    }>(`/messages/nudges${qs(opts ?? {})}`),
+  dismissNudge: (id: string) =>
+    request<{ id: string; dismissed: boolean }>(
+      `/messages/${encodeURIComponent(id)}/nudge/dismiss`,
+      mutation({}),
+    ),
+  deltaSync: (sinceSeq = 0, limit = 100) =>
+    request<{
+      currentSeq: number;
+      nextSeq: number;
+      hasMore: boolean;
+      messages: MessageSummary[];
+      deletedMessageIds: string[];
+      threads: ThreadSummary[];
+      deletedThreadIds: string[];
+      labels: Label[];
+      deletedLabelIds: string[];
+    }>(`/sync/delta${qs({ sinceSeq, limit })}`),
+  listThreads: (limit = 50, offset = 0) =>
+    request<Paginated<ThreadSummary>>(`/threads${qs({ limit, offset })}`),
 };
 
 /** What the server says about its own ability to send, and today's budget. */
@@ -497,6 +935,11 @@ export function attachmentHref(messageId: string, attachmentId: string): string 
 /** The original .eml as it arrived — same authenticated download path as attachments. */
 export function rawMessageHref(id: string): string {
   return `${BASE}/messages/${encodeURIComponent(id)}/raw`;
+}
+
+/** Same-origin sanitized BIMI SVG brand logo proxy for TRUSTED senders. */
+export function bimiLogoHref(messageId: string): string {
+  return `${BASE}/messages/${encodeURIComponent(messageId)}/bimi-logo`;
 }
 
 /** The address book as a file; a navigation, not a fetch, so the browser saves it. */

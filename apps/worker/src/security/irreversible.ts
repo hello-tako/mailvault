@@ -6,6 +6,7 @@ import { log } from "../lib/logging";
 export type IrreversibleOperation =
   | "message.delete"
   | "message.bulk-delete"
+  | "message.empty-trash"
   | "alias.purge"
   | "domain.forget"
   | "provision.mx-takeover"

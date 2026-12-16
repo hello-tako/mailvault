@@ -1,5 +1,5 @@
 import { SendStatus } from "@mailvault/shared";
-import { t } from "./i18n";
+import { lang, t } from "./i18n";
 
 /** Presentation-only formatting helpers. */
 
@@ -29,14 +29,16 @@ export function relativeTime(iso: string | null | undefined): string {
   if (h < 24) return t("time.hAgo", { n: h });
   const d = Math.round(h / 24);
   if (d < 7) return t("time.dAgo", { n: d });
-  return new Date(t0).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  const locale = lang() === "vi" ? "vi-VN" : "en-GB";
+  return new Date(t0).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
 }
 
 export function fullTime(iso: string | null | undefined): string {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const locale = lang() === "vi" ? "vi-VN" : "en-GB";
+  return date.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
 }
 
 export function formatBytes(n: number | null | undefined): string {

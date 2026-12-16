@@ -119,17 +119,56 @@ async function sendAlert(env: Env, kind: OpsAlertKind, state: AlertState, detail
  */
 export async function recordOpsFailure(env: Env, kind: OpsAlertKind, detail: string): Promise<void> {
   try {
-    const { state, shouldAlert } = nextAlertState(await readState(env.DB, kind), Date.now());
+    const prev = await readState(env.DB, kind);
+    const { state, shouldAlert } = nextAlertState(prev, Date.now());
     let sent = false;
     if (shouldAlert) {
       sent = await sendAlert(env, kind, state, detail);
       writeMetric(env, "ops_alert", { outcome: sent ? "ok" : "skipped", reason: sent ? undefined : "cannot-send" });
     }
-    await setSetting(env.DB, stateKey(kind), JSON.stringify(state));
+    const persisted: AlertState = shouldAlert && !sent ? { ...state, lastSentAt: prev?.lastSentAt ?? null } : state;
+    await setSetting(env.DB, stateKey(kind), JSON.stringify(persisted));
     if (shouldAlert) log.warn("ops_alert_sent", { kind, count: state.count, delivered: sent });
   } catch (err) {
     // The pipeline already logged its own failure; this only says the page could not go out.
     writeMetric(env, "ops_alert", { outcome: "failed", reason: "alert_error" });
     log.warn("ops_alert_failed", { kind, error: err instanceof Error ? err.message : "error" });
+  }
+}
+
+/**
+ * Send an immediate alert when the hourly DNS/Routing watchdog detects drifted domains.
+ * Unlike queue retry streaks, drift happens on a daily cadence and must notify immediately.
+ */
+export async function sendWatchdogDriftAlert(env: Env, drifted: string[]): Promise<boolean> {
+  if (drifted.length === 0) return false;
+  try {
+    const to = allowedEmails(env)[0];
+    if (!to || !env.EMAIL) return false;
+    const sender = await alertSender(env.DB);
+    if (!sender) return false;
+    const local = sender.address.split("@")[0] ?? "";
+    const from = sender.via && local ? `${local}@${sender.via}` : sender.address;
+    const subject = `[MailVault] Delivery drift detected on ${drifted.length} domain(s)`;
+    const text = [
+      "MailVault's hourly delivery watchdog detected configuration drift on:",
+      "",
+      ...drifted.map((d) => `- ${d}`),
+      "",
+      "Open MailVault -> Domains / Setup to inspect MX records and catch-all routing.",
+    ].join("\n");
+    await env.EMAIL.send({
+      from,
+      to: [to],
+      subject,
+      text,
+      ...(sender.via ? { replyTo: sender.address } : {}),
+    });
+    writeMetric(env, "ops_alert", { outcome: "ok", reason: "watchdog-drift" });
+    return true;
+  } catch (err) {
+    writeMetric(env, "ops_alert", { outcome: "failed", reason: "watchdog_drift_alert_error" });
+    log.warn("watchdog_drift_alert_failed", { error: err instanceof Error ? err.message : "error" });
+    return false;
   }
 }

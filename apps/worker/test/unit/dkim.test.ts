@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthVerdict } from "@mailvault/shared";
 import { AuthOutcome, assessAuth, type VerifiedAuthEvidence } from "../../src/mail/auth";
 import {
   DKIM_LIMITS,
   boundedTxtResolver,
   countDkimSignatures,
+  dohTxtResolver,
   verifyDkim,
   type DkimLimits,
 } from "../../src/mail/dkim";
@@ -351,5 +352,92 @@ describe("bounded TXT resolver", () => {
     await expect(slow("sel._domainkey.example.com", "TXT")).rejects.toMatchObject({
       code: "EDNSTIMEOUT",
     });
+  });
+});
+
+describe("DNS-over-HTTPS key lookups", () => {
+  const name = "sel._domainkey.example.com";
+  const calls: { url: string; accept: string | undefined }[] = [];
+
+  function serveDoh(body: unknown, status = 200): void {
+    calls.length = 0;
+    vi.stubGlobal("fetch", async (url: string, init?: { headers?: Record<string, string> }) => {
+      calls.push({ url, accept: init?.headers?.accept });
+      return new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+    });
+  }
+
+  const txt = (data: string) => ({
+    Status: 0,
+    Answer: [{ name, type: 16, TTL: 300, data }],
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is what verification uses when no resolver is injected", async () => {
+    serveDoh(txt(`"${aligned.txt}"`));
+    const evidence = await verifyDkim(encoder.encode(signed(aligned)));
+
+    expect(outcomes(evidence)).toEqual([AuthOutcome.Pass]);
+    expect(verdictFor(evidence).verdict).toBe(AuthVerdict.Trusted);
+    expect(calls).toEqual([
+      {
+        url: `https://1.1.1.1/dns-query?name=${name}&type=TXT`,
+        accept: "application/dns-json",
+      },
+    ]);
+  });
+
+  it("splits a record into its character-strings and unescapes them", async () => {
+    serveDoh(txt('"a\\"b" "c\\\\d"'));
+    expect(await dohTxtResolver()(name)).toEqual([['a"b', "c\\d"]]);
+  });
+
+  it("keeps a multi-chunk key whole enough to verify", async () => {
+    const split = Math.floor(aligned.txt.length / 2);
+    serveDoh(txt(`"${aligned.txt.slice(0, split)}" "${aligned.txt.slice(split)}"`));
+    expect(outcomes(await verifyDkim(encoder.encode(signed(aligned))))).toEqual([AuthOutcome.Pass]);
+  });
+
+  it("reads NXDOMAIN as no key", async () => {
+    serveDoh({ Status: 3 });
+    await expect(dohTxtResolver()(name)).rejects.toMatchObject({ code: "ENOTFOUND" });
+    expect(outcomes(await verifyDkim(encoder.encode(signed(aligned))))).toEqual([
+      AuthOutcome.Neutral,
+    ]);
+  });
+
+  it("reads a NOERROR answer carrying only a CNAME as no key", async () => {
+    serveDoh({ Status: 0, Answer: [{ name, type: 5, TTL: 300, data: "elsewhere.example.net" }] });
+    await expect(dohTxtResolver()(name)).rejects.toMatchObject({ code: "ENODATA" });
+  });
+
+  it("reads an empty NOERROR answer as no key", async () => {
+    serveDoh({ Status: 0, Answer: [] });
+    await expect(dohTxtResolver()(name)).rejects.toMatchObject({ code: "ENODATA" });
+  });
+
+  it("treats a resolver failure as a DNS failure, never as no key", async () => {
+    serveDoh({ Status: 2 });
+    await expect(dohTxtResolver()(name)).rejects.toMatchObject({ code: "EDNSRESP" });
+    expect(outcomes(await verifyDkim(encoder.encode(signed(aligned))))).toEqual([
+      AuthOutcome.TempError,
+    ]);
+
+    serveDoh("upstream error", 502);
+    await expect(dohTxtResolver()(name)).rejects.toMatchObject({ code: "EDNSHTTP" });
+
+    serveDoh("<html>not dns</html>");
+    expect(outcomes(await verifyDkim(encoder.encode(signed(aligned))))).toEqual([
+      AuthOutcome.TempError,
+    ]);
+  });
+
+  it("escapes the queried name into the URL", async () => {
+    serveDoh({ Status: 3 });
+    await expect(
+      dohTxtResolver("https://resolver.test/dns-query")("a b&c=d"),
+    ).rejects.toMatchObject({ code: "ENOTFOUND" });
+    expect(calls[0]?.url).toBe("https://resolver.test/dns-query?name=a%20b%26c%3Dd&type=TXT");
   });
 });

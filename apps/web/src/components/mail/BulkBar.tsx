@@ -32,16 +32,31 @@ export function BulkBar({
   onDelete: () => void;
 }) {
   const empty = count === 0;
-  const actions: { action: BulkMessageAction; label: string; danger?: boolean }[] = [
-    { action: BulkMessageAction.Read, label: "bulk.read" },
-    { action: BulkMessageAction.Unread, label: "bulk.unread" },
-    { action: BulkMessageAction.Star, label: "bulk.star" },
-    // The same control means the opposite thing in the Filed view, and says so.
-    view === "archived"
-      ? { action: BulkMessageAction.Unarchive, label: "bulk.unarchive" }
-      : { action: BulkMessageAction.Archive, label: "bulk.archive" },
-    { action: BulkMessageAction.Delete, label: "bulk.delete", danger: true },
-  ];
+  const actions: { action: BulkMessageAction; label: string; danger?: boolean }[] =
+    view === "trash"
+      ? [
+          { action: BulkMessageAction.Untrash, label: "bulk.restore" },
+          { action: BulkMessageAction.Read, label: "bulk.read" },
+          { action: BulkMessageAction.Delete, label: "bulk.delete", danger: true },
+        ]
+      : view === "spam"
+        ? [
+            { action: BulkMessageAction.NotSpam, label: "bulk.notSpam" },
+            { action: BulkMessageAction.Trash, label: "bulk.trash" },
+            { action: BulkMessageAction.Delete, label: "bulk.delete", danger: true },
+          ]
+        : [
+            { action: BulkMessageAction.Read, label: "bulk.read" },
+            { action: BulkMessageAction.Unread, label: "bulk.unread" },
+            { action: BulkMessageAction.Star, label: "bulk.star" },
+            // The same control means the opposite thing in the Filed view, and says so.
+            view === "archived"
+              ? { action: BulkMessageAction.Unarchive, label: "bulk.unarchive" }
+              : { action: BulkMessageAction.Archive, label: "bulk.archive" },
+            { action: BulkMessageAction.Spam, label: "bulk.spam" },
+            { action: BulkMessageAction.Trash, label: "bulk.trash" },
+            { action: BulkMessageAction.Delete, label: "bulk.delete", danger: true },
+          ];
 
   return (
     <div className={`bulkbar${empty ? " is-idle" : ""}`} role="toolbar" aria-label={t("bulk.actions")}>

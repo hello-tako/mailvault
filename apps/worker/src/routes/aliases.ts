@@ -25,7 +25,7 @@ import {
   updateAlias,
 } from "../db/aliases";
 import { getDomainById, listDomains } from "../db/domains";
-import { createGrant, listGrants, revokeGrant } from "../db/portal";
+import { createGrant, listGrants, revokeGrant, revokeGrantsForAlias } from "../db/portal";
 import { conflict, notFound } from "../lib/errors";
 import { log } from "../lib/logging";
 import { portalOrigin, portalPath } from "../portal/link";
@@ -33,6 +33,7 @@ import { randomLocalPart, nowIso } from "../lib/util";
 import { normalizeLookupAddress, splitAddress } from "../mail/normalize";
 import { actorOf, parseQuery, readJson } from "./_helpers";
 import { requireStepUp } from "./security";
+import { sanitizeEmailHtmlAsync } from "../security/sanitize-html";
 
 const IdParam = z.object({ id: z.string().min(1) });
 const GrantParam = z.object({ id: z.string().min(1), grantId: z.string().min(1) });
@@ -97,7 +98,13 @@ export const aliasesRoute = new Hono<AppEnv>()
       const parts = splitAddress(address);
       const domainName = address.split("@")[1] ?? "";
       const domain = byName.get(domainName);
-      if (!address || !parts.valid || !domain || domain.mailStatus !== MailStatus.Ready) {
+      if (
+        !address ||
+        !parts.valid ||
+        !isValidLocalPart(parts.local) ||
+        !domain ||
+        domain.mailStatus !== MailStatus.Ready
+      ) {
         invalid.push(row.address);
         continue;
       }
@@ -161,12 +168,24 @@ export const aliasesRoute = new Hono<AppEnv>()
     return c.json(alias, 201);
   })
 
-  /** Label, notes, pin and archive — only the fields present in the body change. */
+  /** Label, notes, HTML signature, pin and archive — only the fields present in the body change. */
   .patch("/api/aliases/:id", async (c) => {
     const { id } = IdParam.parse({ id: c.req.param("id") });
     const patch = await readJson(c, UpdateAliasSchema);
     if (!(await getAliasById(c.env.DB, id))) throw notFound("Alias not found");
-    await updateAlias(c.env.DB, id, patch);
+    const safePatch =
+      "signatureHtml" in patch
+        ? {
+            ...patch,
+            signatureHtml: patch.signatureHtml?.trim()
+              ? await sanitizeEmailHtmlAsync(patch.signatureHtml, {
+                  allowRemoteImages: true,
+                  keepCidImages: false,
+                })
+              : null,
+          }
+        : patch;
+    await updateAlias(c.env.DB, id, safePatch);
     log.info("alias_updated", { actor: actorOf(c).email, aliasId: id, fields: Object.keys(patch) });
     return c.json(await getAliasById(c.env.DB, id));
   })
@@ -196,6 +215,7 @@ export const aliasesRoute = new Hono<AppEnv>()
       await requireStepUp(c, "alias.purge");
       const result = await requestAliasPurge(c.env.DB, id);
       if (!result.found) throw notFound("Alias not found");
+      await revokeGrantsForAlias(c.env.DB, id);
       log.info("alias_purge_queued", { actor: actorOf(c).email, aliasId: id, state: result.state });
       return c.json(
         { deleted: result.state === "DONE", purgedMessages: true, state: result.state },
@@ -204,6 +224,7 @@ export const aliasesRoute = new Hono<AppEnv>()
     }
 
     if (!(await getAliasById(c.env.DB, id))) throw notFound("Alias not found");
+    await revokeGrantsForAlias(c.env.DB, id);
     await deleteAlias(c.env.DB, id, false);
     log.info("alias_deleted", {
       actor: actorOf(c).email,

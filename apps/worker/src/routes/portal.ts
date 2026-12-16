@@ -22,23 +22,85 @@ import { portalPage } from "../portal/page";
 
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{16,64}$/;
 
-/** Best-effort per-isolate throttle. It raises the cost of scraping; the token is the real defence. */
+/** Best-effort per-isolate throttle. Bounded so distributed IPs never exhaust isolate heap. */
 const WINDOW_MS = 60_000;
 const MAX_PAGE_VIEWS_PER_IP = 240;
 const MAX_BAD_TOKENS_PER_IP = 40;
-const hits = new Map<string, { window: number; pages: number; bad: number }>();
+const MAX_CODE_POLLS_PER_IP = 240;
+const MAX_TRACKED_IPS = 4096;
+const hits = new Map<string, { window: number; pages: number; bad: number; polls: number }>();
 
-function count(ip: string, kind: "pages" | "bad", max: number): void {
+function pruneHits(now: number): void {
+  if (hits.size <= MAX_TRACKED_IPS) return;
+  for (const [key, entry] of hits) {
+    if (now - entry.window > WINDOW_MS) hits.delete(key);
+  }
+  while (hits.size > MAX_TRACKED_IPS) {
+    const oldest = hits.keys().next().value;
+    if (oldest === undefined) break;
+    hits.delete(oldest);
+  }
+}
+
+function count(ip: string, kind: "pages" | "bad" | "polls", max: number): void {
   const now = Date.now();
-  const entry = hits.get(ip) ?? { window: now, pages: 0, bad: 0 };
+  pruneHits(now);
+  const entry = hits.get(ip) ?? { window: now, pages: 0, bad: 0, polls: 0 };
   if (now - entry.window > WINDOW_MS) {
     entry.window = now;
     entry.pages = 0;
     entry.bad = 0;
+    entry.polls = 0;
   }
   entry[kind] += 1;
   hits.set(ip, entry);
   if (entry[kind] > max) throw rateLimited();
+}
+
+const VIEW_SESSION_TTL_MS = 30 * 60_000;
+let ephemeralSecret: string | null = null;
+function ticketSecret(env: AppEnv["Bindings"]): string {
+  if (env.VAPID_PRIVATE_KEY) return env.VAPID_PRIVATE_KEY;
+  if (env.CF_ACCESS_AUD) return env.CF_ACCESS_AUD;
+  if (!ephemeralSecret) {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    ephemeralSecret = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return ephemeralSecret;
+}
+
+async function signViewTicket(env: AppEnv["Bindings"], grantId: string, expMs: number): Promise<string> {
+  const payload = `${grantId}.${expMs}`;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(ticketSecret(env)),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
+  const hex = [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${expMs}.${hex}`;
+}
+
+async function verifyViewTicket(
+  env: AppEnv["Bindings"],
+  grantId: string,
+  ticket: string | undefined,
+): Promise<boolean> {
+  if (!ticket) return false;
+  const dot = ticket.indexOf(".");
+  if (dot <= 0) return false;
+  const expMs = Number(ticket.slice(0, dot));
+  if (!Number.isFinite(expMs) || expMs <= Date.now()) return false;
+  const expected = await signViewTicket(env, grantId, expMs);
+  if (expected.length !== ticket.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i += 1) {
+    diff |= expected.charCodeAt(i) ^ ticket.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 const NO_STORE = {
@@ -56,11 +118,16 @@ function clientIp(headers: Headers): string {
   return headers.get("cf-connecting-ip") ?? headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
 }
 
-async function resolve(c: { env: AppEnv["Bindings"] }, token: string) {
+async function resolve(c: { env: AppEnv["Bindings"] }, token: string, allowAtViewCap = false) {
   const grant = await findGrantByToken(c.env.DB, token);
   if (!grant || grant.revokedAt) return { state: "invalid" as const };
   if (Date.parse(grant.expiresAt) <= Date.now()) return { state: "expired" as const, grant };
-  if (grant.maxViews !== null && grant.views >= grant.maxViews) return { state: "spent" as const, grant };
+  if (
+    grant.maxViews !== null &&
+    (allowAtViewCap ? grant.views > grant.maxViews : grant.views >= grant.maxViews)
+  ) {
+    return { state: "spent" as const, grant };
+  }
   const alias = await getAliasById(c.env.DB, grant.aliasId);
   if (!alias) return { state: "invalid" as const };
   return { state: "open" as const, grant, aliasId: grant.aliasId, alias: alias.address };
@@ -78,44 +145,75 @@ function statusFor(state: "invalid" | "expired" | "spent"): 403 | 404 | 410 {
 export const portalRoute = new Hono<AppEnv>()
   .get("/c/:token", async (c) => {
     const token = c.req.param("token") ?? "";
+    const ip = clientIp(c.req.raw.headers);
+    const lang = c.req.query("lang") ?? "vi";
     if (!TOKEN_SHAPE.test(token)) {
-      count(clientIp(c.req.raw.headers), "bad", MAX_BAD_TOKENS_PER_IP);
-      return c.html(portalPage({ token: "invalid", lang: c.req.query("lang") ?? "vi", expiresAt: null }), 404, {
-        ...NO_STORE,
-        "Content-Security-Policy": PAGE_CSP,
-      });
+      count(ip, "bad", MAX_BAD_TOKENS_PER_IP);
+      return c.html(
+        portalPage({ token: "", lang, expiresAt: null, initialState: "invalid" }),
+        404,
+        { ...NO_STORE, "Content-Security-Policy": PAGE_CSP },
+      );
     }
-    count(clientIp(c.req.raw.headers), "pages", MAX_PAGE_VIEWS_PER_IP);
+    count(ip, "pages", MAX_PAGE_VIEWS_PER_IP);
 
     const found = await resolve(c, token);
     if (found.state !== "open") {
+      if (found.state === "invalid") count(ip, "bad", MAX_BAD_TOKENS_PER_IP);
       log.warn("portal_page_denied", { state: found.state });
-      return c.html(portalPage({ token, lang: c.req.query("lang") ?? "vi", expiresAt: null }), statusFor(found.state), {
-        ...NO_STORE,
-        "Content-Security-Policy": PAGE_CSP,
-      });
+      return c.html(
+        portalPage({ token: "", lang, expiresAt: null, initialState: found.state }),
+        statusFor(found.state),
+        { ...NO_STORE, "Content-Security-Policy": PAGE_CSP },
+      );
     }
 
-    // Only a look is counted, not every poll of the JSON endpoint, or a cap of five views
-    // would be spent by one customer watching the page.
-    await touchGrant(c.env.DB, found.grant.id);
+    // Atomically consume 1 view and mint a viewer session ticket so the customer's page can
+    // poll `/code` even when this open just reached `views === maxViews` (e.g. `maxViews: 1`).
+    const consumed = await touchGrant(c.env.DB, found.grant.id);
+    if (!consumed) {
+      return c.html(
+        portalPage({ token: "", lang, expiresAt: null, initialState: "spent" }),
+        403,
+        { ...NO_STORE, "Content-Security-Policy": PAGE_CSP },
+      );
+    }
+    const ticketExp = Math.min(Date.parse(found.grant.expiresAt), Date.now() + VIEW_SESSION_TTL_MS);
+    const viewTicket = await signViewTicket(c.env, found.grant.id, ticketExp);
     log.info("portal_page_viewed", { grantId: found.grant.id });
-    return c.html(portalPage({ token, lang: c.req.query("lang") ?? "vi", expiresAt: found.grant.expiresAt }), 200, {
-      ...NO_STORE,
-      "Content-Security-Policy": PAGE_CSP,
-    });
+    return c.html(
+      portalPage({ token, lang, expiresAt: found.grant.expiresAt, viewTicket }),
+      200,
+      { ...NO_STORE, "Content-Security-Policy": PAGE_CSP },
+    );
   })
 
   .get("/c/:token/code", async (c) => {
     const token = c.req.param("token") ?? "";
+    const ip = clientIp(c.req.raw.headers);
     if (!TOKEN_SHAPE.test(token)) {
-      count(clientIp(c.req.raw.headers), "bad", MAX_BAD_TOKENS_PER_IP);
+      count(ip, "bad", MAX_BAD_TOKENS_PER_IP);
       return c.json({ state: "invalid" }, { status: 404, headers: { ...NO_STORE } });
     }
+    count(ip, "polls", MAX_CODE_POLLS_PER_IP);
 
-    const found = await resolve(c, token);
+    const rawGrant = await findGrantByToken(c.env.DB, token);
+    if (!rawGrant || rawGrant.revokedAt) {
+      count(ip, "bad", MAX_BAD_TOKENS_PER_IP);
+      return c.json({ state: "invalid" }, { status: 404, headers: { ...NO_STORE } });
+    }
+    const hasTicket = await verifyViewTicket(c.env, rawGrant.id, c.req.header("x-portal-view"));
+    const found = await resolve(c, token, hasTicket);
     if (found.state !== "open") {
       return c.json({ state: found.state }, { status: statusFor(found.state), headers: { ...NO_STORE } });
+    }
+    // Direct `/code` callers that bypassed `GET /c/:token` on a view-capped grant must not
+    // poll forever at `views === 0`: charge the initial look on first direct access.
+    if (!hasTicket && found.grant.maxViews !== null && found.grant.views === 0) {
+      const consumed = await touchGrant(c.env.DB, found.grant.id);
+      if (!consumed) {
+        return c.json({ state: "spent" }, { status: 403, headers: { ...NO_STORE } });
+      }
     }
 
     const now = new Date();

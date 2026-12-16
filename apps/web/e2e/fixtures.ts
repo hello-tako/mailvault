@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /*
  * The local D1 survives between E2E runs, and the app's own behaviour — opening a message
@@ -91,12 +91,20 @@ export async function openFold(scope: Page | Locator, title: string) {
 export async function deleteTestMessage(page: Page, id: string | null) {
   const { randomBytes, createHash } = await import("node:crypto");
   const { execFileSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
   const token = randomBytes(32).toString("hex");
   const hash = createHash("sha256").update(token).digest("hex");
   const now = new Date().toISOString();
   const expires = new Date(Date.now() + 60_000).toISOString();
-  execFileSync("pnpm", ["--filter", "@mailvault/worker", "exec", "wrangler", "d1", "execute", "mail-vault-db", "--local", "--config", "wrangler.dev.jsonc", "--command",
-    `INSERT INTO step_up_grants(token_hash,created_at,expires_at) VALUES('${hash}','${now}','${expires}')`], { stdio: "pipe" });
+  // Minting the grant means starting wrangler, which costs seconds and competes with whatever
+  // else the machine is running. Give it room so a slow spawn cannot starve the assertions that
+  // already passed, and call wrangler directly rather than through a second pnpm resolution.
+  test.setTimeout(60_000);
+  const workerRoot = new URL("../../worker/", import.meta.url);
+  execFileSync(process.execPath, [fileURLToPath(new URL("node_modules/wrangler/bin/wrangler.js", workerRoot)),
+    "d1", "execute", "mail-vault-db", "--local", "--config", "wrangler.dev.jsonc", "--command",
+    `INSERT INTO step_up_grants(token_hash,created_at,expires_at) VALUES('${hash}','${now}','${expires}')`],
+    { cwd: fileURLToPath(workerRoot), stdio: "pipe" });
   const status = await page.evaluate(async ({ messageId, grant }) => {
     const res = await fetch(`/api/messages/${messageId}`, { method: "DELETE", headers: { "x-mailvault": "1", "x-mailvault-stepup": grant } });
     return res.status;

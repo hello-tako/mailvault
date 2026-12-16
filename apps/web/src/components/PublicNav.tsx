@@ -1,0 +1,85 @@
+import { Link, useRoute } from "../lib/router";
+import { lang, setLang, t } from "../lib/i18n";
+import { setTheme, theme } from "../lib/theme";
+import { IconMoon, IconSun, VaultMark } from "./Icons";
+
+export function PublicNav({ authenticated = false }: { authenticated?: boolean }) {
+  const { path } = useRoute();
+  const currentLang = lang();
+  const currentTheme = theme();
+
+  return (
+    <header className="mkt-nav">
+      <div className="mkt-nav-inner">
+        <Link to="/" className="mkt-brand">
+          <VaultMark size={28} />
+          <span>MailVault</span>
+        </Link>
+
+        <nav className="mkt-links" aria-label="Primary">
+          <Link to="/" className={path === "/" ? "active" : ""}>
+            {t("mkt.navProduct")}
+          </Link>
+          <Link to="/pricing" className={path === "/pricing" ? "active" : ""}>
+            {t("mkt.navPricing")}
+          </Link>
+          <a href="/privacy">{t("mkt.navPrivacy")}</a>
+        </nav>
+
+        <div className="mkt-actions">
+          <button
+            type="button"
+            className="ghost small btn-hide-sm"
+            onClick={() => setLang(currentLang === "vi" ? "en" : "vi")}
+          >
+            {currentLang === "vi" ? "EN" : "VI"}
+          </button>
+          <button
+            type="button"
+            className="icon-btn btn-hide-sm"
+            aria-label={t("set.themeLabel")}
+            onClick={() => setTheme(currentTheme === "paper" ? "graphite" : "paper")}
+          >
+            {currentTheme === "paper" ? <IconMoon size={18} /> : <IconSun size={18} />}
+          </button>
+          {authenticated ? (
+            <Link to="/console" className="btn primary small">
+              {t("mkt.openConsole")}
+            </Link>
+          ) : (
+            <>
+              <Link to="/login" className="btn ghost small">
+                {t("mkt.signIn")}
+              </Link>
+              <Link to="/register" className="btn primary small">
+                {t("mkt.getStarted")}
+              </Link>
+            </>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+export function PublicFooter() {
+  return (
+    <footer className="mkt-footer">
+      <div className="mkt-footer-inner">
+        <div className="row" style={{ gap: 8 }}>
+          <VaultMark size={20} />
+          <b>MailVault</b>
+          <span className="faint">BYOC Sovereign Cloud</span>
+        </div>
+        <div className="row wrap" style={{ gap: 18 }}>
+          <Link to="/pricing">{t("mkt.navPricing")}</Link>
+          <Link to="/login">{t("mkt.signIn")}</Link>
+          <Link to="/register">{t("mkt.getStarted")}</Link>
+          <a href="/privacy">{t("mkt.navPrivacy")}</a>
+          <a href="/terms">{t("mkt.navTerms")}</a>
+          <a href="mailto:support@tung.codes">support@tung.codes</a>
+        </div>
+      </div>
+    </footer>
+  );
+}

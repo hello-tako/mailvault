@@ -12,14 +12,18 @@
 
   "routes": [
     { "pattern": "mail.tungjp.store", "custom_domain": true },
-    { "pattern": "mail.omnipos.tech", "custom_domain": true }
+    { "pattern": "mail.omnipos.tech", "custom_domain": true },
+    { "pattern": "mail.tung.codes", "custom_domain": true }
     // The portal hostname `code.tungjp.store` is deliberately NOT listed: this login cannot see the
     // `tungjp.store` zone, so wrangler can neither create nor keep a route for it. It is attached
     // through the API — see DEPLOYMENT.md, "The customer code portal".
   ],
 
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
   },
 
   // Drift check only. This cron reads Cloudflare and updates MailVault's own rows; it
@@ -32,7 +36,13 @@
     "ENVIRONMENT": "production",
     "CF_ACCOUNT_ID": "ef250a88911fd24073cb73d1c07e0218",
     "MAIL_WORKER_NAME": "mail-vault",
-    "APP_ORIGIN": "https://mail.tungjp.store",
+    "APP_ORIGIN": "https://mail.tungjp.store,https://mail.omnipos.tech,https://mail.tung.codes",
+    "SAAS_PUBLIC_HOSTS": "mail.tung.codes",
+    "AUTH_EMAIL_FROM": "noreply@send.tung.codes",
+    "DODO_PAYMENTS_ENV": "live",
+    "DODO_PRODUCT_PRO": "pdt_0NuDiN8lh7whX9kxPp6uk",
+    "DODO_PRODUCT_TEAM": "pdt_0NuDiQQV9OYuMltj5uxB6",
+    "DODO_PRODUCT_AGENCY": "pdt_0NuDiTKzDQJmHHkzFcrKr",
     // The origin printed in a customer's code link: a hostname with no Access in front of it.
     // See DEPLOYMENT.md, "The customer code portal".
     "PORTAL_ORIGIN": "https://code.tungjp.store",
@@ -40,10 +50,15 @@
     "CF_ACCESS_AUD": "61f4423b34844e1a86c2b4680a77549acab6026bb3a0ed78af75d78ff00d10b4",
     "MAX_MESSAGE_BYTES": "20971520",
     "MAX_SENDS_PER_DAY": "50",
-    "ALLOWED_EMAILS": "tungbipdz@gmail.com",
-    "DOMAIN_DENYLIST": "tungjpstore.net,selinow.com,fball.vn,logivn.com",
+    // ALLOWED_EMAILS and DOMAIN_DENYLIST are intentionally kept out of source control (PII):
+    // set them via Cloudflare Worker Secrets/Variables (`wrangler deploy --keep-vars`) and
+    // locally in gitignored `apps/worker/.dev.vars` (see `.dev.vars.example`).
     "DELIVERY_EVENTS_QUEUE": "mail-delivery-events",
-    "DEV_AUTH_BYPASS": "false"
+    "DEV_AUTH_BYPASS": "false",
+    "FPT_AI_BASE_URL": "https://token-api.fpt.ai/v1",
+    "FPT_AI_MODEL": "DeepSeek-V4.1-Flash-1214",
+    "TYPESAFE_BASE_URL": "https://api.typesafe.ai/v1/systemone",
+    "TYPESAFE_MODEL": "jev-latest"
   },
 
   "d1_databases": [
@@ -90,7 +105,8 @@
         "queue": "mail-send-scheduler",
         "max_batch_size": 10,
         "max_batch_timeout": 5,
-        "max_retries": 3
+        "max_retries": 3,
+        "dead_letter_queue": "mail-send-scheduler-dlq"
       },
       {
         "queue": "mail-delivery-events",
@@ -138,6 +154,8 @@
     "directory": "../web/dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
+    // Intentional: index.ts isolates PORTAL_ORIGIN (`code.*` returns 404 outside `/c/*`)
+    // and applies dynamic CSP headers via decorateResponse() before serving static assets.
     "run_worker_first": true
   }
 }

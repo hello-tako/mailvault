@@ -37,14 +37,35 @@ certifies DMARC, SPF, ARC, or a deployment.
   Node accepts it and workerd rejects it. The call needs the digest value `hashAlgo` (`sha256`).
 - This does not block the foundation. Remove the patch once upstream ships an equivalent fix.
 
+## Dependency advisories
+
+The pin cannot move, but three of mailauth 7.1.1's own parsers had published advisories. Scoped
+pnpm overrides in the root `package.json` carry just those to patched releases, leaving mailauth
+itself at 7.1.1:
+
+| Override                   | Resolves to | Floor from the advisory |
+| -------------------------- | ----------- | ----------------------- |
+| `mailauth>nodemailer`      | `10.5.0`    | `10.1.4`                |
+| `mailauth>joi`             | `18.3.2`    | `18.3.1`                |
+| `mailauth>fast-xml-parser` | `5.12.0`    | `5.12.0`                |
+
+`pnpm audit --prod` reports no known vulnerabilities. A guard in the compat suite reads the versions
+mailauth actually resolves — through the real path of its `node_modules` entry, because these
+packages do not export `package.json` — and fails if any falls below its floor. The overrides are
+scoped to `mailauth>` so no other consumer is moved.
+
 ## Upgrade policy
 
 - Do not move `mailauth` past 7.1.1 while the patch is active. First check whether upstream fixed
   the call, then remove or regenerate the patch, then rerun `test/compat/mailauth-workerd.test.ts`.
-- Dependabot covers only GitHub Actions, so npm dependencies are not updated automatically. If npm
-  is ever added, `mailauth` must be ignored above 7.1.1.
-- The compat test guards the pin, the patch entry, the installed version and source, and an RSA
-  valid signature passing under workerd.
+- Checked again on 2026-11-11: **8.0.6 still has the bug**, at `dist/esm/dkim/dkim-verifier.js:546`,
+  and the package was restructured into `dist/esm` + `dist/cjs`, so the patch would not apply
+  either. The pin stays.
+- Dependabot covers npm and GitHub Actions weekly. `.github/dependabot.yml` ignores `mailauth`
+  above 7.1.1, so no automated PR can break the patch. The compat guard is the second line of
+  defence if that ignore is ever removed.
+- The compat test guards the pin, the patch entry, the installed version and source, the parser
+  floors above, and an RSA valid signature passing under workerd.
 
 ## nodejs_compat review
 
@@ -52,6 +73,10 @@ certifies DMARC, SPF, ARC, or a deployment.
   `compatibility_date` stays at `2026-07-02`.
 - Why: `mailauth` imports `node:dns`, `node:crypto`, `node:buffer`, `node:stream`, `node:net`,
   `node:tls`, `node:https`, `node:fs`, and `node:os`. Without the flag workerd does not provide them.
+- `node:dns` is only partially supported and is unavailable in local `wrangler dev`, but it does
+  work in production. MailVault no longer calls it either way: key lookups go over DNS-over-HTTPS
+  (see `SENDER_AUTH_V1.md`). The import remains in the bundle because mailauth requires it at module
+  scope. Raising the compatibility date does not change this.
 - Bundle, at the foundation stage: the production dry-run output was byte-identical with and
   without the flag, at 1497.96 KiB upload and 313.18 KiB gzip, because no production code imported
   `mailauth` yet. The DKIM ingest bundle is measured in `SENDER_AUTH_V1.md`.
@@ -75,6 +100,13 @@ certifies DMARC, SPF, ARC, or a deployment.
   - Ed25519-SHA256 valid passes, and a bit flip fails.
 - Negative control, run once: with the patch removed, the RSA valid case fails with
   `Unknown digest: rsa-sha256`, and the guard fails. This shows the test detects a dropped patch.
+- Key lookups under workerd: six further cases run `verifyDkim` from `src/mail/dkim.ts` with
+  `dohTxtResolver()` pointed at a local DoH server, so the production lookup path itself is
+  exercised inside workerd rather than replaced by an injected DNS map. RSA and Ed25519 passes, a
+  key split across character-strings, a tampered signature, NXDOMAIN and a NOERROR answer with no
+  TXT record.
+- Negative control, run once: filtering on the wrong DNS record type made four of those six cases
+  fail, which shows they detect a broken resolver rather than passing vacuously.
 - Upstream DKIM suite: the 347 `test/dkim` tests from the 7.1.1 source tree pass 347/347 on the
   unpatched package and 347/347 on the installed patched package, with identical test titles.
 - Ingest: `test/integration/sender-auth.integration.test.ts` checks that a forged

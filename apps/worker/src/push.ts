@@ -50,7 +50,9 @@ export function isUsableEndpoint(url: string): boolean {
 
     return (
       hostname === "fcm.googleapis.com" ||
+      hostname.endsWith(".fcm.googleapis.com") ||
       hostname === "updates.push.services.mozilla.com" ||
+      hostname.endsWith(".push.services.mozilla.com") ||
       hostname.endsWith(".notify.windows.com") ||
       hostname.endsWith(".push.apple.com")
     );
@@ -85,7 +87,8 @@ async function vapidAssertion(endpoint: string, cfg: { jwk: JsonWebKey; subject:
   // Every subscriber on one push service gets an identical assertion for the same origin;
   // signing it once per sweep rather than once per device is most of the saving.
   const origin = new URL(endpoint).origin;
-  const cached = assertionCache.get(origin);
+  const cacheKey = `${origin}|${cfg.publicKey}|${cfg.subject}`;
+  const cached = assertionCache.get(cacheKey);
   if (cached && Date.now() - cached.at < ASSERTION_TTL_MS) return cached.value;
   const key = await importJWK(cfg.jwk, "ES256");
   const jwt = await new SignJWT({})
@@ -95,7 +98,7 @@ async function vapidAssertion(endpoint: string, cfg: { jwk: JsonWebKey; subject:
     .setExpirationTime("12h")
     .sign(key);
   const value = `vapid t=${jwt}, k=${cfg.publicKey}`;
-  assertionCache.set(origin, { at: Date.now(), value });
+  assertionCache.set(cacheKey, { at: Date.now(), value });
   return value;
 }
 
@@ -113,14 +116,13 @@ async function pushOne(target: PushTarget, cfg: { jwk: JsonWebKey; subject: stri
     res = await fetchImpl(target.endpoint, {
       method: "POST",
       redirect: "error",
+      signal: AbortSignal.timeout(10_000),
       headers: {
         TTL: "21600",
         Urgency: "high",
+        "Content-Length": "0",
         // `low` told push services to batch — and OTP mail arrived minutes late (measured).
         // `high` asks for prompt delivery; a personal mailbox has no bulk mail to defer. (D6)
-        // Deliberately no `Urgency` header, i.e. RFC 8030's `normal`. Sending `low` told
-        // the push service it may batch this, and a verification code then surfaced as a
-        // notification minutes after the mail was already sitting in the inbox.
         Authorization: await vapidAssertion(target.endpoint, cfg),
       },
       // No body on purpose. An encrypted payload would need the subscription's keys and

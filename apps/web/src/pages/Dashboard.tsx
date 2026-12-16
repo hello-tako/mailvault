@@ -6,6 +6,7 @@ import { relativeTime } from "../lib/format";
 import { splitMailboxes } from "../lib/mailboxes";
 import { t } from "../lib/i18n";
 import { useLiveStatus } from "../lib/live";
+import { IconCloud } from "../components/Icons";
 import { ErrorBanner, SkeletonList } from "../components/ui";
 import { MsgItem } from "../components/MessageRow";
 import { MailStatus, type MailboxStat } from "@mailvault/shared";
@@ -28,6 +29,7 @@ function MailboxCard({ m }: { m: MailboxStat }) {
 export function Dashboard() {
   const { data, error, loading } = useAsync(() => api.dashboard(), []);
   const { data: health } = useAsync(() => api.health(), []);
+  const { data: saas } = useAsync(() => api.saasSession(), []);
   const live = useLiveStatus();
 
   const split = useMemo(() => splitMailboxes(data?.mailboxes ?? []), [data]);
@@ -39,6 +41,7 @@ export function Dashboard() {
 
   const status = health ? (health.ok ? "dash.online" : "dash.degraded") : "dash.checking";
   const unread = data?.unreadMessages ?? 0;
+  const showByocPill = Boolean(saas && !saas.byoc?.connected);
 
   return (
     <div className="page">
@@ -51,8 +54,6 @@ export function Dashboard() {
 
       {data && (
         <>
-          {/* The one band that answers the two questions this app exists for: is anything
-              waiting for me, and is the post still arriving where it should. */}
           <section className="vault">
             <div style={{ minWidth: 0 }}>
               <div className="vault-top">
@@ -72,8 +73,6 @@ export function Dashboard() {
                 <li>
                   <strong>{data.totalAliases}</strong> {t("dash.aliases")}
                 </li>
-                {/* The unread count is never repeated here: the figure above is that number
-                    whenever there is one, and a second copy of it reads as a second fact. */}
                 {latest ? <li>{t("common.last", { at: relativeTime(latest) })}</li> : null}
               </ul>
             </div>
@@ -86,6 +85,17 @@ export function Dashboard() {
               </button>
             </div>
           </section>
+
+          {/* Compact 1-line BYOC setup pill shown only while Cloudflare BYOC is not connected yet */}
+          {showByocPill ? (
+            <Link to="/cloud" className="byoc-pill-strip">
+              <span className="row" style={{ gap: 8, minWidth: 0 }}>
+                <IconCloud size={16} style={{ color: "var(--accent)" }} />
+                <span className="byoc-pill-text">{t("dash.byocPillText")}</span>
+              </span>
+              <span className="byoc-pill-cta">{t("dash.byocPillCta")} →</span>
+            </Link>
+          ) : null}
 
           {health && !health.ok && (
             <div className="banner error">
@@ -128,7 +138,6 @@ export function Dashboard() {
                       n: hidden,
                       plural: t(hidden === 1 ? "dash.wordDomain" : "dash.wordDomains"),
                     })}
-                    {/* Only worth saying when it is not obvious from the count above it. */}
                     {split.empty.length > 0 && split.empty.length !== hidden
                       ? ` ${t("dash.noMailYet", { n: split.empty.length })}`
                       : ""}
@@ -137,7 +146,7 @@ export function Dashboard() {
                     {[...split.overflow, ...split.empty].map((m) => (
                       <Link key={m.domainId} to={`/inbox?domain=${m.domainId}`} className="chip">
                         {m.name}
-                        {m.total > 0 ? ` · ${m.total}` : ""}
+                        {m.total > 0 ? ` (${m.total})` : ""}
                       </Link>
                     ))}
                   </div>

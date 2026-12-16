@@ -10,6 +10,12 @@ updates:
     groups:
       dev-and-minor:
         update-types: ["minor", "patch"]
+    ignore:
+      # mailauth carries a pnpm patch for the RSA digest workerd rejects. 8.0.6 still has the
+      # bug and moved the file the patch applies to, so a bump breaks the frozen install.
+      # Remove this only after regenerating the patch and rerunning the compat suite.
+      - dependency-name: "mailauth"
+        versions: [">7.1.1"]
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5

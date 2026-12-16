@@ -21,8 +21,11 @@
  */
 export interface OutboundAttachment {
   filename: string;
+  originalFilename?: string;
   contentType: string;
   contentBase64: string;
+  inline?: boolean;
+  contentId?: string | null;
 }
 
 export interface OutboundRfc822 {
@@ -47,9 +50,8 @@ export interface OutboundRfc822 {
 
 const NEWLINE = "\r\n";
 
-/** Base64 of UTF-8 bytes, chunked so a large body cannot blow the argument list. */
-function base64Utf8(value: string): string {
-  const bytes = new TextEncoder().encode(value);
+/** Base64 of raw bytes, chunked so a large body cannot blow the argument list. */
+function base64Bytes(bytes: Uint8Array): string {
   let binary = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
@@ -58,32 +60,69 @@ function base64Utf8(value: string): string {
   return btoa(binary);
 }
 
+function base64Utf8(value: string): string {
+  return base64Bytes(new TextEncoder().encode(value));
+}
+
 /** 76-char lines, as the MIME transfer-encoding rules ask for. */
 function foldBase64(encoded: string): string {
+  const clean = encoded.replace(/[\r\n]/g, "");
+  if (clean.length <= 76) return clean;
   const lines: string[] = [];
-  for (let i = 0; i < encoded.length; i += 76) lines.push(encoded.slice(i, i + 76));
+  for (let i = 0; i < clean.length; i += 76) lines.push(clean.slice(i, i + 76));
   return lines.join(NEWLINE);
 }
 
-/** A header value that is not ASCII travels as one encoded-word (RFC 2047). */
-function encodeHeaderValue(value: string): string {
+function stripCrlf(value: string): string {
+  return value.replace(/[\r\n]+/g, " ");
+}
+
+/**
+ * RFC 2047 encoded-words, chunked strictly on whole UTF-8 codepoint boundaries (<= 45 UTF-8 bytes
+ * per encoded-word = 60 base64 chars + 12 wrapper chars = 72 <= 75 RFC 2047 limit) so multi-byte
+ * Vietnamese / CJK characters are never split across adjacent encoded-words.
+ */
+function encodeHeaderValue(rawValue: string): string {
+  const value = stripCrlf(rawValue);
   // eslint-disable-next-line no-control-regex
   if (!/[^\x00-\x7F]/.test(value)) return value;
-  const b64 = base64Utf8(value).replace(/[\r\n]/g, "");
-  // One encoded-word caps at 75 chars; long subjects split across several, space-separated.
-  const budget = 52;
+  const encoder = new TextEncoder();
   const words: string[] = [];
-  for (let i = 0; i < b64.length; i += budget) words.push(`=?UTF-8?B?${b64.slice(i, i + budget)}?=`);
+  let chunkChars = "";
+  let chunkBytes = 0;
+  for (const cp of value) {
+    const len = encoder.encode(cp).byteLength;
+    if (chunkBytes + len > 45 && chunkChars.length > 0) {
+      words.push(`=?UTF-8?B?${base64Utf8(chunkChars)}?=`);
+      chunkChars = cp;
+      chunkBytes = len;
+    } else {
+      chunkChars += cp;
+      chunkBytes += len;
+    }
+  }
+  if (chunkChars.length > 0) {
+    words.push(`=?UTF-8?B?${base64Utf8(chunkChars)}?=`);
+  }
   return words.join(NEWLINE + " ");
 }
 
-function displayAddress(address: string, name?: string): string {
-  if (!name) return address;
-  return `${encodeHeaderValue(name)} <${address}>`;
+function displayAddress(address: string, rawName?: string): string {
+  const name = rawName ? stripCrlf(rawName).trim() : "";
+  if (!name) return stripCrlf(address);
+  // eslint-disable-next-line no-control-regex
+  if (/[^\x00-\x7F]/.test(name)) {
+    return `${encodeHeaderValue(name)} <${stripCrlf(address)}>`;
+  }
+  if (/[<>()[\]:;@\\,".]/.test(name)) {
+    const escaped = name.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    return `"${escaped}" <${stripCrlf(address)}>`;
+  }
+  return `${name} <${stripCrlf(address)}>`;
 }
 
 function addressList(addresses: string[] | undefined): string | null {
-  return addresses && addresses.length > 0 ? addresses.join(", ") : null;
+  return addresses && addresses.length > 0 ? addresses.map(stripCrlf).join(", ") : null;
 }
 
 /** `<a@b>` form the reply headers require; ids are stored bare, so wrap on the way out. */
@@ -110,14 +149,28 @@ function textEntity(contentType: string, value: string): string[] {
  * closed early or carry a second header line, and its content is re-folded rather than copied
  * verbatim, so no line of it can begin the delimiter.
  */
+function encodeRfc2231(name: string): string {
+  const clean = stripCrlf(name).replace(/[/\\]/g, "_");
+  return encodeURIComponent(clean).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
 function attachmentEntity(a: OutboundAttachment): string[] {
-  return [
-    `Content-Type: ${a.contentType}; name="${a.filename}"`,
+  const disposition = a.inline && a.contentId ? "inline" : "attachment";
+  const orig = a.originalFilename ? stripCrlf(a.originalFilename).trim() : "";
+  // eslint-disable-next-line no-control-regex
+  const hasUnicodeName = orig && /[^\x00-\x7F]/.test(orig);
+  const dispFilename = hasUnicodeName
+    ? `filename="${a.filename}"; filename*=UTF-8''${encodeRfc2231(orig)}`
+    : `filename="${a.filename}"`;
+  const headers = [
+    `Content-Type: ${stripCrlf(a.contentType)}; name="${a.filename}"`,
     "Content-Transfer-Encoding: base64",
-    `Content-Disposition: attachment; filename="${a.filename}"`,
-    "",
-    foldBase64(a.contentBase64.replace(/[\r\n]/g, "")),
+    `Content-Disposition: ${disposition}; ${dispFilename}`,
   ];
+  if (a.inline && a.contentId) {
+    headers.push(`Content-ID: <${stripCrlf(a.contentId).replace(/^<|>$/g, "")}>`);
+  }
+  return [...headers, "", foldBase64(a.contentBase64)];
 }
 
 /** Entities laid out under one delimiter, closed the way a multipart body is closed. */
@@ -132,36 +185,49 @@ export function buildOutboundMime(m: OutboundRfc822): string {
     `From: ${displayAddress(m.from, m.fromName)}`,
     `To: ${addressList(m.to) ?? ""}`,
     m.cc && m.cc.length > 0 ? `Cc: ${addressList(m.cc)}` : null,
-    m.replyTo ? `Reply-To: ${m.replyTo}` : null,
+    m.replyTo ? `Reply-To: ${stripCrlf(m.replyTo)}` : null,
     `Subject: ${encodeHeaderValue(m.subject)}`,
     `Date: ${m.date.toUTCString().replace("GMT", "+0000")}`,
-    `Message-ID: ${angle(m.messageId)}`,
-    m.inReplyTo ? `In-Reply-To: ${angle(m.inReplyTo)}` : null,
+    `Message-ID: ${angle(stripCrlf(m.messageId))}`,
+    m.inReplyTo ? `In-Reply-To: ${angle(stripCrlf(m.inReplyTo))}` : null,
     m.references && m.references.length > 0
-      ? `References: ${m.references.map(angle).join(" ")}`
+      ? `References: ${m.references.map((r) => angle(stripCrlf(r))).join(" ")}`
       : null,
     "MIME-Version: 1.0",
-    ...Object.entries(m.extraHeaders ?? {}).map(([k, v]) => `${k}: ${encodeHeaderValue(v)}`),
+    ...Object.entries(m.extraHeaders ?? {}).map(
+      ([k, v]) => `${stripCrlf(k).replace(/:\s*/g, "")}: ${encodeHeaderValue(v)}`,
+    ),
   ];
 
-  const files = m.attachments ?? [];
-  // Files sit at the top level, so the text becomes a nested entity and needs a boundary of its
-  // own; without files the text is the message and the one token is enough.
-  const contentToken = files.length > 0 ? `${token}_alt` : token;
+  const allFiles = m.attachments ?? [];
+  const inlineFiles = m.html ? allFiles.filter((f) => f.inline && f.contentId) : [];
+  const regularFiles = m.html ? allFiles.filter((f) => !(f.inline && f.contentId)) : allFiles;
+
+  const altToken = `${token}_alt`;
+  const relToken = `${token}_rel`;
   const text = textEntity("text/plain", m.text);
-  const content = m.html
+  const htmlPart = m.html
+    ? inlineFiles.length > 0
+      ? multipart(
+          `Content-Type: multipart/related; boundary="${relToken}"`,
+          relToken,
+          [textEntity("text/html", m.html), ...inlineFiles.map(attachmentEntity)],
+        )
+      : textEntity("text/html", m.html)
+    : null;
+  const content = htmlPart
     ? multipart(
-        `Content-Type: multipart/alternative; boundary="${contentToken}"`,
-        contentToken,
-        [text, textEntity("text/html", m.html)],
+        `Content-Type: multipart/alternative; boundary="${regularFiles.length > 0 ? altToken : token}"`,
+        regularFiles.length > 0 ? altToken : token,
+        [text, htmlPart],
       )
     : text;
   const body =
-    files.length === 0
+    regularFiles.length === 0
       ? content
       : multipart(`Content-Type: multipart/mixed; boundary="${token}"`, token, [
           content,
-          ...files.map(attachmentEntity),
+          ...regularFiles.map(attachmentEntity),
         ]);
 
   const head = headers.filter((h): h is string => !!h).join(NEWLINE);

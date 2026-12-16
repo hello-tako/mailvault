@@ -3,9 +3,12 @@ import type { Context } from "hono";
 import { z } from "zod";
 import {
   AuthPolicy,
+  ConfirmationTokenSchema,
   DomainIdsBodySchema,
   PreflightClassification,
-  type DiscoveredZone, ConfirmationTokenSchema } from "@mailvault/shared";
+  isValidLocalPart,
+  type DiscoveredZone,
+} from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
 import { domainDenylist } from "../env";
 import {
@@ -28,10 +31,21 @@ import { getSetting, setSetting } from "../db/settings";
 import { newId } from "../lib/util";
 import { sendOutbound } from "../mail/send";
 import { createAlias, deleteAlias } from "../db/aliases";
+import { drainDeletionJobs, requestAliasPurge } from "../db/deletions";
+import { isApexDnsRecord } from "../provisioning/mx";
 import type { CfDnsRecord } from "../cf/types";
 
 const ZoneIdParam = z.object({ id: z.string().min(1) });
-const SetupRunBody = z.object({ primaryLocal: z.string().trim().min(1).max(64).optional() });
+const SetupRunBody = z.object({
+  primaryLocal: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .transform((v) => v.toLowerCase())
+    .refine(isValidLocalPart, "Invalid or reserved local part")
+    .optional(),
+});
 
 /** The auto-provision switch: "1" means a Sync may itself provision newly discovered zones
  * that preflight clears as READY_TO_PROVISION — never anything with a conflict, because
@@ -63,6 +77,7 @@ async function authorizeTakeovers(
   workerName: string,
   flags: { allowMxTakeover: boolean; allowCatchAllTakeover: boolean },
 ): Promise<void> {
+  if (!flags.allowMxTakeover && !flags.allowCatchAllTakeover) return;
   const client = cfClient(c.env);
   const results = await preflightMany(c.env.DB, client, zoneIds, workerName);
   const eligible = new Set<PreflightClassification>([
@@ -75,7 +90,7 @@ async function authorizeTakeovers(
   // Resolve authorization for the entire batch before any domain can be mutated.
   for (const result of results) {
     if (!eligible.has(result.classification)) continue;
-    const path = await verifyDeliveryPath(client, result.zoneId, workerName);
+    const path = await verifyDeliveryPath(client, result.zoneId, workerName, result.name || undefined);
     if (flags.allowMxTakeover && path.mx.foreign.length > 0)
       await requireStepUp(c, "provision.mx-takeover");
     if (flags.allowCatchAllTakeover && path.foreignCatchAll)
@@ -106,7 +121,7 @@ export const domainsRoute = new Hono<AppEnv>()
       throw asApiError(err);
     }
   })
-  .put("/api/domains/auto-provision", async (c) => {
+  .on(["PUT", "POST"], "/api/domains/auto-provision", async (c) => {
     try {
       const body = await readJson(c, AutoProvisionBody);
       await setSetting(c.env.DB, AUTO_PROVISION_KEY, body.enabled ? "1" : "0");
@@ -242,8 +257,12 @@ export const domainsRoute = new Hono<AppEnv>()
     await requireStepUp(c, "provision.spf-merge");
     const client = cfClient(c.env);
 
-    const records = await client.listDnsRecords(zoneId, "TXT");
-    const spf = records.filter((r) => /^v=spf1/i.test((r.content ?? "").trim()));
+    const records = await client.listDnsRecords(zoneId, "TXT", domain.name);
+    const spf = records.filter(
+      (r) =>
+        isApexDnsRecord(r.name, domain.name) &&
+        /^"?v=spf1(?:\s|"$|$)/i.test((r.content ?? "").trim()),
+    );
     if (spf.length < 2) return c.json({ merged: false, reason: "fewer than two SPF records" });
 
     const merged = mergeSpfRecords(spf.map((r) => r.content ?? ""));
@@ -255,8 +274,8 @@ export const domainsRoute = new Hono<AppEnv>()
       removing: spf.map((r) => ({ id: r.id, name: r.name, content: r.content })),
       creating: merged,
     });
-    const created = await client.createDnsRecord(zoneId, { type: "TXT", name: spf[0]!.name, content: merged });
-    const after = await client.listDnsRecords(zoneId, "TXT");
+    const created = await client.createDnsRecord(zoneId, { type: "TXT", name: domain.name, content: merged });
+    const after = await client.listDnsRecords(zoneId, "TXT", domain.name);
     if (!after.some((r) => r.id === created.id)) {
       await recordProvisioningEvent(c.env.DB, domain.id, "provision:spf_merge", "FAILED", {
         reason: "created record did not appear",
@@ -322,17 +341,30 @@ export const domainsRoute = new Hono<AppEnv>()
 
   /** Did the probe arrive? When it does, the probe alias cleans itself up with it. */
   .get("/api/domains/:id/probe", async (c) => {
+    const { id: zoneId } = ZoneIdParam.parse({ id: c.req.param("id") });
+    const domain = await getDomainByZoneId(c.env.DB, zoneId);
+    if (!domain) throw notFound("Domain not found");
     const aliasId = c.req.query("aliasId") ?? "";
+    if (!aliasId) return c.json({ arrived: false });
+    const sinceIso = new Date(Date.now() - 15 * 60_000).toISOString();
     const arrived = await c.env.DB
       .prepare(
         `SELECT m.id AS mid FROM messages m JOIN aliases a ON a.id = m.alias_id
-         WHERE a.id = ?1 AND m.direction = 'IN' AND m.received_at >= datetime('now', '-15 minutes') LIMIT 1`,
+         WHERE a.id = ?1 AND a.domain_id = ?2
+           AND a.local_part LIKE 'setup-probe-%' AND a.label = 'Setup probe'
+           AND m.direction = 'IN' AND m.received_at >= ?3
+         LIMIT 1`,
       )
-      .bind(aliasId)
+      .bind(aliasId, domain.id, sinceIso)
       .first<{ mid: string }>();
     if (arrived) {
-      // The probe proved the road; its alias and its letter were system artifacts.
-      await deleteAlias(c.env.DB, aliasId, true);
+      // The probe proved the road; schedule durable cleanup of the probe alias and its message.
+      await requestAliasPurge(c.env.DB, aliasId);
+      try {
+        c.executionCtx.waitUntil(drainDeletionJobs(c.env).catch(() => undefined));
+      } catch {
+        /* executionCtx may be absent in isolated unit tests */
+      }
       return c.json({ arrived: true, messageId: arrived.mid });
     }
     return c.json({ arrived: false });
@@ -350,12 +382,13 @@ export const domainsRoute = new Hono<AppEnv>()
     const client = cfClient(c.env);
 
     // Parallel, best-effort: one read failing says something about the token, not the zone.
+    const previewTarget = domain.sendingVia ?? domain.name;
     const [pf, path, txt, sendingPreview, sendingNames, dnsPublic] = await Promise.all([
       preflightZone(client, { zoneId, name: domain.name, status: domain.zoneStatus, type: domain.zoneType }, workerName)
         .catch(() => null),
-      verifyDeliveryPath(client, zoneId, workerName).catch(() => null),
-      client.listDnsRecords(zoneId, "TXT").catch(() => null) as Promise<CfDnsRecord[] | null>,
-      client.previewSending(zoneId, domain.name).catch(() => null),
+      verifyDeliveryPath(client, zoneId, workerName, domain.name).catch(() => null),
+      client.listDnsRecords(zoneId, "TXT", domain.name).catch(() => null) as Promise<CfDnsRecord[] | null>,
+      client.previewSending(zoneId, previewTarget).catch(() => null),
       client.listSendingDomains(zoneId).catch(() => null),
       publicMxResolvable(domain.name),
     ]);
@@ -367,7 +400,10 @@ export const domainsRoute = new Hono<AppEnv>()
         "account') to the token's Zone Resources, and give it Zone → Email Routing Rules → Edit " +
         "and Email Sending → Edit — then reopen this screen.";
 
-    const spfRecords = (txt ?? []).map((r: CfDnsRecord) => r.content ?? "").filter((v: string) => /^v=spf1/i.test(v.trim()));
+    const spfRecords = (txt ?? [])
+      .filter((r: CfDnsRecord) => isApexDnsRecord(r.name, domain.name))
+      .map((r: CfDnsRecord) => r.content ?? "")
+      .filter((v: string) => /^"?v=spf1(?:\s|"$|$)/i.test(v.trim()));
     const sendingEnabled =
       domain.sendingStatus === "ENABLED" ||
       (sendingNames ?? []).some((n: { name?: string; enabled?: boolean }) => n.enabled);

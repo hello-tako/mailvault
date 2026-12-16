@@ -12,7 +12,8 @@ import type {
 } from "./types";
 
 const CF_API_BASE = "https://api.cloudflare.com/client/v4";
-const DEFAULT_PER_PAGE = 100;
+const ZONES_PER_PAGE = 50; // Cloudflare GET /zones enforces max per_page = 50
+const DNS_PER_PAGE = 100;
 const DEFAULT_TIMEOUT_MS = 20_000;
 
 export type CfErrorKind =
@@ -52,7 +53,7 @@ export interface CloudflareClientOptions {
 export interface CloudflareClient {
   hasToken: boolean;
   listAllZones(): Promise<CfZone[]>;
-  listDnsRecords(zoneId: string, type?: string): Promise<CfDnsRecord[]>;
+  listDnsRecords(zoneId: string, type?: string, name?: string): Promise<CfDnsRecord[]>;
   /** Used only by an owner-confirmed MX takeover; the record is audited before deletion. */
   createDnsRecord(zoneId: string, record: { type: string; name: string; content: string; priority?: number }): Promise<CfDnsRecord>;
     deleteDnsRecord(zoneId: string, recordId: string): Promise<void>;
@@ -161,12 +162,12 @@ export function createCloudflareClient(options: CloudflareClientOptions): Cloudf
     (await requestEnvelope<T>(method, path, init)).result;
 
   /** Paginated GET — walks every page and returns the concatenated result array. */
-  async function pagedAll<T>(path: string, extra?: Query): Promise<T[]> {
+  async function pagedAll<T>(path: string, extra?: Query, perPage = DNS_PER_PAGE): Promise<T[]> {
     const out: T[] = [];
     let page = 1;
     for (;;) {
       const env = await requestEnvelope<T[]>("GET", path, {
-        query: { per_page: DEFAULT_PER_PAGE, page, ...extra },
+        query: { per_page: perPage, page, ...extra },
       });
       out.push(...(env.result ?? []));
       const info = env.result_info;
@@ -181,14 +182,22 @@ export function createCloudflareClient(options: CloudflareClientOptions): Cloudf
 
     async listAllZones(): Promise<CfZone[]> {
       const query: Query = options.accountId ? { "account.id": options.accountId } : {};
-      const zones = await pagedAll<CfZone>("/zones", query);
+      const zones = await pagedAll<CfZone>("/zones", query, ZONES_PER_PAGE);
       if (!options.accountId) return zones;
       // account.id filter is applied server-side, but keep defensive filter.
       return zones.filter((z) => !z.account?.id || z.account.id === options.accountId);
     },
 
-    async listDnsRecords(zoneId, type): Promise<CfDnsRecord[]> {
-      return pagedAll<CfDnsRecord>(`/zones/${zoneId}/dns_records`, type ? { type } : undefined);
+    async listDnsRecords(zoneId, type, name): Promise<CfDnsRecord[]> {
+      const query: Query = {
+        ...(type ? { type } : {}),
+        ...(name ? { name } : {}),
+      };
+      return pagedAll<CfDnsRecord>(
+        `/zones/${zoneId}/dns_records`,
+        Object.keys(query).length > 0 ? query : undefined,
+        DNS_PER_PAGE,
+      );
     },
 
     // The one DNS write MailVault needs (plan W3/A5): creating Cloudflare's routing MX as

@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { AuthVerdict, MessageDirection, SendStatus } from "./enums";
+import { AiMailCategorySchema, MessageAiDecisionSchema } from "./ai";
+import { ArcAssessmentSchema, ArcStatusSchema, HomographRiskSchema } from "./mail-v2";
+import { LabelTagSchema } from "./mail-v3";
+import { CalendarRsvpStatusSchema } from "./mail-v4";
 
 /**
  * Message DTOs. `extractedCodes` / `verificationLinks` are stored in D1 as JSON
@@ -56,7 +60,7 @@ export const AuthEvidenceSourceSchema = z.enum([
 
 /** One authentication result with our alignment judgement. */
 export const AuthEvidenceSchema = z.object({
-  mechanism: z.enum(["spf", "dkim", "dmarc"]),
+  mechanism: z.enum(["spf", "dkim", "dmarc", "arc"]),
   outcome: z.string(),
   domain: z.string().nullable(),
   aligned: z.boolean(),
@@ -81,6 +85,8 @@ export const MessageAuthSchema = z.object({
   observed: z.boolean().default(false),
   reasons: z.array(z.string().max(120)).default([]),
   evidence: z.array(AuthEvidenceSchema).max(8).default([]),
+  arc: ArcAssessmentSchema.nullable().optional(),
+  homograph: HomographRiskSchema.nullable().optional(),
 });
 export type MessageAuth = z.infer<typeof MessageAuthSchema>;
 
@@ -140,6 +146,23 @@ export const MessageSummarySchema = z.object({
    * row stands for the whole conversation and the count is what tells you it is not one mail.
    */
   threadCount: z.number().int().nonnegative().optional(),
+  /** Optional System-1 (TypeSafe AI Jev) triage metadata when evaluated. */
+  aiCategory: AiMailCategorySchema.nullable().optional(),
+  aiPhishingProb: z.number().min(0).max(1).nullable().optional(),
+  aiUrgency: z.number().min(0).max(3).nullable().optional(),
+  aiNeedsReply: z.boolean().nullable().optional(),
+  /** Phase 2: Verified BIMI brand avatar URL (strictly gated on AuthVerdict.Trusted). */
+  bimiLogoUrl: z.string().url().nullable().optional(),
+  /** Phase 2: Cryptographic ARC (RFC 8617) chain verdict. */
+  arcStatus: ArcStatusSchema.nullable().optional(),
+  /** Phase 2: True when Homograph / Punycode / Display-Name impersonation was flagged. */
+  spoofSuspicious: z.boolean().optional(),
+  /** Phase 3: Multi-labels, 30-day soft Trash, Spam/Quarantine, Snooze, and mod_seq Delta Sync. */
+  labels: z.array(LabelTagSchema).optional(),
+  trashedAt: z.string().nullable().optional(),
+  isSpam: z.boolean().optional(),
+  snoozedUntil: z.string().nullable().optional(),
+  modSeq: z.number().int().nonnegative().optional(),
 });
 export type MessageSummary = z.infer<typeof MessageSummarySchema>;
 
@@ -186,6 +209,11 @@ export const MessageDetailSchema = MessageSummarySchema.extend({
       startsAt: z.string().nullable(),
       endsAt: z.string().nullable(),
       location: z.string().nullable(),
+      uid: z.string().nullable().optional(),
+      organizer: z.string().nullable().optional(),
+      method: z.string().nullable().optional(),
+      description: z.string().nullable().optional(),
+      rsvpStatus: CalendarRsvpStatusSchema.nullable().optional(),
     })
     .nullable()
     .optional(),
@@ -194,6 +222,12 @@ export const MessageDetailSchema = MessageSummarySchema.extend({
     .object({ name: z.string().nullable(), org: z.string().nullable(), email: z.string().nullable() })
     .nullable()
     .optional(),
+  /** Full calibrated System-1 decision record (TypeSafe AI Jev or fallback). */
+  aiDecision: MessageAiDecisionSchema.nullable().optional(),
+  /** Timestamp when RFC 8058 One-Click Unsubscribe succeeded server-side. */
+  unsubscribedAt: z.string().nullable().optional(),
+  /** Outbound message ID this inbound multipart/report DSN bounce correlates to. */
+  dsnForMessageId: z.string().nullable().optional(),
 });
 export type MessageDetail = z.infer<typeof MessageDetailSchema>;
 

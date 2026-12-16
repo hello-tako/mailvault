@@ -77,17 +77,28 @@ export async function findPasskeyByCredential(db: D1Database, credentialId: stri
 
 export async function addPasskey(
   db: D1Database,
-  input: { credentialId: string; publicKey: string; counter: number; transports: string[] | null; deviceLabel: string | null },
-): Promise<StoredPasskey> {
+  input: {
+    credentialId: string;
+    publicKey: string;
+    counter: number;
+    transports: string[] | null;
+    deviceLabel: string | null;
+    requireEmptyTable?: boolean;
+  },
+): Promise<StoredPasskey | null> {
   const now = nowIso();
   const id = newId();
-  await db
-    .prepare(
-      `INSERT INTO passkeys (id, credential_id, public_key, counter, transports, device_label, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
-    )
+  const sql = input.requireEmptyTable
+    ? `INSERT INTO passkeys (id, credential_id, public_key, counter, transports, device_label, created_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+       WHERE NOT EXISTS (SELECT 1 FROM passkeys)`
+    : `INSERT INTO passkeys (id, credential_id, public_key, counter, transports, device_label, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`;
+  const res = await db
+    .prepare(sql)
     .bind(id, input.credentialId, input.publicKey, input.counter, JSON.stringify(input.transports ?? []), input.deviceLabel, now)
     .run();
+  if ((res.meta.changes ?? 0) === 0) return null;
   return {
     id,
     credentialId: input.credentialId,
@@ -107,7 +118,12 @@ export async function removePasskey(db: D1Database, id: string): Promise<boolean
 
 export async function touchPasskey(db: D1Database, id: string, counter: number): Promise<void> {
   await db
-    .prepare(`UPDATE passkeys SET counter = ?2, last_used_at = ?3 WHERE id = ?1`)
+    .prepare(
+      `UPDATE passkeys
+          SET counter = CASE WHEN ?2 > counter THEN ?2 ELSE counter END,
+              last_used_at = ?3
+        WHERE id = ?1`,
+    )
     .bind(id, counter, nowIso())
     .run();
 }

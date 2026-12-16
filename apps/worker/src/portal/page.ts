@@ -103,7 +103,8 @@ function render(o) {
 
 async function poll() {
   try {
-    const r = await fetch('/c/' + TOKEN + '/code', { cache: 'no-store' });
+    const headers = VIEW_TICKET ? { 'x-portal-view': VIEW_TICKET } : undefined;
+    const r = await fetch('/c/' + TOKEN + '/code', { cache: 'no-store', headers });
     render(await r.json());
   } catch (e) {
     statusEl.textContent = T.waiting;
@@ -118,8 +119,12 @@ copyEl.addEventListener('click', async () => {
   setTimeout(() => { copyEl.textContent = T.copy; }, 1400);
 });
 
-poll();
-timer = setInterval(poll, 5000);
+if (INITIAL_STATE && INITIAL_STATE !== 'open') {
+  render({ state: INITIAL_STATE });
+} else {
+  poll();
+  timer = setInterval(poll, 5000);
+}
 
 if (EXPIRES) {
   const at = Date.parse(EXPIRES);
@@ -128,11 +133,19 @@ if (EXPIRES) {
 }
 `;
 
-export function portalPage(input: { token: string; lang: string; expiresAt: string | null }): string {
+export function portalPage(input: {
+  token: string;
+  lang: string;
+  expiresAt: string | null;
+  viewTicket?: string | null;
+  initialState?: "open" | "invalid" | "expired" | "spent";
+}): string {
   const key: keyof typeof STRINGS = input.lang === "en" ? "en" : "vi";
   const t = STRINGS[key];
   const bootstrap = `const TOKEN = ${JSON.stringify(input.token)}; const LANG = ${JSON.stringify(key)}; const EXPIRES = ${JSON.stringify(
     input.expiresAt,
+  )}; const VIEW_TICKET = ${JSON.stringify(input.viewTicket ?? null)}; const INITIAL_STATE = ${JSON.stringify(
+    input.initialState ?? "open",
   )}; const STRINGS = ${JSON.stringify({ vi: STRINGS.vi, en: STRINGS.en })};`;
   return `<!doctype html><html lang="${key}"><head>
 <meta charset="utf-8">

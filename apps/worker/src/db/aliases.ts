@@ -56,11 +56,21 @@ export async function listAliases(
   view: AliasListView = "active",
 ): Promise<Alias[]> {
   const like = q ? `%${q.toLowerCase().replace(/\s+/g, "%")}%` : null;
+  // One pass over the mail, grouped by alias, instead of two correlated counts per alias.
+  // The unread count used to be answered by idx_messages_unread, which carries no alias_id:
+  // SQLite read every unread message in the vault and threw away the other aliases' rows,
+  // once per alias — 182k rows read for a screen of 119 badges.
   const sql = `
     SELECT a.*, d.name AS domain_name,
-      (SELECT COUNT(*) FROM messages m WHERE m.alias_id = a.id AND ${visibleMessageSql()}) AS message_count,
-      (SELECT COUNT(*) FROM messages m WHERE m.alias_id = a.id AND ${visibleMessageSql()} AND m.is_read = 0) AS unread_count
+      COALESCE(c.message_count, 0) AS message_count,
+      COALESCE(c.unread_count, 0) AS unread_count
     FROM aliases a JOIN domains d ON d.id = a.domain_id
+    LEFT JOIN (
+      SELECT m.alias_id, COUNT(*) AS message_count,
+             SUM(CASE WHEN m.is_read = 0 THEN 1 ELSE 0 END) AS unread_count
+      FROM messages m WHERE ${visibleMessageSql()}
+      GROUP BY m.alias_id
+    ) c ON c.alias_id = a.id
     WHERE (?2 = 'all' OR (?2 = 'archived' AND a.archived = 1) OR (?2 = 'active' AND a.archived = 0))
       AND (?1 IS NULL OR lower(a.address) LIKE ?1 OR lower(COALESCE(a.label,'')) LIKE ?1 OR lower(COALESCE(a.notes,'')) LIKE ?1)
     ORDER BY a.pinned DESC, a.created_at DESC`;
@@ -142,6 +152,7 @@ export async function setAliasStatus(
 export interface AliasPatch {
   label?: string | null;
   notes?: string | null;
+  signatureHtml?: string | null;
   pinned?: boolean;
   archived?: boolean;
 }
@@ -156,6 +167,7 @@ export async function updateAlias(db: D1Database, id: string, patch: AliasPatch)
   };
   if ("label" in patch) put("label", patch.label ?? null);
   if ("notes" in patch) put("notes", patch.notes ?? null);
+  if ("signatureHtml" in patch) put("signature_html", patch.signatureHtml ?? null);
   if ("pinned" in patch) put("pinned", patch.pinned ? 1 : 0);
   if ("archived" in patch) put("archived", patch.archived ? 1 : 0);
   if (sets.length === 0) return;

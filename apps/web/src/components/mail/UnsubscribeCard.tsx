@@ -1,30 +1,79 @@
+import { useState } from "react";
+import { api, ApiClientError } from "../../lib/api";
 import { t } from "../../lib/i18n";
 
-/**
- * The unsubscribe the sender offered.
- *
- * Only for a message whose sender authentication aligned. An unsubscribe address is
- * attacker-authored text like any other link, and the one thing it proves when it is hit is
- * that a live human read the mail — which is precisely what a forger is buying. So an
- * unverified sender gets a line explaining why nothing is offered, not a button.
- */
-export function UnsubscribeCard({ url, mailto, oneClick }: { url: string | null; mailto: string | null; oneClick: boolean }) {
+export function UnsubscribeCard({
+  messageId,
+  url,
+  mailto,
+  oneClick,
+  unsubscribedAt,
+}: {
+  messageId?: string;
+  url: string | null;
+  mailto: string | null;
+  oneClick: boolean;
+  unsubscribedAt?: string | null;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [doneAt, setDoneAt] = useState<string | null>(unsubscribedAt ?? null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function runOneClick() {
+    if (!messageId || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.oneClickUnsubscribe(messageId);
+      setDoneAt(res.unsubscribedAt);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : t("common.error"),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="card unsubscribe mt">
       <div className="row spread wrap" style={{ gap: 10 }}>
         <div style={{ minWidth: 0 }}>
           <strong>{t("msg.unsubscribe")}</strong>
           <div className="faint" style={{ fontSize: 13 }}>
-            {oneClick ? t("msg.unsubscribeOneClick") : t("msg.unsubscribeLink")}
+            {doneAt
+              ? t("msg.unsubscribeDone")
+              : oneClick
+                ? t("msg.unsubscribeOneClick")
+                : t("msg.unsubscribeLink")}
           </div>
+          {error ? (
+            <div className="faint" style={{ color: "var(--danger)", fontSize: 12, marginTop: 4 }}>
+              {error}
+            </div>
+          ) : null}
         </div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          {url ? (
+          {oneClick && url && messageId && !doneAt ? (
+            <button
+              type="button"
+              className="small primary"
+              disabled={busy}
+              onClick={() => void runOneClick()}
+            >
+              {busy ? t("common.working") : t("msg.unsubscribeOneClickBtn")}
+            </button>
+          ) : null}
+          {url && (!oneClick || !messageId) && !doneAt ? (
             <a className="small primary" href={url} target="_blank" rel="noopener noreferrer nofollow">
               {t("msg.unsubscribeGo")}
             </a>
           ) : null}
-          {mailto ? (
+          {mailto && !doneAt ? (
             <a className="small ghost" href={mailto}>
               {t("msg.unsubscribeMail")}
             </a>

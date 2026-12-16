@@ -1,6 +1,7 @@
 import type { AuthVerdict, ExtractedCode, PortalGrant } from "@mailvault/shared";
 import { newId, nowIso, randomToken } from "../lib/util";
 import type { PortalCandidate } from "../portal/code";
+import { visibleMessageSql } from "./visibility";
 
 /**
  * Grants: the only thing a customer is ever given.
@@ -92,11 +93,26 @@ export async function findGrantByToken(db: D1Database, token: string): Promise<P
   return row ? toGrant(row) : null;
 }
 
-/** One more pair of eyes on the code, recorded so a link can be capped. */
-export async function touchGrant(db: D1Database, id: string): Promise<void> {
+/** One more pair of eyes on the code, recorded atomically so a link can be capped without races. */
+export async function touchGrant(db: D1Database, id: string): Promise<boolean> {
+  const now = nowIso();
+  const { meta } = await db
+    .prepare(
+      `UPDATE portal_grants
+          SET views = views + 1, last_seen_at = ?2
+        WHERE id = ?1 AND revoked_at IS NULL AND expires_at > ?2
+          AND (max_views IS NULL OR views < max_views)`,
+    )
+    .bind(id, now)
+    .run();
+  return Number(meta.changes ?? 0) > 0;
+}
+
+/** Revoke all active portal grants for an alias when the alias is deleted or purged. */
+export async function revokeGrantsForAlias(db: D1Database, aliasId: string): Promise<void> {
   await db
-    .prepare(`UPDATE portal_grants SET views = views + 1, last_seen_at = ?2 WHERE id = ?1`)
-    .bind(id, nowIso())
+    .prepare(`UPDATE portal_grants SET revoked_at = ?2 WHERE alias_id = ?1 AND revoked_at IS NULL`)
+    .bind(aliasId, nowIso())
     .run();
 }
 
@@ -128,6 +144,7 @@ export async function portalCandidates(db: D1Database, aliasId: string, sinceIso
       `SELECT id, received_at, auth_verdict, extracted_codes_json
          FROM messages
         WHERE alias_id = ?1 AND direction = 'IN' AND received_at >= ?2
+          AND ${visibleMessageSql("messages")}
           AND extracted_codes_json IS NOT NULL AND extracted_codes_json <> '[]'
         ORDER BY received_at DESC LIMIT 25`,
     )

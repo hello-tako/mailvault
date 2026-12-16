@@ -19,7 +19,7 @@ const URL_CHAR = /^[A-Za-z0-9._~:/?#[\]@!$&'()*+;=%,-]$/;
 const CUT_MID_URL = /[?&=%#/,+]$/;
 /** A folded tail is only believable when it carries query syntax a sentence does not. */
 const URLISH_TAIL = /[?&=%#]/;
-const ANCHOR_RE = /<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+const ANCHOR_RE = /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))[^>]*>([\s\S]*?)<\/a>/gi;
 
 const KEYWORDS = [
   "verify",
@@ -39,7 +39,7 @@ const KEYWORDS = [
   "authorize",
 ];
 
-const TRACKING_HOSTS = ["doubleclick", "mailchimp", "sendgrid", "list-manage", "track.", "/open.", "/click.", "utm"];
+const TRACKING_HOSTS = ["doubleclick", "mailchimp", "sendgrid", "list-manage", "track.", "/open.", "/click."];
 
 /**
  * Query parameters that carry the real destination when a sender wraps a link. Deliberately
@@ -249,9 +249,9 @@ export function extractLinks(text: string, html?: string | null): VerificationLi
   // Anchors from HTML (href + visible anchor text).
   if (html) {
     for (const m of html.matchAll(ANCHOR_RE)) {
-      const href = m[1];
+      const href = m[1] ?? m[2] ?? m[3];
       if (!href || !/^https?:\/\//i.test(href)) continue; // skip mailto:/#
-      add(href, m[2]?.replace(/\s+/g, " "));
+      add(href, m[4]?.replace(/\s+/g, " "));
     }
   }
 

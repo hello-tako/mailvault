@@ -5,7 +5,7 @@
  * second, unaccessed copy of private mail. Navigations are network-first and fall back
  * to the cached shell only when offline.
  */
-const CACHE = "mailvault-shell-v1";
+const CACHE = "mailvault-shell-v7";
 const SHELL_URLS = ["/", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -23,6 +23,10 @@ self.addEventListener("activate", (event) => {
 
 async function cacheLater(request, response) {
   if (!response || !response.ok || response.type !== "basic") return;
+  if (request.mode === "navigate") {
+    const ct = (response.headers.get("content-type") || "").toLowerCase();
+    if (!ct.includes("text/html")) return;
+  }
   const cache = await caches.open(CACHE);
   await cache.put(request, response.clone());
 }
@@ -174,6 +178,7 @@ async function newMailNote() {
     tag: "mailvault-new-mail",
     renotify: true,
     url: "/#/messages/" + picked.id,
+    messageId: picked.id,
   };
 }
 
@@ -181,15 +186,20 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     newMailNote().then((note) =>
       self.registration.showNotification(note.title, {
-        actions: [
-          { action: "read", title: "Mark read" },
-          { action: "archive", title: "File" },
-        ],
+        ...(note.messageId
+          ? {
+              actions: [
+                { action: "read", title: "Mark read" },
+                { action: "archive", title: "File" },
+              ],
+            }
+          : {}),
         body: note.body,
         icon: "/icons/icon-192.png",
         badge: "/icons/icon-192.png",
         tag: note.tag,
-        data: { url: note.url },
+        renotify: Boolean(note.renotify),
+        data: { url: note.url, messageId: note.messageId || null },
       }),
     ),
   );
@@ -197,7 +207,7 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   const note = event.notification;
-  const id = note.data && note.data.url ? String(note.data.url).split("/").pop() : null;
+  const id = note.data && note.data.messageId ? String(note.data.messageId) : null;
   if (event.action === "read" || event.action === "archive") {
     // D3: act without opening anything. Same-origin fetches carry the CSRF header the app
     // itself uses; a failed action is a no-op — the app remains the source of truth.
@@ -205,7 +215,7 @@ self.addEventListener("notificationclick", (event) => {
       (async () => {
         try {
           if (event.action === "read" && id) {
-            await fetch(`/api/messages/${id}/read`, {
+            await fetch(`/api/messages/${encodeURIComponent(id)}/read`, {
               method: "PATCH",
               headers: { "content-type": "application/json", "x-mailvault": "1" },
               body: JSON.stringify({ isRead: true }),
@@ -227,15 +237,18 @@ self.addEventListener("notificationclick", (event) => {
   }
   note.close();
   const target = (event.notification.data && event.notification.data.url) || "/";
+  const targetUrl = new URL(target, self.location.origin).href;
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+    self.clients.matchAll({ type: "window", includeUncontrolled: false }).then((clients) => {
       for (const client of clients) {
         if ("navigate" in client) {
-          void client.navigate(target);
-          return client.focus();
+          return client
+            .navigate(targetUrl)
+            .then(() => client.focus())
+            .catch(() => self.clients.openWindow(targetUrl));
         }
       }
-      return self.clients.openWindow(target);
+      return self.clients.openWindow(targetUrl);
     }),
   );
 });

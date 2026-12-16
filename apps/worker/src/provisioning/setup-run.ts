@@ -1,8 +1,8 @@
 import type { Env } from "../env";
-import { PreflightClassification } from "@mailvault/shared";
+import { PreflightClassification, SendingStatus } from "@mailvault/shared";
 import { createCloudflareClient, type CloudflareClient } from "../cf/api-client";
 import { CloudflareApiError } from "../cf/api-client";
-import { getDomainByZoneId, setDomainSendingVia } from "../db/domains";
+import { getDomainByZoneId, setDomainSending, setDomainSendingVia } from "../db/domains";
 import { createAlias } from "../db/aliases";
 import { provisionDomain } from "./provisioner";
 import { preflightZone, verifyDeliveryPath } from "./preflight";
@@ -152,15 +152,18 @@ export async function runFullSetup(
   // 4 — Sending: subdomain by default, so the strict DMARC lands where nothing else sends.
   const names = await client.listSendingDomains(zoneId);
   const enabled = names.find((n: { enabled?: boolean }) => n.enabled);
+  let enabledSendingName: string | null = null;
+  let enabledSendingTag: string | null = null;
   if (enabled) {
-    steps.push({ id: "sending", status: "skipped", detail: String((enabled as { name?: string }).name ?? domain.name) });
+    enabledSendingName = String((enabled as { name?: string }).name ?? domain.name);
+    enabledSendingTag = (enabled as { tag?: string | null }).tag ?? null;
+    steps.push({ id: "sending", status: "skipped", detail: enabledSendingName });
   } else {
     const sendName = `send.${domain.name}`;
     const preview = await client.previewSending(zoneId, sendName).catch(() => null);
     const dmarcConflict =
       preview?.errors?.some((e: { code?: string }) => ["dmarc.multiple", "dmarc.incompatible"].includes(e.code ?? "")) ?? false;
     if (dmarcConflict) {
-      // A decision, not a convenience: stop here, the rest still works.
       steps.push({
         id: "sending",
         status: "blocked",
@@ -168,7 +171,9 @@ export async function runFullSetup(
       });
     } else {
       try {
-        await client.enableSending(zoneId, sendName);
+        const created = await client.enableSending(zoneId, sendName);
+        enabledSendingName = created?.name ?? sendName;
+        enabledSendingTag = created?.tag ?? null;
         steps.push({ id: "sending", status: "ok", detail: `${sendName} (DNS written by Cloudflare)` });
       } catch (err) {
         steps.push({
@@ -180,18 +185,34 @@ export async function runFullSetup(
     }
   }
 
-  // 5 — Sending-via: answers leave under the subdomain when one was enabled.
+  // 5 — Sending-via: point at the enabled subdomain only when one is actually active, and
+  // immediately persist ENABLED status so sending works right away without a manual refresh.
   const fresh = await getDomainByZoneId(db, zoneId);
-  if (fresh?.sendingVia) {
-    steps.push({ id: "sending-via", status: "skipped", detail: fresh.sendingVia });
+  if (!enabledSendingName) {
+    steps.push({ id: "sending-via", status: "skipped", detail: fresh?.sendingVia ?? "sending not enabled" });
+  } else if (enabledSendingName.toLowerCase() === domain.name.toLowerCase()) {
+    await setDomainSending(db, domain.id, {
+      sendingStatus: SendingStatus.Enabled,
+      sendingTag: enabledSendingTag,
+    });
+    steps.push({ id: "sending-via", status: "skipped", detail: domain.name });
   } else {
-    const sendName = `send.${domain.name}`;
-    await setDomainSendingVia(db, domain.id, sendName);
-    steps.push({ id: "sending-via", status: "ok", detail: sendName });
+    if (fresh?.sendingVia !== enabledSendingName) {
+      await setDomainSendingVia(db, domain.id, enabledSendingName);
+    }
+    await setDomainSending(db, domain.id, {
+      sendingStatus: SendingStatus.Enabled,
+      sendingTag: enabledSendingTag,
+    });
+    steps.push({
+      id: "sending-via",
+      status: fresh?.sendingVia === enabledSendingName ? "skipped" : "ok",
+      detail: enabledSendingName,
+    });
   }
 
   // 6 — Verify, from inside and out.
-  const path = await verifyDeliveryPath(client, zoneId, opts.workerName);
+  const path = await verifyDeliveryPath(client, zoneId, opts.workerName, domain.name);
   const dns = await publicMxResolvable(domain.name);
   const delivering = path.routing && path.catchAllOurs;
   steps.push({

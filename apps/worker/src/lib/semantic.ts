@@ -4,10 +4,13 @@ import { getSetting, setSetting } from "../db/settings";
 import { recordLateSemanticWrite } from "../db/deletions";
 import { newId } from "./util";
 import { log } from "./logging";
+import { stripHtmlToText } from "../mail/preview";
 
 export const SEMANTIC_SETTING = "semanticSearch";
 /** Enough of the body to match on meaning, short enough to stay cheap. */
 export const EMBED_CHARS = 900;
+/** Minimum cosine similarity threshold so unrelated emails are not padded into search results. */
+const MIN_SEMANTIC_SCORE = 0.35;
 /** Vectorize accepts up to 100 ids per delete call. */
 const DELETE_BATCH = 100;
 const INDEX_LEASE_MS = 60_000;
@@ -181,7 +184,9 @@ export async function searchMessageIds(env: Env, query: string, limit = 25): Pro
     const [vector] = await embed(env, [query.trim()]);
     if (!vector) return [];
     const matches = await env.VECTORIZE!.query(vector, { topK: limit, returnMetadata: "none" });
-    return (matches.matches ?? []).map((m) => String(m.id));
+    return (matches.matches ?? [])
+      .filter((m) => typeof m.score !== "number" || m.score >= MIN_SEMANTIC_SCORE)
+      .map((m) => String(m.id));
   } catch (err) {
     log.warn("semantic_search_failed", { error: err instanceof Error ? err.message : "error" });
     return [];
@@ -248,11 +253,16 @@ export async function indexStoredMessage(env: Env, messageId: string): Promise<b
   if (!row?.parsed_r2_key) return false;
   const obj = await env.MAIL_BUCKET.get(row.parsed_r2_key);
   if (!obj) return false;
-  const parsed = (await obj.json()) as { text?: string | null };
+  const parsed = (await obj.json()) as { text?: string | null; html?: string | null };
+  const body = parsed.text?.trim()
+    ? parsed.text
+    : parsed.html
+      ? stripHtmlToText(parsed.html)
+      : null;
   return indexMessage(env, messageId, {
     subject: row.subject,
     sender: row.header_from,
-    body: parsed.text ?? null,
+    body,
   });
 }
 
@@ -274,14 +284,30 @@ export async function backfill(
 ): Promise<{ indexed: number; remaining: number }> {
   if (!ready(env)) return { indexed: 0, remaining: 0 };
   const { results } = await env.DB.prepare(
-    `SELECT id FROM messages m WHERE embedded_at IS NULL AND ${visibleMessageSql()} ORDER BY received_at DESC LIMIT ?1`,
+    `SELECT id, subject, header_from, parsed_r2_key FROM messages m WHERE embedded_at IS NULL AND ${visibleMessageSql()} ORDER BY received_at DESC LIMIT ?1`,
   )
     .bind(batch)
-    .all<{ id: string }>();
+    .all<{
+      id: string;
+      subject: string | null;
+      header_from: string | null;
+      parsed_r2_key: string | null;
+    }>();
 
   let indexed = 0;
   for (const row of results ?? []) {
-    if (await indexStoredMessage(env, row.id)) indexed += 1;
+    if (await indexStoredMessage(env, row.id)) {
+      indexed += 1;
+      continue;
+    }
+    // Prevent empty/un-parseable rows from starving subsequent backfill pages forever.
+    if (!row.parsed_r2_key && !embedText({ subject: row.subject, sender: row.header_from, body: null })) {
+      await env.DB.prepare(
+        `UPDATE messages SET embedded_at = 'SKIPPED' WHERE id = ?1 AND embedded_at IS NULL`,
+      )
+        .bind(row.id)
+        .run();
+    }
   }
   const counts = await indexedCount(env.DB);
   return { indexed, remaining: Math.max(0, counts.total - counts.indexed) };

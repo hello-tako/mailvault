@@ -15,19 +15,26 @@ import { isPortalHost } from "./portal/link";
 import { consumeDeliveryEvents } from "./mail/delivery";
 import { pushToAll } from "./push";
 import { Elapsed, writeMetric } from "./lib/metrics";
-import { recordOpsFailure } from "./lib/ops-alert";
+import { recordOpsFailure, sendWatchdogDriftAlert } from "./lib/ops-alert";
 import { MailboxHub, notifyNewMail, notifySendFailed } from "./live/hub";
 import { log } from "./lib/logging";
 import { runWatchdog } from "./provisioning/watchdog";
 import { getSetting, setSetting } from "./db/settings";
 import { backfillFtsBodies } from "./mail/fts-backfill";
-import { processScheduledSend } from "./mail/scheduled";
+import { processScheduledSend, sweepOverdueScheduledSends } from "./mail/scheduled";
 import { isNotificationMuted } from "./db/notifications";
-import { digestDueAt, isQuietAt, parseQuietHours } from "./lib/quiet-hours";
+import { digestDueAt, isQuietAt, localDay, parseQuietHours } from "./lib/quiet-hours";
 import { drainDeletionJobs } from "./db/deletions";
+import { purgeExpiredTrash } from "./db/messages";
+import { wakeDueSnoozedMessages } from "./db/snooze";
+import { sweepExpiredStagedAttachments } from "./db/staged-attachments";
+import { resolveAutoTriageAiConfig } from "./db/ai";
+import { analyzeAndPersistMessageDecision } from "./ai/triage";
+import { MailTimerWorkflow } from "./workflows/mail-timer";
+import { MailboxShard } from "./storage/mailbox-shard";
 
-// Durable Object classes must be exported from the entry module.
-export { MailboxHub };
+// Durable Object and Cloudflare Workflow classes must be exported from the entry module.
+export { MailboxHub, MailboxShard, MailTimerWorkflow };
 
 // One router instance per isolate is safe: Hono is stateless and env is per-request.
 const app = createApp();
@@ -52,7 +59,28 @@ export default {
         }),
       );
     }
-    if (url.pathname === "/api" || url.pathname.startsWith("/api/") || url.pathname.startsWith("/c/")) {
+    if (url.hostname.toLowerCase().startsWith("mta-sts.")) {
+      if (request.method === "GET" && url.pathname === "/.well-known/mta-sts.txt") {
+        return decorateResponse(env, request.url, await app.fetch(request, env, ctx));
+      }
+      return decorateResponse(
+        env,
+        request.url,
+        new Response("Not found", {
+          status: 404,
+          headers: { "content-type": "text/plain; charset=utf-8", "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" },
+        }),
+      );
+    }
+    if (
+      url.pathname === "/api" ||
+      url.pathname.startsWith("/api/") ||
+      url.pathname.startsWith("/c/") ||
+      url.pathname === "/privacy" ||
+      url.pathname === "/terms" ||
+      url.pathname === "/.well-known/jmap" ||
+      url.pathname === "/.well-known/mta-sts.txt"
+    ) {
       const res = await app.fetch(request, env, ctx);
       return decorateResponse(env, request.url, res);
     }
@@ -141,12 +169,40 @@ export default {
       log.error("deletion_drain_failed", { error: err instanceof Error ? err.message : "error" });
     }
 
+    try {
+      const swept = await sweepOverdueScheduledSends(env);
+      if (swept > 0) log.info("scheduled_sends_swept", { swept });
+    } catch (err) {
+      log.error("scheduled_sends_sweep_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
+    try {
+      const purgedTrash = await purgeExpiredTrash(env.DB, 30);
+      if (purgedTrash > 0) log.info("trash_auto_purged", { purgedTrash });
+    } catch (err) {
+      log.warn("trash_auto_purge_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
+    try {
+      const { wokenIds } = await wakeDueSnoozedMessages(env);
+      if (wokenIds.length > 0) log.info("snoozed_cron_woken", { count: wokenIds.length });
+    } catch (err) {
+      log.warn("snoozed_cron_wake_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
+    try {
+      const expiredStaged = await sweepExpiredStagedAttachments(env.DB, env.MAIL_BUCKET);
+      if (expiredStaged > 0) log.info("staged_attachments_swept", { expiredStaged });
+    } catch (err) {
+      log.warn("staged_attachments_sweep_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
     // Plan C1: until the whole archive carries a searchable body, spend a slice of each
     // hourly run backfilling from R2. Self-terminating: once nothing is left, the switch
     // in app_settings turns it off for good.
     try {
       if ((await getSetting(env.DB, "ftsBodyBackfill")) !== "done") {
-        const fts = await backfillFtsBodies(env.DB, env.MAIL_BUCKET, 800);
+        const fts = await backfillFtsBodies(env.DB, env.MAIL_BUCKET, 150);
         if (fts.remaining === 0) {
           await setSetting(env.DB, "ftsBodyBackfill", "done");
           log.info("fts_body_backfill_done", { processed: fts.processed });
@@ -158,6 +214,26 @@ export default {
       log.warn("fts_body_backfill_failed", {
         error: err instanceof Error ? err.message : "error",
       });
+    }
+
+    // D2: the hour the quiet window ends is the digest hour — send only when at least one
+    // unmuted message was suppressed during quiet hours, regardless of Cloudflare API token.
+    try {
+      const now = new Date();
+      const quiet = parseQuietHours(await getSetting(env.DB, "quietHours"));
+      if (quiet && digestDueAt(quiet, now, await getSetting(env.DB, "lastDigestDay"))) {
+        const pending = (await getSetting(env.DB, "quietHoursPending")) === "1";
+        await setSetting(env.DB, "lastDigestDay", localDay(now, quiet.tzOffsetMin));
+        if (pending) {
+          await setSetting(env.DB, "quietHoursPending", "0");
+          ctx.waitUntil(
+            Promise.allSettled([pushToAll(env, env.DB), notifyNewMail(env)]).then(() => undefined),
+          );
+          log.info("quiet_hours_digest_sent", {});
+        }
+      }
+    } catch (err) {
+      log.warn("quiet_hours_digest_failed", { error: err instanceof Error ? err.message : "error" });
     }
 
     const token = env.CLOUDFLARE_API_TOKEN;
@@ -180,22 +256,14 @@ export default {
       if (report.drifted.length > 0) {
         const day = new Date().toISOString().slice(0, 10);
         if ((await getSetting(env.DB, "lastDriftAlertDay")) !== day) {
-          await setSetting(env.DB, "lastDriftAlertDay", day);
           ctx.waitUntil(
-            recordOpsFailure(env, "ingest-commit", `watchdog drift: ${report.drifted.join(", ")}`).catch(() => undefined),
+            sendWatchdogDriftAlert(env, report.drifted)
+              .then(async (sent) => {
+                if (sent) await setSetting(env.DB, "lastDriftAlertDay", day);
+              })
+              .catch(() => undefined),
           );
         }
-      }
-
-      // D2: the hour the quiet window ends is the digest hour — one push, then the phone
-      // says what piled up, through the same content-free path as any new mail.
-      const quiet = parseQuietHours(await getSetting(env.DB, "quietHours"));
-      if (quiet && digestDueAt(quiet, new Date(), await getSetting(env.DB, "lastDigestDay"))) {
-        await setSetting(env.DB, "lastDigestDay", new Date().toISOString().slice(0, 10));
-        ctx.waitUntil(
-          Promise.allSettled([pushToAll(env, env.DB), notifyNewMail(env)]).then(() => undefined),
-        );
-        log.info("quiet_hours_digest_sent", {});
       }
 
       log.info("watchdog_run", {
@@ -238,21 +306,44 @@ async function consumeIngestBatch(
       if (result.status === "stored") {
         // A muted alias or sender keeps its mail — only the interruption is withheld, and
         // the choice is read after the commit so it can never affect delivery either.
+        const msgRow = await env.DB.prepare(`SELECT header_from FROM messages WHERE id = ?1`)
+          .bind(result.messageId)
+          .first<{ header_from: string | null }>();
         const muted = await isNotificationMuted(env.DB, {
           aliasId: message.body.aliasId,
           envelopeFrom: message.body.envelopeFrom,
+          headerFrom: msgRow?.header_from ?? null,
         });
         const quiet = parseQuietHours(await getSetting(env.DB, "quietHours"));
         if (muted) {
           writeMetric(env, "notify", { outcome: "skipped", reason: "muted" });
         } else if (quiet && isQuietAt(quiet, new Date())) {
           // Quiet hours (D2): the mail is stored, the interruption waits for the digest.
+          await setSetting(env.DB, "quietHoursPending", "1");
           writeMetric(env, "notify", { outcome: "skipped", reason: "quiet_hours" });
         } else {
           // Notify only after the mail is durable, and detached: a slow or dead push
           // endpoint must never affect delivery or make the message retry.
           ctx.waitUntil(
             Promise.allSettled([pushToAll(env, env.DB), notifyNewMail(env)]).then(() => undefined),
+          );
+        }
+
+        if (result.dsnFailedOutboundId) {
+          ctx.waitUntil(notifySendFailed(env).catch(() => undefined));
+        }
+
+        // Detached System-1 (TypeSafe AI Jev) triage when configured: never blocks delivery ack.
+        const autoAi = await resolveAutoTriageAiConfig(env);
+        if (autoAi) {
+          const messageId = result.messageId;
+          ctx.waitUntil(
+            analyzeAndPersistMessageDecision(env, messageId, autoAi).catch((err) => {
+              log.warn("auto_triage_jev_failed", {
+                messageId,
+                error: err instanceof Error ? err.message : "error",
+              });
+            }),
           );
         }
       }

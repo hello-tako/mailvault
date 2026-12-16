@@ -1,1373 +1,835 @@
 /*
- * Components. Every rule here reads from tokens.css — a colour, size or curve that is not
- * a token does not belong in this file.
+ * MailVault Workspace — Material Design 3 Component Primitives
+ * Flat tonal hierarchy, pill CTAs, crisp 1px hairlines, and 44px mobile touch ergonomics.
  */
 
-/* ── Buttons ──────────────────────────────────────────────────────────── */
-
+/* ── Buttons ───────────────────────────────────────────────────────────────── */
 button,
-.btn {
-  position: relative;
+.btn,
+.button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  font: 650 var(--text-sm)/1.1 var(--font-ui);
-  letter-spacing: -0.005em;
-  color: var(--text);
-  background: var(--surface-2);
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 9px 14px;
-  min-height: 38px;
+  background: var(--surface);
+  color: var(--text);
+  font: 600 var(--text-sm) / 1 var(--font-ui);
   cursor: pointer;
-  touch-action: manipulation;
-  box-shadow: var(--edge);
-  transition:
-    background-color var(--dur-1) var(--ease-out),
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background var(--dur-1) var(--ease-out),
     border-color var(--dur-1) var(--ease-out),
-    color var(--dur-1) var(--ease-out),
-    transform var(--dur-1) var(--ease-out),
-    box-shadow var(--dur-1) var(--ease-out);
+    box-shadow var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
 }
-button:hover:not(:disabled) { background: var(--surface-3); border-color: var(--border-strong); text-decoration: none; }
-button:active:not(:disabled) { transform: translateY(1px) scale(0.99); }
-button:disabled { opacity: 0.45; cursor: default; }
 
-/*
- * Primary is the light end of the scale, not a coloured fill: the only saturated colour in
- * this interface is jade, and jade must keep meaning "verified". A blue gradient button
- * would be decoration that competes with the one fact worth colouring.
- */
-button.primary {
+button:hover:not(:disabled),
+.btn:hover,
+.button:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+
+button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+button.primary,
+.btn.primary,
+.button.primary {
   background: var(--primary);
-  border-color: transparent;
+  border-color: var(--primary);
   color: var(--primary-ink);
-  font-weight: 750;
-  box-shadow: var(--shadow-2), inset 0 1px 0 rgb(255 255 255 / 0.22);
-}
-button.primary:hover:not(:disabled) { background: var(--primary-press); border-color: transparent; }
-
-button.danger { background: transparent; border-color: var(--danger-line); color: var(--danger); }
-button.danger:hover:not(:disabled) { background: var(--danger-tint); border-color: var(--danger-line); }
-
-button.ghost { background: transparent; border-color: transparent; color: var(--muted); box-shadow: none; }
-button.ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
-
-button.small { padding: 6px 10px; font-size: var(--text-xs); min-height: 30px; border-radius: var(--radius-sm); }
-button.block { width: 100%; }
-
-/* A button that is working should not look idle. */
-button[aria-busy="true"]::after {
-  content: "";
-  width: 12px;
-  height: 12px;
-  border: 2px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-  opacity: 0.6;
-  animation: spin var(--dur-3) linear infinite;
 }
 
-/* ── Fields ────────────────────────────────────────────────────────────── */
+button.primary:hover:not(:disabled),
+.btn.primary:hover,
+.button.primary:hover {
+  background: var(--primary-press);
+  border-color: var(--primary-press);
+}
 
-/*
- * Below 16px iOS Safari zooms the whole page when an input is focused, which is how a mail
- * client ends up looking sideways. Inputs therefore never inherit a small size.
- */
-input, select, textarea {
-  font: inherit;
-  font-size: 16px;
+button.tonal,
+.btn.tonal {
+  background: var(--accent-tint);
+  border-color: transparent;
+  color: var(--accent);
+}
+
+button.tonal:hover:not(:disabled),
+.btn.tonal:hover {
+  background: var(--surface-3);
+}
+
+button.ghost,
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+button.ghost:hover:not(:disabled),
+.btn.ghost:hover {
+  background: var(--surface-2);
   color: var(--text);
-  background: var(--sunken);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 10px 12px;
-  width: 100%;
-  min-height: var(--tap);
-  transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
 }
-input::placeholder, textarea::placeholder { color: var(--faint); }
-input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover:not(:disabled) { border-color: var(--border-strong); }
-input:focus, select:focus, textarea:focus {
+
+button.danger,
+.btn.danger {
+  background: var(--danger-tint);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+
+button.danger:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #ffffff;
+}
+
+button.small,
+.btn.small,
+.button.small {
+  min-height: 34px;
+  padding: 0 13px;
+  font-size: 13px;
+  gap: 6px;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  line-height: 1;
+  border-radius: 50%;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+  text-decoration: none;
+}
+
+/* ── Form Controls ─────────────────────────────────────────────────────────── */
+input:not([type="checkbox"]):not([type="radio"]),
+textarea,
+select {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: 400 var(--text-base) / 1.4 var(--font-ui);
+  transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+
+textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):focus,
+textarea:focus,
+select:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: var(--ring);
 }
-textarea { resize: vertical; line-height: var(--leading-body); }
 
-label { display: block; font-size: var(--text-xs); font-weight: 700; color: var(--muted); margin-bottom: 5px; }
-.field { min-width: 0; }
-/* Why a name was refused, next to the field rather than in a banner after the click. */
-.field-problem { font-size: var(--text-xs); font-weight: 650; color: var(--danger); margin-top: 5px; }
-input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px rgb(255 122 122 / 0.16); }
-
-/* A select that looks like one: the browser default arrow is invisible on a dark field. */
-select {
-  appearance: none;
-  padding-right: 34px;
-  background-image:
-    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position: calc(100% - 18px) calc(50% + 1px), calc(100% - 13px) calc(50% + 1px);
-  background-size: 5px 5px, 5px 5px;
-  background-repeat: no-repeat;
-}
-select option { background: var(--surface); color: var(--text); }
-
-input[type="checkbox"] {
-  appearance: none;
-  width: 20px;
-  height: 20px;
-  min-height: 0;
-  flex: none;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  background: var(--sunken);
-  display: inline-grid;
-  place-content: center;
+input[type="checkbox"],
+input[type="radio"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
   cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
-}
-input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
-input[type="checkbox"]:checked::after {
-  content: "";
-  width: 11px;
-  height: 6px;
-  margin-top: -2px;
-  border: 2px solid var(--accent-ink);
-  border-top: 0;
-  border-right: 0;
-  transform: rotate(-45deg);
 }
 
-.search {
-  padding-left: 38px;
-  background-image: var(--icon-search);
-  background-repeat: no-repeat;
-  background-position: 12px center;
-  background-size: 16px 16px;
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
-/* A `type="search"` field is drawn by the browser, not by this stylesheet: iOS gives it a
-   round inset field of its own, which would sit inside the one already drawn here. */
-input[type="search"] { appearance: none; -webkit-appearance: none; }
 
-/* ── Surfaces ──────────────────────────────────────────────────────────── */
-
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: var(--space-2);
-  box-shadow: var(--shadow-1), var(--edge);
-  overflow: hidden;
+.field > label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
 }
-.card--flush { padding: 0; overflow: visible; }
-.card > :first-child { margin-top: 0; }
-.card > :last-child { margin-bottom: 0; }
 
-.list-head {
+.field .hint {
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.search-pill {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px var(--space-2);
-  border-bottom: 1px solid var(--border);
+  width: 100%;
+  height: 46px;
+  border-radius: var(--radius-pill);
   background: var(--surface-2);
-  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+  border: 1px solid transparent;
+  padding: 0 14px;
+  gap: 10px;
+  transition: background var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
 }
-.list-head h2 { margin: 0; font-size: var(--text-lg); }
-.list-head .head-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
-/* ── Status vocabulary ─────────────────────────────────────────────────── */
+.search-pill:focus-within {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: var(--shadow-2);
+}
 
+.search-pill input {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-height: 36px;
+  box-shadow: none !important;
+  font-size: 15px;
+}
+
+.search-pill .kbd-hint {
+  font: 600 11px / 1 var(--mono);
+  color: var(--faint);
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+/* Segmented control */
+.seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+  gap: 2px;
+}
+
+.seg > button {
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.seg > button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-1);
+}
+
+/* ── Surfaces & Cards ──────────────────────────────────────────────────────── */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+}
+
+.card-subtle {
+  background: var(--sunken);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+/* ── Badges & Pills ────────────────────────────────────────────────────────── */
 .pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  padding: 3px 10px;
   border-radius: var(--radius-pill);
-  font-size: var(--text-2xs);
-  font-weight: 750;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  border: 1px solid var(--border);
-  color: var(--muted);
-}
-.pill.ready, .pill.accent { color: var(--ok); border-color: var(--ok-line); background: var(--ok-tint); }
-.pill.conflict { color: var(--warn); border-color: var(--warn-line); background: var(--warn-tint); }
-.pill.error { color: var(--danger); border-color: var(--danger-line); background: var(--danger-tint); }
-.pill.neutral { color: var(--muted); background: var(--surface-2); }
-/* A status is a fact, so it gets a dot that carries the same colour as the text. */
-.pill.ready::before, .pill.conflict::before, .pill.error::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.badge {
-  font-size: var(--text-2xs);
-  font-weight: 650;
-  padding: 3px 7px;
-  border-radius: 7px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  white-space: nowrap;
-}
-/* A detected code is the payload of the message: it gets the loudest small thing here. */
-.badge.mono {
-  font-family: var(--mono);
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--text);
-  background: var(--accent-tint);
-  border-color: var(--ok-line);
-}
-.addr { font-size: var(--text-sm); overflow-wrap: anywhere; }
-
-.chipset { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--space-1); }
-.chip {
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  padding: 5px 11px;
-  color: var(--muted);
-  transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
-}
-.chip:hover { text-decoration: none; color: var(--text); border-color: var(--accent); background: var(--accent-tint); }
-
-.banner {
-  padding: 11px 13px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  margin-bottom: var(--space-2);
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  overflow-wrap: anywhere;
-  animation: rise var(--dur-2) var(--ease-out) both;
-}
-.banner.error { color: var(--danger); border-color: var(--danger-line); background: var(--danger-tint); }
-.banner.ok { color: var(--ok); border-color: var(--ok-line); background: var(--ok-tint); }
-
-/* ── Controls row ──────────────────────────────────────────────────────── */
-
-/*
- * Filters share lines instead of stacking one control per row: tabs, the mailbox picker, the
- * search field and the two view controls on as few lines as they can make. A grid with fixed
- * slots put every control on its own row, which cost the list ~90px of chrome before any mail
- * appeared.
- */
-.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: var(--space-2); }
-.toolbar .tabs { flex: 0 0 auto; }
-.toolbar .search { flex: 1 1 220px; min-width: 0; }
-/* The two controls that decide how the same mail is arranged, kept together at the end of the
-   line so they read as settings of the list rather than as two more filters. */
-.toolbar-tools { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; margin-left: auto; }
-.toolbar-tools .icon { width: 34px; padding-inline: 0; text-align: center; font-size: var(--text-base); line-height: 1; }
-/* The mailbox picker gets whatever width is left; a truncated domain name is still
-   selectable, and it never pushes the search box onto a third line by itself. The small
-   basis is deliberate: a flex line breaks on base sizes before anything shrinks, so a
-   190px basis pushed the picker onto its own row as soon as the tab labels were wide
-   enough (which they are under Linux's default font, where this test failed). */
-.toolbar .mailbox-select { flex: 1 1 110px; min-width: 0; width: auto; }
-
-/* The inbox filters stay reachable while scrolling a long list of mail. */
-.toolbar--sticky {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  padding: 8px 0;
-  margin: 0 calc(var(--space-2) * -1) var(--space-2);
-  padding-inline: var(--space-2);
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(14px) saturate(1.3);
-  border-bottom: 1px solid transparent;
-  transition: border-color var(--dur-2) var(--ease-out);
-}
-.toolbar--sticky:has(+ *) { border-bottom-color: var(--border-soft); }
-
-/*
- * Wrapping, not scrolling: five filters do not fit one line on a handset, and a strip that
- * scrolls without a scrollbar hides a control the owner cannot see to look for.
- */
-.tabs {
-  display: inline-flex;
-  flex-wrap: wrap;
-  max-width: 100%;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--sunken);
-}
-.tabs button {
-  flex: 0 0 auto;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  min-height: 40px;
-  padding: 0 13px;
-  white-space: nowrap;
-  color: var(--muted);
-  box-shadow: none;
-}
-.tabs button:hover:not(.active) { background: var(--surface-2); color: var(--text); }
-.tabs button.active {
-  background: var(--surface);
-  color: var(--text);
-  font-weight: 750;
-  box-shadow: var(--shadow-1), inset 0 0 0 1px var(--border);
-}
-
-/*
- * Five tabs on a handset: the strip still wraps rather than scrolls (see the note above),
- * but a second line of filters pushes the mail itself down the page, which is the one thing
- * this screen is judged on. The badges beside each label are the last thing that keeps them
- * from fitting — see the note on `.tab-count`, where they are given up.
- */
-@media (max-width: 640px) {
-  .tabs { gap: 1px; padding: 2px; }
-  .tabs button { padding: 0 8px; font-size: var(--text-xs); }
-}
-
-/* ── Message list ──────────────────────────────────────────────────────── */
-
-/*
- * One line on a desktop, two on a phone — the grammar every mail client settled on, because a
- * list is scanned vertically and every extra line halves what fits on the screen. This row used
- * to be three lines tall (sender, then `alias · domain`, then preview, then a chip), which put
- * five messages where twenty of these fit.
- *
- * A row may say: who, what it says, when, and the few marks that change what opening it means.
- * Everything else is a property of the message and waits inside it — the alias is said only when
- * it tells two rows apart, and a status is a coloured word rather than a bordered pill so the
- * line stays one line.
- */
-.msglist { list-style: none; margin: 0; padding: 0; }
-.msg { position: relative; border-bottom: 1px solid var(--border-soft); }
-.msg:last-child { border-bottom: 0; }
-.msg-row {
-  position: relative;
-  display: grid;
-  /* Phone first, as everywhere else in this file: who and when on the first line, what it says
-     on the second. Still half the height of the row this replaces. The tick and the star span
-     both lines rather than sitting on the first, so their finger-sized hit areas widen the row
-     no further than its own text does. */
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  grid-template-areas:
-    "check star sender time"
-    "check star line   line";
-  align-items: center;
-  gap: 1px 10px;
-  min-height: 0;
-  padding: 7px 12px;
-  transition: background-color var(--dur-1) var(--ease-out);
-}
-.msg-row:hover { background: var(--surface-2); }
-.msg:has(.msg-link:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
-
-/* The authentication verdict is the one fact worth painting on the row itself. */
-.msg::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: transparent;
-}
-.msg[data-verdict="TRUSTED"]::after { background: var(--ok); }
-.msg[data-verdict="UNVERIFIED"]::after { background: var(--warn); }
-.msg[data-verdict="SPOOFED"]::after { background: var(--danger); }
-
-/* The controls sit above the link's overlay, so a tap on them is not also a tap on the row. */
-.msg-check, .star, .msg-code { position: relative; z-index: 1; }
-.msg-check { grid-area: check; display: flex; align-items: center; }
-.star { grid-area: star; min-height: 0; background: none; border: 0; padding: 8px 4px; line-height: 1; font-size: 15px; color: var(--faint); cursor: pointer; }
-.star.is-on { color: var(--warn); }
-.msg-sender {
-  grid-area: sender;
-  min-width: 0;
+  font-size: 12px;
   font-weight: 600;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.3;
   white-space: nowrap;
 }
-.msg-line { grid-area: line; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-/* Deliberately not positioned: the overlay below then resolves against the row, which is what
-   makes the whole line — including the space with no text in it — the tap target. It takes the
-   line's remaining width so the code at its end lands in one column across rows. */
-.msg-link { flex: 1 1 auto; display: flex; align-items: baseline; gap: 8px; min-width: 0; color: inherit; }
-.msg-link::after { content: ""; position: absolute; inset: 0; z-index: 0; }
-.msg-link:hover { text-decoration: none; }
-/* Six characters is the point at which each of these stops being debris and starts being a
-   truncated word; below it the row shows a bracket where a mailbox name should be. */
-.msg-subject { flex: 0 1 auto; min-width: 6ch; color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The snippet yields first: on a wide line it is the one text a row can be found without. */
-.msg-preview { flex: 0 4 auto; min-width: 0; color: var(--faint); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Below the width where a row becomes one line, the snippet goes altogether: the line has room
-   for what the message is and where it landed, and it is the least of the three. */
-@media (max-width: 699px) {
-  .msg-preview { display: none; }
-}
-.msg-alias { flex: 0 2 auto; min-width: 6ch; color: var(--faint); font-family: var(--font-mono); font-size: var(--text-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A rule's tag is the owner's own words and can be as long as they wrote it, so it gives way
-   rather than pushing the row past the edge of the screen. */
-.msg-tag { flex: 0 1 auto; min-width: 0; color: var(--faint); font-size: var(--text-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.msg-file { flex: 0 0 auto; color: var(--faint); font-size: var(--text-2xs); }
-.msg-warn { flex: 0 0 auto; color: var(--danger); font-size: var(--text-2xs); font-weight: 700; }
-.msg-state { flex: 0 0 auto; font-size: var(--text-2xs); font-weight: 650; }
-.msg-state.ok { color: var(--ok); }
-.msg-state.warn { color: var(--warn); }
-.msg-state.error { color: var(--danger); }
-.msg-state.muted { color: var(--faint); }
-.msg-time { grid-area: time; color: var(--faint); font-size: var(--text-2xs); font-weight: 600; white-space: nowrap; }
 
-/* The code stays reachable from the list — that was the point of putting it there — but as a
-   word of monospaced text, not a bordered chip that forces the row to two lines. */
-.msg-code {
-  flex: 0 0 auto;
-  min-height: 0;
-  border: 0;
-  padding: 8px 0;
-  background: none;
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  font-weight: 700;
-  letter-spacing: 0.03em;
+.pill.ready,
+.pill.ok {
+  background: var(--ok-tint);
+  color: var(--ok);
+}
+
+.pill.accent {
+  background: var(--accent-tint);
   color: var(--accent);
-  cursor: pointer;
-}
-.msg-code:hover { text-decoration: underline; }
-.msg-code.is-copied { color: var(--ok); }
-
-/*
- * A finger on a phone: the app's 44px floor is written for a control that owns its own line,
- * and inside a 56px mail row it would spend the whole row on the star alone. So the three
- * controls in a row keep their text height and take the row's surrounding padding as their
- * box instead — bigger to hit, and the row is thumb-height either way.
- */
-@media (pointer: coarse) {
-  label.msg-check, .msg-row .star { padding: 11px 7px; margin: -11px -4px; }
-  .msg-code { padding: 11px 0; margin: -11px 0; }
-  /* A row that carries the code has spent its width on the thing you can act on. Where it
-     arrived is next to go — a two-letter address is not information — and the message itself
-     still spells it out. */
-  .msg-line:has(.msg-code) .msg-alias { display: none; }
 }
 
-/*
- * Unread is a weight and a dot, not a painted band. The band was the single loudest thing on the
- * screen — an inbox is mostly unread at first glance — and it spent the accent colour on state
- * that the rail already carries.
- */
-.msg.unread .msg-sender { color: var(--text); font-weight: 750; }
-.msg.unread .msg-subject { font-weight: 650; }
-.msg.unread .msg-sender::before {
-  content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  margin-right: 7px;
-  vertical-align: middle;
+.pill.conflict,
+.pill.warn {
+  background: var(--warn-tint);
+  color: var(--warn);
 }
-.msg.unread .msg-time { color: var(--accent); }
-/* The row whose message is open in the pane beside it. */
-.msg.is-active > .msg-row { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
-.msg.is-active .msg-subject { color: var(--text); }
 
-/* A row that arrived while the tab was open announces itself once, then settles. */
-.msg.is-live > .msg-row { animation: sweep var(--dur-3) var(--ease-out) 1; }
-
-
-/* ── Entity rows (aliases, domains) ────────────────────────────────────── */
-
-/*
- * One entity per line, and its actions folded until the line is engaged: five full-size
- * buttons per alias made the list of things busier than the things. On a phone the identity
- * and its counts share two lines — name and status, then address and how much has arrived —
- * because four lines per alias meant three aliases per screen. One markup for both lists.
- */
-.entity { border-bottom: 1px solid var(--border-soft); padding: 10px var(--space-2); transition: background-color var(--dur-1) var(--ease-out); }
-.entity:last-child { border-bottom: 0; }
-.entity:is(:hover, .is-open) { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
-.entity-summary { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 10px; cursor: pointer; }
-.entity-id { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
-.entity-title { flex: 1 1 100%; display: flex; align-items: baseline; gap: 10px; justify-content: space-between; }
-.entity-name { font-weight: 750; letter-spacing: -0.01em; min-width: 0; overflow-wrap: anywhere; }
-.entity-addr { color: var(--muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
-/* The note is the owner's own sentence about an alias: worth its space when the row is open,
-   not worth a third of every row when it is not. */
-.entity-note {
-  flex: 1 1 100%;
-  color: var(--faint);
-  font-size: var(--text-sm);
-  display: none;
+.pill.error,
+.pill.danger {
+  background: var(--danger-tint);
+  color: var(--danger);
 }
-.entity.is-open .entity-note { display: block; }
-.entity-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--text-2xs); font-weight: 600; color: var(--muted); }
-.entity-toggle {
-  flex: 0 0 auto;
-  align-self: start;
-  font-size: 17px;
-  line-height: 1;
-  letter-spacing: 1.5px;
-  padding: 6px 9px;
-  color: var(--faint);
-}
-.entity-toggle[aria-expanded="true"] { color: var(--text); background: var(--surface-3); }
 
-/* `0fr` rather than `display: none`, so the folded controls keep their tab order and
-   `:focus-within` can unfold them — see components/ui.tsx:Row. */
-.entity-fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--dur-2) var(--ease-out), opacity var(--dur-1) var(--ease-out); }
-.entity-actions { display: flex; flex-wrap: wrap; gap: 8px; min-height: 0; overflow: hidden; }
-.entity-actions > * { flex: 0 0 auto; text-align: center; }
-/* A select is not a button: it must not stretch to the row's width, but it keeps the
-   16px text that stops iOS Safari from zooming the page when it is focused. */
-.entity-actions select { width: auto; min-height: 38px; padding: 6px 30px 6px 10px; font-size: 16px; }
-/*
- * The air above the actions, and the end of clipping, both belong to the *revealed*
- * state. Padding on the clipped element would keep a 10px hole open while folded (a
- * border-box height of 0 plus 10px of padding is 10px of box), and an always-clipping box
- * would cut off the More menu's popover — the failure mode where the DOM reports success
- * and the owner sees nothing.
- */
-.entity:is(.is-open, :focus-within) > .entity-fold > .entity-actions { padding-top: 11px; overflow: visible; }
-@media (hover: hover) {
-  .entity:hover > .entity-fold > .entity-actions { padding-top: 11px; overflow: visible; }
-}
-.entity.is-open > .entity-fold,
-.entity:focus-within > .entity-fold { grid-template-rows: 1fr; opacity: 1; }
-@media (hover: hover) {
-  .entity:hover > .entity-fold { grid-template-rows: 1fr; opacity: 1; }
-}
-.entity-details { margin-top: 6px; animation: rise var(--dur-2) var(--ease-out) both; }
-
-/* ── Popovers ──────────────────────────────────────────────────────────── */
-
-/* Row actions that do not deserve a button each. Anchored to the row, so the card must
-   not clip it; `menu-up` flips it when the row sits near the bottom of the screen. */
-.menu { position: relative; flex: 0 0 auto; }
-.menu-pop {
-  position: absolute;
-  z-index: 45;
-  top: calc(100% + 6px);
-  right: 0;
-  min-width: 196px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px;
+.pill.neutral {
   background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-3);
-  transform-origin: top right;
-  animation: pop var(--dur-1) var(--spring) both;
+  color: var(--muted);
 }
-.menu-pop.menu-up { top: auto; bottom: calc(100% + 6px); transform-origin: bottom right; }
-/* Anchored to the trigger's right edge, unless that would push the panel off the left of
-   a narrow window — then it anchors to the left edge instead. */
-.menu-pop.menu-left { right: auto; left: 0; transform-origin: top left; }
-.menu-pop button {
-  justify-content: flex-start;
-  text-align: left;
-  background: transparent;
-  border: 0;
-  min-height: var(--tap);
-  box-shadow: none;
-  font-weight: 650;
-}
-.menu-pop button:hover:not(:disabled) { background: var(--surface-3); }
-.menu-pop button.danger { color: var(--danger); }
-.menu-pop button.danger:hover:not(:disabled) { background: var(--danger-tint); }
 
-/* ── Sheets and dialogs ────────────────────────────────────────────────── */
-
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgb(4 6 10 / 0.66);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: 0;
-  z-index: 50;
-  animation: fade var(--dur-2) var(--ease-out) both;
-}
-/* Phone: a bottom sheet within thumb reach, scrollable, home-indicator safe. */
-.modal {
-  position: relative;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  padding: var(--space-3) var(--space-2) calc(var(--space-3) + env(safe-area-inset-bottom));
-  width: 100%;
-  max-width: 580px;
-  max-height: 88dvh;
-  overflow-y: auto;
-  box-shadow: var(--shadow-3);
-  animation: sheet var(--dur-3) var(--ease-out) both;
-}
-.modal h2 { margin-bottom: var(--space-2); }
-.modal .field { margin-bottom: var(--space-2); }
-.modal .row-end { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
-.modal .row-end button { flex: 1 1 auto; min-height: var(--tap); }
-
-/* ── Tables ────────────────────────────────────────────────────────────── */
-
-.table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
-th {
-  text-align: left;
-  color: var(--faint);
-  font-weight: 800;
-  font-size: var(--text-2xs);
-  text-transform: uppercase;
-  letter-spacing: var(--track-eyebrow);
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-td { padding: 12px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; }
-tr:last-child td { border-bottom: 0; }
-/* ── Reading surfaces ──────────────────────────────────────────────────── */
-
-/*
- * An OTP is the only thing in a message worth displaying large, and the only thing worth
- * copying without selecting. It sits in a well so it reads as data, not as prose.
- */
-.code-card {
-  position: relative;
-  background: var(--sunken);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: var(--space-2);
+/* ── Banners & Notices ─────────────────────────────────────────────────────── */
+.banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  overflow: hidden;
-}
-.code-card::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 3px;
-  background: linear-gradient(var(--accent), var(--accent-dim));
-}
-.code-card .code {
-  font-family: var(--font-mono);
-  font-size: var(--text-code);
-  font-weight: 700;
-  line-height: var(--leading-tight);
-  letter-spacing: 0.06em;
-  overflow-wrap: anywhere;
-}
-.code-card button { min-height: var(--tap); padding: 9px 16px; }
-
-/*
- * Verification links: the address itself is the thing being judged, so it is shown in
- * full and wraps rather than scrolling. The action row out-specifies `button.small`
- * because a 30px target on a phone is not a target.
- */
-.link-card { display: flex; flex-direction: column; gap: 9px; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
-.link-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.link-title { font-weight: 750; }
-.link-host { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--muted); overflow-wrap: anywhere; }
-.link-via { font-size: var(--text-xs); font-weight: 650; color: var(--warn); }
-.link-url {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  background: var(--sunken);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 9px 11px;
-  overflow-wrap: anywhere;
-  color: var(--text);
-}
-.link-card .row > button, .link-card .row > a {
-  min-height: var(--tap);
-  display: inline-flex;
-  align-items: center;
-  padding: 9px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  text-decoration: none;
-  font-size: var(--text-sm);
-  font-weight: 650;
-}
-
-/*
- * text/plain, block by block: paragraphs flow, indented blocks keep their columns and
- * scroll inside themselves instead of widening the page.
- */
-.text-body {
-  background: var(--surface);
-  border: 1px solid var(--border);
+  padding: 12px 16px;
   border-radius: var(--radius);
-  padding: var(--space-3) var(--space-2);
-  font-size: var(--text-base);
-  line-height: var(--leading-body);
-  overflow-wrap: anywhere;
-}
-.text-para { margin: 0 0 var(--space-2); }
-.text-body > :last-child { margin-bottom: 0; }
-.text-link { color: var(--accent); text-decoration: underline; overflow-wrap: anywhere; }
-.text-plain {
-  margin: 0 0 var(--space-2);
-  padding: 10px 12px;
-  background: var(--sunken);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  white-space: pre;
-  overflow-x: auto;
-  max-width: 100%;
-}
-
-.email-frame { width: 100%; height: clamp(320px, 62dvh, 640px); border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
-
-.attach { display: flex; align-items: center; gap: 10px; padding: 10px var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--sunken); flex-wrap: wrap; transition: border-color var(--dur-1) var(--ease-out); }
-.attach:hover { border-color: var(--border-strong); }
-.attach > span:first-child { flex: 1 1 60%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
-.attach a { min-height: var(--tap); display: inline-flex; align-items: center; padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-weight: 650; }
-
-.pager { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); margin-top: var(--space-2); flex-wrap: wrap; }
-.pager button { min-height: var(--tap); }
-
-/* ── Mailboxes ─────────────────────────────────────────────────────────── */
-
-/*
- * One mailbox per line. The cards gave a single domain a quarter of the screen and left the
- * rest of it empty; with several they wrapped into a grid whose numbers had to be compared
- * sideways. A mailbox is a place you go, so it reads as a list of places.
- */
-.mailboxes { display: grid; }
-.mailbox {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  padding: 9px 10px;
-  border-bottom: 1px solid var(--border-soft);
-  border-radius: var(--radius-sm);
-  color: inherit;
-  text-align: left;
-  transition: background-color var(--dur-1) var(--ease-out);
-}
-.mailbox:last-child { border-bottom: 0; }
-.mailbox:hover { text-decoration: none; background: var(--surface-2); }
-.mailbox-name { font-weight: 750; font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.mailbox-facts { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: var(--text-2xs); font-weight: 600; color: var(--muted); }
-
-.more-mailboxes { margin-top: var(--space-2); font-size: var(--text-sm); color: var(--muted); }
-.more-mailboxes summary { cursor: pointer; min-height: 34px; font-weight: 650; }
-.more-mailboxes summary:hover { color: var(--text); }
-.more-mailboxes[open] summary { color: var(--text); }
-
-/* Counts that do not need a tile each. */
-.statline { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: var(--text-sm); color: var(--muted); }
-.statline strong { color: var(--text); font-weight: 750; }
-
-/* ── Feedback ──────────────────────────────────────────────────────────── */
-
-.spinner {
-  width: 15px;
-  height: 15px;
-  border: 2px solid var(--border-strong);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-  display: inline-block;
-}
-.loading { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 30px 0; }
-
-/* Skeletons: the shape of what is coming, so the page does not jump when it lands. */
-.skeleton-list { display: grid; gap: var(--space-2); padding: var(--space-2); }
-.skeleton {
-  position: relative;
-  overflow: hidden;
-  border-radius: var(--radius-sm);
   background: var(--surface-2);
-  min-height: 14px;
+  color: var(--text);
+  font-size: 13.5px;
 }
-.skeleton::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 7%, transparent), transparent);
-  transform: translateX(-100%);
-  animation: shimmer 1.4s var(--ease-in-out) infinite;
-}
-.skeleton--row { height: 62px; border-radius: var(--radius); }
-.skeleton--text { height: 12px; }
-.skeleton--title { height: 20px; width: 55%; }
-.skeleton--wide { width: 92%; }
 
-.empty {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-  text-align: center;
-  color: var(--muted);
-  padding: var(--space-5) var(--space-2);
-  border: 1px dashed var(--border);
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--surface) 45%, transparent);
+.banner.ok {
+  background: var(--ok-tint);
+  border-color: var(--ok-line);
+  color: var(--ok);
 }
-.empty svg { color: var(--faint); margin-bottom: 4px; }
-.empty > strong { font-size: var(--text-lg); font-weight: 750; color: var(--text); }
-.empty .muted { font-size: var(--text-sm); max-width: 46ch; }
-.empty > button { margin-top: 8px; }
 
-/* A back affordance you can actually hit with a thumb. */
-.backrow { margin-bottom: var(--space-2); }
-.backlink {
+.banner.warn {
+  background: var(--warn-tint);
+  border-color: var(--warn-line);
+  color: var(--warn);
+}
+
+.banner.error {
+  background: var(--danger-tint);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+
+/* ── Avatar ────────────────────────────────────────────────────────────────── */
+.avatar {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: var(--tap);
-  padding: 0 6px 0 0;
-  font-weight: 700;
-  color: var(--muted);
-  border-radius: var(--radius-sm);
-  transition: color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out);
-}
-.backlink:hover { color: var(--text); text-decoration: none; transform: translateX(-2px); }
-
-/* The transient confirmation on a copy control. */
-.is-copied { color: var(--ok) !important; border-color: var(--ok-line) !important; animation: pop var(--dur-2) var(--spring) both; }
-
-/* Phones with a finger on the glass: hit areas, not mouse pointers. */
-@media (pointer: coarse) {
-  button, .nav a, .tabs button { min-height: var(--tap); }
-  button.small { min-height: 36px; padding: 8px 12px; font-size: var(--text-sm); }
-  td, th { padding-block: 14px; }
-}
-
-
-/* ── Command palette ───────────────────────────────────────────────────── */
-
-/*
- * Opens at the top rather than centred: the list is the thing, and a centred dialog with
- * three results floats in the middle of the screen like a confirmation. The input keeps no
- * focus ring of its own — the active row is the focus indicator that matters here.
- */
-.palette-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 55;
-  background: rgb(4 6 10 / 0.62);
-  backdrop-filter: blur(5px);
-  display: flex;
-  align-items: flex-start;
   justify-content: center;
-  padding: max(var(--space-2), 9vh) var(--space-2) var(--space-2);
-  animation: fade var(--dur-1) var(--ease-out) both;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  font-weight: 700;
+  font-size: 14px;
+  flex-shrink: 0;
+  user-select: none;
+  background: var(--accent-tint);
+  color: var(--accent);
 }
-.palette {
-  display: grid;
-  width: min(620px, 100%);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-3);
-  overflow: hidden;
-  animation: sheet var(--dur-2) var(--ease-out) both;
+
+.avatar.sm {
+  width: 32px;
+  height: 32px;
+  font-size: 12.5px;
 }
-.palette-input {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border);
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+/* ── Tables ────────────────────────────────────────────────────────────────── */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--border-soft);
+  vertical-align: middle;
+}
+
+th {
+  font-size: 12px;
+  font-weight: 600;
   color: var(--faint);
-}
-.palette-input:focus-within { color: var(--accent); }
-.palette-input input { border: 0; background: transparent; padding: 0; min-height: 26px; box-shadow: none; font-weight: 650; }
-.palette-input input:focus { outline: none; box-shadow: none; }
-.palette-list { max-height: min(52vh, 420px); overflow-y: auto; padding: 6px; }
-.palette-group {
-  padding: 10px 10px 5px;
-  font-size: var(--text-2xs);
-  font-weight: 800;
-  letter-spacing: var(--track-eyebrow);
   text-transform: uppercase;
-  color: var(--faint);
+  letter-spacing: 0.04em;
 }
-.palette-opt {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-height: 42px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* ── Collapsible Fold / Details ────────────────────────────────────────────── */
+.fold {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.fold > summary {
+  padding: 13px 16px;
   cursor: pointer;
-}
-.palette-opt[data-active="true"] { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
-.palette-opt-icon { display: grid; place-content: center; color: var(--muted); }
-.palette-opt-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
-.palette-opt-sub { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: var(--text-xs); }
-.palette-empty { padding: 28px 12px; text-align: center; color: var(--muted); font-size: var(--text-sm); }
-.palette-foot {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text);
+  list-style: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding: 9px 14px;
-  border-top: 1px solid var(--border);
-  background: var(--surface-2);
+}
+
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold > summary::after {
+  content: "▾";
   color: var(--faint);
-  font-size: var(--text-2xs);
-  font-weight: 650;
+  transition: transform var(--dur-1) var(--ease-out);
 }
 
-/* ── Transient notice ──────────────────────────────────────────────────── */
+.fold[open] > summary::after {
+  transform: rotate(180deg);
+}
 
-.toast-host {
-  position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: calc(var(--gutter-safe) + 6px);
-  z-index: 48;
-  display: grid;
+.fold-body {
+  padding: 0 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── Lists, Loading & Empty States ─────────────────────────────────────────── */
+.device-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
-  width: min(460px, calc(100% - 24px));
-}
-.toast {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 9px 9px 14px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-strong);
-  background: color-mix(in srgb, var(--surface-2) 94%, transparent);
-  backdrop-filter: blur(12px);
-  box-shadow: var(--shadow-3);
-  font-size: var(--text-sm);
-  font-weight: 650;
-  animation: toast-in var(--dur-2) var(--spring) both;
-}
-.toast .msg-count { color: var(--accent); font-weight: 800; }
-.toast .actions { margin-left: auto; display: flex; gap: 4px; align-items: center; }
-@media (min-width: 900px) {
-  .toast-host { bottom: var(--space-3); }
 }
 
-/* ── Composing, and the conversation around it ─────────────────────────── */
-
-.pill.ok { color: var(--ok); border-color: var(--ok-line); background: var(--ok-tint); }
-.pill.ok::before, .pill.muted::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.pill.muted { color: var(--faint); background: var(--sunken); }
-
-.field-hint { font-size: var(--text-xs); color: var(--faint); margin-top: 5px; }
-.checkbox-row { align-items: flex-start; gap: 10px; margin: var(--space-2) 0; font-size: var(--text-sm); }
-.checkbox-row input { margin-top: 3px; }
-
-.composer { display: grid; gap: var(--space-2); }
-.composer textarea { min-height: 150px; resize: vertical; line-height: 1.55; }
-/* What the server decided, shown as text: an editable field the request cannot change
-   would only promise a control that is not there. */
-.composer-static {
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--sunken);
-  font-size: var(--text-sm);
-  overflow-wrap: anywhere;
-}
-.composer-cc > summary { cursor: pointer; font-size: var(--text-sm); color: var(--muted); padding: 4px 0; }
-.composer-cc input { margin-top: 6px; }
-.composer-foot { align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.composer-foot .row-end { margin-left: auto; }
-
-/* The picker stays the browser's own — it is what brings "take a photo" on a phone — so only
-   its button is brought into the design system, where the operating system's grey would sit on
-   a dark surface looking like a control that belongs to something else. */
-.composer-files input[type="file"] { cursor: pointer; }
-.composer-files input[type="file"]::file-selector-button {
-  margin-right: 10px;
-  padding: 6px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-.composer-files input[type="file"]::file-selector-button:hover { border-color: var(--accent); }
-
-/* One row per file: the name is what identifies it and the size is what the send limit is
-   counted against, so both are shown and the name is the one that wraps. */
-.file-list { list-style: none; display: grid; gap: 6px; margin-top: var(--space-1); }
-.file-list li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 5px 6px 5px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--sunken);
-  font-size: var(--text-sm);
-}
-.file-list .file-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.file-list .faint { flex: 0 0 auto; font-family: var(--font-mono); font-size: var(--text-xs); }
-
-.field-hint.is-error { color: var(--danger); }
-
-/* The conversation count rides the subject line: it is a property of the thread, not of
-   the sender, and it is what stops three-message traffic reading as one loose message. */
-.msg-thread-count {
-  flex: 0 0 auto;
-  display: inline-block;
-  min-width: 17px;
-  padding: 0 4px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  font-size: var(--text-2xs);
-  font-weight: 750;
-  text-align: center;
-}
-.msg.unread .msg-thread-count { background: var(--accent-tint); color: var(--accent); border-color: var(--ok-line); }
-
-/* Recipient autocomplete: anchored to the field it completes, not to the viewport. */
-.recipient-field { position: relative; }
-.recip-list {
-  list-style: none;
-  margin: 4px 0 0;
-  padding: 4px;
-  position: absolute;
-  z-index: 20;
-  inset-inline: 0;
-  max-height: 216px;
-  overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  box-shadow: var(--shadow-2);
-  display: grid;
-  gap: 2px;
-}
-.recip-list li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 10px;
-  padding: 7px 9px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-.recip-list li.is-active { background: var(--accent-tint); }
-.recip-name { font-weight: 700; font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recip-addr, .recip-tag { font-size: var(--text-xs); }
-.recip-addr { grid-column: 1; }
-.recip-tag { grid-row: 1; align-self: center; }
-
-/* The unsubscribe is an action on the sender's side of the relationship, so it reads as a
-   row of the message rather than as part of the mail. */
-.unsubscribe { padding: var(--space-2) var(--space-3); }
-.unsubscribe a.text, .unsubscribe a.small { text-decoration: none; }
-
-/* The thread reads as a spine: the current message is marked, the rest are routes to it. */
-.thread-title { font-size: var(--text-sm); text-transform: uppercase; letter-spacing: 0.08em; color: var(--faint); margin: 0 0 var(--space-1); }
-.thread-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.thread-list li.is-current .thread-link { background: var(--accent-tint); border-color: var(--ok-line); }
-.thread-link {
-  display: grid;
-  grid-template-columns: auto minmax(96px, 26%) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 9px 11px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-.thread-link:hover { background: var(--surface-2); border-color: var(--border); }
-.thread-dir { color: var(--faint); font-variant-numeric: tabular-nums; }
-.thread-list li.is-current .thread-dir { color: var(--ok); }
-.thread-who, .thread-preview { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.thread-who { font-weight: 700; font-size: var(--text-sm); }
-.thread-preview { font-size: var(--text-sm); color: var(--muted); }
-.thread-time { font-size: var(--text-xs); white-space: nowrap; }
-
-/* The DNS records an onboarding is about to write, shown before it is confirmed. */
-.record-list {
-  list-style: none;
-  margin: var(--space-2) 0;
-  padding: var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--sunken);
-  display: grid;
-  gap: 6px;
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
-}
-.record-list strong { color: var(--ok); }
-
-/* Outgoing mail is not a judgement about somebody else's authentication, so the rail that
-   reports a verdict goes quiet on it — the row already says who it was sent to. */
-.msg.is-sent::after { background: var(--border); }
-.msg.is-sent .msg-sender { font-weight: 650; color: var(--muted); }
-
-/* ── Working over a selection, and reading a search back ────────────────── */
-
-/* The select-all row sits above the list rather than floating over it: an action bar that
-   covers the first two messages hides the very rows you were deciding about. */
-.bulkbar {
+.device-list > li {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 10px;
-  padding: 8px var(--space-2);
-  border-bottom: 1px solid var(--border-soft);
-  background: var(--surface-2);
-  font-size: var(--text-xs);
-}
-.bulk-all { display: inline-grid; place-items: center; }
-.bulk-count { color: var(--muted); font-weight: 650; white-space: nowrap; }
-.bulk-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-/* On a phone the actions take the full width below the count rather than floating to the
-   right of it, so the wrapped rows read as one group of choices instead of a ragged edge. */
-@media (max-width: 640px) {
-  .bulk-actions { width: 100%; margin-left: 0; }
-}
-/* Nothing selected: this is the head row of the list, not a panel resting on top of it. The
-   border, blur and shadow belong to the floating bar a selection turns it into. */
-.bulkbar.is-idle {
-  position: static;
-  margin-top: 0;
-  padding: 6px var(--space-2);
-  border: 0;
-  border-bottom: 1px solid var(--border-soft);
-  border-radius: 0;
-  background: var(--surface);
-  backdrop-filter: none;
-  box-shadow: none;
-  animation: none;
-}
-
-.msg-row input[type="checkbox"], .bulkbar input[type="checkbox"] {
-  width: 17px;
-  height: 17px;
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-/* A row of the selection, kept distinct from the row that is merely open. */
-.msg.is-selected > .msg-row { background: color-mix(in srgb, var(--accent-tint) 70%, transparent); }
-
-.tab-count {
-  display: inline-block;
-  min-width: 18px;
-  margin-left: 6px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: var(--sunken);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  font-size: var(--text-2xs);
-  font-weight: 750;
-  font-variant-numeric: tabular-nums;
-  vertical-align: 1px;
-}
-.tabs button.active .tab-count { background: var(--accent-tint); border-color: var(--ok-line); color: var(--accent); }
-
-/*
- * On a handset the badges are the reason the five tabs will not share their line with the
- * mailbox picker, and a third line of filters is what this screen is measured against. The
- * counts stay everywhere wider than a phone; the "unread" number also sits on the app's own
- * icon, so nothing is lost that could not be found another way.
- */
-@media (max-width: 640px) {
-  .tab-count { display: none; }
-}
-
-/* What the search box understood. Each chip carries the operator's own name in front of its
-   value so `is:starred` and `has:code` cannot be confused for two keywords. */
-.chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  color: var(--text);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-.chip:hover { border-color: var(--accent); }
-.chip-k { color: var(--faint); font-family: var(--font-mono); font-size: var(--text-2xs); }
-
-.pill.warn { color: var(--warn); border-color: var(--warn-line); background: var(--warn-tint); }
-.pill.warn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-
-/* A value the owner is about to copy out of the page: selectable, wide, and its own box. */
-.mono-box {
-  margin: 10px 0 0;
+  gap: 10px;
   padding: 10px 12px;
-  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--sunken);
-  font-size: var(--text-sm);
-  user-select: all;
+  border: 1px solid var(--border-soft);
 }
 
-/* One line per destination: this is where a send actually went, address by address. */
-.recip-status {
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  animation: spin 0.7s linear infinite;
+}
+
+.empty {
+  text-align: center;
+  padding: 48px 20px;
+  color: var(--muted);
+}
+
+.empty h3 {
+  font-size: 16px;
+  margin-bottom: 6px;
+}
+
+.skeleton-list {
   list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
+  margin: 0;
+  padding: 8px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skeleton-row {
+  height: 44px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  animation: pulseSkel 1.4s ease-in-out infinite;
+}
+
+/* ── Portaled Popover Menu & Modals ────────────────────────────────────────── */
+.menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.menu-list {
+  position: fixed;
+  z-index: 1200;
+  min-width: 210px;
+  max-width: min(280px, calc(100vw - 16px));
+  max-height: min(70vh, 460px);
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-3);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-item {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-weight: 500;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.menu-item:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.menu-item.danger {
+  color: var(--danger);
+  background: transparent;
+}
+
+.menu-item.danger:hover:not(:disabled) {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.menu-sep {
+  height: 1px;
+  background: var(--border-soft);
+  margin: 4px 6px;
+}
+
+.modal-backdrop,
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgb(0 0 0 / 0.45);
+  backdrop-filter: blur(2px);
   display: grid;
-  gap: 5px;
-  font-size: var(--text-xs);
-}
-.recip-status li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.recip-status .addr { font-family: var(--font-mono); overflow-wrap: anywhere; }
-.recip-status .detail { flex-basis: 100%; }
-
-/* The explanatory second line inside an auth ribbon — quieter than the verdict itself. */
-.ribbon-note {
-  margin-left: auto;
-  padding-left: 12px;
-  font-size: 12px;
-  opacity: 0.75;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  place-items: center;
+  padding: 16px;
 }
 
-/* Day separators (C5): the calendar a long list reads by. */
-.list-sep {
-  list-style: none;
-  padding: var(--sp-3, 12px) 4px 4px;
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-faint, #8a8f98);
+.modal,
+.dialog {
+  width: min(520px, 100%);
+  max-height: min(88dvh, 720px);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: 24px;
+  box-shadow: var(--shadow-3);
 }
 
-/* A quoted reply, folded to one line until asked for (C4). */
-.quote-fold {
-  margin: 8px 0;
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
 }
-.quote-fold > summary {
-  cursor: pointer;
-  color: var(--ink-faint, #8a8f98);
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+/* ── Code boxes, Toasts & Mail Utility Primitives ──────────────────────────── */
+.mono-box {
+  font-family: var(--mono);
   font-size: 13px;
-  padding: 6px 0;
-  user-select: none;
-}
-.quote-fold > summary:hover { color: var(--ink, inherit); }
-.quote-fold > pre {
-  border-left: 3px solid var(--line, #d0d4da);
-  margin: 4px 0 8px;
-  padding-left: 10px;
-  opacity: 0.85;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  border: 1px solid var(--border-soft);
+  word-break: break-all;
 }
 
-/* The ? list: every key the app answers to. */
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.setting-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.setting-row .label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-radius: var(--radius);
+  background: var(--text);
+  color: var(--bg);
+  box-shadow: var(--shadow-3);
+  font-size: 13.5px;
+  max-width: min(460px, calc(100vw - 32px));
+}
+
+.toast button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+}
+
+/* ── Floating Compose Dock (Gmail bottom-right window) ─────────────────────── */
+.compose-dock {
+  position: fixed;
+  right: 20px;
+  bottom: 0;
+  z-index: 900;
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.compose-dock > * {
+  pointer-events: auto;
+}
+
+.compose-win {
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(82dvh, 660px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  box-shadow: var(--shadow-3);
+  overflow: hidden;
+}
+
+.compose-win.is-min {
+  width: 280px;
+  max-height: 46px;
+}
+
+.compose-win.is-expanded {
+  width: min(760px, calc(100vw - 48px));
+  max-height: 88dvh;
+}
+
+.compose-win-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-soft);
+  cursor: pointer;
+}
+
+.compose-win-body {
+  padding: 14px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+/* Composer form styles */
+.composer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.composer-rich-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-soft);
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--sunken);
+}
+
+.composer-rich-editor {
+  min-height: 160px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  outline: none;
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+
+.composer-rich-editor:focus {
+  border-color: var(--accent);
+}
+
+@media (max-width: 720px) {
+  .compose-dock {
+    right: 0;
+    left: 0;
+    bottom: 0;
+    justify-content: center;
+  }
+  .compose-win {
+    width: 100vw;
+    max-height: 92dvh;
+    border-radius: 16px 16px 0 0;
+    border-left: 0;
+    border-right: 0;
+  }
+}
+
+/* ── Help shortcut list & Command Palette ──────────────────────────────────── */
 .help-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
+
 .help-list li {
   display: flex;
-  align-items: baseline;
-  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 13.5px;
 }
+
 .help-list kbd {
-  min-width: 64px;
-  text-align: center;
-  font-family: var(--mono, monospace);
-  font-size: 12px;
-  border: 1px solid var(--line, #d0d4da);
+  font: 600 12px / 1 var(--mono);
+  padding: 4px 8px;
   border-radius: 6px;
-  padding: 3px 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
 }
 
-/* The unread pile's switch is a desktop convenience; on a phone the strip belongs to the tabs. */
-@media (max-width: 899px) {
-  .toolbar .mark-all { display: none; }
-  /* A day separator is still worth its line on a phone, but not the desktop's padding:
-     the first message has to start near the top (measured contract in mailboxes.spec). */
-  .list-sep { padding: 5px 4px 1px; font-size: 11px; }
+.palette {
+  width: min(560px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3);
+  overflow: hidden;
 }
 
-
-/* Compact list (C6): more mail per screen, same reading order. */
-.msglist.compact .msg { padding-block: 4px; }
-.msglist.compact .msg-preview { display: none; }
-
-/* The draggable divider between list and pane (C13). */
-.pane-handle {
-  width: 7px;
-  margin-left: -3px;
-  cursor: col-resize;
-  touch-action: none;
-  background: transparent;
-}
-.pane-handle:hover { background: var(--line, #d0d4da); border-radius: 4px; }
-
-/* Thread excerpts (C8): the words under a conversation's one-liners. */
-.thread-excerpt {
-  margin: 4px 0 8px 24px;
-  padding: 8px 10px;
-  border-left: 3px solid var(--line, #d0d4da);
-  font-size: 13px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 180px;
-  overflow: auto;
-  opacity: 0.85;
+.palette input {
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+  border-radius: 0;
+  padding: 14px 18px;
+  font-size: 15px;
 }
 
-/* Printing a message prints the message (C7): the app around it steps aside. */
-@media print {
-  .app > aside,
-  .sidebar,
-  .toolbar,
-  .msglist,
-  .bulkbar,
-  .tabs,
-  .toast-host,
-  .pane-handle,
-  .mail-actions,
-  .body-tools { display: none !important; }
-  .mail-split { display: block !important; }
-  .mail-pane, .pane-body { position: static !important; width: 100% !important; max-width: 100% !important; overflow: visible !important; }
-  .email-frame { max-height: none !important; }
+.palette input:focus {
+  box-shadow: none;
 }
 
-/* A longer actions menu stays put instead of growing past the pane (C-batch). */
-.menu-pop { max-height: min(60vh, 420px); overflow-y: auto; }
+.palette-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+}
 
-/* Mail Setup wizard steps (W2): one column of diagnosis cards, tone by border. */
-.setup-step { padding: 12px 14px; border-left: 4px solid var(--line, #d0d4da); }
-.setup-step.ok { border-left-color: #2e9e5b; }
-.setup-step.warn { border-left-color: #c98a1b; }
-.setup-step.error { border-left-color: #c0392b; }
-.setup-step.quiet { border-left-color: var(--line, #d0d4da); }
+.palette-item {
+  width: 100%;
+  justify-content: space-between;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  font-weight: 500;
+}
+
+.palette-item.is-active,
+.palette-item:hover {
+  background: var(--accent-tint);
+  color: var(--accent);
+}

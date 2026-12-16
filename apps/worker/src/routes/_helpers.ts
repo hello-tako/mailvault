@@ -8,12 +8,23 @@ import type { AppEnv } from "../app-env";
 
 type Ctx = Context<AppEnv>;
 
+const MAX_JSON_BODY_BYTES = 25 * 1024 * 1024;
+
 /** Parse + validate a JSON body; a schema failure becomes a 400 VALIDATION_ERROR. */
 export async function readJson<T extends ZodTypeAny>(c: Ctx, schema: T): Promise<output<T>> {
+  const declaredLen = Number(c.req.header("content-length") ?? "0");
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_JSON_BODY_BYTES) {
+    throw new AppError(413, "PAYLOAD_TOO_LARGE", "Request body exceeds maximum size");
+  }
   let raw: unknown;
   try {
-    raw = await c.req.json();
-  } catch {
+    const text = await c.req.text();
+    if (text.length > MAX_JSON_BODY_BYTES) {
+      throw new AppError(413, "PAYLOAD_TOO_LARGE", "Request body exceeds maximum size");
+    }
+    raw = JSON.parse(text);
+  } catch (err) {
+    if (err instanceof AppError) throw err;
     throw badRequest("Request body must be valid JSON");
   }
   const parsed = schema.safeParse(raw);

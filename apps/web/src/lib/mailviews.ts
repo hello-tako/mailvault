@@ -1,4 +1,4 @@
-import type { MessageCounters, MessageListQuery } from "@mailvault/shared";
+import type { InboxCategoryTab, MessageCounters, MessageListQuery } from "@mailvault/shared";
 
 /**
  * The views a mailbox is read through, and what each one asks the API for.
@@ -10,9 +10,9 @@ import type { MessageCounters, MessageListQuery } from "@mailvault/shared";
  */
 
 /** `archived` is what the rules file mail into; the tab calls it "Filed" because that is what it is for. */
-export type View = "all" | "unread" | "starred" | "archived" | "sent";
+export type View = "all" | "unread" | "starred" | "archived" | "sent" | "snoozed" | "spam" | "trash";
 
-export const VIEWS: View[] = ["all", "unread", "starred", "archived", "sent"];
+export const VIEWS: View[] = ["all", "unread", "starred", "archived", "sent", "snoozed", "spam", "trash"];
 
 export const VIEW_LABEL: Record<View, string> = {
   all: "inbox.all",
@@ -20,6 +20,9 @@ export const VIEW_LABEL: Record<View, string> = {
   starred: "inbox.starredTab",
   archived: "inbox.filed",
   sent: "inbox.sentTab",
+  snoozed: "inbox.snoozedTab",
+  spam: "inbox.spamTab",
+  trash: "inbox.trashTab",
 };
 
 /**
@@ -28,15 +31,34 @@ export const VIEW_LABEL: Record<View, string> = {
  */
 export function queryFor(
   view: View,
-  over: { q?: string; aliasId?: string; domainId?: string; offset: number; limit: number; threaded: boolean; before?: string },
+  over: {
+    q?: string;
+    aliasId?: string;
+    domainId?: string;
+    category?: InboxCategoryTab | null;
+    labelId?: string | null;
+    offset: number;
+    limit: number;
+    threaded: boolean;
+    before?: string;
+  },
 ): MessageListQuery {
+  const isSpecialFolder = view === "trash" || view === "spam" || view === "snoozed";
   return {
     filter: view === "unread" ? "unread" : "all",
-    archived: view === "archived" ? "archived" : "active",
+    archived: isSpecialFolder ? "all" : view === "archived" ? "archived" : "active",
     // Sent mail shares the table, so a view says which side of a conversation it shows.
-    // Starred spans both: marking a letter you sent is as useful as marking one you got.
-    direction: view === "sent" ? "out" : view === "starred" ? "all" : "in",
+    // Starred and special folders span both directions.
+    direction:
+      view === "sent"
+        ? "out"
+        : view === "starred" || isSpecialFolder
+          ? "all"
+          : "in",
     starred: view === "starred" ? "true" : undefined,
+    folder: isSpecialFolder ? view : undefined,
+    category: view === "all" && over.category ? over.category : undefined,
+    labelId: over.labelId || undefined,
     q: over.q || undefined,
     aliasId: over.aliasId,
     domainId: over.domainId,
@@ -58,5 +80,8 @@ export function tabBadge(view: View, c: MessageCounters): number | null {
   if (view === "all") return c.inbox.unread;
   if (view === "sent") return c.sent.total;
   if (view === "starred") return c.starred.total;
+  if (view === "snoozed") return c.snoozed?.total ?? 0;
+  if (view === "spam") return c.spam?.total ?? 0;
+  if (view === "trash") return c.trash?.total ?? 0;
   return c.filed.total;
 }

@@ -82,3 +82,78 @@ describe("the counters endpoint reads indexes, not the mailbox", () => {
     expect(detail).not.toMatch(/SCAN messages\b/);
   });
 });
+
+/**
+ * The threaded inbox and the alias badges are the two screens that read the most mail, and
+ * both used to do it per row: a conversation count that scanned the mailbox once per
+ * filtered row (2.3M rows for a 50-row page), and an unread count answered by an index
+ * carrying no alias_id (every unread row, once per alias). D1 is single-threaded per
+ * database and budgets resources per window, so those two queries did not merely make
+ * their own screen slow — they exhausted the budget and every other request came back
+ * "DB overloaded", which the API reported as a 500. These plans are the guard.
+ */
+const FENCE = `deletion_pending = 0 AND NOT EXISTS (
+    SELECT 1 FROM deletion_jobs visibility_job
+    WHERE visibility_job.job_type = 'ALIAS_PURGE' AND visibility_job.alias_id = %A%.alias_id
+      AND visibility_job.state <> 'DONE')`;
+
+const THREADED_SQL = `
+  WITH page AS (
+    SELECT * FROM (
+      SELECT g.*, ROW_NUMBER() OVER w AS rn
+      FROM (
+        SELECT m.*, 0 AS rank, a.label AS alias_label, a.address AS alias_address, d.name AS domain_name
+        FROM messages m
+        LEFT JOIN aliases a ON a.id = m.alias_id
+        LEFT JOIN domains d ON d.id = m.domain_id
+        WHERE m.${FENCE.replaceAll("%A%", "m")} AND m.direction = 'IN' AND m.archived = 0
+      ) g
+      WINDOW w AS (PARTITION BY COALESCE(g.thread_root_id, g.id) ORDER BY rank ASC, received_at DESC, id DESC)
+    )
+    WHERE rn = 1
+    ORDER BY rank ASC, received_at DESC, id DESC
+    LIMIT 50 OFFSET 0
+  )
+  SELECT page.*,
+         (SELECT COUNT(*) FROM messages t
+           WHERE (t.thread_root_id = COALESCE(page.thread_root_id, page.id)
+                  OR (t.thread_root_id IS NULL AND t.id = COALESCE(page.thread_root_id, page.id)))
+             AND t.${FENCE.replaceAll("%A%", "t")}) AS thread_count
+  FROM page
+  ORDER BY rank ASC, received_at DESC, id DESC`;
+
+const ALIAS_COUNTS_SQL = `
+  SELECT a.*, d.name AS domain_name,
+    COALESCE(c.message_count, 0) AS message_count,
+    COALESCE(c.unread_count, 0) AS unread_count
+  FROM aliases a JOIN domains d ON d.id = a.domain_id
+  LEFT JOIN (
+    SELECT m.alias_id, COUNT(*) AS message_count,
+           SUM(CASE WHEN m.is_read = 0 THEN 1 ELSE 0 END) AS unread_count
+    FROM messages m WHERE m.${FENCE.replaceAll("%A%", "m")}
+    GROUP BY m.alias_id
+  ) c ON c.alias_id = a.id
+  WHERE (?2 = 'all' OR (?2 = 'archived' AND a.archived = 1) OR (?2 = 'active' AND a.archived = 0))
+    AND (?1 IS NULL OR lower(a.address) LIKE ?1)
+  ORDER BY a.pinned DESC, a.created_at DESC`;
+
+describe("a conversation page counts only the conversations it shows", () => {
+  it("seeks the thread index instead of scanning the mailbox per row", async () => {
+    const detail = await plan(THREADED_SQL);
+    expect(detail).toContain("idx_messages_thread");
+    expect(detail).toContain("idx_messages_working_list");
+    expect(detail).not.toMatch(/SCAN t\b/);
+    expect(detail).not.toMatch(/SCAN messages\b/);
+  });
+});
+
+describe("the alias badges read the mail once, not once per alias", () => {
+  it("groups by alias in a single index-ordered pass", async () => {
+    const detail = await plan(ALIAS_COUNTS_SQL, null, "active");
+    expect(detail).toContain("idx_messages_alias_received");
+    // The partial unread index carries no alias_id: choosing it means walking every unread
+    // message in the vault for each alias on the screen.
+    expect(detail).not.toContain("idx_messages_unread");
+    expect(detail).not.toMatch(/CORRELATED SCALAR SUBQUERY[\s\S]*SEARCH m\b/);
+  });
+});

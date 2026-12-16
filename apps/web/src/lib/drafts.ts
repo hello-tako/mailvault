@@ -56,5 +56,5 @@ export function clearDraft(): void {
 
 /** Nothing written anywhere — saving this would be keeping an empty promise. */
 export function draftIsBlank(d: ComposeDraftFields): boolean {
-  return !(d.from.trim() || d.to.trim() || d.cc.trim() || d.subject.trim() || d.text.trim());
+  return !(d.to.trim() || d.cc.trim() || d.subject.trim() || d.text.trim());
 }

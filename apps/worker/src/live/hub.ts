@@ -15,7 +15,16 @@ export class MailboxHub implements DurableObject {
   constructor(
     private readonly state: DurableObjectState,
     private readonly env: Env,
-  ) {}
+  ) {
+    if (
+      typeof WebSocketRequestResponsePair !== "undefined" &&
+      typeof this.state.setWebSocketAutoResponse === "function"
+    ) {
+      this.state.setWebSocketAutoResponse(
+        new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'),
+      );
+    }
+  }
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -47,22 +56,50 @@ export class MailboxHub implements DurableObject {
   }
 
   /** The client pings to keep proxies from idling the socket out; reply so it can tell a
-   *  dead connection from a quiet one. */
-  async websocketMessage(connection: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    // The client pings to keep proxies from idling the socket out; answering lets it tell
-    // a quiet connection from a dead one. Anything else needs no action: a browser that
-    // stops responding is dropped by the close handler.
-    if (typeof message === "string" && message.trim() === "ping") {
+   *  dead connection from a quiet one. Durable Objects Hibernation invokes `webSocketMessage`
+   *  (capital S). */
+  async webSocketMessage(connection: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (typeof message !== "string") return;
+    const trimmed = message.trim();
+    let isJsonPing = false;
+    if (trimmed.startsWith("{")) {
       try {
-        connection.send("pong");
+        isJsonPing = (JSON.parse(trimmed) as { type?: unknown })?.type === "ping";
+      } catch {
+        isJsonPing = false;
+      }
+    }
+    if (trimmed === "ping" || isJsonPing) {
+      try {
+        connection.send(isJsonPing ? '{"type":"pong"}' : "pong");
       } catch {
         // A socket that cannot be written to is on its way out anyway.
       }
     }
   }
 
-  websocketClose(_connection: WebSocket): void {
-    // `getWebSockets()` no longer lists it, so there is nothing to clean up.
+  async websocketMessage(connection: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    await this.webSocketMessage(connection, message);
+  }
+
+  webSocketClose(connection: WebSocket, code = 1000, reason = "", _wasClean = true): void {
+    try {
+      connection.close(code, reason);
+    } catch {
+      /* already closed */
+    }
+  }
+
+  websocketClose(connection: WebSocket): void {
+    this.webSocketClose(connection);
+  }
+
+  webSocketError(connection: WebSocket, _error: unknown): void {
+    try {
+      connection.close(1011, "websocket error");
+    } catch {
+      /* already closed */
+    }
   }
 
   /**
@@ -85,6 +122,24 @@ export class MailboxHub implements DurableObject {
   }
 }
 
+export function hubOwners(env: Env): string[] {
+  return (env.ALLOWED_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Derive the Durable Object hub name for an authenticated actor so WebSocket upgrades and
+ * broadcast nudges target the exact same instance whether ALLOWED_EMAILS is set or empty.
+ */
+export function hubNameForActor(env: Env, actorEmail?: string): string {
+  const owners = hubOwners(env);
+  if (owners.length === 0) return "team";
+  const normalized = (actorEmail ?? "").trim().toLowerCase();
+  return normalized || "team";
+}
+
 /**
  * Nudge every configured owner's open tabs that a send failed to deliver. Same shape and
  * same discipline as new-mail: a type on the socket, and nothing else — no address, no
@@ -93,10 +148,7 @@ export class MailboxHub implements DurableObject {
 export async function notifySendFailed(env: Env): Promise<void> {
   const hub = env.MAILBOX_HUB;
   if (!hub) return;
-  const owners = (env.ALLOWED_EMAILS ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
+  const owners = hubOwners(env);
   const targets = owners.length > 0 ? owners : ["team"];
   await Promise.allSettled(
     targets.map((owner) => {
@@ -114,10 +166,7 @@ export async function notifySendFailed(env: Env): Promise<void> {
 export async function notifyNewMail(env: Env): Promise<void> {
   const hub = env.MAILBOX_HUB;
   if (!hub) return;
-  const owners = (env.ALLOWED_EMAILS ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
+  const owners = hubOwners(env);
   // With no allowlist the app is open to the whole Access team, which is one shared
   // mailbox and so one shared hub.
   const targets = owners.length > 0 ? owners : ["team"];

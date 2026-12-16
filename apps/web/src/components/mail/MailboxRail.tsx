@@ -26,7 +26,7 @@ export function MailboxRail({ current }: { current?: string }) {
     const refresh = () => counters.reload();
     window.addEventListener(NEW_MAIL_EVENT, refresh);
     return () => window.removeEventListener(NEW_MAIL_EVENT, refresh);
-  }, [counters]);
+  }, [counters.reload]);
 
   const mailboxes = useMemo(
     () =>

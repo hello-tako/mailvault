@@ -1,16 +1,9 @@
+import { mapWithConcurrency } from "../lib/util";
 import { getObject } from "../storage/r2";
-
-/**
- * Give the search index the bodies of mail stored before migration 0022 (plan C1).
- *
- * Each message's plain text lives in its parsed copy in R2, so a batch is: find rows whose
- * `body` is still empty, read each parsed object once, and write the truncated text back.
- * The hourly cron calls this until nothing is left, then remembers "done" in app_settings —
- * no owner action, no window during which new mail is unsearchable (new mail indexes its
- * body at commit time).
- */
+import { stripHtmlToText } from "./preview";
 
 const BODY_CAP = 20_000;
+const WRITE_BATCH = 40;
 
 export async function backfillFtsBodies(
   db: D1Database,
@@ -24,21 +17,28 @@ export async function backfillFtsBodies(
        WHERE f.body = '' AND m.parsed_r2_key IS NOT NULL AND m.deletion_pending = 0
        LIMIT ?1`,
     )
-    .bind(limit)
+    .bind(Math.min(Math.max(limit, 1), 200))
     .all<{ id: string; k: string }>();
 
-  const statements: D1PreparedStatement[] = [];
-  for (const row of results ?? []) {
+  const rows = results ?? [];
+  const fetched = await mapWithConcurrency(rows, 10, async (row) => {
     const parsed = await getObject(bucket, row.k)
-      .then((obj) => (obj ? (obj.json() as Promise<{ text?: string }>) : null))
+      .then((obj) => (obj ? (obj.json() as Promise<{ text?: string | null; html?: string | null }>) : null))
       .catch(() => null);
-    statements.push(
-      db
-        .prepare(`UPDATE messages_fts SET body = ?2 WHERE message_id = ?1`)
-        .bind(row.id, ((parsed?.text ?? "") as string).slice(0, BODY_CAP)),
-    );
+    const plain = parsed?.text?.trim()
+      ? parsed.text
+      : parsed?.html
+        ? stripHtmlToText(parsed.html)
+        : "";
+    // Store `" "` (zero FTS5 tokens) when a message genuinely has no body text so `WHERE f.body = ''`
+    // never re-processes the same HTML-only / empty message in an infinite hourly loop.
+    const indexed = plain.slice(0, BODY_CAP).trim() || " ";
+    return db.prepare(`UPDATE messages_fts SET body = ?2 WHERE message_id = ?1`).bind(row.id, indexed);
+  });
+
+  for (let start = 0; start < fetched.length; start += WRITE_BATCH) {
+    await db.batch(fetched.slice(start, start + WRITE_BATCH));
   }
-  if (statements.length) await db.batch(statements);
 
   const left = await db
     .prepare(
@@ -46,5 +46,5 @@ export async function backfillFtsBodies(
        WHERE f.body = '' AND m.parsed_r2_key IS NOT NULL AND m.deletion_pending = 0`,
     )
     .first<{ n: number }>();
-  return { processed: statements.length, remaining: Number(left?.n ?? 0) };
+  return { processed: fetched.length, remaining: Number(left?.n ?? 0) };
 }

@@ -1,15 +1,9 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../app-env";
+import { appOrigin } from "../env";
+import { hubNameForActor } from "../live/hub";
 import { log } from "../lib/logging";
 
-/**
- * `GET /api/live` — upgrade to the owner's websocket hub.
- *
- * Behind the same Access gate as every other `/api/*` route (the handshake carries the
- * session cookie), and it only ever hands out a nudge. A request that is not a websocket
- * upgrade gets 426 rather than a confusing 404, because that is the mistake a client
- * integration actually makes.
- */
 export const liveRoute = new Hono<AppEnv>().get("/api/live", async (c) => {
   if ((c.req.header("upgrade") ?? "").toLowerCase() !== "websocket") {
     return c.json({ error: { code: "PRECONDITION_FAILED", message: "This endpoint expects a WebSocket upgrade" } }, 426);
@@ -17,8 +11,33 @@ export const liveRoute = new Hono<AppEnv>().get("/api/live", async (c) => {
   const actor = c.get("actor");
   if (!actor) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in first" } }, 401);
 
+  // Guard against Cross-Site WebSocket Hijacking (CSWSH): browsers always send Origin on WS upgrades.
+  const origin = c.req.header("origin");
+  if (origin) {
+    const allowed = new Set<string>([new URL(c.req.url).origin]);
+    const configured = appOrigin(c.env);
+    if (configured) {
+      for (const item of configured.split(",")) {
+        try {
+          allowed.add(new URL(item.trim()).origin);
+        } catch {
+          /* ignore invalid origin */
+        }
+      }
+    }
+    let validOrigin = false;
+    try {
+      validOrigin = allowed.has(new URL(origin).origin);
+    } catch {
+      validOrigin = false;
+    }
+    if (!validOrigin) {
+      return c.json({ error: { code: "CSRF_REJECTED", message: "Cross-origin WebSocket rejected" } }, 403);
+    }
+  }
+
   const hub = c.env.MAILBOX_HUB;
-  const stub = hub.get(hub.idFromName(actor.email.toLowerCase()));
+  const stub = hub.get(hub.idFromName(hubNameForActor(c.env, actor.email)));
   // The handshake headers have to reach the object: it reads the websocket key itself.
   const forwarded = new Headers();
   for (const h of ["upgrade", "sec-websocket-version", "sec-websocket-key", "sec-websocket-protocol", "sec-websocket-extensions"]) {

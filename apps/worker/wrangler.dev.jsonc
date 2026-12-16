@@ -2,7 +2,7 @@
   "$schema": "https://developers.cloudflare.com/workers/configuration/wrangler-file/",
   "name": "mail-vault-dev",
   "main": "src/index.ts",
-  "compatibility_date": "2025-07-18",
+  "compatibility_date": "2026-07-02",
   "compatibility_flags": ["nodejs_compat"],
   "logpush": false,
 
@@ -17,7 +17,7 @@
     "MAX_MESSAGE_BYTES": "20971520",
     "MAX_SENDS_PER_DAY": "50",
     "ALLOWED_EMAILS": "",
-    "DOMAIN_DENYLIST": "tungjpstore.net,selinow.com,fball.vn,logivn.com",
+    "DOMAIN_DENYLIST": "",
     "DELIVERY_EVENTS_QUEUE": "mail-delivery-events"
   },
 
@@ -43,7 +43,8 @@
   // directly, and so dev and production never disagree about what queues exist.
   "queues": {
     "producers": [
-      { "binding": "MAIL_INGEST_QUEUE", "queue": "mail-ingest" }
+      { "binding": "MAIL_INGEST_QUEUE", "queue": "mail-ingest" },
+      { "binding": "SCHEDULER_Q", "queue": "mail-send-scheduler" }
     ],
     "consumers": [
       {
@@ -51,6 +52,12 @@
         "max_batch_size": 10,
         "max_retries": 3,
         "dead_letter_queue": "mail-ingest-dlq"
+      },
+      {
+        "queue": "mail-send-scheduler",
+        "max_batch_size": 10,
+        "max_retries": 3,
+        "dead_letter_queue": "mail-send-scheduler-dlq"
       },
       { "queue": "mail-delivery-events", "max_batch_size": 20, "max_retries": 3 }
     ]

@@ -1,8 +1,10 @@
 import { visibleMessageSql } from "./visibility";
 import type {
+  ArcStatus,
   Attachment,
   AuthVerdict,
   ExtractedCode,
+  HomographRisk,
   MessageAuth,
   MessageDetail,
   MessageListQuery,
@@ -17,7 +19,10 @@ import {
 } from "@mailvault/shared";
 import { newId, nowIso } from "../lib/util";
 import { listRecipients } from "./recipients";
-import { parseJson, toMessageAuth, toMessageSummary } from "./mappers";
+import { listLabelsByMessageIds } from "./labels";
+import { bumpMessagesSync } from "./sync";
+import { requestMessagesDeletion } from "./deletions";
+import { parseJson, toMessageAiDecision, toMessageAuth, toMessageSummary } from "./mappers";
 import type { AttachmentRow, MessageRow } from "./rows";
 
 /**
@@ -74,6 +79,11 @@ export interface InsertMessageInput {
   sendError?: string | null;
   listUnsubscribe?: string | null;
   oneClickUnsubscribe?: boolean;
+  arcStatus?: ArcStatus | null;
+  arcSealer?: string | null;
+  bimiLogoUrl?: string | null;
+  homograph?: HomographRisk | null;
+  dsnForMessageId?: string | null;
 }
 
 export interface InsertAttachmentInput {
@@ -107,10 +117,12 @@ export async function insertMessage(db: D1Database, m: InsertMessageInput): Prom
           attachment_count, is_read, extracted_codes_json, verification_links_json,
           auth_verdict, auth_json, created_at,
           direction, thread_root_id, in_reply_to, references_json, reply_to, cc,
-          send_status, send_error, list_unsubscribe, list_unsubscribe_post, header_date
+          send_status, send_error, list_unsubscribe, list_unsubscribe_post, header_date,
+          arc_status, arc_sealer, bimi_logo_url, spoof_risk_json, dsn_for_message_id
         ) VALUES (
           ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,
-          ?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34
+          ?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,
+          ?35,?36,?37,?38,?39
         )`,
       )
       .bind(
@@ -153,6 +165,13 @@ export async function insertMessage(db: D1Database, m: InsertMessageInput): Prom
         // the one that means one-click, so a stored copy of the sender's wording adds nothing.
         m.oneClickUnsubscribe ? "List-Unsubscribe=One-Click" : null,
         m.headerDate ?? null,
+        m.arcStatus ?? null,
+        m.arcSealer ?? null,
+        m.bimiLogoUrl ?? null,
+        m.homograph && (m.homograph.suspicious || m.homograph.isPunycode)
+          ? JSON.stringify(m.homograph)
+          : null,
+        m.dsnForMessageId ?? null,
       )
       .run();
     return id;
@@ -174,17 +193,20 @@ export async function insertMessage(db: D1Database, m: InsertMessageInput): Prom
 export async function findThreadRoot(
   db: D1Database,
   refs: (string | null | undefined)[],
+  aliasId?: string | null,
 ): Promise<string | null> {
   const ids = [...new Set(refs.filter((r): r is string => !!r))].slice(0, 20);
   if (ids.length === 0) return null;
   const placeholders = ids.map((_, i) => `?${i + 1}`).join(", ");
+  const aliasClause = aliasId ? ` AND (m.alias_id = ?${ids.length + 1} OR m.alias_id IS NULL)` : "";
+  const binds = aliasId ? [...ids, aliasId] : ids;
   const row = await db
     .prepare(
       `SELECT COALESCE(thread_root_id, id) AS root
-       FROM messages m WHERE ${visibleMessageSql()} AND provider_message_id IN (${placeholders})
+       FROM messages m WHERE ${visibleMessageSql()}${aliasClause} AND provider_message_id IN (${placeholders})
        ORDER BY received_at DESC LIMIT 1`,
     )
-    .bind(...ids)
+    .bind(...binds)
     .first<{ root: string }>();
   return row?.root ?? null;
 }
@@ -249,13 +271,13 @@ export async function indexMessage(
  * inside one mailbox or one search means exactly what the owner is looking at.
  */
 export async function markAllRead(db: D1Database, query: ListInput): Promise<number> {
-  const { where, params } = buildListFilters(query);
+  const { countWhere, countParams } = buildListFilters(query);
   const res = await db
     .prepare(
       `UPDATE messages SET is_read = 1
-       WHERE is_read = 0 AND id IN (SELECT m.id ${SELECT_LIST} WHERE ${where})`,
+       WHERE is_read = 0 AND id IN (SELECT m.id ${SELECT_LIST} ${countWhere})`,
     )
-    .bind(...params)
+    .bind(...countParams)
     .run();
   return Number(res.meta.changes ?? 0);
 }
@@ -302,25 +324,29 @@ export async function insertAttachments(
  * cap the token count.
  */
 export function ftsMatch(raw: string, maxWords = 8): string {
-  // A double-quoted stretch stays one FTS5 phrase ("big deal"), so a search for the
-  // sentence finds the sentence; bare words still AND together as they always did (C12).
-  const pieces = raw.toLowerCase().match(/"[^"]+"|[^\s]+/g) ?? [];
+  // Preserve full Unicode letters/digits (\p{L}\p{N}) so Vietnamese ("đơn hàng", "mã xác nhận")
+  // and CJK queries are never stripped down to ASCII fragments.
+  const pieces = raw.toLowerCase().match(/"[^"]+"|[^\s"]+/gu) ?? [];
   return pieces
     .flatMap((piece) =>
       piece.length > 1 && piece.startsWith('"') && piece.endsWith('"')
-        ? [piece]
-        : piece.split(/[^a-z0-9@._-]+/),
+        ? [piece.slice(1, -1).trim()]
+        : piece.split(/[^\p{L}\p{N}@._-]+/u),
     )
-    // Whatever shape the input came in, what reaches FTS5 is a clean quoted token — a
-    // stray quote can never become an unterminated string.
-    .map((w) => w.replace(/^"+|"+$/g, ""))
+    .map((w) => w.replace(/"+/g, "").trim())
     .filter(Boolean)
     .slice(0, maxWords)
     .map((w) => `"${w}"`)
     .join(" AND ");
 }
 
-function buildListFilters(query: ListInput): { where: string; params: unknown[]; rank: string } {
+function buildListFilters(query: ListInput): {
+  where: string;
+  params: unknown[];
+  countWhere: string;
+  countParams: unknown[];
+  rank: string;
+} {
   const clauses: string[] = [visibleMessageSql()];
   const params: unknown[] = [];
   const push = (val: unknown) => {
@@ -354,9 +380,49 @@ function buildListFilters(query: ListInput): { where: string; params: unknown[];
   }
   // Rules file mail out of the working list; they never remove it. `all` is what the
   // archived view and any "show me everything" query uses.
-  if (intent.filedOnly) clauses.push("m.archived = 1");
-  else if (query.archived === "active") clauses.push("m.archived = 0");
-  else if (query.archived === "archived") clauses.push("m.archived = 1");
+  const folder = intent.folder ?? query.folder ?? (query.threadId ? "all" : "inbox");
+  if (folder === "trash") {
+    clauses.push("m.trashed_at IS NOT NULL");
+  } else if (folder === "spam") {
+    clauses.push("m.is_spam = 1 AND m.trashed_at IS NULL");
+  } else if (folder === "snoozed") {
+    clauses.push("m.snoozed_until IS NOT NULL AND m.trashed_at IS NULL");
+  } else if (folder === "inbox") {
+    clauses.push("m.trashed_at IS NULL AND m.is_spam = 0");
+    if (
+      direction === "in" &&
+      !intent.filedOnly &&
+      query.archived === "active" &&
+      starred !== true &&
+      !intent.text
+    ) {
+      clauses.push(`(m.snoozed_until IS NULL OR m.snoozed_until <= ?${push(nowIso())})`);
+    }
+  }
+
+  if (folder !== "trash" && folder !== "spam" && folder !== "snoozed") {
+    if (intent.filedOnly) clauses.push("m.archived = 1");
+    else if (query.archived === "active") clauses.push("m.archived = 0");
+    else if (query.archived === "archived") clauses.push("m.archived = 1");
+  }
+
+  if (query.labelId) {
+    clauses.push(
+      `EXISTS (SELECT 1 FROM message_labels ml WHERE ml.message_id = m.id AND ml.label_id = ?${push(query.labelId)})`,
+    );
+  }
+  if (intent.label) {
+    const lp = push(intent.label);
+    clauses.push(
+      `EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id WHERE ml.message_id = m.id AND (lower(l.slug) = ?${lp} OR lower(l.name) = ?${lp}))`,
+    );
+  }
+  const category = intent.category ?? query.category;
+  if (category === "primary") {
+    clauses.push("(m.ai_category IS NULL OR m.ai_category IN ('primary', 'otp'))");
+  } else if (category) {
+    clauses.push(`m.ai_category = ?${push(category)}`);
+  }
   if (query.domainId) clauses.push(`m.domain_id = ?${push(query.domainId)}`);
   if (query.aliasId) clauses.push(`m.alias_id = ?${push(query.aliasId)}`);
   if (intent.after) clauses.push(`m.received_at >= ?${push(intent.after)}`);
@@ -364,8 +430,8 @@ function buildListFilters(query: ListInput): { where: string; params: unknown[];
   if (intent.hasAttachment) clauses.push("m.has_attachments = 1");
   // Chapter C12: the subject line as its own filter, and attachments by flavour.
   if (intent.subject) {
-    clauses.push(`m.subject LIKE ?`);
-    params.push(`%${intent.subject.replace(/[%_]/g, (c) => `\\${c}`)}%`);
+    const escaped = intent.subject.replace(/[\\%_]/g, (c) => `\\${c}`);
+    clauses.push(`m.subject LIKE ?${push(`%${escaped}%`)} ESCAPE '\\'`);
   }
   if (intent.hasImage) {
     clauses.push(
@@ -425,16 +491,24 @@ function buildListFilters(query: ListInput): { where: string; params: unknown[];
     clauses.push(`(${terms.join(" OR ")})`);
   }
 
+  const countWhere = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const countParams = [...params];
+
   // Keyset pagination for the plain list: rows strictly below the cursor in list order.
-  // Guarded against search/threaded views here rather than at the caller, because the
-  // guard is exactly "would `received_at DESC, id DESC` still be the whole ordering".
+  // Kept separate from `countWhere` so `total` always reflects the full filtered mailbox.
   if (query.before && !intent.text && !query.threaded) {
     const at = push(query.before.receivedAt);
     const atAgain = push(query.before.receivedAt);
     const id = push(query.before.id);
     clauses.push(`(m.received_at < ?${at} OR (m.received_at = ?${atAgain} AND m.id < ?${id}))`);
   }
-  return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params, rank };
+  return {
+    where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "",
+    params,
+    countWhere,
+    countParams,
+    rank,
+  };
 }
 
 const SELECT_LIST = `
@@ -454,7 +528,7 @@ export async function listMessages(
   db: D1Database,
   query: ListInput,
 ): Promise<{ items: MessageSummary[]; total: number }> {
-  const { where, params, rank } = buildListFilters(query);
+  const { where, params, countWhere, countParams, rank } = buildListFilters(query);
   const inner = `SELECT m.*, ${rank} AS rank, a.label AS alias_label, a.address AS alias_address, d.name AS domain_name
                  ${SELECT_LIST} ${where}`;
   const order = `rank ASC, received_at DESC, id DESC`;
@@ -463,42 +537,60 @@ export async function listMessages(
   if (query.threaded) {
     const countRow = await db
       .prepare(
-        `SELECT COUNT(DISTINCT COALESCE(m.thread_root_id, m.id)) AS c ${SELECT_LIST} ${where}`,
+        `SELECT COUNT(DISTINCT COALESCE(m.thread_root_id, m.id)) AS c ${SELECT_LIST} ${countWhere}`,
       )
-      .bind(...params)
+      .bind(...countParams)
       .first<{ c: number }>();
+    // The page is chosen first and only its rows pay for a conversation count. Counting
+    // inside the window pass asked one question per filtered row, and `COALESCE(t.…)` on
+    // the left of the comparison hid thread_root_id from the planner: every row scanned the
+    // whole mailbox. At 1.5k messages that was 2.3M rows read per page — enough to exhaust
+    // D1's resource budget for the window, after which every other request was rejected
+    // with "DB overloaded" and surfaced as a 500.
     const { results } = await db
       .prepare(
-        `SELECT * FROM (
-           SELECT g.*, ROW_NUMBER() OVER w AS rn,
-                  -- The size of the conversation, not of the current result: a search that
-                  -- matched one message of a three-message thread still describes a thread of
-                  -- three, which is what the badge on the row means. A correlated count is
-                  -- exact and indexed, where a window over the filtered rows would drift with
-                  -- every filter the owner applies.
-                  (SELECT COUNT(*) FROM messages t
-                     WHERE COALESCE(t.thread_root_id, t.id) = COALESCE(g.thread_root_id, g.id) AND ${visibleMessageSql("t")}) AS thread_count
-           FROM (${inner}) g
-           WINDOW w AS (PARTITION BY COALESCE(g.thread_root_id, g.id) ORDER BY ${order})
+        `WITH page AS (
+           SELECT * FROM (
+             SELECT g.*, ROW_NUMBER() OVER w AS rn
+             FROM (${inner}) g
+             WINDOW w AS (PARTITION BY COALESCE(g.thread_root_id, g.id) ORDER BY ${order})
+           )
+           WHERE rn = 1
+           ORDER BY ${order}
+           LIMIT ?${limitAt} OFFSET ?${limitAt + 1}
          )
-         WHERE rn = 1
-         ORDER BY ${order}
-         LIMIT ?${limitAt} OFFSET ?${limitAt + 1}`,
+         SELECT page.*,
+                -- The size of the conversation, not of the current result: a search that
+                -- matched one message of a three-message thread still describes a thread of
+                -- three, which is what the badge on the row means. The two branches are the
+                -- COALESCE written so both sides can seek an index — root first, and a
+                -- pre-threading row that is its own root by primary key.
+                (SELECT COUNT(*) FROM messages t
+                  WHERE (t.thread_root_id = COALESCE(page.thread_root_id, page.id)
+                         OR (t.thread_root_id IS NULL AND t.id = COALESCE(page.thread_root_id, page.id)))
+                    AND ${visibleMessageSql("t")}) AS thread_count
+         FROM page
+         ORDER BY ${order}`,
       )
       .bind(...params, query.limit, query.offset)
       .all<MessageRow & { thread_count?: number }>();
+    const mapped = (results ?? []).map((r) => ({
+      ...toMessageSummary(r),
+      threadCount: Number(r.thread_count ?? 1),
+    }));
+    const labelMap = await listLabelsByMessageIds(db, mapped.map((m) => m.id));
     return {
-      items: (results ?? []).map((r) => ({
-        ...toMessageSummary(r),
-        threadCount: Number(r.thread_count ?? 1),
-      })),
+      items: mapped.map((m) => {
+        const tags = labelMap.get(m.id);
+        return tags && tags.length > 0 ? { ...m, labels: tags } : m;
+      }),
       total: Number(countRow?.c ?? 0),
     };
   }
 
   const countRow = await db
-    .prepare(`SELECT COUNT(*) AS c ${SELECT_LIST} ${where}`)
-    .bind(...params)
+    .prepare(`SELECT COUNT(*) AS c ${SELECT_LIST} ${countWhere}`)
+    .bind(...countParams)
     .first<{ c: number }>();
   // The cursor page needs no OFFSET: the WHERE clause already starts it below the last
   // row of the previous page, so LIMIT alone is the whole page boundary.
@@ -507,7 +599,15 @@ export async function listMessages(
     .prepare(`SELECT * FROM (${inner}) ORDER BY ${order} LIMIT ?${limitAt}${paging}`)
     .bind(...(query.before && rank === "0" ? [...params, query.limit] : [...params, query.limit, query.offset]))
     .all<MessageRow>();
-  return { items: (results ?? []).map(toMessageSummary), total: Number(countRow?.c ?? 0) };
+  const mapped = (results ?? []).map(toMessageSummary);
+  const labelMap = await listLabelsByMessageIds(db, mapped.map((m) => m.id));
+  return {
+    items: mapped.map((m) => {
+      const tags = labelMap.get(m.id);
+      return tags && tags.length > 0 ? { ...m, labels: tags } : m;
+    }),
+    total: Number(countRow?.c ?? 0),
+  };
 }
 
 /**
@@ -540,8 +640,10 @@ async function queryCorrespondents(
                 received_at AS seen_at, direction
            FROM messages m WHERE ${visibleMessageSql()} AND direction = 'IN' AND envelope_from IS NOT NULL
          UNION ALL
-         SELECT lower(header_to), COALESCE(header_to, ''), received_at, direction
-           FROM messages m WHERE ${visibleMessageSql()} AND direction = 'OUT' AND header_to IS NOT NULL
+         SELECT lower(mr.address), '', m.received_at, m.direction
+           FROM message_recipients mr
+           JOIN messages m ON m.id = mr.message_id
+          WHERE ${visibleMessageSql("m")} AND m.direction = 'OUT'
        )
        WHERE addr <> '' AND (addr LIKE ?1 OR display_name LIKE ?1)
        GROUP BY addr
@@ -628,9 +730,15 @@ export async function getMessageDetail(
   const summary = toMessageSummary(row);
   // Two independent reads of one message, asked for together: half the latency between
   // "opened" and "readable", same answers.
-  const [attachments, recipients] = await Promise.all([getMessageAttachments(db, id), listRecipients(db, id)]);
+  const [attachments, recipients, labelMap] = await Promise.all([
+    getMessageAttachments(db, id),
+    listRecipients(db, id),
+    listLabelsByMessageIds(db, [id]),
+  ]);
+  const msgLabels = labelMap.get(id);
   return {
     ...summary,
+    ...(msgLabels && msgLabels.length > 0 ? { labels: msgLabels } : {}),
     // Only the detail view pays for this: the list badge shows the message-level summary,
     // which is a column rather than a join.
     recipients,
@@ -651,6 +759,9 @@ export async function getMessageDetail(
     sendError: row.send_error ?? null,
     listUnsubscribe: row.list_unsubscribe ?? null,
     oneClickUnsubscribe: row.list_unsubscribe_post != null,
+    ...(row.ai_decisions_json ? { aiDecision: toMessageAiDecision(row) } : {}),
+    ...(row.unsubscribed_at ? { unsubscribedAt: row.unsubscribed_at } : {}),
+    ...(row.dsn_for_message_id ? { dsnForMessageId: row.dsn_for_message_id } : {}),
   };
 }
 
@@ -677,6 +788,8 @@ export type FlagColumn = keyof typeof FLAG_COLUMNS;
  * so re-marking something already marked does not report work that did not happen, and no
  * row is rewritten for nothing.
  */
+const D1_ID_CHUNK = 80;
+
 export async function setFlag(
   db: D1Database,
   ids: string[],
@@ -685,43 +798,173 @@ export async function setFlag(
 ): Promise<number> {
   if (ids.length === 0) return 0;
   const col = FLAG_COLUMNS[column];
-  const placeholders = ids.map((_, i) => `?${i + 1}`).join(", ");
-  const res = await db
-    .prepare(
-      `UPDATE messages SET ${col} = ?${ids.length + 1} WHERE id IN (${placeholders}) AND ${visibleMessageSql("messages")} AND ${col} <> ?${ids.length + 1}`,
-    )
-    .bind(...ids, value)
-    .run();
-  return changes(res);
+  let totalChanged = 0;
+  for (let start = 0; start < ids.length; start += D1_ID_CHUNK) {
+    const slice = ids.slice(start, start + D1_ID_CHUNK);
+    const placeholders = slice.map((_, i) => `?${i + 1}`).join(", ");
+    const res = await db
+      .prepare(
+        `UPDATE messages SET ${col} = ?${slice.length + 1} WHERE id IN (${placeholders}) AND ${visibleMessageSql("messages")} AND ${col} <> ?${slice.length + 1}`,
+      )
+      .bind(...slice, value)
+      .run();
+    totalChanged += changes(res);
+  }
+  if (totalChanged > 0) {
+    await bumpMessagesSync(db, ids, "upsert").catch(() => undefined);
+  }
+  return totalChanged;
 }
 
-/** Flags for several messages at once, returning the keys of everything removed. */
+/** Phase 3: Move messages to 30-day reversible Trash (clears active Snooze). */
+export async function moveMessagesToTrash(db: D1Database, ids: string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  const now = nowIso();
+  let totalChanged = 0;
+  for (let start = 0; start < ids.length; start += D1_ID_CHUNK) {
+    const slice = ids.slice(start, start + D1_ID_CHUNK);
+    const placeholders = slice.map((_, i) => `?${i + 1}`).join(", ");
+    const res = await db
+      .prepare(
+        `UPDATE messages
+            SET trashed_at = ?${slice.length + 1}, snoozed_until = NULL
+          WHERE id IN (${placeholders}) AND ${visibleMessageSql("messages")} AND trashed_at IS NULL`,
+      )
+      .bind(...slice, now)
+      .run();
+    totalChanged += changes(res);
+  }
+  if (totalChanged > 0) {
+    await bumpMessagesSync(db, ids, "upsert").catch(() => undefined);
+  }
+  return totalChanged;
+}
+
+/** Phase 3: Instant Undo / Restore messages out of 30-day Trash back to Inbox. */
+export async function restoreMessagesFromTrash(db: D1Database, ids: string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  let totalChanged = 0;
+  for (let start = 0; start < ids.length; start += D1_ID_CHUNK) {
+    const slice = ids.slice(start, start + D1_ID_CHUNK);
+    const placeholders = slice.map((_, i) => `?${i + 1}`).join(", ");
+    const res = await db
+      .prepare(
+        `UPDATE messages
+            SET trashed_at = NULL
+          WHERE id IN (${placeholders}) AND ${visibleMessageSql("messages")} AND trashed_at IS NOT NULL`,
+      )
+      .bind(...slice)
+      .run();
+    totalChanged += changes(res);
+  }
+  if (totalChanged > 0) {
+    await bumpMessagesSync(db, ids, "upsert").catch(() => undefined);
+  }
+  return totalChanged;
+}
+
+/** Phase 3: Move messages into or out of Spam / Quarantine. */
+export async function setMessagesSpam(
+  db: D1Database,
+  ids: string[],
+  isSpam: boolean,
+): Promise<number> {
+  if (ids.length === 0) return 0;
+  const flag = isSpam ? 1 : 0;
+  let totalChanged = 0;
+  for (let start = 0; start < ids.length; start += D1_ID_CHUNK) {
+    const slice = ids.slice(start, start + D1_ID_CHUNK);
+    const placeholders = slice.map((_, i) => `?${i + 1}`).join(", ");
+    const res = await db
+      .prepare(
+        `UPDATE messages
+            SET is_spam = ?${slice.length + 1},
+                trashed_at = NULL,
+                snoozed_until = CASE WHEN ?${slice.length + 1} = 1 THEN NULL ELSE snoozed_until END
+          WHERE id IN (${placeholders}) AND ${visibleMessageSql("messages")}
+            AND (is_spam <> ?${slice.length + 1} OR trashed_at IS NOT NULL)`,
+      )
+      .bind(...slice, flag)
+      .run();
+    totalChanged += changes(res);
+  }
+  if (totalChanged > 0) {
+    await bumpMessagesSync(db, ids, "upsert").catch(() => undefined);
+  }
+  return totalChanged;
+}
+
+/** Phase 3: Automatically queue permanent deletion for Trash older than 30 days (cron sweep). */
+export async function purgeExpiredTrash(db: D1Database, olderThanDays = 30, limit = 100): Promise<number> {
+  const cutoff = new Date(Date.now() - olderThanDays * 86_400_000).toISOString();
+  const { results } = await db
+    .prepare(
+      `SELECT id FROM messages m
+        WHERE ${visibleMessageSql()} AND m.trashed_at IS NOT NULL AND m.trashed_at <= ?1
+        ORDER BY m.trashed_at ASC LIMIT ?2`,
+    )
+    .bind(cutoff, limit)
+    .all<{ id: string }>();
+  const ids = (results ?? []).map((r) => r.id);
+  if (ids.length === 0) return 0;
+  const accepted = await requestMessagesDeletion(db, ids);
+  if (accepted > 0) {
+    await bumpMessagesSync(db, ids, "delete").catch(() => undefined);
+  }
+  return accepted;
+}
+
+/** Phase 3: Empty all messages currently in Trash via durable deletion jobs (requires passkey step-up). */
+export async function emptyTrashMessages(db: D1Database, limit = 200): Promise<number> {
+  const { results } = await db
+    .prepare(
+      `SELECT id FROM messages m
+        WHERE ${visibleMessageSql()} AND m.trashed_at IS NOT NULL
+        ORDER BY m.trashed_at ASC LIMIT ?1`,
+    )
+    .bind(limit)
+    .all<{ id: string }>();
+  const ids = (results ?? []).map((r) => r.id);
+  if (ids.length === 0) return 0;
+  const accepted = await requestMessagesDeletion(db, ids);
+  if (accepted > 0) {
+    await bumpMessagesSync(db, ids, "delete").catch(() => undefined);
+  }
+  return accepted;
+}
+
+/** Flags for several messages at once, chunked beneath D1's 100-bound-parameter ceiling. */
 export async function deleteMessages(
   db: D1Database,
   ids: string[],
 ): Promise<{ removed: number; keys: string[] }> {
   if (ids.length === 0) return { removed: 0, keys: [] };
-  const placeholders = ids.map((_, i) => `?${i + 1}`).join(", ");
-  const [stored, attached] = await db.batch([
-    db
-      .prepare(`SELECT raw_r2_key, parsed_r2_key FROM messages WHERE id IN (${placeholders})`)
-      .bind(...ids),
-    db.prepare(`SELECT r2_key FROM attachments WHERE message_id IN (${placeholders})`).bind(...ids),
-  ]);
-  const rows = (stored?.results ?? []) as { raw_r2_key: string; parsed_r2_key: string | null }[];
-  if (rows.length === 0) return { removed: 0, keys: [] };
+  let removed = 0;
   const keys = new Set<string>();
-  for (const r of rows) {
-    keys.add(r.raw_r2_key);
-    if (r.parsed_r2_key) keys.add(r.parsed_r2_key);
-  }
-  for (const a of (attached?.results ?? []) as { r2_key: string }[]) keys.add(a.r2_key);
+  for (let start = 0; start < ids.length; start += D1_ID_CHUNK) {
+    const slice = ids.slice(start, start + D1_ID_CHUNK);
+    const placeholders = slice.map((_, i) => `?${i + 1}`).join(", ");
+    const [stored, attached] = await db.batch([
+      db
+        .prepare(`SELECT raw_r2_key, parsed_r2_key FROM messages WHERE id IN (${placeholders})`)
+        .bind(...slice),
+      db.prepare(`SELECT r2_key FROM attachments WHERE message_id IN (${placeholders})`).bind(...slice),
+    ]);
+    const rows = (stored?.results ?? []) as { raw_r2_key: string; parsed_r2_key: string | null }[];
+    if (rows.length === 0) continue;
+    for (const r of rows) {
+      keys.add(r.raw_r2_key);
+      if (r.parsed_r2_key) keys.add(r.parsed_r2_key);
+    }
+    for (const a of (attached?.results ?? []) as { r2_key: string }[]) keys.add(a.r2_key);
 
-  await db.batch([
-    db.prepare(`DELETE FROM messages WHERE id IN (${placeholders})`).bind(...ids),
-    db.prepare(`DELETE FROM messages_fts WHERE message_id IN (${placeholders})`).bind(...ids),
-  ]);
-  return { removed: rows.length, keys: [...keys] };
+    await db.batch([
+      db.prepare(`DELETE FROM messages WHERE id IN (${placeholders})`).bind(...slice),
+      db.prepare(`DELETE FROM messages_fts WHERE message_id IN (${placeholders})`).bind(...slice),
+    ]);
+    removed += rows.length;
+  }
+  return { removed, keys: [...keys] };
 }
 
 /**
@@ -732,39 +975,104 @@ export async function deleteMessages(
  * lie the moment anything is filtered.
  */
 export async function messageCounters(db: D1Database, domainId?: string): Promise<MessageCounters> {
-  // Eight small counts in one batch, each an index seek on its tab's filter, instead of
-  // one aggregate that reads every row: a badge should not have to walk the whole table
-  // to know its number. The visibility fence main added stays in every branch — deleted-
-  // pending mail is not unread mail.
-  const scope = domainId ? " AND m.domain_id = ?1" : "";
-  const bind = domainId ? [domainId] : [];
-  const count = (where: string) =>
-    db.prepare(`SELECT COUNT(*) AS c FROM messages m WHERE ${visibleMessageSql()} AND (${where})${scope}`).bind(...bind);
-  const [inboxTotal, inboxUnread, sentTotal, sentUnread, starredTotal, starredUnread, filedTotal, filedUnread, perMailbox] =
-    await db.batch([
-      count(`m.direction = 'IN' AND m.archived = 0`),
-      count(`m.direction = 'IN' AND m.archived = 0 AND m.is_read = 0`),
-      count(`m.direction = 'OUT'`),
-      count(`m.direction = 'OUT' AND m.is_read = 0`),
-      count(`m.starred = 1`),
-      count(`m.starred = 1 AND m.is_read = 0`),
-      count(`m.archived = 1`),
-      count(`m.archived = 1 AND m.is_read = 0`),
-      db
-        .prepare(
-          `SELECT domain_id, COUNT(*) AS unread FROM messages m
-           WHERE ${visibleMessageSql()} AND m.direction = 'IN' AND m.archived = 0 AND m.is_read = 0${scope}
-           GROUP BY domain_id`,
-        )
-        .bind(...bind),
-    ]);
+  const now = nowIso();
+  const scopeWithNow = domainId ? " AND m.domain_id = ?2" : "";
+  const bindWithNow = domainId ? [now, domainId] : [now];
+  const scopeNoNow = domainId ? " AND m.domain_id = ?1" : "";
+  const bindNoNow = domainId ? [domainId] : [];
+  const activeInbox = `m.direction = 'IN' AND m.archived = 0 AND m.trashed_at IS NULL AND m.is_spam = 0 AND (m.snoozed_until IS NULL OR m.snoozed_until <= ?1)`;
+  const count = (where: string, usesNow = false) => {
+    const stmt = db.prepare(
+      `SELECT COUNT(*) AS c FROM messages m WHERE ${visibleMessageSql()} AND (${where})${usesNow ? scopeWithNow : scopeNoNow}`,
+    );
+    const params = usesNow ? bindWithNow : bindNoNow;
+    return params.length > 0 ? stmt.bind(...params) : stmt;
+  };
+
+  const [
+    inboxTotal,
+    inboxUnread,
+    sentTotal,
+    sentUnread,
+    starredTotal,
+    starredUnread,
+    filedTotal,
+    filedUnread,
+    trashTotal,
+    trashUnread,
+    spamTotal,
+    spamUnread,
+    snoozedTotal,
+    snoozedUnread,
+    nudgesCount,
+    perMailbox,
+    perCategory,
+  ] = await db.batch([
+    count(activeInbox, true),
+    count(`${activeInbox} AND m.is_read = 0`, true),
+    count(`m.direction = 'OUT' AND m.trashed_at IS NULL`),
+    count(`m.direction = 'OUT' AND m.trashed_at IS NULL AND m.is_read = 0`),
+    count(`m.starred = 1 AND m.trashed_at IS NULL AND m.is_spam = 0`),
+    count(`m.starred = 1 AND m.trashed_at IS NULL AND m.is_spam = 0 AND m.is_read = 0`),
+    count(`m.archived = 1 AND m.trashed_at IS NULL AND m.is_spam = 0`),
+    count(`m.archived = 1 AND m.trashed_at IS NULL AND m.is_spam = 0 AND m.is_read = 0`),
+    count(`m.trashed_at IS NOT NULL`),
+    count(`m.trashed_at IS NOT NULL AND m.is_read = 0`),
+    count(`m.is_spam = 1 AND m.trashed_at IS NULL`),
+    count(`m.is_spam = 1 AND m.trashed_at IS NULL AND m.is_read = 0`),
+    count(`m.snoozed_until IS NOT NULL AND m.snoozed_until > ?1 AND m.trashed_at IS NULL`, true),
+    count(`m.snoozed_until IS NOT NULL AND m.snoozed_until > ?1 AND m.trashed_at IS NULL AND m.is_read = 0`, true),
+    count(
+      `${activeInbox} AND m.ai_needs_reply = 1 AND m.nudge_dismissed_at IS NULL AND NOT EXISTS (
+        SELECT 1 FROM messages r WHERE r.direction = 'OUT' AND r.trashed_at IS NULL
+          AND COALESCE(r.thread_root_id, r.id) = COALESCE(m.thread_root_id, m.id)
+          AND r.received_at > m.received_at
+      )`,
+      true,
+    ),
+    db
+      .prepare(
+        `SELECT domain_id, COUNT(*) AS unread FROM messages m
+         WHERE ${visibleMessageSql()} AND ${activeInbox} AND m.is_read = 0${scopeWithNow}
+         GROUP BY domain_id`,
+      )
+      .bind(...bindWithNow),
+    db
+      .prepare(
+        `SELECT CASE WHEN m.ai_category IS NULL OR m.ai_category IN ('primary', 'otp') THEN 'primary' ELSE m.ai_category END AS cat,
+                COUNT(*) AS total,
+                SUM(CASE WHEN m.is_read = 0 THEN 1 ELSE 0 END) AS unread
+           FROM messages m
+          WHERE ${visibleMessageSql()} AND ${activeInbox}${scopeWithNow}
+          GROUP BY cat`,
+      )
+      .bind(...bindWithNow),
+  ]);
   const of = (r: unknown): number => Number((r as { results?: { c?: number }[] } | undefined)?.results?.[0]?.c ?? 0);
+
+  const categories: Record<string, { total: number; unread: number }> = {
+    primary: { total: 0, unread: 0 },
+    updates: { total: 0, unread: 0 },
+    finance: { total: 0, unread: 0 },
+    promotions: { total: 0, unread: 0 },
+    social: { total: 0, unread: 0 },
+  };
+  for (const r of (perCategory as { results?: Array<{ cat: string; total: number; unread: number }> })?.results ?? []) {
+    if (r.cat in categories) {
+      categories[r.cat] = { total: Number(r.total), unread: Number(r.unread) };
+    }
+  }
 
   return {
     inbox: { total: of(inboxTotal), unread: of(inboxUnread) },
     sent: { total: of(sentTotal), unread: of(sentUnread) },
     starred: { total: of(starredTotal), unread: of(starredUnread) },
     filed: { total: of(filedTotal), unread: of(filedUnread) },
+    trash: { total: of(trashTotal), unread: of(trashUnread) },
+    spam: { total: of(spamTotal), unread: of(spamUnread) },
+    snoozed: { total: of(snoozedTotal), unread: of(snoozedUnread) },
+    nudges: of(nudgesCount),
+    categories,
     mailboxes: ((perMailbox as { results?: { domain_id: string; unread: number }[] })?.results ?? []).map((r) => ({
       domainId: r.domain_id,
       unread: Number(r.unread),

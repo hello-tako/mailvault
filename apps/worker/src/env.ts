@@ -18,8 +18,17 @@ export interface Env {
   MAIL_INGEST_QUEUE: Queue<IngestJob>;
   /** Fires a scheduled send when its wait is up; the body is a scheduled_sends row id (B6). */
   SCHEDULER_Q?: Queue<{ id: string }>;
+  /**
+   * Optional Cloudflare Workflows binding (`MailTimerWorkflow`) for durable 365-day scheduled sends
+   * and message snooze wake-ups without hitting Queues' 24h delay ceiling.
+   */
+  MAIL_TIMER_WORKFLOW?: {
+    create(options: { id?: string; params?: unknown }): Promise<unknown>;
+  };
   /** Per-owner websocket hub for "new mail" nudges to already-open tabs. */
   MAILBOX_HUB: DurableObjectNamespace;
+  /** Optional Phase 5 SQLite-backed Durable Object namespace for 10 GB per-mailbox sharding. */
+  MAILBOX_SHARD?: DurableObjectNamespace;
   /**
    * Analytics Engine dataset for rates and percentiles over time. Optional by design:
    * every write is best-effort, so a harness or a partial config without it still runs.
@@ -77,6 +86,45 @@ export interface Env {
   /** JSON private JWK (P-256) used to sign VAPID assertions. */
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string; // contact for the VAPID JWT `sub` claim
+
+  // Commercial SaaS & BYOC Control Plane configuration
+  /** `"true"` enables open self-service SaaS account registration for external customers. */
+  SAAS_PUBLIC_SIGNUP?: string;
+  /** Comma-separated public SaaS hostnames (e.g. `mail.tung.codes`) where external self-signup is open. */
+  SAAS_PUBLIC_HOSTS?: string;
+  /** Verified Cloudflare Email Sending address for verification & password-reset emails (e.g. `noreply@tung.codes`). */
+  AUTH_EMAIL_FROM?: string;
+  /** Master secret used to derive AES-256-GCM envelope keys for BYOC Cloudflare & AI tokens. */
+  ENCRYPTION_MASTER_KEY?: string;
+  /** Google OAuth 2.0 Web Client credentials for "Continue with Google". */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+
+  // Dual-Brain AI: System 2 (FPT AI Factory) & System 1 (TypeSafe AI Jev)
+  FPT_AI_API_KEY?: string;
+  FPT_AI_BASE_URL?: string;
+  FPT_AI_MODEL?: string;
+  TYPESAFE_API_KEY?: string;
+  TYPESAFE_BASE_URL?: string;
+  TYPESAFE_MODEL?: string;
+  /** Optional comma-separated override of trusted RFC 8617 ARC sealer domains. */
+  TRUSTED_ARC_SEALERS?: string;
+
+  // Phase 5: Commercial SaaS Billing (Dodo Payments / Stripe / Polar / SePay VietQR)
+  DODO_PAYMENTS_API_KEY?: string;
+  DODO_PAYMENTS_WEBHOOK_SECRET?: string;
+  DODO_PAYMENTS_ENV?: string;
+  DODO_PRODUCT_PRO?: string;
+  DODO_PRODUCT_TEAM?: string;
+  DODO_PRODUCT_AGENCY?: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  POLAR_API_KEY?: string;
+  POLAR_WEBHOOK_SECRET?: string;
+  SEPAY_BANK_CODE?: string;
+  SEPAY_BANK_ACCOUNT?: string;
+  SEPAY_ACCOUNT_NAME?: string;
+  SEPAY_WEBHOOK_SECRET?: string;
 }
 
 export const DEFAULT_MAX_MESSAGE_BYTES = 20 * 1024 * 1024; // 20 MiB safety ceiling
@@ -138,6 +186,45 @@ export function appOrigin(env: Env): string {
   return (env.APP_ORIGIN ?? "").replace(/\/+$/, "");
 }
 
+export function saasPublicSignupEnabled(env: Env): boolean {
+  return (env.SAAS_PUBLIC_SIGNUP ?? "").trim().toLowerCase() === "true";
+}
+
+export function saasPublicHosts(env: Env): string[] {
+  return (env.SAAS_PUBLIC_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function isPublicSaasRequest(env: Env, requestUrl: string): boolean {
+  if (saasPublicSignupEnabled(env)) return true;
+  const hosts = saasPublicHosts(env);
+  if (hosts.length === 0) return false;
+  try {
+    const hostname = new URL(requestUrl).hostname.toLowerCase();
+    return hosts.includes(hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function googleOAuthConfigured(env: Env): boolean {
+  return Boolean(env.GOOGLE_CLIENT_ID?.trim() && env.GOOGLE_CLIENT_SECRET?.trim());
+}
+
+export function authEmailFrom(env: Env): string {
+  return env.AUTH_EMAIL_FROM?.trim() || "noreply@tung.codes";
+}
+
+export function trustedArcSealers(env: Env | undefined, defaults: readonly string[]): readonly string[] {
+  const configured = (env?.TRUSTED_ARC_SEALERS ?? "")
+    .split(",")
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean);
+  return configured.length > 0 ? configured : defaults;
+}
+
 /**
  * VAPID configuration, or null when push is not configured (the feature stays off).
  * The secret is the whole private JWK, because `x`/`y` are needed to sign and to derive
@@ -159,10 +246,11 @@ export function vapidConfig(env: Env): { jwk: JsonWebKey; subject: string } | nu
   }
   // RFC 8292 allows either a mailto: contact or an https: origin in the JWT `sub`.
   const configured = env.VAPID_SUBJECT?.trim();
+  const primaryOrigin = appOrigin(env).split(",")[0]?.trim() || "https://localhost";
   const subject = configured
     ? configured.includes(":")
       ? configured
       : `mailto:${configured}`
-    : appOrigin(env) || "https://localhost";
+    : primaryOrigin;
   return { jwk, subject };
 }

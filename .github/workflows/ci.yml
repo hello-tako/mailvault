@@ -84,6 +84,9 @@ jobs:
       || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     environment: production
+    concurrency:
+      group: deploy-mail-vault
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -130,4 +133,4 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler deploy --config wrangler.jsonc --outdir /tmp/mv-dist --minify
+        run: npx wrangler deploy --config wrangler.jsonc --keep-vars --outdir /tmp/mv-dist --minify

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AliasStatus, LocalPartMode } from "./enums";
+import { SIGNATURE_HTML_MAX_LENGTH } from "./mail-v4";
 
 /**
  * Alias rules. Local parts are intentionally conservative: only `a-z 0-9 . _ -`,
@@ -114,6 +115,7 @@ export const AliasSchema = z.object({
   address: z.string(),
   label: z.string().nullable(),
   notes: z.string().nullable().default(null),
+  signatureHtml: z.string().nullable().optional(),
   pinned: z.boolean().default(false),
   archived: z.boolean().default(false),
   status: z.nativeEnum(AliasStatus),
@@ -173,6 +175,7 @@ export const UpdateAliasSchema = z
   .object({
     label: z.string().max(LABEL_MAX_LENGTH).nullable().optional(),
     notes: z.string().max(NOTES_MAX_LENGTH).nullable().optional(),
+    signatureHtml: z.string().max(SIGNATURE_HTML_MAX_LENGTH).nullable().optional(),
     pinned: z.boolean().optional(),
     archived: z.boolean().optional(),
   })

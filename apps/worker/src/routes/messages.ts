@@ -1,13 +1,16 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import {
+  AuthVerdict,
   BulkMessageAction,
   BulkMessageInputSchema,
+  ForwardInputSchema,
   MessageListQuerySchema,
   ReadFlagSchema,
   ReplyInputSchema,
+  SnoozeInputSchema,
   paginated,
-  ForwardInputSchema,
+  parseSearchQuery,
   type BulkMessageResult,
 } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
@@ -18,16 +21,25 @@ import {
   requestMessageDeletion,
   requestMessagesDeletion,
 } from "../db/deletions";
-import { markAllRead,
+import {
+  emptyTrashMessages,
   findAttachment,
   getMessageDetail,
   getMessageRow,
   listMessages,
+  markAllRead,
   messageCounters,
-  setMessageRead,
+  moveMessagesToTrash,
+  restoreMessagesFromTrash,
   setFlag,
+  setMessageRead,
+  setMessagesSpam,
   type FlagColumn,
 } from "../db/messages";
+import { dismissNudge, listFollowUpNudges } from "../db/nudges";
+import { getRsvpForMessage } from "../db/calendar";
+import { snoozeMessage, unsnoozeMessage } from "../db/snooze";
+import { bumpMessagesSync } from "../db/sync";
 import { AppError, notFound } from "../lib/errors";
 import { log } from "../lib/logging";
 import {
@@ -37,16 +49,28 @@ import {
   sendReply,
 } from "../mail/send";
 import { embedCidImages } from "../mail/inline-images";
+import { sanitizeBimiSvg } from "../mail/bimi";
+import { assertSafePublicHttpsTarget, executeOneClickUnsubscribe } from "../mail/unsubscribe";
 import { readInvite, readVCard, type CalendarInvite, type VCard } from "../mail/calendars";
 import { sanitizeFilename } from "../lib/filename";
 import { getObject } from "../storage/r2";
 import { searchMessageIds, semanticEnabled } from "../lib/semantic";
-import { sanitizeEmailHtml } from "../security/sanitize-html";
+import { stripHtmlToText } from "../mail/preview";
+import { sanitizeEmailHtmlAsync } from "../security/sanitize-html";
 import { requireIrreversibleStepUp, STEP_UP_HEADER } from "../security/irreversible";
+import { translateMessageText } from "../ai/router";
+import { resolveWorkspaceAiConfig } from "../db/ai";
+import { ensureWorkspaceForActor } from "../db/saas";
 import { actorOf, parseQuery, readJson } from "./_helpers";
 
 const IdParam = z.object({ id: z.string().min(1) });
-const TranslateBodySchema = z.object({ to: z.enum(["vi", "en"]) });
+const TranslateBodySchema = z.object({ to: z.enum(["vi", "en", "ja"]) });
+const SpamBodySchema = z.object({ isSpam: z.boolean().default(true) });
+const NudgesQuerySchema = z.object({
+  minHours: z.coerce.number().min(0).max(720).default(0),
+  sentDays: z.coerce.number().min(0).max(90).default(3),
+  limit: z.coerce.number().int().min(1).max(50).default(15),
+});
 const AttachmentParam = z.object({ messageId: z.string().min(1), attachmentId: z.string().min(1) });
 
 /** `receivedAt|id` → the pair, or undefined when the client sent something unusable. */
@@ -65,10 +89,16 @@ function parseCursor(raw: string | undefined): { receivedAt: string; id: string 
  * not a flag; it is handled on its own path. Totaling the two coverage sets is what makes
  * adding a seventh action a compile error rather than a runtime `undefined`.
  */
-const FLAG_ACTIONS: Record<
-  Exclude<BulkMessageAction, typeof BulkMessageAction.Delete>,
-  [FlagColumn, 0 | 1]
-> = {
+type BulkFlagAction = Exclude<
+  BulkMessageAction,
+  | typeof BulkMessageAction.Delete
+  | typeof BulkMessageAction.Trash
+  | typeof BulkMessageAction.Untrash
+  | typeof BulkMessageAction.Spam
+  | typeof BulkMessageAction.NotSpam
+>;
+
+const FLAG_ACTIONS: Record<BulkFlagAction, [FlagColumn, 0 | 1]> = {
   [BulkMessageAction.Read]: ["is_read", 1],
   [BulkMessageAction.Unread]: ["is_read", 0],
   [BulkMessageAction.Star]: ["starred", 1],
@@ -100,8 +130,11 @@ export const messagesRoute = new Hono<AppEnv>()
     const query = parseQuery(c, MessageListQuerySchema);
     // Only the owner's opt-in turns a search into an embedding request; a client cannot
     // ask for semantic ids directly.
+    const semanticText = query.q ? parseSearchQuery(query.q).text.trim() : "";
     const semanticIds =
-      query.q && (await semanticEnabled(c.env.DB)) ? await searchMessageIds(c.env, query.q) : [];
+      semanticText && (await semanticEnabled(c.env.DB))
+        ? await searchMessageIds(c.env, semanticText)
+        : [];
     const { items, total } = await listMessages(c.env.DB, { ...query, semanticIds, before: parseCursor(query.before) });
     // A cursor the client can follow exists only for the plain list — a search reorders
     // rows by rank and a threaded view partitions them, so there they page by offset.
@@ -136,14 +169,34 @@ export const messagesRoute = new Hono<AppEnv>()
     return c.json(await messageCounters(c.env.DB, domainId));
   })
 
+  /** Phase 3: Follow-up Nudges (mounted above `/api/messages/:id` to avoid route shadowing). */
+  .get("/api/messages/nudges", async (c) => {
+    const query = parseQuery(c, NudgesQuerySchema);
+    const items = await listFollowUpNudges(c.env.DB, {
+      minInboundHours: query.minHours,
+      minOutboundDays: query.sentDays,
+      limit: query.limit,
+    });
+    return c.json({ items });
+  })
+
+  /** Phase 3: Permanently empty all messages in 30-day Trash (irreversible, passkey-gated). */
+  .post("/api/messages/trash/empty", async (c) => {
+    await requireIrreversibleStepUp(
+      c.env.DB,
+      c.req.header(STEP_UP_HEADER),
+      "message.empty-trash",
+    );
+    const removed = await emptyTrashMessages(c.env.DB);
+    log.info("messages_trash_emptied", { actor: actorOf(c).email, count: removed });
+    return c.json({ removed });
+  })
+
   /**
    * Apply one action to a selection.
    *
-   * Everything except `delete` is a flag flip in a single statement, and delete is the same
-   * set of ids the owner can see on screen, so the ceiling is the page size rather than a
-   * number invented here. Ownership needs no extra clause: this mailbox has one owner and
-   * every route is behind the same Access gate — the id list is filtered by existence, not
-   * by identity, exactly as the single-message routes already are.
+   * Everything except `delete` is reversible (flags, 30-day Trash, or Spam/Quarantine), while
+   * permanent `delete` requires passkey step-up confirmation.
    */
   .post("/api/messages/bulk", async (c) => {
     const { ids, action } = await readJson(c, BulkMessageInputSchema);
@@ -154,12 +207,31 @@ export const messagesRoute = new Hono<AppEnv>()
         "message.bulk-delete",
       );
       const accepted = await requestMessagesDeletion(c.env.DB, ids);
+      if (accepted > 0) {
+        await bumpMessagesSync(c.env.DB, ids, "delete").catch(() => undefined);
+      }
       log.info("messages_bulk_deletion_queued", { actor: actorOf(c).email, count: accepted });
       return c.json({
         action,
         affected: accepted,
         r2ObjectsRemoved: 0,
       } satisfies BulkMessageResult);
+    }
+    if (action === BulkMessageAction.Trash) {
+      const affected = await moveMessagesToTrash(c.env.DB, ids);
+      log.info("messages_bulk_trash", { actor: actorOf(c).email, count: affected });
+      return c.json({ action, affected, r2ObjectsRemoved: 0 } satisfies BulkMessageResult);
+    }
+    if (action === BulkMessageAction.Untrash) {
+      const affected = await restoreMessagesFromTrash(c.env.DB, ids);
+      log.info("messages_bulk_untrash", { actor: actorOf(c).email, count: affected });
+      return c.json({ action, affected, r2ObjectsRemoved: 0 } satisfies BulkMessageResult);
+    }
+    if (action === BulkMessageAction.Spam || action === BulkMessageAction.NotSpam) {
+      const isSpam = action === BulkMessageAction.Spam;
+      const affected = await setMessagesSpam(c.env.DB, ids, isSpam);
+      log.info("messages_bulk_spam", { actor: actorOf(c).email, isSpam, count: affected });
+      return c.json({ action, affected, r2ObjectsRemoved: 0 } satisfies BulkMessageResult);
     }
     const [column, value] = FLAG_ACTIONS[action];
     const affected = await setFlag(c.env.DB, ids, column, value);
@@ -186,7 +258,7 @@ export const messagesRoute = new Hono<AppEnv>()
     // references, and each becomes the pixels of the attachment it names — no network, so
     // remote tracking images stay blocked exactly as before.
     let htmlBody = parsed?.html
-      ? sanitizeEmailHtml(parsed.html, { allowRemoteImages: allowRemote, keepCidImages: true })
+      ? await sanitizeEmailHtmlAsync(parsed.html, { allowRemoteImages: allowRemote, keepCidImages: true })
       : null;
     if (htmlBody?.includes("cid:")) {
       htmlBody = await embedCidImages(htmlBody, detail.attachments, c.env.MAIL_BUCKET, async (attachmentId) => {
@@ -214,6 +286,10 @@ export const messagesRoute = new Hono<AppEnv>()
       if (isIcs) calendar = await readInvite(c.env.MAIL_BUCKET, row.r2_key, Number(row.size));
       else if (isVcf) vcard = await readVCard(c.env.MAIL_BUCKET, row.r2_key, Number(row.size));
     }
+    if (calendar) {
+      const rsvp = await getRsvpForMessage(c.env.DB, id).catch(() => null);
+      if (rsvp) calendar = { ...calendar, rsvpStatus: rsvp.status };
+    }
 
     return c.json({
       ...body,
@@ -230,23 +306,107 @@ export const messagesRoute = new Hono<AppEnv>()
   .post("/api/messages/:id/translate", async (c) => {
     const { id } = IdParam.parse({ id: c.req.param("id") });
     const { to } = await readJson(c, TranslateBodySchema);
-    if (!c.env.AI) {
-      throw new AppError(503, "AI_UNAVAILABLE", "This server has no Workers AI binding configured.");
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const aiCfg = await resolveWorkspaceAiConfig(c.env, ws.id);
+    if (!c.env.AI && !aiCfg.fptApiKey) {
+      throw new AppError(503, "AI_UNAVAILABLE", "This server has no Workers AI or FPT AI Factory binding configured.");
     }
     const detail = await getMessageDetail(c.env.DB, id);
     if (!detail) throw notFound("Message not found");
     const parsed = await readParsed(c.env.MAIL_BUCKET, detail.parsedR2Key);
-    const source = (parsed?.text ?? "").slice(0, 20_000).trim();
+    const plainFallback = parsed?.text?.trim()
+      ? parsed.text
+      : parsed?.html
+        ? stripHtmlToText(parsed.html)
+        : "";
+    const source = plainFallback.slice(0, 20_000).trim();
     if (!source) throw new AppError(400, "NOTHING_TO_TRANSLATE", "This message has no readable text.");
-    const run = (await c.env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
-      messages: [
-        { role: "system", content: `Translate the user's email into ${to}. Reply with the translation only, no commentary.` },
-        { role: "user", content: source },
-      ],
-    })) as { response?: string };
-    const text = (run.response ?? "").trim();
-    if (!text) throw new AppError(502, "TRANSLATE_FAILED", "The model returned nothing.");
-    return c.json({ to, text });
+    const outcome = await translateMessageText(c.env, aiCfg, { source, to });
+    return c.json({ to, text: outcome.data, provider: outcome.provider, model: outcome.model });
+  })
+
+  /** Server-side RFC 8058 One-Click Unsubscribe (`List-Unsubscribe=One-Click`), gated on TRUSTED auth. */
+  .post("/api/messages/:id/unsubscribe", async (c) => {
+    const { id } = IdParam.parse({ id: c.req.param("id") });
+    const detail = await getMessageDetail(c.env.DB, id);
+    if (!detail) throw notFound("Message not found");
+    const outcome = await executeOneClickUnsubscribe(c.env.DB, detail);
+    log.info("message_one_click_unsubscribed", {
+      actor: actorOf(c).email,
+      messageId: id,
+      upstreamStatus: outcome.upstreamStatus,
+    });
+    return c.json(outcome);
+  })
+
+  /** Privacy-preserving same-origin proxy for verified BIMI SVG Tiny PS brand avatars. */
+  .get("/api/messages/:id/bimi-logo", async (c) => {
+    const { id } = IdParam.parse({ id: c.req.param("id") });
+    const row = await getMessageRow(c.env.DB, id);
+    if (!row || row.auth_verdict !== AuthVerdict.Trusted || !row.bimi_logo_url) {
+      throw notFound("Verified BIMI logo not available");
+    }
+    const target = new URL(row.bimi_logo_url);
+    assertSafePublicHttpsTarget(target);
+    const upstream = await fetch(target.toString(), {
+      method: "GET",
+      redirect: "manual",
+      headers: { Accept: "image/svg+xml" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!upstream.ok) {
+      throw new AppError(502, "BIMI_FETCH_FAILED", "Could not fetch BIMI SVG logo.");
+    }
+    const maxBimiBytes = 64 * 1024;
+    const declaredLen = Number(upstream.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declaredLen) && declaredLen > maxBimiBytes) {
+      throw new AppError(502, "BIMI_TOO_LARGE", "Upstream BIMI SVG exceeds 64 KiB limit.");
+    }
+    let rawSvg = "";
+    if (upstream.body) {
+      const reader = upstream.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > maxBimiBytes) {
+            await reader.cancel().catch(() => undefined);
+            throw new AppError(502, "BIMI_TOO_LARGE", "Upstream BIMI SVG exceeds 64 KiB limit.");
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      const buf = new Uint8Array(total);
+      let off = 0;
+      for (const ch of chunks) {
+        buf.set(ch, off);
+        off += ch.byteLength;
+      }
+      rawSvg = new TextDecoder("utf-8").decode(buf);
+    } else {
+      rawSvg = await upstream.text();
+      if (new TextEncoder().encode(rawSvg).byteLength > maxBimiBytes) {
+        throw new AppError(502, "BIMI_TOO_LARGE", "Upstream BIMI SVG exceeds 64 KiB limit.");
+      }
+    }
+    const safeSvg = sanitizeBimiSvg(rawSvg);
+    if (!safeSvg) {
+      throw new AppError(502, "BIMI_INVALID_SVG", "Upstream BIMI file is not a valid safe SVG.");
+    }
+    return new Response(safeSvg, {
+      status: 200,
+      headers: {
+        "Content-Type": "image/svg+xml; charset=utf-8",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
   })
 
   /** Mark everything the current list would show as unread, read (C5). */
@@ -264,6 +424,61 @@ export const messagesRoute = new Hono<AppEnv>()
     const changed = await setMessageRead(c.env.DB, id, isRead);
     if (changed === 0 && !(await getMessageRow(c.env.DB, id))) throw notFound("Message not found");
     return c.json({ id, isRead });
+  })
+
+  /** Phase 3: Move single message to 30-day reversible Trash. */
+  .post("/api/messages/:id/trash", async (c) => {
+    const { id } = IdParam.parse({ id: c.req.param("id") });
+    if (!(await getMessageRow(c.env.DB, id))) throw notFound("Message not found");
+    const affected = await moveMessagesToTrash(c.env.DB, [id]);
+    log.info("message_trashed", { actor: actorOf(c).email, messageId: id, affected });
+    return c.json({ id, trashed: true, affected });
+  })
+
+  /** Phase 3: Instant Undo / Restore single message from Trash. */
+  .post("/api/messages/:id/restore", async (c) => {
+    const { id } = IdParam.parse({ id: c.req.param("id") });
+    if (!(await getMessageRow(c.env.DB, id))) throw notFound("Message not found");
+    const affected = await restoreMessagesFromTrash(c.env.DB, [id]);
+    log.info("message_restored", { actor: actorOf(c).email, messageId: id, affected });
+    return c.json({ id, restored: true, affected });
+  })
+
+  /** Phase 3: Mark or unmark a message as Spam / Quarantine. */
+  .post("/api/messages/:id/spam", async (c) => {
+    const { id } = IdParam.parse({ id: c.req.param("id") });
+    if (!(await getMessageRow(c.env.DB, id))) throw notFound("Message not found");
+    const { isSpam } = await readJson(c, SpamBodySchema);
+    const affected = await setMessagesSpam(c.env.DB, [id], isSpam);
+    log.info("message_spam_updated", { actor: actorOf(c).email, messageId: id, isSpam, affected });
+    return c.json({ id, isSpam, affected });
+  })
+
+  /** Phase 3: Snooze a message until a future timestamp (up to 365 days). */
+  .post("/api/messages/:id/snooze", async (c) => {
+    const { id } = IdParam.parse({ id: c.req.param("id") });
+    const { until } = await readJson(c, SnoozeInputSchema);
+    const outcome = await snoozeMessage(c.env.DB, id, until, c.env);
+    log.info("message_snoozed", { actor: actorOf(c).email, messageId: id, until: outcome.snoozedUntil });
+    return c.json(outcome);
+  })
+
+  /** Phase 3: Cancel an active snooze immediately. */
+  .delete("/api/messages/:id/snooze", async (c) => {
+    const { id } = IdParam.parse({ id: c.req.param("id") });
+    if (!(await getMessageRow(c.env.DB, id))) throw notFound("Message not found");
+    const unsnoozed = await unsnoozeMessage(c.env.DB, id);
+    log.info("message_unsnoozed", { actor: actorOf(c).email, messageId: id, unsnoozed });
+    return c.json({ id, unsnoozed });
+  })
+
+  /** Phase 3: Dismiss a follow-up nudge for this message. */
+  .post("/api/messages/:id/nudge/dismiss", async (c) => {
+    const { id } = IdParam.parse({ id: c.req.param("id") });
+    const dismissed = await dismissNudge(c.env.DB, id);
+    if (!dismissed) throw notFound("Message not found");
+    log.info("message_nudge_dismissed", { actor: actorOf(c).email, messageId: id });
+    return c.json({ id, dismissed: true });
   })
 
   /**
@@ -319,6 +534,7 @@ export const messagesRoute = new Hono<AppEnv>()
       c.env,
       c.env.DB,
       c.env.MAIL_BUCKET,
+      c.req.header("Idempotency-Key") ? sendIdempotencyKey(c.req.header("Idempotency-Key")) : undefined,
     );
     if (!result.ok) {
       log.warn("resend_refused", { messageId: id, code: result.code });
@@ -334,6 +550,7 @@ export const messagesRoute = new Hono<AppEnv>()
     await requireIrreversibleStepUp(c.env.DB, c.req.header(STEP_UP_HEADER), "message.delete");
     const result = await requestMessageDeletion(c.env.DB, id);
     if (!result.found) throw notFound("Message not found");
+    await bumpMessagesSync(c.env.DB, [id], "delete").catch(() => undefined);
     log.info("message_deletion_queued", {
       actor: actorOf(c).email,
       messageId: id,
@@ -367,6 +584,7 @@ export const messagesRoute = new Hono<AppEnv>()
         "content-type": "message/rfc822",
         "content-disposition": `attachment; filename="${base}.eml"`,
         "content-length": String(obj.size),
+        "content-security-policy": "default-src 'none'; sandbox",
         "x-content-type-options": "nosniff",
         "cache-control": "private, no-store",
       },
@@ -376,7 +594,8 @@ export const messagesRoute = new Hono<AppEnv>()
   /**
    * Authenticated attachment download (section 20/43). Ownership is enforced by the
    * message+attachment FK lookup; the object streams from the private bucket with a
-   * safe filename and forced `attachment` disposition so nothing inlines/executes.
+   * safe filename, strict sandboxed CSP, and a raster-only inline allowlist so SVGs or
+   * scripts can never execute on the app's origin.
    */
   .get("/api/messages/:messageId/attachments/:attachmentId", async (c) => {
     const { messageId, attachmentId } = AttachmentParam.parse({
@@ -389,15 +608,32 @@ export const messagesRoute = new Hono<AppEnv>()
     if (!obj) throw notFound("Attachment content unavailable");
 
     const safeName = sanitizeFilename(att.safe_filename || att.filename);
-    // A picture the owner asked to see opens in its own tab rather than downloading; the
-    // bytes come from the same authenticated route either way, and nosniff keeps it honest.
+    const baseType = (att.content_type || "application/octet-stream")
+      .split(";")[0]!
+      .trim()
+      .toLowerCase();
+    const SAFE_INLINE_RASTER = new Set([
+      "image/png",
+      "image/jpeg",
+      "image/gif",
+      "image/webp",
+      "image/avif",
+    ]);
     const wantInline =
       ["1", "true"].includes((c.req.query("inline") ?? "").toLowerCase()) &&
-      (att.content_type || "").startsWith("image/");
+      SAFE_INLINE_RASTER.has(baseType);
+    const executableMime =
+      /(?:javascript|ecmascript|html|svg|xml|xhtml)/i.test(baseType);
+    const servedType = wantInline
+      ? baseType
+      : executableMime
+        ? "application/octet-stream"
+        : att.content_type || "application/octet-stream";
     const headers = new Headers({
-      "Content-Type": att.content_type || "application/octet-stream",
+      "Content-Type": servedType,
       "Content-Disposition": `${wantInline ? "inline" : "attachment"}; filename="${safeName.replace(/"/g, "")}"`,
       "Content-Length": String(obj.size),
+      "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'none'; sandbox",
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
     });

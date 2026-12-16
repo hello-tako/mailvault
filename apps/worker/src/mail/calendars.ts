@@ -1,9 +1,9 @@
+import type { CalendarRsvpStatus } from "@mailvault/shared";
 import { getObject } from "../storage/r2";
 
 /**
- * The two "open this elsewhere" attachments a mailbox can read by itself (C9): a calendar
- * invite and a contact card. Parsing is deliberately small — unfold the vCard/iCalendar
- * line folding, lift the fields worth showing, and let the download link carry the rest.
+ * The two "open this elsewhere" attachments a mailbox can read by itself (C9 + Phase 4 iMIP):
+ * a calendar invite (with RFC 6047 RSVP reply generation) and a contact card.
  * Anything unparsable is simply absent from the response, never an error: the file is
  * unchanged and still downloadable.
  */
@@ -13,6 +13,16 @@ export interface CalendarInvite {
   startsAt: string | null;
   endsAt: string | null;
   location: string | null;
+  uid?: string | null;
+  organizer?: string | null;
+  method?: string | null;
+  description?: string | null;
+  rsvpStatus?: CalendarRsvpStatus | null;
+}
+
+export interface ParsedCalendarInviteFull extends CalendarInvite {
+  dtStartRaw: string | null;
+  dtEndRaw: string | null;
 }
 
 export interface VCard {
@@ -22,21 +32,101 @@ export interface VCard {
 }
 
 function unfold(raw: string): string[] {
-  return raw.replace(/\r\n[ \t]/g, "").split(/\r?\n/);
+  return raw.replace(/\r?\n[ \t]/g, "").split(/\r?\n/);
+}
+
+function unescapeIcsText(value: string): string {
+  return value
+    .replace(/\\n/gi, "\n")
+    .replace(/\\,/g, ",")
+    .replace(/\\;/g, ";")
+    .replace(/\\\\/g, "\\")
+    .trim();
+}
+
+function escapeIcsText(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,")
+    .replace(/\r?\n/g, "\\n");
+}
+
+function pickProp(lines: string[], key: string): { value: string; params: string } | null {
+  const re = new RegExp(`^${key}((?:;[^:]*)?):(.*)$`, "i");
+  for (const l of lines) {
+    const m = re.exec(l);
+    if (m) {
+      const val = m[2]!.trim();
+      if (val) return { value: val, params: m[1] ?? "" };
+    }
+  }
+  return null;
 }
 
 function pick(lines: string[], key: string): string | null {
-  const line = lines.find((l) => l.toUpperCase().startsWith(`${key}:`));
-  const value = line?.slice(line.indexOf(":") + 1).trim();
-  return value ? value : null;
+  const hit = pickProp(lines, key);
+  return hit ? unescapeIcsText(hit.value) : null;
 }
 
-/** iCalendar writes timestamps as 20261025T090000Z or with a TZ offset; both render as-is. */
-function icsWhen(value: string | null): string | null {
-  if (!value) return null;
-  const m = value.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/);
-  if (!m) return value;
-  return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}${m[7] === "Z" ? " UTC" : ""}`;
+function extractMailto(raw: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/^mailto:/i, "").trim().toLowerCase();
+  return /^[^@\s<>]+@[^@\s<>]+$/.test(cleaned) ? cleaned : null;
+}
+
+function sliceBlock(lines: string[], blockName: string): string[] | null {
+  const begin = `BEGIN:${blockName.toUpperCase()}`;
+  const end = `END:${blockName.toUpperCase()}`;
+  const startIdx = lines.findIndex((l) => l.trim().toUpperCase() === begin);
+  if (startIdx < 0) return null;
+  const endIdx = lines.findIndex((l, idx) => idx > startIdx && l.trim().toUpperCase() === end);
+  return lines.slice(startIdx + 1, endIdx > startIdx ? endIdx : undefined);
+}
+
+/** iCalendar writes timestamps as 20261025T090000Z, with TZID=..., or VALUE=DATE YYYYMMDD. */
+function icsWhen(prop: { value: string; params: string } | null): string | null {
+  if (!prop) return null;
+  const tzMatch = /(?:^|;)TZID=([^;:]+)/i.exec(prop.params);
+  const tzSuffix = tzMatch?.[1] ? ` (${tzMatch[1].replace(/^"|"$/g, "")})` : "";
+  const dt = prop.value.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/);
+  if (dt) {
+    const zone = dt[7] === "Z" ? " UTC" : tzSuffix;
+    return `${dt[1]}-${dt[2]}-${dt[3]} ${dt[4]}:${dt[5]}${zone}`;
+  }
+  const dateOnly = prop.value.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (dateOnly) {
+    return `${dateOnly[1]}-${dateOnly[2]}-${dateOnly[3]}`;
+  }
+  return prop.value;
+}
+
+export async function readInviteFull(
+  bucket: R2Bucket,
+  r2Key: string,
+  size: number,
+): Promise<ParsedCalendarInviteFull | null> {
+  if (size > 64 * 1024) return null;
+  const obj = await getObject(bucket, r2Key).catch(() => null);
+  if (!obj) return null;
+  const lines = unfold(await obj.text());
+  const method = pick(lines, "METHOD");
+  const eventLines = sliceBlock(lines, "VEVENT");
+  if (!eventLines) return null;
+  const dtStartProp = pickProp(eventLines, "DTSTART");
+  const dtEndProp = pickProp(eventLines, "DTEND");
+  return {
+    summary: pick(eventLines, "SUMMARY"),
+    startsAt: icsWhen(dtStartProp),
+    endsAt: icsWhen(dtEndProp),
+    location: pick(eventLines, "LOCATION"),
+    uid: pick(eventLines, "UID"),
+    organizer: extractMailto(pickProp(eventLines, "ORGANIZER")?.value ?? null),
+    method: method ? method.toUpperCase() : null,
+    description: pick(eventLines, "DESCRIPTION")?.slice(0, 1000) ?? null,
+    dtStartRaw: dtStartProp?.value ?? null,
+    dtEndRaw: dtEndProp?.value ?? null,
+  };
 }
 
 export async function readInvite(
@@ -44,17 +134,47 @@ export async function readInvite(
   r2Key: string,
   size: number,
 ): Promise<CalendarInvite | null> {
-  if (size > 64 * 1024) return null;
-  const obj = await getObject(bucket, r2Key).catch(() => null);
-  if (!obj) return null;
-  const lines = unfold(await obj.text());
-  if (!lines.some((l) => l.toUpperCase().startsWith("BEGIN:VEVENT"))) return null;
-  return {
-    summary: pick(lines, "SUMMARY"),
-    startsAt: icsWhen(pick(lines, "DTSTART")),
-    endsAt: icsWhen(pick(lines, "DTEND")),
-    location: pick(lines, "LOCATION"),
-  };
+  const full = await readInviteFull(bucket, r2Key, size);
+  if (!full) return null;
+  const { dtStartRaw: _s, dtEndRaw: _e, ...pub } = full;
+  return pub;
+}
+
+/** Generate an RFC 6047 iMIP `METHOD:REPLY` iCalendar payload for Accept / Tentative / Decline. */
+export function buildImipReplyIcs(input: {
+  uid: string;
+  organizer: string;
+  attendee: string;
+  summary: string;
+  dtStartRaw: string | null;
+  dtEndRaw: string | null;
+  location: string | null;
+  status: CalendarRsvpStatus;
+  comment?: string;
+}): string {
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}Z$/, "Z");
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "PRODID:-//MailVault//Super-Webmail iMIP//EN",
+    "VERSION:2.0",
+    "METHOD:REPLY",
+    "BEGIN:VEVENT",
+    `UID:${input.uid.replace(/[\r\n]/g, "")}`,
+    `DTSTAMP:${stamp}`,
+    ...(input.dtStartRaw ? [`DTSTART:${input.dtStartRaw.replace(/[\r\n]/g, "")}`] : []),
+    ...(input.dtEndRaw ? [`DTEND:${input.dtEndRaw.replace(/[\r\n]/g, "")}`] : []),
+    `SUMMARY:${escapeIcsText(input.summary || "Calendar Event")}`,
+    ...(input.location ? [`LOCATION:${escapeIcsText(input.location)}`] : []),
+    `ORGANIZER:mailto:${input.organizer.replace(/[\r\n]/g, "")}`,
+    `ATTENDEE;PARTSTAT=${input.status}:mailto:${input.attendee.replace(/[\r\n]/g, "")}`,
+    ...(input.comment ? [`COMMENT:${escapeIcsText(input.comment)}`] : []),
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ];
+  return `${lines.join("\r\n")}\r\n`;
 }
 
 export async function readVCard(
@@ -66,10 +186,20 @@ export async function readVCard(
   const obj = await getObject(bucket, r2Key).catch(() => null);
   if (!obj) return null;
   const lines = unfold(await obj.text());
-  if (!lines.some((l) => l.toUpperCase().startsWith("BEGIN:VCARD"))) return null;
+  const cardLines = sliceBlock(lines, "VCARD");
+  if (!cardLines) return null;
+  const rawN = pickProp(cardLines, "N")?.value;
+  const formattedN = rawN
+    ? rawN
+        .split(";")
+        .map((p) => unescapeIcsText(p))
+        .filter(Boolean)
+        .reverse()
+        .join(" ")
+    : null;
   return {
-    name: pick(lines, "FN") ?? pick(lines, "N"),
-    org: pick(lines, "ORG"),
-    email: pick(lines, "EMAIL"),
+    name: pick(cardLines, "FN") ?? formattedN,
+    org: pick(cardLines, "ORG"),
+    email: pick(cardLines, "EMAIL"),
   };
 }

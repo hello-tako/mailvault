@@ -27,13 +27,31 @@ const STRONG_KEYWORDS = [
   "code:",
   "code is",
   "pin",
+  "mã xác thực",
+  "mã xác nhận",
+  "mã bảo mật",
+  "mã đăng nhập",
+  "mật khẩu một lần",
+  "mã otp",
+  "nhập mã",
+  "ma xac thuc",
+  "ma xac nhan",
 ];
 
-const WEAK_KEYWORDS = ["code", "confirm", "authenticate", "verify", "security"];
+const WEAK_KEYWORDS = [
+  "code",
+  "confirm",
+  "authenticate",
+  "verify",
+  "security",
+  "xác thực",
+  "xác nhận",
+  "mã",
+];
 
 const NUMERIC_RE = /(?<![A-Za-z0-9])(\d{4,8})(?![A-Za-z0-9])/g;
 // Uppercase alnum codes containing at least one digit and one letter, e.g. AB12-3CD.
-const ALNUM_RE = /(?<![A-Za-z0-9-])(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{1,6}(?:-[A-Z0-9]{1,6}){0,3}(?![A-Za-z0-9-])/g;
+const ALNUM_RE = /(?<![A-Za-z0-9-])((?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{1,6}(?:-[A-Z0-9]{1,6}){0,3})(?![A-Za-z0-9-])/g;
 
 const DIGITS_ONLY_LENGTHS = new Set([4, 5, 6, 8]);
 
@@ -57,16 +75,33 @@ function looksLikeNoise(text: string, index: number, length: number, value: stri
   const ctx = contextAround(text, index, length, 24);
   const lowerCtx = ctx.toLowerCase();
 
-  // Time: 12:34 / 34:56
-  if (/[:]/.test(before) || /[:]/.test(after)) return true;
+  // Time: 12:34 / 34:56 (digit immediately adjacent to colon, not "Code: 123456")
+  if (/\d:$/.test(before) || /^:\d/.test(after)) return true;
   // Date fragment: separated by - or / with digits on the other side (e.g. 2026, 12/09)
   if ((/[-/.]$/.test(before) || /^\s*[-/.]/.test(before)) && (/^[-/.]/.test(after))) return true;
+  const leadIn = text.slice(Math.max(0, index - 28), index).toLowerCase();
+  const immediatelyLabeledOtp =
+    /(?:otp|verification code|security code|login code|passcode|code is|code:|mã xác thực|mã xác nhận|mã otp)\s*[:#-]?\s*$/.test(
+      leadIn,
+    );
   // Phone: leading + anywhere tight, or phone keywords, or tel:
-  if (/\+\s?\d?$/.test(before) || /\btel:/i.test(lowerCtx) || /phone|mobile|cell|fax|\bcall\b|\bnumber\b/.test(lowerCtx)) return true;
+  if (
+    /\+\s?\d?$/.test(before) ||
+    /\btel:/i.test(lowerCtx) ||
+    (!immediatelyLabeledOtp && /phone|mobile|cell|fax|\bcall\b|\bnumber\b|điện thoại|sđt/.test(lowerCtx))
+  ) {
+    return true;
+  }
   // Price / currency adjacency
-  if (/[$€£¥]\s*$/.test(before) || /^\s*[$€£¥]/.test(after) || /\b(usd|eur|gbp|jpy|price|total|amount)\b/.test(lowerCtx)) return true;
-  // Bare 4-digit year with no keyword context nearby
-  if (value.length === 4 && /^(19|20)\d\d$/.test(value)) return true;
+  if (
+    /[$€£¥₫]\s*$/.test(before) ||
+    /^\s*[$€£¥₫]/.test(after) ||
+    (!immediatelyLabeledOtp && /\b(usd|eur|gbp|jpy|vnd|price|total|amount)\b/.test(lowerCtx))
+  ) {
+    return true;
+  }
+  // Bare 4-digit year with no strong immediate label
+  if (value.length === 4 && /^(19|20)\d\d$/.test(value) && !immediatelyLabeledOtp) return true;
 
   return false;
 }

@@ -1,6 +1,8 @@
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { ZodError, z } from "zod";
 import { ErrorCodes, type ErrorCode } from "@mailvault/shared";
+import { log, safeErrorMessage } from "./logging";
 
 /** Application error carrying an HTTP status + stable machine code (section 47). */
 export class AppError extends Error {
@@ -39,9 +41,32 @@ export function handleError(err: Error, c: Context): Response {
   if (err instanceof AppError) {
     return c.json({ error: { code: err.code, message: err.message, details: err.details } }, err.status);
   }
+  if (err instanceof ZodError) {
+    return c.json(
+      {
+        error: {
+          code: ErrorCodes.Validation,
+          message: "Validation failed",
+          details: z.flattenError(err).fieldErrors,
+        },
+      },
+      400,
+    );
+  }
   const isProd = (c.env?.ENVIRONMENT ?? "production").toLowerCase() !== "development";
   const message = isProd ? "Internal server error" : err.message || "Internal server error";
-  if (!isProd) {
+  if (isProd) {
+    // The response stays generic; the reason goes to the server log. Without this the only
+    // record of a production 500 was its status code, which is how a D1 "DB overloaded"
+    // rejection stayed invisible while every screen reported an internal error.
+    log.error("unhandled_error", {
+      path: c.req.path,
+      method: c.req.method,
+      errorName: err.name,
+      errorMessage: safeErrorMessage(err),
+      causeMessage: err.cause instanceof Error ? safeErrorMessage(err.cause) : undefined,
+    });
+  } else {
     // Surface the real error to local developers via console, not the response body.
     console.error("unhandled", err);
   }

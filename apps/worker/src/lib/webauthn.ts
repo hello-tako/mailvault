@@ -30,24 +30,44 @@ export interface Rp {
  * host. A passkey is bound to its RP by spec, so honouring whatever host arrived would let
  * a credential minted for one hostname be offered on another.
  */
-export function rpFor(env: Env): Rp | null {
-  const configured = appOrigin(env);
-  if (!configured) return null;
-  try {
-    const url = new URL(configured);
-    if (url.protocol !== "https:" && url.hostname !== "localhost") return null;
-    return { rpName: "MailVault", rpID: url.hostname, origin: url.origin };
-  } catch {
-    return null;
+export function rpFor(env: Env, requestUrl?: string): Rp | null {
+  const configuredRaw = appOrigin(env);
+  if (!configuredRaw) return null;
+  const parsedOrigins: URL[] = [];
+  for (const part of configuredRaw.split(",")) {
+    const trimmed = part.trim().replace(/\/+$/, "");
+    if (!trimmed) continue;
+    try {
+      const u = new URL(trimmed);
+      if (u.protocol === "https:" || u.hostname === "localhost") parsedOrigins.push(u);
+    } catch {
+      /* skip malformed */
+    }
   }
+  if (parsedOrigins.length === 0) return null;
+  if (requestUrl) {
+    try {
+      const reqOrigin = new URL(requestUrl).origin;
+      const matched = parsedOrigins.find((u) => u.origin === reqOrigin);
+      if (matched) return { rpName: "MailVault", rpID: matched.hostname, origin: matched.origin };
+    } catch {
+      /* fall back to primary */
+    }
+  }
+  const primary = parsedOrigins[0]!;
+  return { rpName: "MailVault", rpID: primary.hostname, origin: primary.origin };
 }
 
 export type Verified<T> = ({ ok: true } & T) | { ok: false; reason: string };
 
 export function registrationOptions(rp: Rp, userName: string, exclude: StoredPasskey[]): Promise<PublicKeyCredentialCreationOptionsJSON> {
+  const rawBytes = new TextEncoder().encode(userName.trim().toLowerCase() || "owner");
+  const stableUserId = new Uint8Array(rawBytes.byteLength);
+  stableUserId.set(rawBytes);
   return generateRegistrationOptions({
     rpName: rp.rpName,
     rpID: rp.rpID,
+    userID: stableUserId,
     userName,
     userDisplayName: userName,
     // `required` is the point of this feature: the unlock must be the owner's fingerprint,

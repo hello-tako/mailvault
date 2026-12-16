@@ -75,7 +75,9 @@ describe("search grows a subject filter and attachment flavours (C12)", () => {
     });
 
     expect((await search("subject:rhubarb")).items).toHaveLength(1);
-    expect((await search("subject:rhubarb pie")).items).toHaveLength(0);
+    expect((await search("subject:pie")).items).toHaveLength(0);
+    expect((await search('subject:"rhubarb pie"')).items).toHaveLength(0);
+    expect((await search("subject:rhubarb pie")).items).toHaveLength(1);
     expect((await search("has:image")).items).toHaveLength(1);
     expect((await search("has:pdf")).items).toHaveLength(1);
   });

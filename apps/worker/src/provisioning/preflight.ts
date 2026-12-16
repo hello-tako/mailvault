@@ -47,13 +47,14 @@ export async function verifyDeliveryPath(
   client: CloudflareClient,
   zoneId: string,
   workerName: string,
+  domainName?: string,
 ): Promise<DeliveryPath> {
   const [mxRecords, routingRes, catchAll] = await Promise.all([
-    client.listDnsRecords(zoneId, "MX"),
+    client.listDnsRecords(zoneId, "MX", domainName),
     settle(client.getEmailRoutingStatus(zoneId)),
     client.getCatchAll(zoneId),
   ]);
-  const mx = assessMx(mxRecords);
+  const mx = assessMx(mxRecords, domainName);
   let routing: boolean;
   if (routingRes.ok) {
     routing = routingRes.value.enabled === true || /ready/i.test(routingRes.value.status ?? "");
@@ -118,7 +119,7 @@ export async function preflightZone(
 
   let path: DeliveryPath;
   try {
-    path = await verifyDeliveryPath(client, zone.zoneId, workerName);
+    path = await verifyDeliveryPath(client, zone.zoneId, workerName, zone.name);
   } catch (err) {
     // Read-only diagnostics: which Cloudflare response made us stop. Safe fields only
     // (no headers, no token) — see lib/logging.

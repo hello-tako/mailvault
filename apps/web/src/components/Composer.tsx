@@ -3,6 +3,7 @@ import { api, type ApiClientError } from "../lib/api";
 import { formatBytes, fullTime } from "../lib/format";
 import {
   SEND_LIMITS,
+  type MailTemplate,
   type MessageDetail,
   type RecipientSuggestion,
   type SendOutcome,
@@ -48,8 +49,10 @@ interface PendingFile {
   type: string;
   /** Bytes on disk, which is what the owner reads in the chip. */
   size: number;
-  /** The same bytes as the request carries them. */
+  /** Base64 fallback payload when not binary-staged to R2. */
   content: string;
+  /** Server-side binary R2 staged attachment ID (`PUT /api/attachments/stage`). */
+  stagedId?: string;
   /** An image may live inside the text rather than under it (B3): the cid name the body
    * references and the wire part will both carry. */
   inline?: boolean;
@@ -79,9 +82,14 @@ async function readAsBase64(file: File): Promise<PendingFile> {
  * the wire than on disk. This is deliberately the rough figure the compose screen can update on
  * every keystroke; the Worker measures the assembled bytes and has the last word.
  */
-function wireSize(text: string, files: PendingFile[]): number {
-  const payload = new TextEncoder().encode(text).byteLength + files.reduce((n, f) => n + f.size, 0);
-  return Math.ceil((payload / 3) * 4);
+const SAFE_INLINE_IMAGE_RE = /^image\/(png|jpeg|gif|webp|avif)$/i;
+
+function rawPayloadBytes(text: string, files: PendingFile[]): number {
+  return new TextEncoder().encode(text).byteLength + files.reduce((n, f) => n + f.size, 0);
+}
+
+function totalBase64Chars(files: PendingFile[]): number {
+  return files.reduce((n, f) => n + f.content.length, 0);
 }
 
 /**
@@ -256,6 +264,10 @@ export function Composer({
   onSent,
   onScheduled,
   initialCc,
+  initialBody,
+  initialTo,
+  initialSubject,
+  docked = false,
 }: {
   replyTo?: MessageDetail | null;
   /** Forwarding one stored message: compose fields plus the original, quoted or attached. */
@@ -270,6 +282,14 @@ export function Composer({
   onScheduled?: (scheduled: { id: string; sendAt: string }) => void;
   /** Reply-all's copy line, prefilled (C8). */
   initialCc?: string;
+  /** Optional AI Smart Reply draft body to prefill above the quoted message. */
+  initialBody?: string;
+  /** Optional prefilled recipient address (e.g. from Contacts VIP Hub). */
+  initialTo?: string;
+  /** Optional prefilled subject. */
+  initialSubject?: string;
+  /** Render inside a floating bottom-right docked window instead of a blocking modal. */
+  docked?: boolean;
 }) {
   const isReply = !!replyTo;
   const isForward = !!forwardOf;
@@ -284,32 +304,176 @@ export function Composer({
     () => (replyTo ? `reply-${replyTo.id}` : forwardOf ? null : "compose"),
     [replyTo, forwardOf],
   );
-  // A new compose picks up where the last one left off, on this device only. A reply has
-  // its context in the message it answers, so it never touches the draft slot.
-  const [restoredDraft] = useState(() => (replyTo ? null : readDraft()));
+  // A new compose picks up where the last one left off. Replies and forwards have their own
+  // message context, so neither reads nor clears the standalone compose draft slot.
+  const [restoredDraft] = useState(() =>
+    replyTo || forwardOf || initialTo || initialSubject ? null : readDraft(),
+  );
+  const initialQuote = useMemo(() => (replyTo ? quoteOf(replyTo) : ""), [replyTo]);
   const [from, setFrom] = useState(replyTo?.aliasAddress ?? restoredDraft?.from ?? sendableAliases[0]?.address ?? "");
-  const [to, setTo] = useState(restoredDraft?.to ?? "");
+  const [to, setTo] = useState(initialTo ?? restoredDraft?.to ?? "");
   const [cc, setCc] = useState(initialCc ?? restoredDraft?.cc ?? "");
   const [bcc, setBcc] = useState("");
   // A reply starts from the subject it answers (the Worker adds "Re:" if it is missing);
   // the owner can still reword it, and bring more people into the copy line.
   const [subject, setSubject] = useState(
-    forwardOf?.subject
-      ? /^fwd:/i.test(forwardOf.subject)
-        ? forwardOf.subject
-        : `Fwd: ${forwardOf.subject}`
-      : (replyTo?.subject ?? restoredDraft?.subject ?? ""),
+    initialSubject ??
+      (forwardOf?.subject
+        ? /^fwd:/i.test(forwardOf.subject)
+          ? forwardOf.subject
+          : `Fwd: ${forwardOf.subject}`
+        : (replyTo?.subject ?? restoredDraft?.subject ?? "")),
   );
   const [fromName, setFromName] = useState("");
   const [attachOriginal, setAttachOriginal] = useState(true);
-  // B6: send now, or let it wait (a wait is also the undo window). B2: files already in
-  // the vault, from the message being answered or forwarded, ride along as references.
+  // B6 + Phase 3: send now, delay via queue, or schedule custom date up to 365 days (`delaySec === -1`).
   const [delaySec, setDelaySec] = useState(0);
+  const [customSendAt, setCustomSendAt] = useState("");
   const [refIds, setRefIds] = useState<Set<string>>(new Set());
-  const [text, setText] = useState(() => (replyTo ? quoteOf(replyTo) : restoredDraft?.text ?? ""));
+  const [text, setText] = useState(() =>
+    initialBody
+      ? `${initialBody}${initialQuote}`
+      : replyTo
+        ? initialQuote
+        : (restoredDraft?.text ?? ""),
+  );
+  // Phase 4: Rich WYSIWYG HTML mode, Canned Templates & Per-Alias HTML Signature
+  const [richMode, setRichMode] = useState(false);
+  const [richHtml, setRichHtml] = useState("");
+  const [includeSignature, setIncludeSignature] = useState(true);
+  const [templates, setTemplates] = useState<MailTemplate[]>([]);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dirtyRef = useRef(Boolean(initialBody || initialTo || initialSubject));
+
+  const activeAliasSignature = useMemo(() => {
+    const addr = isReply ? replyTo?.aliasAddress : from;
+    return sendableAliases.find((a) => a.address === addr)?.signatureHtml ?? null;
+  }, [sendableAliases, isReply, replyTo, from]);
+
+  useEffect(() => {
+    if (templatesLoaded) return;
+    setTemplatesLoaded(true);
+    void api
+      .listTemplates()
+      .then((res) => setTemplates(res.items))
+      .catch(() => undefined);
+  }, [templatesLoaded]);
+
+  function plainToSimpleHtml(plain: string): string {
+    return plain
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\n/g, "<br>");
+  }
+
+  function sanitizeEditorHtml(rawHtml: string): string {
+    if (!rawHtml) return "";
+    if (typeof DOMParser === "undefined") return plainToSimpleHtml(rawHtml);
+    const ALLOWED = new Set([
+      "b", "strong", "i", "em", "u", "br", "p", "div", "ul", "ol", "li", "blockquote", "a",
+    ]);
+    const DROP_SUBTREE = new Set([
+      "script", "style", "iframe", "object", "embed", "svg", "math", "template", "noscript",
+    ]);
+    const parsed = new DOMParser().parseFromString(rawHtml, "text/html");
+    const serializeNode = (node: Node): string => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        return (node.textContent ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return "";
+      const el = node as Element;
+      const tag = el.tagName.toLowerCase();
+      if (DROP_SUBTREE.has(tag)) return "";
+      const inner = Array.from(el.childNodes).map(serializeNode).join("");
+      if (!ALLOWED.has(tag)) return inner;
+      if (tag === "br") return "<br>";
+      if (tag === "a") {
+        const href = (el.getAttribute("href") ?? "").trim();
+        if (/^(?:https?:\/\/|mailto:)/i.test(href)) {
+          const safeHref = href
+            .replace(/&/g, "&amp;")
+            .replace(/"/g, "&quot;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;");
+          return `<a href="${safeHref}" rel="noopener noreferrer">${inner}</a>`;
+        }
+        return inner;
+      }
+      return `<${tag}>${inner}</${tag}>`;
+    };
+    return Array.from(parsed.body.childNodes).map(serializeNode).join("");
+  }
+
+  function toggleRichMode(nextRich: boolean) {
+    if (nextRich === richMode) return;
+    if (nextRich) {
+      const initial = sanitizeEditorHtml(richHtml) || plainToSimpleHtml(text);
+      setRichHtml(initial);
+      setRichMode(true);
+      requestAnimationFrame(() => {
+        if (editorRef.current) editorRef.current.innerHTML = initial;
+      });
+    } else {
+      const plain = editorRef.current?.innerText ?? text;
+      setText(plain);
+      setRichMode(false);
+    }
+  }
+
+  function execFormat(cmd: string, value?: string) {
+    editorRef.current?.focus();
+    try {
+      document.execCommand(cmd, false, value);
+      if (editorRef.current) {
+        setRichHtml(editorRef.current.innerHTML);
+        setText(editorRef.current.innerText);
+        dirtyRef.current = true;
+      }
+    } catch {
+      /* ignore unsupported execCommand in test environments */
+    }
+  }
+
+  function applyTemplate(tpl: MailTemplate) {
+    dirtyRef.current = true;
+    if (tpl.subject && !subject.trim()) setSubject(tpl.subject);
+    if (richMode) {
+      const htmlChunk = tpl.bodyHtml ? sanitizeEditorHtml(tpl.bodyHtml) : plainToSimpleHtml(tpl.bodyText);
+      const next = richHtml ? `${sanitizeEditorHtml(richHtml)}<br>${htmlChunk}` : htmlChunk;
+      setRichHtml(next);
+      if (editorRef.current) editorRef.current.innerHTML = next;
+      setText((cur) => (cur ? `${cur}\n${tpl.bodyText}` : tpl.bodyText));
+    } else {
+      setRichHtml("");
+      setText((cur) => (cur ? `${cur}\n${tpl.bodyText}` : tpl.bodyText));
+    }
+  }
+
+  async function saveCurrentAsTemplate() {
+    const name = window.prompt(t("composer.templateNamePrompt"));
+    if (!name?.trim()) return;
+    try {
+      const created = await api.createTemplate({
+        name: name.trim(),
+        subject,
+        bodyText: text,
+        bodyHtml: richMode ? richHtml : null,
+      });
+      setTemplates((prev) => [...prev, created]);
+      setTemplateNotice(t("composer.templateSaved"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("common.saveFail"));
+    }
+  }
 
   // A draft saved on another device fills this composer on open — before typing starts,
   // so it can never overwrite a word the owner has already changed here.
@@ -318,28 +482,33 @@ export function Composer({
     if (hydratedRef.current || !draftSlot) return;
     hydratedRef.current = true;
     void api.getDraft(draftSlot).then(({ draft }) => {
-      if (!draft) return;
-      setFrom(draft.fromAddress ?? from);
-      setTo(draft.to ?? to);
-      setCc(draft.cc ?? "");
-      setBcc(draft.bcc ?? "");
-      setSubject(draft.subject ?? subject);
-      if (!isReply) setText(draft.text ?? text);
-      else if ((draft.text ?? "").trim()) setText(draft.text ?? text);
+      if (!draft || dirtyRef.current) return;
+      if (draft.fromAddress) setFrom(draft.fromAddress);
+      if (draft.to !== null) setTo(draft.to);
+      if (draft.cc !== null) setCc(draft.cc);
+      else if (!initialCc) setCc("");
+      if (draft.bcc !== null) setBcc(draft.bcc);
+      if (draft.subject !== null) setSubject(draft.subject);
+      if (!isReply) {
+        if (draft.text !== null) setText(draft.text);
+      } else if ((draft.text ?? "").trim()) {
+        setText(draft.text!);
+      }
     }).catch(() => undefined);
     // Runs once: a hydrate that raced typing would overwrite the owner's words.
   }, []);
 
   // Debounced autosave, twice over (B4): this browser's storage for an instant restore, the
-  // vault's row for every other device. A blank slot saves as a delete, not as an empty
-  // promise.
+  // vault's row for every other device. Untouched composers do not spam saves.
   useEffect(() => {
+    if (!draftSlot || !dirtyRef.current) return;
     const timer = setTimeout(() => {
-      if (!draftSlot) return;
-      const blank = !from && !to && !cc && !bcc && !subject.trim() && !text.trim();
+      const effectiveText = isReply && text === initialQuote ? "" : text;
+      const effectiveSubject = isReply && subject === (replyTo?.subject ?? "") ? "" : subject;
+      const blank = !to.trim() && !cc.trim() && !bcc.trim() && !effectiveSubject.trim() && !effectiveText.trim();
       if (blank) {
         void api.deleteDraft(draftSlot).catch(() => undefined);
-        if (!isReply) clearDraft();
+        if (!isReply && !isForward) clearDraft();
         return;
       }
       void api
@@ -353,14 +522,14 @@ export function Composer({
           replyToMessageId: isReply ? replyTo!.id : null,
         })
         .catch(() => undefined);
-      if (!isReply && !draftIsBlank({ from, to, cc, subject, text })) {
+      if (!isReply && !isForward && !draftIsBlank({ from, to, cc, subject, text })) {
         saveDraft({ from, to, cc, subject, text });
-      } else if (!isReply) {
+      } else if (!isReply && !isForward) {
         clearDraft();
       }
     }, 700);
     return () => clearTimeout(timer);
-  }, [draftSlot, isReply, from, to, cc, bcc, subject, text]);
+  }, [draftSlot, isReply, isForward, initialQuote, replyTo, from, to, cc, bcc, subject, text]);
   const body = useRef<HTMLTextAreaElement>(null);
   const sendKey = useRef(crypto.randomUUID());
 
@@ -374,15 +543,17 @@ export function Composer({
     return replyTo.replyTo ?? replyTo.headerFrom ?? replyTo.envelopeFrom;
   }, [replyTo]);
 
-  const recipientCount = splitAddresses(to).length + splitAddresses(cc).length;
+  const recipientCount =
+    splitAddresses(to).length + splitAddresses(cc).length + splitAddresses(bcc).length;
   // The address the message really leaves under. It is the alias itself unless the domain was
   // pointed at one of its zone's sending subdomains, and the owner is told either way.
   const leavesAs = (address: string) =>
     sendableAliases.find((a) => a.address === address)?.sendingAddress ?? address;
   const leaving = leavesAs(isReply ? replyTo.aliasAddress : from);
   const throughSubdomain = leaving !== (isReply ? replyTo.aliasAddress : from);
-  const total = wireSize(text, files);
-  const overBudget = total > SEND_LIMITS.maxTotalBytes;
+  const total = rawPayloadBytes(text, files);
+  const overBudget =
+    total > SEND_LIMITS.maxTotalBytes || totalBase64Chars(files) > SEND_LIMITS.maxTotalBase64Chars;
   const canSend =
     !bindingMissing &&
     !overBudget &&
@@ -436,15 +607,31 @@ export function Composer({
         );
         continue;
       }
-      const base = await readAsBase64(f);
-      if (f.type.startsWith("image/")) {
-        accepted.push({
-          ...base,
-          inline: true,
-          cidToken: `cidfile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      const isInlineImg = SAFE_INLINE_IMAGE_RE.test(f.type);
+      const cidToken = isInlineImg
+        ? `cidfile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+        : undefined;
+      try {
+        const staged = await api.stageAttachment(f, {
+          filename: f.name,
+          contentType: f.type || "application/octet-stream",
+          inline: isInlineImg,
+          cidToken,
         });
-      } else {
-        accepted.push(base);
+        accepted.push({
+          name: f.name,
+          type: staged.contentType,
+          size: staged.size,
+          content: "",
+          stagedId: staged.id,
+          ...(isInlineImg && cidToken ? { inline: true, cidToken } : {}),
+        });
+      } catch {
+        // Fallback to inline base64 when offline or in a test environment without staging endpoint.
+        const base = await readAsBase64(f);
+        accepted.push(
+          isInlineImg && cidToken ? { ...base, inline: true, cidToken } : base,
+        );
       }
     }
     if (accepted.length > 0) {
@@ -461,12 +648,17 @@ export function Composer({
     if (!canSend || busy) return;
     setBusy(true);
     setError(null);
-    const attachments = files.map((f) => ({
-      filename: f.name,
-      type: f.type,
-      content: f.content,
-      ...(f.inline && f.cidToken ? { inline: true, cidToken: f.cidToken } : {}),
-    }));
+    const attachments = files
+      .filter((f) => !f.stagedId)
+      .map((f) => ({
+        filename: f.name,
+        type: f.type,
+        content: f.content,
+        ...(f.inline && f.cidToken ? { inline: true, cidToken: f.cidToken } : {}),
+      }));
+    const stagedAttachmentIds = files
+      .map((f) => f.stagedId)
+      .filter((id): id is string => Boolean(id));
     try {
       const ccList = splitAddresses(cc);
       const bccList = splitAddresses(bcc);
@@ -475,37 +667,87 @@ export function Composer({
           .filter((a) => refIds.has(a.id))
           .map((a) => ({ messageId: (replyTo ?? forwardOf)!.id, attachmentId: a.id }))
       ) as Array<{ messageId: string; attachmentId: string }>;
-      if (delaySec > 0) {
-        const payload = isReply && replyTo
-          ? {
-              text,
-              ...(ccList.length > 0 ? { cc: ccList } : {}),
-              ...(subject.trim() ? { subject: subject.trim() } : {}),
-              ...(fromName.trim() ? { fromName: fromName.trim() } : {}),
-              ...(attachments.length > 0 ? { attachments } : {}),
-              ...(attachmentRefs.length > 0 ? { attachmentRefs } : {}),
-              replyToMessageId: replyTo.id,
-            }
-          : {
-              fromAddress: from,
-              to: splitAddresses(to),
-              ...(ccList.length > 0 ? { cc: ccList } : {}),
-              ...(bccList.length > 0 ? { bcc: bccList } : {}),
-              subject,
-              text,
-              ...(fromName.trim() ? { fromName: fromName.trim() } : {}),
-              ...(attachments.length > 0 ? { attachments } : {}),
-              ...(attachmentRefs.length > 0 ? { attachmentRefs } : {}),
-            };
+      const filePayload = {
+        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(stagedAttachmentIds.length > 0 ? { stagedAttachmentIds } : {}),
+        ...(attachmentRefs.length > 0 ? { attachmentRefs } : {}),
+      };
+      const sigHtml = includeSignature && activeAliasSignature ? activeAliasSignature : null;
+      const sigPlain = sigHtml
+        ? `\n\n-- \n${sigHtml.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").trim()}`
+        : "";
+      const finalText = sigPlain ? `${text}${sigPlain}` : text;
+      const baseHtml = richMode && richHtml.trim() ? richHtml : sigHtml ? plainToSimpleHtml(text) : undefined;
+      const finalHtml =
+        baseHtml !== undefined
+          ? sigHtml
+            ? `${baseHtml}<div class="mv-sig" style="margin-top:16px;padding-top:10px;border-top:1px solid #ddd">${sigHtml}</div>`
+            : baseHtml
+          : undefined;
+      if (delaySec > 0 || delaySec === -1) {
+        let customIso: string | undefined;
+        if (delaySec === -1) {
+          const targetMs = Date.parse(customSendAt);
+          if (
+            !customSendAt ||
+            Number.isNaN(targetMs) ||
+            targetMs <= Date.now() + 5_000 ||
+            targetMs > Date.now() + 365 * 86_400_000
+          ) {
+            setError(t("composer.scheduleAtInvalid"));
+            setBusy(false);
+            return;
+          }
+          customIso = new Date(targetMs).toISOString();
+        }
+        const kind: "reply" | "forward" | "compose" =
+          isReply && replyTo ? "reply" : isForward && forwardOf ? "forward" : "compose";
+        const payload =
+          isReply && replyTo
+            ? {
+                text: finalText,
+                ...(finalHtml ? { html: finalHtml } : {}),
+                ...(ccList.length > 0 ? { cc: ccList } : {}),
+                ...(subject.trim() ? { subject: subject.trim() } : {}),
+                ...(fromName.trim() ? { fromName: fromName.trim() } : {}),
+                ...filePayload,
+                replyToMessageId: replyTo.id,
+              }
+            : isForward && forwardOf
+              ? {
+                  fromAddress: from,
+                  to: splitAddresses(to),
+                  ...(ccList.length > 0 ? { cc: ccList } : {}),
+                  ...(bccList.length > 0 ? { bcc: bccList } : {}),
+                  ...(subject.trim() ? { subject: subject.trim() } : {}),
+                  intro: finalText,
+                  attachOriginal,
+                  ...(fromName.trim() ? { fromName: fromName.trim() } : {}),
+                  ...filePayload,
+                  forwardOfMessageId: forwardOf.id,
+                }
+              : {
+                  fromAddress: from,
+                  to: splitAddresses(to),
+                  ...(ccList.length > 0 ? { cc: ccList } : {}),
+                  ...(bccList.length > 0 ? { bcc: bccList } : {}),
+                  subject,
+                  text: finalText,
+                  ...(finalHtml ? { html: finalHtml } : {}),
+                  ...(fromName.trim() ? { fromName: fromName.trim() } : {}),
+                  ...filePayload,
+                };
         const scheduled = await api.scheduleSend(
-          isReply ? "reply" : "compose",
+          kind,
           payload as Record<string, unknown>,
-          delaySec,
+          customIso ? undefined : delaySec,
+          customIso,
         );
         if (draftSlot) void api.deleteDraft(draftSlot).catch(() => undefined);
-        if (!isReply) clearDraft();
+        if (!isReply && !isForward) clearDraft();
         onScheduled?.(scheduled);
         setBusy(false);
+        onClose();
         return;
       }
       if (isForward && forwardOf) {
@@ -517,8 +759,10 @@ export function Composer({
             ...(ccList.length > 0 ? { cc: ccList } : {}),
             ...(bccList.length > 0 ? { bcc: bccList } : {}),
             ...(subject.trim() ? { subject: subject.trim() } : {}),
-            intro: text,
+            intro: finalText,
             attachOriginal,
+            ...(fromName.trim() ? { fromName: fromName.trim() } : {}),
+            ...filePayload,
           },
           sendKey.current,
         );
@@ -531,11 +775,12 @@ export function Composer({
         ? await api.reply(
             replyTo.id,
             {
-              text,
+              text: finalText,
+              ...(finalHtml ? { html: finalHtml } : {}),
               ...(ccList.length > 0 ? { cc: ccList } : {}),
               ...(subject.trim() ? { subject: subject.trim() } : {}),
               ...(fromName.trim() ? { fromName: fromName.trim() } : {}),
-              ...(attachments.length > 0 ? { attachments } : {}),
+              ...filePayload,
             },
             sendKey.current,
           )
@@ -546,14 +791,14 @@ export function Composer({
               ...(ccList.length > 0 ? { cc: ccList } : {}),
               ...(bccList.length > 0 ? { bcc: bccList } : {}),
               subject,
-              text,
+              text: finalText,
+              ...(finalHtml ? { html: finalHtml } : {}),
               ...(fromName.trim() ? { fromName: fromName.trim() } : {}),
-              ...(attachments.length > 0 ? { attachments } : {}),
-              ...(attachmentRefs.length > 0 ? { attachmentRefs } : {}),
+              ...filePayload,
             },
             sendKey.current,
           );
-      if (!isReply) clearDraft();
+      if (!isReply && !isForward) clearDraft();
       if (draftSlot) void api.deleteDraft(draftSlot).catch(() => undefined);
       onSent(outcome);
     } catch (err) {
@@ -564,8 +809,7 @@ export function Composer({
     }
   }
 
-  return (
-    <Modal title={t(isForward ? "composer.forwardTitle" : isReply ? "composer.replyTitle" : "composer.title")} onClose={onClose}>
+  const formContent = (
       <form onSubmit={submit} className="composer">
         {isReply ? (
           <>
@@ -585,7 +829,10 @@ export function Composer({
                 label={t("composer.cc")}
                 hint="someone-else@example.com"
                 value={cc}
-                onPick={setCc}
+                onPick={(next) => {
+                  dirtyRef.current = true;
+                  setCc(next);
+                }}
               />
             </details>
             <div className="field">
@@ -593,7 +840,10 @@ export function Composer({
               <input
                 id="reply-subject"
                 value={subject}
-                onChange={(e) => setSubject(e.target.value)}
+                onChange={(e) => {
+                  dirtyRef.current = true;
+                  setSubject(e.target.value);
+                }}
                 maxLength={998}
               />
             </div>
@@ -606,7 +856,14 @@ export function Composer({
                 <div className="composer-static">{t("composer.noAliases")}</div>
               ) : (
                 <>
-                  <select id="compose-from" value={from} onChange={(e) => setFrom(e.target.value)}>
+                  <select
+                    id="compose-from"
+                    value={from}
+                    onChange={(e) => {
+                      dirtyRef.current = true;
+                      setFrom(e.target.value);
+                    }}
+                  >
                     {sendableAliases.map((a) => (
                       <option key={a.address} value={a.address}>
                         {a.label ? `${a.label} — ${a.address}` : a.address}
@@ -626,7 +883,10 @@ export function Composer({
               label={t("composer.to")}
               hint="someone@example.com"
               value={to}
-              onPick={setTo}
+              onPick={(next) => {
+                dirtyRef.current = true;
+                setTo(next);
+              }}
             />
             {recipientCount > 0 ? (
               <div className="field-hint">{t("composer.recipients", { n: recipientCount })}</div>
@@ -638,14 +898,20 @@ export function Composer({
                 label={t("composer.cc")}
                 hint="someone-else@example.com"
                 value={cc}
-                onPick={setCc}
+                onPick={(next) => {
+                  dirtyRef.current = true;
+                  setCc(next);
+                }}
               />
               <RecipientField
                 id="compose-bcc"
                 label={t("composer.bcc")}
                 hint="quiet-copy@example.com"
                 value={bcc}
-                onPick={setBcc}
+                onPick={(next) => {
+                  dirtyRef.current = true;
+                  setBcc(next);
+                }}
               />
             </details>
             {isForward ? (
@@ -666,7 +932,10 @@ export function Composer({
               <input
                 id="compose-subject"
                 value={subject}
-                onChange={(e) => setSubject(e.target.value)}
+                onChange={(e) => {
+                  dirtyRef.current = true;
+                  setSubject(e.target.value);
+                }}
                 maxLength={998}
               />
             </div>
@@ -675,7 +944,10 @@ export function Composer({
               <input
                 id="compose-fromname"
                 value={fromName}
-                onChange={(e) => setFromName(e.target.value)}
+                onChange={(e) => {
+                  dirtyRef.current = true;
+                  setFromName(e.target.value);
+                }}
                 maxLength={120}
                 placeholder={t("composer.fromNameHint")}
               />
@@ -684,15 +956,136 @@ export function Composer({
         )}
 
         <div className="field">
-          <label htmlFor="compose-body">{t("composer.body")}</label>
-          <textarea
-            id="compose-body"
-            ref={body}
-            rows={isReply ? 6 : 10}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={t("composer.bodyHint")}
-          />
+          <div className="row spread wrap" style={{ marginBottom: 4, gap: 6 }}>
+            <label htmlFor="compose-body" style={{ margin: 0 }}>{t("composer.body")}</label>
+            <div className="row wrap" style={{ gap: 4 }}>
+              {templates.length > 0 ? (
+                <select
+                  aria-label={t("composer.templates")}
+                  defaultValue=""
+                  style={{ fontSize: 12, padding: "2px 6px" }}
+                  onChange={(e) => {
+                    const tpl = templates.find((x) => x.id === e.target.value);
+                    if (tpl) applyTemplate(tpl);
+                    e.target.value = "";
+                  }}
+                >
+                  <option value="">{t("composer.templates")}</option>
+                  {templates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => void saveCurrentAsTemplate()}
+              >
+                {t("composer.saveTemplate")}
+              </button>
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => toggleRichMode(!richMode)}
+              >
+                {t(richMode ? "composer.plainMode" : "composer.richMode")}
+              </button>
+            </div>
+          </div>
+          {templateNotice ? (
+            <div className="banner ok" style={{ marginBottom: 6, fontSize: 12 }}>
+              {templateNotice}
+            </div>
+          ) : null}
+          {richMode ? (
+            <>
+              <div className="wysiwyg-bar" role="toolbar" aria-label={t("composer.richMode")}>
+                <button type="button" className="ghost small" title={t("composer.bold")} onClick={() => execFormat("bold")}>
+                  <b>B</b>
+                </button>
+                <button type="button" className="ghost small" title={t("composer.italic")} onClick={() => execFormat("italic")}>
+                  <i>I</i>
+                </button>
+                <button type="button" className="ghost small" title={t("composer.underline")} onClick={() => execFormat("underline")}>
+                  <u>U</u>
+                </button>
+                <button type="button" className="ghost small" title={t("composer.listUl")} onClick={() => execFormat("insertUnorderedList")}>
+                  • List
+                </button>
+                <button type="button" className="ghost small" title={t("composer.listOl")} onClick={() => execFormat("insertOrderedList")}>
+                  1. List
+                </button>
+                <button type="button" className="ghost small" title={t("composer.quote")} onClick={() => execFormat("formatBlock", "BLOCKQUOTE")}>
+                  ❝
+                </button>
+                <button
+                  type="button"
+                  className="ghost small"
+                  title={t("composer.link")}
+                  onClick={() => {
+                    const url = window.prompt(t("composer.linkPrompt"));
+                    if (url && /^https?:\/\//i.test(url.trim())) {
+                      execFormat("createLink", url.trim());
+                    }
+                  }}
+                >
+                  🔗
+                </button>
+              </div>
+              <div
+                ref={editorRef}
+                className="wysiwyg-editor"
+                contentEditable
+                suppressContentEditableWarning
+                onPaste={(e) => {
+                  e.preventDefault();
+                  const pastedHtml = e.clipboardData.getData("text/html");
+                  const pastedText = e.clipboardData.getData("text/plain");
+                  const safe = pastedHtml ? sanitizeEditorHtml(pastedHtml) : plainToSimpleHtml(pastedText);
+                  try {
+                    document.execCommand("insertHTML", false, safe);
+                  } catch {
+                    if (editorRef.current) editorRef.current.innerHTML += safe;
+                  }
+                  if (editorRef.current) {
+                    dirtyRef.current = true;
+                    setRichHtml(editorRef.current.innerHTML);
+                    setText(editorRef.current.innerText);
+                  }
+                }}
+                onInput={(e) => {
+                  dirtyRef.current = true;
+                  setRichHtml(e.currentTarget.innerHTML);
+                  setText(e.currentTarget.innerText);
+                }}
+              />
+            </>
+          ) : (
+            <textarea
+              id="compose-body"
+              ref={body}
+              rows={isReply ? 6 : 10}
+              value={text}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setRichHtml("");
+                setText(e.target.value);
+              }}
+              placeholder={t("composer.bodyHint")}
+            />
+          )}
+          {activeAliasSignature ? (
+            <label className="check small" style={{ marginTop: 6 }}>
+              <input
+                type="checkbox"
+                checked={includeSignature}
+                onChange={(e) => setIncludeSignature(e.target.checked)}
+              />
+              {t("composer.signatureToggle")}
+            </label>
+          ) : null}
         </div>
 
         <div className="field composer-files">
@@ -743,6 +1136,9 @@ export function Composer({
                     className="ghost small"
                     aria-label={t("composer.removeFile", { name: f.name })}
                     onClick={() => {
+                      if (f.stagedId) {
+                        void api.deleteStagedAttachment(f.stagedId).catch(() => undefined);
+                      }
                       setFiles((current) => current.filter((_, j) => j !== i));
                       if (f.cidToken) setText((current) => current.replace(`![](cid:${f.cidToken})`, ""));
                     }}
@@ -793,7 +1189,7 @@ export function Composer({
           </p>
         )}
         {error && (
-          <p className="banner banner--error" role="alert">
+          <p className="banner error" role="alert">
             {error}
           </p>
         )}
@@ -824,10 +1220,27 @@ export function Composer({
               <option value={60}>{t("composer.delay1m")}</option>
               <option value={600}>{t("composer.delay10m")}</option>
               <option value={3600}>{t("composer.delay1h")}</option>
+              <option value={-1}>{t("composer.delayCustom")}</option>
             </select>
+            {delaySec === -1 ? (
+              <input
+                type="datetime-local"
+                aria-label={t("composer.scheduleAtLabel")}
+                value={customSendAt}
+                onChange={(e) => setCustomSendAt(e.target.value)}
+                style={{ fontSize: 12, padding: "4px 6px" }}
+              />
+            ) : null}
           </div>
         </div>
       </form>
+  );
+
+  if (docked) return formContent;
+
+  return (
+    <Modal title={t(isForward ? "composer.forwardTitle" : isReply ? "composer.replyTitle" : "composer.title")} onClose={onClose}>
+      {formContent}
     </Modal>
   );
 }

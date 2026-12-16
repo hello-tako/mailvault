@@ -57,28 +57,37 @@ export interface DraftInput {
 }
 
 export async function upsertDraft(db: D1Database, input: DraftInput): Promise<Draft> {
-  const existing = await db.prepare(`SELECT * FROM drafts WHERE id = ?1`).bind(input.id).first<DraftRow>();
   const now = nowIso();
-  if (existing) {
-    await db
-      .prepare(
-        `UPDATE drafts SET from_address=?2, to_text=?3, cc_text=?4, bcc_text=?5, subject=?6,
-         text=?7, reply_to_message_id=?8, updated_at=?9 WHERE id=?1`,
-      )
-      .bind(
-        input.id,
-        input.fromAddress ?? null,
-        input.to ?? null,
-        input.cc ?? null,
-        input.bcc ?? null,
-        input.subject ?? null,
-        input.text ?? null,
-        input.replyToMessageId ?? null,
-        now,
-      )
-      .run();
+  const row = await db
+    .prepare(
+      `INSERT INTO drafts (id, from_address, to_text, cc_text, bcc_text, subject, text, reply_to_message_id, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+       ON CONFLICT(id) DO UPDATE SET
+         from_address = excluded.from_address,
+         to_text = excluded.to_text,
+         cc_text = excluded.cc_text,
+         bcc_text = excluded.bcc_text,
+         subject = excluded.subject,
+         text = excluded.text,
+         reply_to_message_id = excluded.reply_to_message_id,
+         updated_at = excluded.updated_at
+       RETURNING *`,
+    )
+    .bind(
+      input.id,
+      input.fromAddress ?? null,
+      input.to ?? null,
+      input.cc ?? null,
+      input.bcc ?? null,
+      input.subject ?? null,
+      input.text ?? null,
+      input.replyToMessageId ?? null,
+      now,
+    )
+    .first<DraftRow>();
+  if (!row) {
     return toDraft({
-      ...existing,
+      id: input.id,
       from_address: input.fromAddress ?? null,
       to_text: input.to ?? null,
       cc_text: input.cc ?? null,
@@ -86,28 +95,10 @@ export async function upsertDraft(db: D1Database, input: DraftInput): Promise<Dr
       subject: input.subject ?? null,
       text: input.text ?? null,
       reply_to_message_id: input.replyToMessageId ?? null,
+      created_at: now,
       updated_at: now,
     });
   }
-  const row: DraftRow = {
-    id: input.id,
-    from_address: input.fromAddress ?? null,
-    to_text: input.to ?? null,
-    cc_text: input.cc ?? null,
-    bcc_text: input.bcc ?? null,
-    subject: input.subject ?? null,
-    text: input.text ?? null,
-    reply_to_message_id: input.replyToMessageId ?? null,
-    created_at: now,
-    updated_at: now,
-  };
-  await db
-    .prepare(
-      `INSERT INTO drafts (id, from_address, to_text, cc_text, bcc_text, subject, text, reply_to_message_id, created_at, updated_at)
-       VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)`,
-    )
-    .bind(row.id, row.from_address, row.to_text, row.cc_text, row.bcc_text, row.subject, row.text, row.reply_to_message_id, row.created_at, row.updated_at)
-    .run();
   return toDraft(row);
 }
 

@@ -18,6 +18,8 @@ export const SEND_LIMITS = {
   maxSubjectChars: 998,
   /** Whole message including body and attachments, measured in UTF-8 bytes. */
   maxTotalBytes: MAX_TOTAL_BYTES,
+  /** Maximum single binary-streamed staged attachment size (Cloudflare 25 MiB ceiling). */
+  maxStageAttachmentBytes: 25 * 1024 * 1024,
   /** Our own guard on how many addresses one person may compose at once. */
   maxDraftAddresses: 50,
   /** Our own guard on how many files one message may carry. Cloudflare counts bytes, not files. */
@@ -82,6 +84,10 @@ export const AttachmentRefSchema = z.object({
   attachmentId: z.string().min(1),
 });
 const AttachmentRefList = z.array(AttachmentRefSchema).max(SEND_LIMITS.maxAttachments).optional();
+const StagedAttachmentIdList = z
+  .array(z.string().trim().min(1).max(80))
+  .max(SEND_LIMITS.maxAttachments)
+  .optional();
 
 const AddressList = z.array(z.string().trim().min(3).max(254)).max(SEND_LIMITS.maxDraftAddresses);
 
@@ -114,6 +120,8 @@ export const ComposeInputSchema = z.object({
   replyToMessageId: z.string().min(1).optional(),
   attachments: AttachmentList,
   attachmentRefs: AttachmentRefList,
+  /** Binary-streamed R2 staged attachment IDs (`PUT /api/attachments/stage`). */
+  stagedAttachmentIds: StagedAttachmentIdList,
 });
 export type ComposeInput = z.infer<typeof ComposeInputSchema>;
 
@@ -131,8 +139,16 @@ export const ReplyInputSchema = z.object({
   cc: AddressList.optional(),
   attachments: AttachmentList,
   attachmentRefs: AttachmentRefList,
+  /** Binary-streamed R2 staged attachment IDs (`PUT /api/attachments/stage`). */
+  stagedAttachmentIds: StagedAttachmentIdList,
 });
 export type ReplyInput = z.infer<typeof ReplyInputSchema>;
+
+/** Scheduled reply input: carries `replyToMessageId` in the body since there is no URL `:id`. */
+export const ScheduledReplyInputSchema = ReplyInputSchema.extend({
+  replyToMessageId: z.string().min(1),
+});
+export type ScheduledReplyInput = z.infer<typeof ScheduledReplyInputSchema>;
 
 /** Forwarding one stored message (B2): an intro in the owner's words, plus the original
  * either inlined as quoted text or riding along as the untouched .eml. */
@@ -142,11 +158,22 @@ export const ForwardInputSchema = z.object({
   cc: AddressList.optional(),
   bcc: AddressList.optional(),
   subject: z.string().max(SEND_LIMITS.maxSubjectChars).optional(),
+  fromName: z.string().max(120).optional(),
   intro: z.string().max(200_000).default(""),
   /** Attach the untouched original as message/rfc822 rather than quoting it inline. */
   attachOriginal: z.boolean().default(true),
+  attachments: AttachmentList,
+  attachmentRefs: AttachmentRefList,
+  /** Binary-streamed R2 staged attachment IDs (`PUT /api/attachments/stage`). */
+  stagedAttachmentIds: StagedAttachmentIdList,
 });
 export type ForwardInput = z.infer<typeof ForwardInputSchema>;
+
+/** Scheduled forward input: carries `forwardOfMessageId` in the body for delayed dispatch. */
+export const ScheduledForwardInputSchema = ForwardInputSchema.extend({
+  forwardOfMessageId: z.string().min(1),
+});
+export type ScheduledForwardInput = z.infer<typeof ScheduledForwardInputSchema>;
 
 /** The compose-in-progress, saved server-side so it follows the owner between devices
  * (B4). One slot per composer: "compose", or "reply-<message id>". Address lines are kept

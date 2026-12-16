@@ -43,7 +43,7 @@ function driftReason(path: Awaited<ReturnType<typeof verifyDeliveryPath>>, worke
 }
 
 async function checkOne(db: D1Database, client: CloudflareClient, d: Domain, workerName: string, report: DriftReport): Promise<void> {
-  const path = await verifyDeliveryPath(client, d.cloudflareZoneId, workerName);
+  const path = await verifyDeliveryPath(client, d.cloudflareZoneId, workerName, d.name);
   const delivering = path.routing && path.catchAllOurs;
   const wasReady = d.mailStatus === MailStatus.Ready;
 
@@ -51,7 +51,11 @@ async function checkOne(db: D1Database, client: CloudflareClient, d: Domain, wor
     // The inside view can be perfect while the outside world cannot resolve the name at
     // all — a lapsed registration looks healthy to every Cloudflare API. Only domains we
     // believe can receive mail are probed, so the hourly cost stays at one DoH query each.
-    if (wasReady || d.conflictType === ConflictType.Drift) {
+    if (
+      wasReady ||
+      d.conflictType === ConflictType.Drift ||
+      d.conflictType === ConflictType.DnsUnresolvable
+    ) {
       const publicMx = await publicMxResolvable(d.name);
       if (publicMx === false) {
         const message =
@@ -71,9 +75,12 @@ async function checkOne(db: D1Database, client: CloudflareClient, d: Domain, wor
         return;
       }
     }
-    // Only resurrect what *we* marked as drift; a domain the owner moved elsewhere (or
-    // a conflict MailVault must not touch) keeps whatever state it has.
-    if (!wasReady && d.conflictType === ConflictType.Drift) {
+    // Only resurrect what *we* marked as drift or transient DNS unresolvability; a domain
+    // the owner moved elsewhere keeps whatever state it has.
+    if (
+      !wasReady &&
+      (d.conflictType === ConflictType.Drift || d.conflictType === ConflictType.DnsUnresolvable)
+    ) {
       await patchDomainProvisioning(db, d.cloudflareZoneId, {
         mailStatus: MailStatus.Ready,
         routingStatus: RoutingStatus.Ready,
@@ -139,7 +146,10 @@ export async function watchDomains(
 /** Everything MailVault believes can receive mail, plus anything it flagged as drifted. */
 export async function runWatchdog(db: D1Database, client: CloudflareClient, workerName: string): Promise<DriftReport> {
   const tracked = (await listDomains(db)).filter(
-    (d) => d.mailStatus === MailStatus.Ready || d.conflictType === ConflictType.Drift,
+    (d) =>
+      d.mailStatus === MailStatus.Ready ||
+      d.conflictType === ConflictType.Drift ||
+      d.conflictType === ConflictType.DnsUnresolvable,
   );
   if (tracked.length === 0) return empty();
   return watchDomains(db, client, tracked, workerName);

@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app-env";
-import type { Env } from "../env";
 import { actorOf, readJson } from "./_helpers";
 import { badRequest, notFound } from "../lib/errors";
 import { log } from "../lib/logging";
@@ -74,8 +73,8 @@ async function takeChallenge(
   return challenge;
 }
 
-function origin(env: Env) {
-  const rp = rpFor(env);
+function origin(c: Context<AppEnv>) {
+  const rp = rpFor(c.env, c.req.url);
   if (!rp) throw badRequest("Passkeys need an https APP_ORIGIN to be configured");
   return rp;
 }
@@ -86,12 +85,12 @@ export const securityRoute = new Hono<AppEnv>()
     return c.json({
       passkeys: keys.map(toPublic),
       enrolled: keys.length > 0,
-      rpId: rpFor(c.env)?.rpID ?? null,
+      rpId: rpFor(c.env, c.req.url)?.rpID ?? null,
     });
   })
 
   .post("/api/security/passkeys/options", async (c) => {
-    const rp = origin(c.env);
+    const rp = origin(c);
     const existing = await listPasskeys(c.env.DB);
     // Once one passkey exists, adding another is itself a sensitive operation.
     if (existing.length > 0) await requireStepUp(c, "passkey.enroll");
@@ -106,16 +105,20 @@ export const securityRoute = new Hono<AppEnv>()
   })
 
   .post("/api/security/passkeys/verify", async (c) => {
-    const rp = origin(c.env);
+    const rp = origin(c);
     // Re-check on completion: an options request made with no keys must not become an
     // enrollment bypass if a key is added before verification completes.
-    if ((await listPasskeys(c.env.DB)).length > 0) await requireStepUp(c, "passkey.enroll");
+    const hadKeys = (await listPasskeys(c.env.DB)).length > 0;
+    if (hadKeys) await requireStepUp(c, "passkey.enroll");
     const body = await readJson(c, CredentialResponse);
     const expected = await takeChallenge(c, "register", body.challenge);
     const verified = await verifyRegistration(rp, body.response as never, expected);
     if (!verified.ok) throw badRequest(verified.reason);
 
     const existing = await listPasskeys(c.env.DB);
+    if (!hadKeys && existing.length > 0) {
+      await requireStepUp(c, "passkey.enroll");
+    }
     if (existing.some((p) => p.credentialId === verified.credentialId)) {
       throw badRequest("That passkey is already registered here.");
     }
@@ -125,7 +128,11 @@ export const securityRoute = new Hono<AppEnv>()
       counter: verified.counter,
       transports: verified.transports,
       deviceLabel: body.deviceLabel?.trim() || null,
+      requireEmptyTable: !hadKeys,
     });
+    if (!stored) {
+      throw badRequest("Another passkey was enrolled concurrently. Step up to add a second passkey.");
+    }
     log.info("passkey_registered", { actor: actorOf(c).email, passkeyId: stored.id });
     return c.json({ passkey: toPublic(stored) });
   })
@@ -146,7 +153,7 @@ export const securityRoute = new Hono<AppEnv>()
   })
 
   .post("/api/security/step-up/options", async (c) => {
-    const rp = origin(c.env);
+    const rp = origin(c);
     const keys = await listPasskeys(c.env.DB);
     if (keys.length === 0) throw badRequest("Register a passkey first.");
     const challenge = await challengeFor(c, "assert");
@@ -156,7 +163,7 @@ export const securityRoute = new Hono<AppEnv>()
   })
 
   .post("/api/security/step-up/verify", async (c) => {
-    const rp = origin(c.env);
+    const rp = origin(c);
     const body = await readJson(c, AssertionResponse);
     const raw = body.response as {
       id?: unknown;

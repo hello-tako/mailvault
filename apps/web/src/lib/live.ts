@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { SESSION_EXPIRED_EVENT } from "./api";
 
 export const NEW_MAIL_EVENT = "mailvault:new-mail";
 export const SEND_FAILED_EVENT = "mailvault:send-failed";
@@ -87,13 +88,18 @@ export function useLiveStatus(): LiveStatus {
  */
 export function connectLive(): LiveHandle {
   let closed = false;
+  let sessionExpired = false;
   let socket: WebSocket | null = null;
   let retry: ReturnType<typeof setTimeout> | null = null;
   let heartbeat: ReturnType<typeof setInterval> | null = null;
   let attempts = 0;
 
   function open() {
-    if (closed) return;
+    if (closed || sessionExpired) return;
+    if (typeof document !== "undefined" && document.hidden) {
+      setStatus("idle");
+      return;
+    }
     try {
       socket = new WebSocket(liveUrl(window.location.href));
     } catch {
@@ -118,17 +124,51 @@ export function connectLive(): LiveHandle {
     socket.onclose = () => {
       if (heartbeat) clearInterval(heartbeat);
       heartbeat = null;
-      setStatus(closed ? "idle" : "connecting");
+      socket = null;
+      if (closed || sessionExpired || (typeof document !== "undefined" && document.hidden)) {
+        setStatus("idle");
+        return;
+      }
+      setStatus("connecting");
       schedule();
     };
     socket.onerror = () => socket?.close();
   }
 
   function schedule() {
-    if (closed) return;
+    if (closed || sessionExpired) return;
+    if (typeof document !== "undefined" && document.hidden) {
+      setStatus("idle");
+      return;
+    }
+    if (retry) clearTimeout(retry);
     const wait = Math.min(MAX_BACKOFF_MS, 1_000 * 2 ** attempts);
     attempts += 1;
     retry = setTimeout(open, wait);
+  }
+
+  const onVisibility = () => {
+    if (closed || sessionExpired) return;
+    if (!document.hidden && (!socket || socket.readyState === WebSocket.CLOSED)) {
+      attempts = 0;
+      if (retry) clearTimeout(retry);
+      open();
+    }
+  };
+
+  const onSessionExpired = () => {
+    sessionExpired = true;
+    setStatus("idle");
+    if (retry) clearTimeout(retry);
+    if (heartbeat) clearInterval(heartbeat);
+    socket?.close();
+  };
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibility);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
   }
 
   open();
@@ -137,6 +177,12 @@ export function connectLive(): LiveHandle {
     stop() {
       closed = true;
       setStatus("idle");
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+      }
       if (retry) clearTimeout(retry);
       if (heartbeat) clearInterval(heartbeat);
       socket?.close();

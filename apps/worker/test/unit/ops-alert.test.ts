@@ -57,7 +57,7 @@ describe("nextAlertState", () => {
 });
 
 describe("recordOpsFailure", () => {
-  function envWith(db: D1Database, emails = "tungbipdz@gmail.com"): { env: Env; send: ReturnType<typeof vi.fn> } {
+  function envWith(db: D1Database, emails = "owner@example.com"): { env: Env; send: ReturnType<typeof vi.fn> } {
     const send = vi.fn(async () => ({ messageId: "alert" }));
     const env = {
       DB: db,
@@ -100,7 +100,7 @@ describe("recordOpsFailure", () => {
     const call = send.mock.calls[0]![0] as unknown as { from: string; to: string[]; subject: string; text: string; replyTo?: string };
     expect(call.from).toBe("ops@send.omnipos.tech"); // sends through the domain's own sending name
     expect(call.replyTo).toBe("ops@omnipos.tech"); // answers come back to the alias
-    expect(call.to).toEqual(["tungbipdz@gmail.com"]);
+    expect(call.to).toEqual(["owner@example.com"]);
     expect(call.subject).toContain("failures"); // the human label; the body names the pipeline
     expect((call as { text: string }).text).toContain("Pipeline: ingest-commit");
     const state = JSON.parse(stored["opsAlert:ingest-commit"]!) as AlertState;

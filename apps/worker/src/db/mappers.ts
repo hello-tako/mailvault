@@ -1,8 +1,12 @@
 import type {
+  AiMailCategory,
   Alias,
+  ArcStatus,
   ConflictDetails,
   Domain,
   ExtractedCode,
+  HomographRisk,
+  MessageAiDecision,
   MessageAuth,
   MessageSummary,
   SendStatus,
@@ -53,6 +57,7 @@ export function toAlias(row: AliasRow): Alias {
     address: row.address,
     label: row.label,
     notes: row.notes ?? null,
+    ...(row.signature_html != null ? { signatureHtml: row.signature_html } : {}),
     pinned: row.pinned === 1,
     archived: row.archived === 1,
     status: row.status,
@@ -105,6 +110,22 @@ export function toMessageSummary(row: MessageRow): MessageSummary {
     threadRootId: row.thread_root_id ?? row.id,
     sendStatus: (row.send_status as SendStatus | null) ?? null,
     cc: row.cc ?? null,
+    ...(row.ai_category != null ? { aiCategory: row.ai_category as AiMailCategory } : {}),
+    ...(row.ai_phishing_prob != null ? { aiPhishingProb: Number(row.ai_phishing_prob) } : {}),
+    ...(row.ai_urgency != null ? { aiUrgency: Number(row.ai_urgency) } : {}),
+    ...(row.ai_needs_reply != null ? { aiNeedsReply: Number(row.ai_needs_reply) === 1 } : {}),
+    ...(row.bimi_logo_url ? { bimiLogoUrl: row.bimi_logo_url } : {}),
+    ...(row.arc_status && row.arc_status !== "none" ? { arcStatus: row.arc_status as ArcStatus } : {}),
+    ...(row.spoof_risk_json
+      ? (() => {
+          const parsed = parseJson<HomographRisk | null>(row.spoof_risk_json, null);
+          return parsed?.suspicious ? { spoofSuspicious: true } : {};
+        })()
+      : {}),
+    ...(row.trashed_at ? { trashedAt: row.trashed_at } : {}),
+    ...(Number(row.is_spam ?? 0) === 1 ? { isSpam: true } : {}),
+    ...(row.snoozed_until ? { snoozedUntil: row.snoozed_until } : {}),
+    ...(row.mod_seq != null && Number(row.mod_seq) > 0 ? { modSeq: Number(row.mod_seq) } : {}),
   };
 }
 
@@ -112,6 +133,13 @@ export function toMessageSummary(row: MessageRow): MessageSummary {
 export function toMessageAuth(row: Pick<MessageRow, "auth_json">): MessageAuth | null {
   const raw = parseJson<MessageAuth | null>(row.auth_json, null);
   return raw && typeof raw.verdict === "string" ? raw : null;
+}
+
+export function toMessageAiDecision(
+  row: Pick<MessageRow, "ai_decisions_json">,
+): MessageAiDecision | null {
+  const raw = parseJson<MessageAiDecision | null>(row.ai_decisions_json, null);
+  return raw && typeof raw.category === "string" ? raw : null;
 }
 
 export { parseJson };

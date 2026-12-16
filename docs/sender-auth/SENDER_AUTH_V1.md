@@ -47,7 +47,21 @@ would take the bundle to 5043 KiB (see Bundle size).
 
 ## DNS
 
-- Production uses `node:dns` `promises.resolveTxt()`. The generic `resolve()` is not used.
+- Production resolves keys over DNS-over-HTTPS: `dohTxtResolver()` in `src/mail/dkim.ts` fetches
+  `https://1.1.1.1/dns-query?name=…&type=TXT` with `accept: application/dns-json`. It reads the
+  RFC 8484 JSON answer, keeps only type-16 rdata, and splits each record into its quoted
+  character-strings. `Status 3` becomes `ENOTFOUND` and a `Status 0` answer with no TXT record
+  becomes `ENODATA`, which mailauth reads as "no key"; any other status, a non-2xx response or an
+  unparseable body is a DNS failure, so it can never turn into a pass.
+- It replaced `node:dns` `promises.resolveTxt()`. That call answers every TXT name with `EBADQUERY`
+  in local `wrangler dev` on the development machine, which is what motivated the change. It is not
+  broken in production: an edge probe on 2026-11-11 resolved `s1._domainkey.github.com` through its
+  CNAME to SendGrid and returned the key, and production D1 holds 51 cryptographic DKIM passes. DoH
+  is kept because it can be exercised inside workerd against a local server, not because the
+  previous resolver failed in production. The import is still in the bundle because mailauth
+  requires it at module scope, but no MailVault lookup goes through it.
+- The endpoint is a parameter so the compat suite can run this exact resolver inside workerd
+  against a local DoH server. No zone, secret or new permission is involved.
 - `boundedTxtResolver` answers only `TXT` and fails closed for other types. It refuses names that
   cannot be DKIM names without querying. It deduplicates names within one message and keeps no
   cache beyond that message. Each lookup times out after 2 seconds. An answer with more than 4 TXT
@@ -124,11 +138,62 @@ Nearly all of the delta is mailauth's own DKIM dependency closure. `lib/tools.js
 verifier requires the `nodemailer` address parser. Trimming that means changing mailauth's require
 graph, which this change does not do.
 
+For scale, the whole Worker on 2026-11-11 measures 3937.38 KiB upload and 898.46 KiB gzip unminified.
+The growth since the table above is later features, not sender auth; the DoH resolver added about
+sixty lines and no dependency.
+
 ## Logging
 
 Logged: event names, reason categories (`deadline`, `too_many_signatures`, `verifier_error`), counts
 and the final verdict. Never logged: message bodies, OTPs, raw headers, signature bytes, DNS answers
 or key material.
+
+## Open: most inbound mail verified as neutral before 2026-11-11
+
+Measured from production D1 on 2026-11-11, over the 309 inbound messages stored since auth evidence
+began being written on 2026-10-24:
+
+| Verdict    | Count | Share |
+| ---------- | ----- | ----- |
+| TRUSTED    | 30    | 10%   |
+| UNVERIFIED | 279   | 90%   |
+
+Every one of the 279 carries `dkim=neutral` from `cryptographic-verifier` while the sender's own
+`Authentication-Results` header reports `dkim=pass`, aligned. The verifier produced 292 neutral
+results and 51 passes, and no `fail`, `temperror` or `permerror` at all. By signing domain:
+
+- `github.com` — 257 neutral, 0 pass. This is 88% of the neutral total.
+- `amazonses.com` — 13 neutral, 21 pass. `stripe.com` — 7 neutral, 15 pass.
+- `email.meta.com` 8, `login.awsapps.com` 2, `amazonaws.com` 2, `x.ai` 1, `email.link.com` 1,
+  `account.meta.com` 1 — all neutral, no pass.
+
+Ruled out by measurement, not by reading:
+
+- **DNS.** `node:dns.resolveTxt` run on the Cloudflare edge resolves `s1._domainkey.github.com` and
+  `s2._domainkey.github.com` through their CNAMEs and returns the key. A DNS failure would also
+  surface as `temperror`, and there is none.
+- **Key parsing and crypto.** `getPublicKey` under workerd imports GitHub's real record (RSA 2048,
+  `t=s`, two character-strings) with no warnings, and `createVerify` accepts the exported key.
+- **A domain-level key property.** `amazonses.com` and `stripe.com` appear on both sides, so the
+  discriminator is per-message, not per-key.
+
+What remains is mailauth's strict-mode signature validation, or the `pass` → `neutral` downgrade in
+`normalize()` for a testing key or an `l=` body-length limit. **The reason cannot be recovered from
+stored data**: `normalize()` reads `status.result` and drops `status.comment`, which is the field
+that names the rule. Retaining that comment is the cheapest way to settle it. R2 read is not an
+option: the runtime token has no R2 read scope, so a real `DKIM-Signature` header cannot be inspected.
+
+### After the 2026-11-11 deploy
+
+Version `f89d8d75-0917-483c-a310-954baff1a5a9` (DoH resolver, plus wrangler 4.136 → 4.160 and the
+within-major dependency bumps). The first inbound message after it, at 13:59:23Z, is from
+`github.com` and stored `dkim=pass` from `cryptographic-verifier` → **TRUSTED**. That is the first
+GitHub pass on record; the domain was 0 for 257 before.
+
+**n=1, and the mechanism is not established.** The deploy changed the resolver *and* the workerd
+version, so the pass cannot be attributed to DoH alone — the edge probe above shows the previous
+resolver returning this same key correctly. Treat the neutral rate as unconfirmed until more
+inbound mail has been read. Do not report the unverified-mail complaint as fixed on one message.
 
 ## Not certified
 
@@ -141,9 +206,14 @@ or key material.
 - `test/unit/dkim.test.ts`: aligned RSA-SHA256 and Ed25519 passes; bit flip, body tamper, From
   tamper, wrong key, missing key, RSA-SHA1, testing key, partial `l=`; unaligned pass; forged header
   plus unaligned pass; multiple signatures in both directions; DNS error, timeout and deadline;
-  signature-count bound; lookup dedupe; resolver bounds.
+  signature-count bound; lookup dedupe; resolver bounds. Eight DoH cases: the default resolver is
+  what verification uses when none is injected, character-string splitting and unescaping, a
+  multi-chunk key, NXDOMAIN, CNAME-only and empty answers, SERVFAIL / HTTP 502 / non-JSON bodies,
+  and name escaping in the query URL.
 - `test/integration/sender-auth.integration.test.ts`: TRUSTED through staging and commit; no lookup
   after staging, through commit, queue retry, replay and a partial commit; DNS failure stored as
   `UNVERIFIED`; a legacy staged record without verifier output; forged header plus an unaligned real
   pass; the stored evidence bound.
-- `test/compat/mailauth-workerd.test.ts`: unchanged; the same nine cases under workerd.
+- `test/compat/mailauth-workerd.test.ts`: the same nine cases under workerd, plus six that run the
+  production module over DoH from inside workerd against a local resolver — RSA and Ed25519 passes,
+  a split key, a tampered signature, NXDOMAIN and a no-TXT answer.

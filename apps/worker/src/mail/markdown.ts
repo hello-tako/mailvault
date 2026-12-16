@@ -16,12 +16,27 @@ const escapeHtml = (s: string): string =>
 /** Emphasis, links and the composer's inline-image syntax inside one line. Escaped first,
  * so a tag typed as text stays text; only cid: images render, never a hotlinked https one. */
 function inlineMarkdown(raw: string): string {
-  return escapeHtml(raw)
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
+  const tokens: string[] = [];
+  const hold = (rendered: string): string => {
+    const idx = tokens.length;
+    tokens.push(rendered);
+    return `\u0000MD${idx}\u0000`;
+  };
+  const step1 = escapeHtml(raw)
+    .replace(/`([^`]+)`/g, (_m, code: string) => hold(`<code>${code}</code>`))
+    .replace(
+      /!\[([^\]\n]*)\]\((cid:[A-Za-z0-9][A-Za-z0-9._-]{0,60})\)/g,
+      (_m, alt: string, cid: string) => hold(`<img src="${cid}" alt="${alt}">`),
+    )
+    .replace(
+      /\[([^\]\n]+)\]\((https:\/\/[^)\s]+)\)/g,
+      (_m, label: string, url: string) => hold(`<a href="${url}">${inlineMarkdown(label)}</a>`),
+    );
+  const step2 = step1
     .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
-    .replace(/!\[([^\]\n]*)\]\((cid:[A-Za-z0-9][A-Za-z0-9._-]{0,60})\)/g, '<img src="$2" alt="$1">')
-    .replace(/\[([^\]\n]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>');
+    .replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+  // eslint-disable-next-line no-control-regex
+  return step2.replace(/\u0000MD(\d+)\u0000/g, (_m, i: string) => tokens[Number(i)] ?? "");
 }
 
 export function markdownToHtml(text: string): string {

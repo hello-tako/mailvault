@@ -47,7 +47,7 @@ interface IngestRow {
 }
 
 function mapRecord(row: IngestRow): IngestRecord | null {
-  if (!row.alias_id || !row.parsed_r2_key || !row.envelope_from || !row.envelope_to) return null;
+  if (!row.alias_id || !row.parsed_r2_key || row.envelope_from === null || !row.envelope_to) return null;
   return {
     id: row.id,
     domainId: row.domain_id,
@@ -307,15 +307,16 @@ export async function listInboundStagingCleanup(
     .run();
   const { results } = await db
     .prepare(
-      `SELECT message_id, dedupe_key, writes_settled FROM inbound_staging
+      `SELECT message_id, dedupe_key, writes_settled, lease_expires_at FROM inbound_staging
        WHERE state = 'TOMBSTONED' AND next_sweep_at <= ?1
+         AND NOT (writes_settled = 1 AND cleanup_confirmed = 1)
          AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = inbound_staging.message_id)
          AND (writes_settled = 1 OR lease_expires_at <= ?1)
        ORDER BY next_sweep_at, updated_at LIMIT ?2`,
     )
     .bind(now, limit)
-    .all<{ message_id: string; dedupe_key: string; writes_settled: number }>();
-  const manifests: InboundStagingCleanup[] = [];
+    .all<{ message_id: string; dedupe_key: string; writes_settled: number; lease_expires_at: string }>();
+  const manifests: (InboundStagingCleanup & { leaseExpiresAt?: string })[] = [];
   for (const row of results ?? []) {
     const objects = await db
       .prepare(`SELECT r2_key FROM inbound_staging_objects WHERE message_id = ?1 ORDER BY r2_key`)
@@ -323,6 +324,7 @@ export async function listInboundStagingCleanup(
       .all<{ r2_key: string }>();
     manifests.push({
       writesSettled: row.writes_settled === 1,
+      leaseExpiresAt: row.lease_expires_at,
       messageId: row.message_id,
       dedupeKey: row.dedupe_key,
       objectKeys: (objects.results ?? []).map(({ r2_key }) => r2_key),
@@ -337,33 +339,48 @@ export async function deferInboundStagingCleanup(
   messageId: string,
   nextSweepAt: string,
   confirmed = false,
+  settleWrites = false,
 ): Promise<void> {
   await db
     .prepare(
-      `UPDATE inbound_staging SET next_sweep_at = ?2, updated_at = ?3, cleanup_confirmed = ?4
-       WHERE message_id = ?1 AND state = 'TOMBSTONED'`,
+      `UPDATE inbound_staging
+          SET next_sweep_at = ?2, updated_at = ?3, cleanup_confirmed = ?4,
+              writes_settled = CASE WHEN ?5 = 1 THEN 1 ELSE writes_settled END
+        WHERE message_id = ?1 AND state = 'TOMBSTONED'`,
     )
-    .bind(messageId, nextSweepAt, nowIso(), confirmed ? 1 : 0)
+    .bind(messageId, nextSweepAt, nowIso(), confirmed ? 1 : 0, settleWrites ? 1 : 0)
     .run();
 }
 
+const UNSETTLED_WRITER_MAX_GRACE_MS = 24 * 60 * 60 * 1000;
+
 /** Repeated sweeps retain keys even when a remote PUT may finish after a DELETE. */
 export async function drainInboundStagingCleanup(db: D1Database, bucket: R2Bucket): Promise<void> {
-  for (const manifest of await listInboundStagingCleanup(db)) {
+  const nowMs = Date.now();
+  for (const manifest of (await listInboundStagingCleanup(db)) as Array<
+    InboundStagingCleanup & { leaseExpiresAt?: string }
+  >) {
     let confirmed = false;
+    let settleAgedOut = false;
     try {
       for (let start = 0; start < manifest.objectKeys.length; start += 1000) {
         await bucket.delete(manifest.objectKeys.slice(start, start + 1000));
       }
-      confirmed = manifest.writesSettled;
+      const leaseMs = manifest.leaseExpiresAt ? Date.parse(manifest.leaseExpiresAt) : NaN;
+      settleAgedOut =
+        !manifest.writesSettled &&
+        Number.isFinite(leaseMs) &&
+        nowMs - leaseMs >= UNSETTLED_WRITER_MAX_GRACE_MS;
+      confirmed = manifest.writesSettled || settleAgedOut;
     } catch {
       log.warn("inbound_staging_cleanup_failed", { messageId: manifest.messageId });
     }
     await deferInboundStagingCleanup(
       db,
       manifest.messageId,
-      new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      new Date(nowMs + 60 * 60 * 1000).toISOString(),
       confirmed,
+      settleAgedOut,
     );
   }
 }

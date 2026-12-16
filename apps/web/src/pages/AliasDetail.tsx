@@ -23,6 +23,7 @@ export function AliasDetail({ id }: { id: string }) {
   const { data: prefs, reload: reloadPrefs } = useAsync(() => api.listNotificationPrefs(), []);
   const [label, setLabel] = useState("");
   const [notes, setNotes] = useState("");
+  const [signatureHtml, setSignatureHtml] = useState("");
   const [dirty, setDirty] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -31,12 +32,17 @@ export function AliasDetail({ id }: { id: string }) {
     if (!data) return;
     setLabel(data.alias.label ?? "");
     setNotes(data.alias.notes ?? "");
+    setSignatureHtml(data.alias.signatureHtml ?? "");
     setDirty(false);
   }, [data]);
 
   async function save() {
     try {
-      await api.updateAlias(id, { label: label.trim() || null, notes: notes.trim() || null });
+      await api.updateAlias(id, {
+        label: label.trim() || null,
+        notes: notes.trim() || null,
+        signatureHtml: signatureHtml.trim() || null,
+      });
       setNotice(t("common.saved"));
       reload();
     } catch (e) {
@@ -153,6 +159,23 @@ export function AliasDetail({ id }: { id: string }) {
                 setDirty(true);
               }}
             />
+          </div>
+
+          <div className="mt">
+            <h2>{t("alias.signature")}</h2>
+            <textarea
+              className="search mono"
+              rows={4}
+              style={{ width: "100%", resize: "vertical", fontSize: 12 }}
+              placeholder={t("alias.signaturePlaceholder")}
+              value={signatureHtml}
+              maxLength={4000}
+              onChange={(e) => {
+                setSignatureHtml(e.target.value);
+                setDirty(true);
+              }}
+            />
+            <div className="field-hint">{t("alias.signatureHint")}</div>
           </div>
 
           <div className="row-end mt">

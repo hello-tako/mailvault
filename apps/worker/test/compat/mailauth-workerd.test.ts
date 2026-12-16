@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { readFileSync, realpathSync } from "node:fs";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer } from "node:net";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dkimVerify } from "mailauth/lib/dkim/verify";
 import ts from "typescript";
@@ -228,14 +229,63 @@ async function startHarness(): Promise<Harness> {
   }
 }
 
+/**
+ * The production resolver's zone. Each case sets it before calling the harness; the DoH server
+ * answers from it, so workerd fetches DNS over HTTP exactly as it does in production.
+ */
+let dohZone: DnsMap = {};
+
+function dohBody(name: string, records: string[][] | undefined): string {
+  if (!records) return JSON.stringify({ Status: 3 });
+  return JSON.stringify({
+    Status: 0,
+    Answer: records.map((chunks) => ({
+      name,
+      type: 16,
+      TTL: 300,
+      data: chunks
+        .map((chunk) => `"${chunk.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`)
+        .join(" "),
+    })),
+  });
+}
+
+async function startDohServer(): Promise<Harness> {
+  const server = createHttpServer((req, res) => {
+    const query = new URL(req.url ?? "/", "http://127.0.0.1").searchParams;
+    const name = query.get("name") ?? "";
+    res.writeHead(200, { "content-type": "application/dns-json" });
+    res.end(dohBody(name, dohZone[name]));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  return {
+    url: `http://127.0.0.1:${port}/dns-query`,
+    stop: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+async function evidenceOverDoh(message: string, dns: DnsMap): Promise<unknown> {
+  dohZone = dns;
+  const response = await httpCall(harness!.url, "POST", {
+    message,
+    dns: {},
+    dohEndpoint: doh!.url,
+  });
+  expect(response.status).toBe(200);
+  return (JSON.parse(response.body) as { evidence: unknown }).evidence;
+}
+
 let harness: Harness | undefined;
+let doh: Harness | undefined;
 
 beforeAll(async () => {
-  harness = await startHarness();
+  [harness, doh] = await Promise.all([startHarness(), startDohServer()]);
 }, 90_000);
 
 afterAll(async () => {
-  await harness?.stop();
+  await Promise.all([harness?.stop(), doh?.stop()]);
 });
 
 describe("patched mailauth DKIM verification under workerd", () => {
@@ -243,6 +293,49 @@ describe("patched mailauth DKIM verification under workerd", () => {
     const workerd = await verifyInWorkerd(harness!.url, message, dns);
     expect(workerd).toEqual([expected]);
     expect(await verifyInNode(message, dns)).toEqual(workerd);
+  });
+});
+
+/**
+ * The lookup path production actually uses. The cases above inject a DNS map, so they never
+ * exercise it; these run the production module over DNS-over-HTTPS from inside workerd.
+ */
+describe("production DKIM key lookups under workerd", () => {
+  const evidence = (outcome: string, domain: string) => [
+    { mechanism: "dkim", outcome, domain, source: "cryptographic-verifier" },
+  ];
+
+  it("verifies an RSA key fetched over DoH", async () => {
+    expect(await evidenceOverDoh(validRsa, publish(rsa))).toEqual(evidence("pass", rsa.domain));
+  });
+
+  it("verifies an Ed25519 key fetched over DoH", async () => {
+    const message = signMessage(ed25519, { headers, body });
+    expect(await evidenceOverDoh(message, publish(ed25519))).toEqual(
+      evidence("pass", ed25519.domain),
+    );
+  });
+
+  it("joins a key split across TXT character-strings", async () => {
+    const split = rsa.txt.length / 2;
+    const dns = { [dkimDnsName(rsa)]: [[rsa.txt.slice(0, split), rsa.txt.slice(split)]] };
+    expect(await evidenceOverDoh(validRsa, dns)).toEqual(evidence("pass", rsa.domain));
+  });
+
+  it("does not pass a tampered signature whose key resolves", async () => {
+    expect(await evidenceOverDoh(flipSignatureBit(validRsa), publish(rsa))).toEqual(
+      evidence("fail", rsa.domain),
+    );
+  });
+
+  it("treats NXDOMAIN as no key", async () => {
+    expect(await evidenceOverDoh(validRsa, {})).toEqual(evidence("neutral", rsa.domain));
+  });
+
+  it("treats a NOERROR answer with no TXT record as no key", async () => {
+    expect(await evidenceOverDoh(validRsa, { [dkimDnsName(rsa)]: [] })).toEqual(
+      evidence("neutral", rsa.domain),
+    );
   });
 });
 
@@ -280,4 +373,31 @@ describe("mailauth pin, patch and Worker runtime guards", () => {
     expect(harnessConfig.compatibility_date).toBe(production.compatibility_date);
     expect(harnessConfig.compatibility_flags).toEqual(production.compatibility_flags);
   });
+
+  /**
+   * mailauth 7.1.1 declares parsers with published advisories, and the pin cannot move while the
+   * RSA digest patch is active. The root overrides carry them to patched releases instead, so the
+   * guard reads what mailauth actually resolves rather than what the override file claims.
+   */
+  it("resolves mailauth's parsers at or above their patched releases", () => {
+    const floors: Record<string, string> = {
+      nodemailer: "10.1.4",
+      joi: "18.3.1",
+      "fast-xml-parser": "5.12.1",
+    };
+    const mailauth = realpathSync(fileURLToPath(new URL("node_modules/mailauth/", WORKER_ROOT)));
+    for (const [dep, floor] of Object.entries(floors)) {
+      const pkg = JSON.parse(readFileSync(join(mailauth, "..", dep, "package.json"), "utf8"));
+      expect(atLeast(pkg.version, floor), `${dep} ${pkg.version} >= ${floor}`).toBe(true);
+    }
+  });
 });
+
+function atLeast(version: string, floor: string): boolean {
+  const a = version.split(".").map(Number);
+  const b = floor.split(".").map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  }
+  return true;
+}
