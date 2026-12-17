@@ -37,7 +37,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4.136.0 r2 bucket create mail-vault-backups || true
+        run: npx --yes wrangler@4.160.0 r2 bucket create mail-vault-backups || true
         # Idempotent: a "bucket already exists" failure is the success case here.
 
       # `wrangler d1 export` refuses databases with FTS5 virtual tables ("cannot export
@@ -49,16 +49,27 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          node scripts/ops/d1-offline-backup.mjs --output="mailvault-$BACKUP_DATE.sql"
-          ls -lh "mailvault-$BACKUP_DATE.sql"
+          node scripts/ops/d1-offline-backup.mjs \
+            --output="mailvault-$BACKUP_DATE.sql" \
+            --manifest="mailvault-$BACKUP_DATE.manifest.json"
+          ls -lh "mailvault-$BACKUP_DATE.sql" "mailvault-$BACKUP_DATE.manifest.json"
+
+      - name: Verify restore integrity in isolated SQLite
+        run: |
+          command -v sqlite3 >/dev/null || (sudo apt-get update && sudo apt-get install -y sqlite3)
+          node scripts/ops/d1-restore-verify.mjs \
+            --file="mailvault-$BACKUP_DATE.sql" \
+            --manifest="mailvault-$BACKUP_DATE.manifest.json"
 
       - name: Upload to R2
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          npx --yes wrangler@4.136.0 r2 object put "mail-vault-backups/d1/mailvault-$BACKUP_DATE.sql" \
+          npx --yes wrangler@4.160.0 r2 object put "mail-vault-backups/d1/mailvault-$BACKUP_DATE.sql" \
             --file="mailvault-$BACKUP_DATE.sql" --remote
+          npx --yes wrangler@4.160.0 r2 object put "mail-vault-backups/d1/mailvault-$BACKUP_DATE.manifest.json" \
+            --file="mailvault-$BACKUP_DATE.manifest.json" --remote
 
       # Retention without listing: the job itself is weekly, so every backup this repo has
       # ever taken lives at a Monday's date. Delete the Mondays older than 90 days; the
@@ -72,7 +83,9 @@ jobs:
           for i in $(seq 13 52); do
             D=$(date -u -d "monday -$i weeks" +%F)
             [ "$(date -u -d "$D" +%s)" -lt "$CUTOFF" ] || continue
-            npx --yes wrangler@4.136.0 r2 object delete "mail-vault-backups/d1/mailvault-$D.sql" \
+            npx --yes wrangler@4.160.0 r2 object delete "mail-vault-backups/d1/mailvault-$D.sql" \
+              --remote --force || true
+            npx --yes wrangler@4.160.0 r2 object delete "mail-vault-backups/d1/mailvault-$D.manifest.json" \
               --remote --force || true
           done
           echo "pruned Mondays older than $(date -u -d "90 days ago" +%F)"

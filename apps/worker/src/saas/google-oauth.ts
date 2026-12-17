@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import { appOrigin, googleOAuthConfigured } from "../env";
+import { appOrigin, googleOAuthConfigured, saasPublicHosts } from "../env";
 import { badRequest, forbidden } from "../lib/errors";
 import { log } from "../lib/logging";
 import { nowIso, randomToken } from "../lib/util";
@@ -32,20 +32,25 @@ function readCookie(request: Request, name: string): string | null {
 
 function resolveAllowedOrigin(env: Env, requestUrl: string): string {
   const reqOrigin = new URL(requestUrl).origin;
-  const configured = appOrigin(env)
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean)
-    .map((item) => {
-      try {
-        return new URL(item).origin;
-      } catch {
-        return null;
-      }
-    })
-    .filter((o): o is string => Boolean(o));
-  if (configured.includes(reqOrigin)) return reqOrigin;
-  return reqOrigin;
+  const configured = new Set<string>(
+    appOrigin(env)
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .map((item) => {
+        try {
+          return new URL(item).origin;
+        } catch {
+          return null;
+        }
+      })
+      .filter((o): o is string => Boolean(o)),
+  );
+  for (const host of saasPublicHosts(env)) {
+    configured.add(`https://${host}`);
+  }
+  if (configured.size === 0 || configured.has(reqOrigin)) return reqOrigin;
+  return [...configured][0]!;
 }
 
 function buildOAuthCookie(requestUrl: string, value: string, maxAge: number): string {

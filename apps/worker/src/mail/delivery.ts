@@ -3,6 +3,8 @@ import type { Env } from "../env";
 import { log } from "../lib/logging";
 import { writeMetric, Elapsed } from "../lib/metrics";
 import { refreshSendStatuses, writeRecipientStatement } from "../db/recipients";
+import { upsertSuppressionsBatch, type UpsertSuppressionInput } from "../db/suppressions";
+import { bumpMessagesSync } from "../db/sync";
 
 /**
  * Email Sending delivery events.
@@ -52,6 +54,11 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+function smtpCodeText(value: unknown): string | null {
+  if (typeof value === "number" && Number.isFinite(value)) return String(Math.trunc(value));
+  return text(value);
+}
+
 /** `cf.email.sending.message.delivered` → `delivered`. */
 function eventSuffix(type: string | null): string | null {
   const hit = /^cf\.email\.sending\.message\.([a-z]+)$/i.exec(type ?? "");
@@ -98,21 +105,73 @@ export function parseDeliveryEvent(raw: unknown): DeliveryEvent | null {
     providerMessageId: messageId,
     recipient,
     status,
-    smtpCode: text(payload.delivery?.smtpStatusCode),
+    smtpCode: smtpCodeText(payload.delivery?.smtpStatusCode),
     detail,
   };
+}
+
+function classifySuppression(
+  raw: unknown,
+  event: DeliveryEvent,
+): UpsertSuppressionInput | null {
+  const payload =
+    raw && typeof raw === "object" ? (raw as { payload?: DeliveryEventPayload }).payload : undefined;
+  const bounceType = text(payload?.bounce?.type)?.toLowerCase() ?? "";
+  const terminal = payload?.terminal === true;
+
+  if (event.status === SendStatus.Complained) {
+    return {
+      address: event.recipient,
+      reason: "COMPLAINT",
+      source: "DELIVERY_EVENT",
+      smtpCode: event.smtpCode,
+      detail: event.detail ?? "Recipient marked message as spam",
+    };
+  }
+  if (event.status === SendStatus.Suppressed) {
+    return {
+      address: event.recipient,
+      reason: "SUPPRESSED",
+      source: "DELIVERY_EVENT",
+      smtpCode: event.smtpCode,
+      detail: event.detail ?? "Provider suppression list",
+    };
+  }
+  if (event.status === SendStatus.Bounced) {
+    // Do not auto-suppress transient/soft bounces (e.g. mailbox full, 4xx temporary deferral).
+    if (bounceType === "transient" || bounceType === "soft") return null;
+    if (event.smtpCode?.startsWith("4") && !terminal && bounceType !== "permanent" && bounceType !== "hard") {
+      return null;
+    }
+    return {
+      address: event.recipient,
+      reason: "BOUNCE_HARD",
+      source: "DELIVERY_EVENT",
+      smtpCode: event.smtpCode,
+      detail: event.detail ?? "Permanent bounce",
+    };
+  }
+  return null;
 }
 
 /** The OUT rows a batch of provider message ids belong to, if this mailbox sent them. */
 async function findOutboundByProviderIds(db: D1Database, ids: string[]): Promise<Map<string, string>> {
   const unique = [...new Set(ids)];
   if (unique.length === 0) return new Map();
-  const placeholders = unique.map((_, i) => `?${i + 1}`).join(", ");
-  const { results } = await db
-    .prepare(`SELECT id, provider_message_id FROM messages WHERE direction = 'OUT' AND provider_message_id IN (${placeholders})`)
-    .bind(...unique)
-    .all<{ id: string; provider_message_id: string }>();
-  return new Map((results ?? []).map((r) => [r.provider_message_id, r.id]));
+  const found = new Map<string, string>();
+  const CHUNK = 80;
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    const slice = unique.slice(i, i + CHUNK);
+    const placeholders = slice.map((_, idx) => `?${idx + 1}`).join(", ");
+    const { results } = await db
+      .prepare(`SELECT id, provider_message_id FROM messages WHERE direction = 'OUT' AND provider_message_id IN (${placeholders})`)
+      .bind(...slice)
+      .all<{ id: string; provider_message_id: string }>();
+    for (const r of results ?? []) {
+      found.set(r.provider_message_id, r.id);
+    }
+  }
+  return found;
 }
 
 export interface DeliveryTally {
@@ -139,51 +198,80 @@ export async function consumeDeliveryEvents(
   const timer = new Elapsed();
   const tally: DeliveryTally = { applied: 0, unmatched: 0, malformed: 0, failedMessages: [] };
 
-  const events = bodies
-    .map((body) => parseDeliveryEvent(body))
-    .filter((e): e is DeliveryEvent => {
-      if (!e) tally.malformed += 1;
-      return !!e;
-    });
-  if (events.length > 0) {
-    const outbound = await findOutboundByProviderIds(db, events.map((e) => e.providerMessageId));
-    const placed = events.filter((e) => {
-      if (!outbound.has(e.providerMessageId)) {
+  const parsedPairs: Array<{ raw: unknown; event: DeliveryEvent }> = [];
+  for (const body of bodies) {
+    const event = parseDeliveryEvent(body);
+    if (!event) {
+      tally.malformed += 1;
+      continue;
+    }
+    parsedPairs.push({ raw: body, event });
+  }
+  if (parsedPairs.length > 0) {
+    const outbound = await findOutboundByProviderIds(
+      db,
+      parsedPairs.map((p) => p.event.providerMessageId),
+    );
+    const placed = parsedPairs.filter((p) => {
+      if (!outbound.has(p.event.providerMessageId)) {
         tally.unmatched += 1;
         return false;
       }
       return true;
     });
     if (placed.length > 0) {
-      const affected = [...new Set(placed.map((e) => outbound.get(e.providerMessageId)!))];
-      const placeholders = affected.map((_, i) => `?${i + 1}`).join(", ");
-      const { results } = await db
-        .prepare(`SELECT message_id, address, list FROM message_recipients WHERE message_id IN (${placeholders})`)
-        .bind(...affected)
-        .all<{ message_id: string; address: string; list: "to" | "cc" | "bcc" }>();
-      const known = new Map((results ?? []).map((r) => [`${r.message_id}|${r.address}`, r.list]));
+      const affected = [...new Set(placed.map((p) => outbound.get(p.event.providerMessageId)!))];
+      const known = new Map<string, "to" | "cc" | "bcc">();
+      const CHUNK = 80;
+      for (let i = 0; i < affected.length; i += CHUNK) {
+        const slice = affected.slice(i, i + CHUNK);
+        const placeholders = slice.map((_, idx) => `?${idx + 1}`).join(", ");
+        const { results } = await db
+          .prepare(`SELECT message_id, address, list FROM message_recipients WHERE message_id IN (${placeholders})`)
+          .bind(...slice)
+          .all<{ message_id: string; address: string; list: "to" | "cc" | "bcc" }>();
+        for (const r of results ?? []) {
+          known.set(`${r.message_id}|${r.address}`, r.list);
+        }
+      }
 
       await db.batch(
-        placed.map((e) => {
+        placed.map(({ event: e }) => {
           const messageId = outbound.get(e.providerMessageId)!;
           const list = known.get(`${messageId}|${e.recipient}`) ?? "to";
           return writeRecipientStatement(db, messageId, { address: e.recipient, list: "to", status: e.status, smtpCode: e.smtpCode, detail: e.detail }, list);
         }),
       );
       await refreshSendStatuses(db, affected);
+      await bumpMessagesSync(db, affected, "upsert").catch(() => undefined);
       tally.applied = placed.length;
+
+      const suppressions: UpsertSuppressionInput[] = [];
+      for (const { raw, event } of placed) {
+        writeMetric(env, "delivery_status", { outcome: event.status.toLowerCase() });
+        const sup = classifySuppression(raw, event);
+        if (sup) suppressions.push(sup);
+      }
+      if (suppressions.length > 0) {
+        await upsertSuppressionsBatch(db, suppressions).catch(() => undefined);
+      }
 
       // Which of the affected sends has just become a failure worth telling the owner
       // about: ids only, read back after the summary refresh so the nudge reflects the
       // row's settled state rather than a guess from the event kinds.
-      const marks = affected.map((_, i) => `?${i + 1}`).join(", ");
-      const failed = await db
-        .prepare(
-          `SELECT id FROM messages WHERE id IN (${marks}) AND send_status IN ('FAILED','BOUNCED','REJECTED','SUPPRESSED')`,
-        )
-        .bind(...affected)
-        .all<{ id: string }>();
-      tally.failedMessages = (failed.results ?? []).map((r) => r.id);
+      const failedIds: string[] = [];
+      for (let i = 0; i < affected.length; i += CHUNK) {
+        const slice = affected.slice(i, i + CHUNK);
+        const marks = slice.map((_, idx) => `?${idx + 1}`).join(", ");
+        const failed = await db
+          .prepare(
+            `SELECT id FROM messages WHERE id IN (${marks}) AND send_status IN ('FAILED','BOUNCED','REJECTED','SUPPRESSED')`,
+          )
+          .bind(...slice)
+          .all<{ id: string }>();
+        for (const r of failed.results ?? []) failedIds.push(r.id);
+      }
+      tally.failedMessages = failedIds;
     }
   }
 

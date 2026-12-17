@@ -65,6 +65,8 @@ afterAll(async () => {
 
 beforeEach(async () => {
   vi.restoreAllMocks();
+  await DB.prepare(`DELETE FROM email_suppressions`).run();
+  await DB.prepare(`DELETE FROM rate_limit_buckets`).run();
   await DB.prepare(`DELETE FROM bimi_cache`).run();
   await DB.prepare(`DELETE FROM staged_attachments`).run();
   await DB.prepare(`DELETE FROM outbound_jobs`).run();

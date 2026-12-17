@@ -53,13 +53,13 @@ export function buildCloudflareTokenGuide(): CloudflareTokenGuide {
       "Account -> Workers Scripts -> Edit (Bắt buộc - triển khai Worker nhận thư)",
       "Account -> Workers R2 Storage -> Edit (Tùy chọn - lưu bản gốc .eml)",
       "Account -> Queues -> Edit (Tùy chọn - yêu cầu Workers Paid)",
+      "Account -> Email Sending -> Edit (Tùy chọn - gửi thư đi qua send.<domain>)",
       "Account -> Vectorize -> Edit (Tùy chọn - tìm kiếm AI)",
     ],
     zonePermissions: [
       "Zone -> Zone -> Read (Bắt buộc - phát hiện tên miền)",
       "Zone -> DNS -> Edit (Bắt buộc - cấu hình MX/SPF/DKIM)",
       "Zone -> Email Routing Rules -> Edit (Bắt buộc - định tuyến thư vào Worker)",
-      "Zone -> Email Sending -> Edit (Tùy chọn - gửi thư đi qua send.<domain>)",
     ],
     notes: [
       "Chọn 'Include -> All zones from an account' (hoặc chọn đúng các tên miền bạn muốn chạy email).",
@@ -255,7 +255,7 @@ function connectionAad(workspaceId: string): string {
 
 function isSameHostAccount(env: Env, accountId: string): boolean {
   const hostAcc = env.CF_ACCOUNT_ID?.trim();
-  return !hostAcc || hostAcc === accountId;
+  return Boolean(hostAcc && hostAcc === accountId);
 }
 
 export async function connectCustomerCloudflare(

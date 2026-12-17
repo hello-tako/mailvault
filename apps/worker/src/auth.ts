@@ -17,6 +17,7 @@ export function isDataPlaneOwner(env: Env, actor: Actor): boolean {
     return true;
   }
   if (actor.authMode === "saas-session") {
+    if (!actor.emailVerified) return false;
     const allow = allowedEmails(env);
     return allow.length > 0 && allow.includes(actor.email.toLowerCase());
   }
@@ -30,6 +31,7 @@ export interface Actor {
   userId?: string;
   workspaceId?: string;
   role?: WorkspaceRole;
+  emailVerified?: boolean;
   authMode?: "cloudflare-access" | "saas-session" | "dev-bypass";
 }
 
@@ -104,6 +106,7 @@ export async function verifyAccessIdentity(env: Env, request: Request): Promise<
           userId: session.user.id,
           workspaceId: session.workspace.id,
           role: session.workspace.role,
+          emailVerified: Boolean(session.user.emailVerifiedAt),
           authMode: "saas-session",
         };
       }

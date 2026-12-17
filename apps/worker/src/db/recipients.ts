@@ -68,8 +68,8 @@ export function writeRecipientStatement(
          list = excluded.list,
          status = excluded.status,
          rank = excluded.rank,
-         smtp_code = excluded.smtp_code,
-         detail = excluded.detail,
+         smtp_code = COALESCE(excluded.smtp_code, message_recipients.smtp_code),
+         detail = COALESCE(excluded.detail, message_recipients.detail),
          updated_at = excluded.updated_at
        WHERE excluded.rank >= message_recipients.rank`,
     )
@@ -198,16 +198,20 @@ export async function refreshSendStatus(
 export async function refreshSendStatuses(db: D1Database, ids: string[]): Promise<void> {
   const unique = [...new Set(ids)];
   if (unique.length === 0) return;
-  const placeholders = unique.map((_, i) => `?${i + 1}`).join(", ");
-  const { results } = await db
-    .prepare(`SELECT message_id, status FROM message_recipients WHERE message_id IN (${placeholders})`)
-    .bind(...unique)
-    .all<{ message_id: string; status: string }>();
   const byMessage = new Map<string, string[]>();
-  for (const r of results ?? []) {
-    const list = byMessage.get(r.message_id) ?? [];
-    list.push(r.status);
-    byMessage.set(r.message_id, list);
+  const CHUNK = 80;
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    const slice = unique.slice(i, i + CHUNK);
+    const placeholders = slice.map((_, idx) => `?${idx + 1}`).join(", ");
+    const { results } = await db
+      .prepare(`SELECT message_id, status FROM message_recipients WHERE message_id IN (${placeholders})`)
+      .bind(...slice)
+      .all<{ message_id: string; status: string }>();
+    for (const r of results ?? []) {
+      const list = byMessage.get(r.message_id) ?? [];
+      list.push(r.status);
+      byMessage.set(r.message_id, list);
+    }
   }
   const stmts = [...byMessage.entries()].map(([id, statuses]) =>
     db.prepare(`UPDATE messages SET send_status = ?2 WHERE id = ?1`).bind(id, aggregateStatus(statuses as SendStatus[])),

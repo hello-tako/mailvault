@@ -110,30 +110,38 @@ function checkFirstHopPreForwardPass(
         ? new TextDecoder().decode(orig)
         : String(orig);
   if (!rawAar) return false;
-  const unfolded = rawAar.replace(/\r?\n[ \t]+/g, " ");
+  const unfolded = rawAar.replace(/\r?\n[ \t]+/g, " ").replace(/\([^()]*\)/g, " ");
   const fromDomain = bareDomain(authorFrom);
   const fromOrg = registrableDomain(fromDomain);
+  // Refuse to attest an ambiguous / missing / multi-From author.
+  if (!fromOrg) return false;
 
-  if (/\bdmarc\s*=\s*pass\b/i.test(unfolded)) {
-    const hFromMatch = /\bheader\.from\s*=\s*([^\s;]+)/i.exec(unfolded);
-    if (!hFromMatch || !fromOrg) return true;
-    const attestedOrg = registrableDomain(bareDomain(hFromMatch[1]));
-    if (attestedOrg && domainsAlign(attestedOrg, fromOrg)) return true;
-  }
+  // Evaluate each semicolon-delimited Authentication-Results clause independently so
+  // `dkim=fail header.d=victim.com; dkim=pass header.d=evil.com` cannot cross-match.
+  const clauses = unfolded.split(";").map((part) => part.trim()).filter(Boolean);
 
-  if (fromOrg && /\bdkim\s*=\s*pass\b/i.test(unfolded)) {
-    const dMatch = /\bheader\.[di]\s*=\s*([^\s;]+)/i.exec(unfolded);
-    if (dMatch) {
-      const attestedOrg = registrableDomain(bareDomain(dMatch[1]));
+  for (const clause of clauses) {
+    if (/\bdmarc\s*=\s*pass\b/i.test(clause)) {
+      const hFromMatch = /\bheader\.from\s*=\s*([^\s;]+)/i.exec(clause);
+      if (!hFromMatch) return true;
+      const attestedOrg = registrableDomain(bareDomain(hFromMatch[1]));
       if (attestedOrg && domainsAlign(attestedOrg, fromOrg)) return true;
     }
-  }
 
-  if (fromOrg && /\bspf\s*=\s*pass\b/i.test(unfolded)) {
-    const spfMatch = /\bsmtp\.mailfrom\s*=\s*([^\s;]+)/i.exec(unfolded);
-    if (spfMatch) {
-      const attestedOrg = registrableDomain(bareDomain(spfMatch[1]));
-      if (attestedOrg && domainsAlign(attestedOrg, fromOrg)) return true;
+    if (/\bdkim\s*=\s*pass\b/i.test(clause)) {
+      const dMatch = /\bheader\.[di]\s*=\s*([^\s;]+)/i.exec(clause);
+      if (dMatch) {
+        const attestedOrg = registrableDomain(bareDomain(dMatch[1]));
+        if (attestedOrg && domainsAlign(attestedOrg, fromOrg)) return true;
+      }
+    }
+
+    if (/\bspf\s*=\s*pass\b/i.test(clause)) {
+      const spfMatch = /\bsmtp\.mailfrom\s*=\s*([^\s;]+)/i.exec(clause);
+      if (spfMatch) {
+        const attestedOrg = registrableDomain(bareDomain(spfMatch[1]));
+        if (attestedOrg && domainsAlign(attestedOrg, fromOrg)) return true;
+      }
     }
   }
 

@@ -18,7 +18,10 @@ const MAX_WEBHOOK_BYTES = 256 * 1024;
 
 /** Phase 5: Commercial SaaS Billing routes (Stripe, Polar, SePay VietQR). */
 export const billingRoute = new Hono<AppEnv>()
-  .get("/api/billing/plans", (c) => c.json({ plans: Object.values(SAAS_PLAN_CATALOG) }))
+  .get("/api/billing/plans", (c) => {
+    c.header("Cache-Control", "public, max-age=300, stale-while-revalidate=600");
+    return c.json({ plans: Object.values(SAAS_PLAN_CATALOG) });
+  })
 
   .get("/api/billing/status", async (c) => {
     const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));

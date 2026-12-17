@@ -86,6 +86,7 @@ async function countMessages(): Promise<number> {
 }
 
 beforeEach(async () => {
+  await DB.prepare(`DELETE FROM rate_limit_buckets`).run();
   await DB.prepare(`DELETE FROM attachments`).run();
   await DB.prepare(`DELETE FROM messages`).run();
   await DB.prepare(`DELETE FROM aliases`).run();

@@ -15,9 +15,11 @@ import { sanitizeEmailHtmlAsync } from "../security/sanitize-html";
 import { markdownToHtml } from "./markdown";
 import { log } from "../lib/logging";
 import { newId, sha256Hex } from "../lib/util";
-import { writeMetric } from "../lib/metrics";
+import { Elapsed, writeMetric } from "../lib/metrics";
+import { newTraceId } from "../lib/queue-retry";
 import { findActiveAliasByAddress } from "../db/aliases";
 import { getDomainById } from "../db/domains";
+import { findSuppressedAddresses, upsertSuppression } from "../db/suppressions";
 import { findAttachment,
   findThreadRoot,
   getMessageRow,
@@ -264,6 +266,21 @@ export async function sendOutbound(
     );
   }
 
+  const allRecipients = [...lists.to, ...lists.cc, ...lists.bcc];
+  const suppressedMap = await findSuppressedAddresses(db, allRecipients);
+  if (suppressedMap.size > 0) {
+    const blocked = [...suppressedMap.keys()].sort();
+    log.warn("mail_send_suppressed_blocked", {
+      count: blocked.length,
+      reasons: [...new Set([...suppressedMap.values()].map((s) => s.reason))],
+    });
+    writeMetric(env, "sending", { outcome: "suppressed", reason: "local_suppression_list" });
+    return fail(
+      "RECIPIENT_SUPPRESSED",
+      `Recipient(s) are on the suppression list (hard bounce or complaint): ${blocked.join(", ")}.`,
+    );
+  }
+
   const parent = req.replyToMessageId ? await getMessageRow(db, req.replyToMessageId) : null;
   if (req.replyToMessageId && !parent)
     return fail("NOT_FOUND", "The message being answered no longer exists.");
@@ -283,21 +300,33 @@ export async function sendOutbound(
       ? `Re: ${rawBaseSubject}`
       : rawBaseSubject
   ).slice(0, SEND_LIMITS.maxSubjectChars);
-  if (req.html) {
+  let html = req.html;
+  if (html) {
     // Outbound HTML is sanitized the moment it enters the vault — the schema has promised
     // "sanitised server-side the same way received HTML is", and the stored .eml is what a
     // later download hands out. https images survive: they are the owner's own choice in a
     // message being sent, unlike a stranger's tracking pixels in one being read.
-    req.html = await sanitizeEmailHtmlAsync(req.html, { allowRemoteImages: true, keepCidImages: true });
+    html = await sanitizeEmailHtmlAsync(html, { allowRemoteImages: true, keepCidImages: true });
   }
   // Markdown writes itself into the alternative part (B2): the plain text stays exactly
   // what the owner typed, and the HTML those same keystrokes become is generated here and
   // passes the sanitizer below like any other body. Explicit HTML, when a client sends it,
   // always wins.
-  if (!req.html && req.text.trim()) {
-    req.html = await sanitizeEmailHtmlAsync(markdownToHtml(req.text), { allowRemoteImages: true, keepCidImages: true });
+  if (!html && req.text.trim()) {
+    html = await sanitizeEmailHtmlAsync(markdownToHtml(req.text), { allowRemoteImages: true, keepCidImages: true });
   }
-  if (!req.text.trim() && !req.html?.trim()) return fail("EMPTY_BODY", "Write something first.");
+  if (!req.text.trim() && !html?.trim()) return fail("EMPTY_BODY", "Write something first.");
+
+  const combinedAttachmentCount =
+    (req.attachments?.length ?? 0) +
+    (req.attachmentRefs?.length ?? 0) +
+    (req.stagedAttachmentIds?.length ?? 0);
+  if (combinedAttachmentCount > SEND_LIMITS.maxAttachments) {
+    return fail(
+      "TOO_MANY_ATTACHMENTS",
+      `At most ${SEND_LIMITS.maxAttachments} files per message.`,
+    );
+  }
 
   // Files kept from an earlier message ride along without round-tripping through the
   // browser: the vault hands its own bytes back to itself (B2).
@@ -359,7 +388,7 @@ export async function sendOutbound(
       lists,
       subject,
       text: req.text,
-      html: req.html ?? null,
+      html: html ?? null,
       fromName: req.fromName ?? null,
       replyTo: replyTo ?? null,
       parent: req.replyToMessageId ?? null,
@@ -378,7 +407,7 @@ export async function sendOutbound(
   const messageId = job.message_id;
   const sentAt = job.created_at;
   try {
-    const preview = buildPreview(req.text, req.html ?? null);
+    const preview = buildPreview(req.text, html ?? null);
     const rawKey = buildRawKey(domain.id, alias.id, sentAt, messageId);
     const parsedKey = buildParsedKey(messageId);
 
@@ -395,7 +424,7 @@ export async function sendOutbound(
         replyTo,
         subject,
         text: req.text,
-        html: req.html,
+        html,
         // Our own id: Email Sending assigns the final Message-ID on the wire, so this is
         // the composed record rather than a transcript of the bytes that left.
         messageId: `${messageId}@${via ?? domain.name}`,
@@ -455,7 +484,7 @@ export async function sendOutbound(
     for (const [index, f] of files.entries()) {
       await putAttachment(bucket, attachmentRows[index]!.r2Key, f.bytes, f.input.type);
     }
-    await putParsed(bucket, parsedKey, { text: req.text, html: req.html ?? null, degraded: false });
+    await putParsed(bucket, parsedKey, { text: req.text, html: html ?? null, degraded: false });
     if (!(await settleOutboundR2Writes(db, key, lease)))
       throw new Error("Outbound staging ownership was lost during R2 writes");
 
@@ -515,7 +544,7 @@ export async function sendOutbound(
       preview,
       // Sent mail is found by who it went to, since there is no external sender to match.
       sender: [...lists.to, ...lists.cc].join(", "),
-      body: (req.text.trim() ? req.text : stripHtmlToText(req.html ?? "")).slice(0, 20_000),
+      body: (req.text.trim() ? req.text : stripHtmlToText(html ?? "")).slice(0, 20_000),
     });
     // Every destination starts as `queued` here rather than appearing only when it reports
     // back, so a message whose recipients never answer still shows who it was addressed to.
@@ -562,13 +591,16 @@ export async function sendOutbound(
       );
     }
     await beginDispatch(db, key, lease, storedId);
+    const traceId = newTraceId("send");
+    const wireText = req.text.trim() ? req.text : stripHtmlToText(html ?? "");
+    const dispatchTimer = new Elapsed();
     try {
       response = await dispatch(env.EMAIL, {
         from: req.fromName ? { email: sendingAddress, name: req.fromName } : sendingAddress,
         to: lists.to,
         subject,
-        text: req.text,
-        ...(req.html ? { html: req.html } : {}),
+        text: wireText,
+        ...(html ? { html } : {}),
         ...(lists.cc.length > 0 ? { cc: lists.cc } : {}),
         ...(lists.bcc.length > 0 ? { bcc: lists.bcc } : {}),
         ...(replyTo ? { replyTo } : {}),
@@ -578,6 +610,7 @@ export async function sendOutbound(
     } catch (err) {
       response = { error: err instanceof Error ? err : new Error(String(err)) };
     }
+    const dispatchMs = dispatchTimer.stop();
 
     if ("error" in response) {
       const code = (response.error as Error & { code?: string }).code;
@@ -591,14 +624,25 @@ export async function sendOutbound(
       ]);
       // Only a documented explicit refusal proves non-acceptance; network errors do not.
       if (!code || !KNOWN_PROVIDER_REFUSALS.has(code)) {
-        log.warn("mail_send_acceptance_unknown", { messageId: storedId });
+        writeMetric(env, "sending", { outcome: "unknown", reason: code ?? "transport_error", commitMs: dispatchMs });
+        log.warn("mail_send_acceptance_unknown", { traceId, messageId: storedId, errorCode: code });
         return unknownOutcome(storedId);
       }
       const status = code === "E_RECIPIENT_SUPPRESSED" ? SendStatus.Suppressed : SendStatus.Failed;
       await finishOutbound(db, key, "FAILED", null, code);
       await setSendResult(db, storedId, null, status, code);
-      writeMetric(env, "sending", { outcome: "failed", reason: code });
-      log.warn("mail_send_refused", { messageId: storedId, code });
+      await bumpMessagesSync(db, [storedId], "upsert").catch(() => undefined);
+      // Record single-recipient provider suppressions locally (multi-recipient sends don't name which one failed).
+      if (code === "E_RECIPIENT_SUPPRESSED" && recipientCount === 1 && allRecipients[0]) {
+        await upsertSuppression(db, {
+          address: allRecipients[0],
+          reason: "SUPPRESSED",
+          source: "PROVIDER_REFUSAL",
+          detail: "Cloudflare returned E_RECIPIENT_SUPPRESSED",
+        }).catch(() => undefined);
+      }
+      writeMetric(env, "sending", { outcome: "failed", reason: code, commitMs: dispatchMs });
+      log.warn("mail_send_refused", { traceId, messageId: storedId, errorCode: code, dispatchMs });
       return fail(
         code,
         code === "E_RECIPIENT_SUPPRESSED"
@@ -612,8 +656,9 @@ export async function sendOutbound(
     // `mail/delivery.ts`, which is what moves this row off `queued`.
     await finishOutbound(db, key, "ACCEPTED", response.messageId.replace(/^<|>$/g, ""), null);
     await setSendResult(db, storedId, response.messageId, SendStatus.Queued, null);
-    writeMetric(env, "sending", { outcome: "accepted" });
-    log.info("mail_sent", { messageId: storedId, recipients: recipientCount });
+    await bumpMessagesSync(db, [storedId], "upsert").catch(() => undefined);
+    writeMetric(env, "sending", { outcome: "accepted", commitMs: dispatchMs });
+    log.info("mail_sent", { traceId, messageId: storedId, recipients: recipientCount, dispatchMs });
     return {
       ok: true,
       outcome: {

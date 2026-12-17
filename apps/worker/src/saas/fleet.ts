@@ -132,14 +132,22 @@ function readCookie(req, name) {
   return "";
 }
 
+function constantTimeEq(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
 function isAuthorized(req, env) {
   const expected = (env.OWNER_ACCESS_KEY || "").trim();
-  if (!expected) return true;
+  // Fail closed when OWNER_ACCESS_KEY is unset so a misconfigured deploy never exposes mail.
+  if (!expected) return false;
   const url = new URL(req.url);
-  if (url.searchParams.get("key") === expected) return true;
+  if (constantTimeEq(url.searchParams.get("key") || "", expected)) return true;
   const auth = req.headers.get("authorization") || "";
-  if (auth === "Bearer " + expected) return true;
-  return readCookie(req, "mv_node_key") === expected;
+  if (auth.startsWith("Bearer ") && constantTimeEq(auth.slice(7), expected)) return true;
+  return constantTimeEq(readCookie(req, "mv_node_key"), expected);
 }
 
 async function ensureSchema(db) {
@@ -515,7 +523,7 @@ export async function deployWorkerBundleToCustomer(
     bindings.push({ type: "d1", name: "DB", id: effectiveD1Id });
   }
   if (input.ownerAccessKey?.trim()) {
-    bindings.push({ type: "plain_text", name: "OWNER_ACCESS_KEY", text: input.ownerAccessKey.trim() });
+    bindings.push({ type: "secret_text", name: "OWNER_ACCESS_KEY", text: input.ownerAccessKey.trim() });
   }
 
   const metadata = {
@@ -686,11 +694,12 @@ export async function runRollingFleetUpgrade(
     try {
       let ownerAccessKey: string | undefined;
       if (target.encrypted_node_key) {
+        // Abort upgrading this node instead of deploying without OWNER_ACCESS_KEY if decryption fails.
         ownerAccessKey = await decryptSecret(
           env,
           target.encrypted_node_key,
           `workspace:${target.workspace_id}:byoc-node-key`,
-        ).catch(() => undefined);
+        );
       }
       await deployWorkerBundleToCustomer(
         env,

@@ -1,5 +1,6 @@
 import { SendStatus } from "@mailvault/shared";
 import { refreshSendStatuses, writeRecipientStatement } from "../db/recipients";
+import { upsertSuppressionsBatch, type UpsertSuppressionInput } from "../db/suppressions";
 import { normalizeLookupAddress } from "./normalize";
 
 export interface DsnRecipientOutcome {
@@ -214,8 +215,18 @@ export async function correlateInboundDsn(
     (existingRecips ?? []).map((r) => [r.address.toLowerCase(), r.list]),
   );
 
-  const stmts = report.recipients.map((r) => {
-    const list = listByAddr.get(r.recipient) ?? "to";
+  // Prevent spoofed/forged inbound DSNs from injecting unrelated recipients into a tracked send.
+  const matchedRecipients =
+    listByAddr.size > 0
+      ? report.recipients.filter((r) => listByAddr.has(r.recipient.toLowerCase()))
+      : report.recipients;
+
+  if (matchedRecipients.length === 0) {
+    return { matchedOutboundId: null, updatedRecipients: 0, terminalFailed: false };
+  }
+
+  const stmts = matchedRecipients.map((r) => {
+    const list = listByAddr.get(r.recipient.toLowerCase()) ?? "to";
     return writeRecipientStatement(
       db,
       outboundId,
@@ -239,6 +250,20 @@ export async function correlateInboundDsn(
   await db.batch(stmts);
   await refreshSendStatuses(db, [outboundId]);
 
+  // Auto-suppress hard 5xx bounces reported via correlated DSNs so future sends avoid reputation damage.
+  const suppressions: UpsertSuppressionInput[] = matchedRecipients
+    .filter((r) => r.status === SendStatus.Bounced && (r.smtpCode?.startsWith("5") ?? false))
+    .map((r) => ({
+      address: r.recipient,
+      reason: "BOUNCE_HARD",
+      source: "INBOUND_DSN",
+      smtpCode: r.smtpCode,
+      detail: r.detail,
+    }));
+  if (suppressions.length > 0) {
+    await upsertSuppressionsBatch(db, suppressions).catch(() => undefined);
+  }
+
   const refreshed = await db
     .prepare(`SELECT send_status FROM messages WHERE id = ?1`)
     .bind(outboundId)
@@ -250,7 +275,7 @@ export async function correlateInboundDsn(
 
   return {
     matchedOutboundId: outboundId,
-    updatedRecipients: report.recipients.length,
+    updatedRecipients: matchedRecipients.length,
     terminalFailed,
   };
 }

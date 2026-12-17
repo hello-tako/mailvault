@@ -44,7 +44,8 @@ function toMailbox(r: MailboxRow): MailboxStat {
 }
 
 export async function getDashboardStats(db: D1Database, recentLimit = 8): Promise<DashboardStats> {
-  const [domains, aliases, messages, unread, recent, mailboxes] = await Promise.all([
+  // Single D1 batch round-trip instead of 6 independent sequential/parallel HTTP queries.
+  const [domainsRes, aliasesRes, messagesRes, unreadRes, recentRes, mailboxesRes] = await db.batch([
     db
       .prepare(
         `SELECT
@@ -52,13 +53,12 @@ export async function getDashboardStats(db: D1Database, recentLimit = 8): Promis
            SUM(CASE WHEN mail_status = ?1 THEN 1 ELSE 0 END) AS ready
          FROM domains`,
       )
-      .bind(MailStatus.Ready)
-      .first<{ total: number; ready: number }>(),
-    db.prepare(`SELECT COUNT(*) AS c FROM aliases`).first<{ c: number }>(),
-    db.prepare(`SELECT COUNT(*) AS c FROM messages m WHERE ${visibleMessageSql()}`).first<{ c: number }>(),
+      .bind(MailStatus.Ready),
+    db.prepare(`SELECT COUNT(*) AS c FROM aliases`),
+    db.prepare(`SELECT COUNT(*) AS c FROM messages m WHERE ${visibleMessageSql()}`),
     // Archived mail is filed, not gone, but it is out of the working list — so it does not
     // count towards the unread badge or the mailbox cards either.
-    db.prepare(`SELECT COUNT(*) AS c FROM messages m WHERE ${visibleMessageSql()} AND is_read = 0 AND archived = 0`).first<{ c: number }>(),
+    db.prepare(`SELECT COUNT(*) AS c FROM messages m WHERE ${visibleMessageSql()} AND is_read = 0 AND archived = 0`),
     db
       .prepare(
         `SELECT m.*, a.label AS alias_label, a.address AS alias_address, d.name AS domain_name
@@ -68,10 +68,16 @@ export async function getDashboardStats(db: D1Database, recentLimit = 8): Promis
          WHERE m.archived = 0 AND ${visibleMessageSql()}
          ORDER BY m.received_at DESC, m.id DESC LIMIT ?1`,
       )
-      .bind(recentLimit)
-      .all<MessageRow>(),
-    db.prepare(MAILBOX_SQL).all<MailboxRow>(),
+      .bind(recentLimit),
+    db.prepare(MAILBOX_SQL),
   ]);
+
+  const domains = (domainsRes?.results?.[0] ?? null) as { total: number; ready: number } | null;
+  const aliases = (aliasesRes?.results?.[0] ?? null) as { c: number } | null;
+  const messages = (messagesRes?.results?.[0] ?? null) as { c: number } | null;
+  const unread = (unreadRes?.results?.[0] ?? null) as { c: number } | null;
+  const recentRows = (recentRes?.results ?? []) as MessageRow[];
+  const mailboxRows = (mailboxesRes?.results ?? []) as MailboxRow[];
 
   return {
     activeDomains: Number(domains?.ready ?? 0),
@@ -79,7 +85,7 @@ export async function getDashboardStats(db: D1Database, recentLimit = 8): Promis
     totalAliases: Number(aliases?.c ?? 0),
     unreadMessages: Number(unread?.c ?? 0),
     totalMessages: Number(messages?.c ?? 0),
-    recentMessages: (recent.results ?? []).map(toMessageSummary),
-    mailboxes: (mailboxes.results ?? []).map(toMailbox),
+    recentMessages: recentRows.map(toMessageSummary),
+    mailboxes: mailboxRows.map(toMailbox),
   };
 }

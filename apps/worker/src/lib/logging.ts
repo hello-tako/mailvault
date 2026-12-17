@@ -8,17 +8,63 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
 
 const REDACTED_KEYS = new Set([
   "token",
+  "access_token",
+  "accesstoken",
+  "refresh_token",
+  "refreshtoken",
+  "session_token",
+  "sessiontoken",
+  "session_id",
+  "sessionid",
   "authorization",
   "jwt",
   "cookie",
+  "set-cookie",
   "cf_authorization",
   "apikey",
   "api_key",
+  "apitoken",
+  "api_token",
+  "x-api-key",
   "cloudflare_api_token",
+  "secret",
+  "client_secret",
+  "webhook_secret",
+  "x-webhook-secret",
+  "x-mailvault-signature",
+  "x-mailvault-stepup",
+  "x-portal-view",
+  "private_key",
+  "privatekey",
+  "master_key",
+  "encryption_master_key",
+  "owneraccesskey",
+  "owner_access_key",
+  "passphrase",
+  "password",
+  "password_hash",
+  "passwordhash",
+  "password_salt",
+  "newpassword",
+  "currentpassword",
+  "fptapikey",
+  "typesafeapikey",
+  "reseturl",
+  "reset_url",
+  "verifyurl",
+  "verify_url",
+  "mailboxurl",
   "raw",
   "body",
+  "html",
+  "text",
   "otp",
-  "code",
+  "otp_code",
+  "otpcode",
+  "verification_code",
+  "verificationcode",
+  "auth_code",
+  "authcode",
 ]);
 
 function sanitize(value: unknown): unknown {
@@ -49,8 +95,20 @@ export const log = {
   error: (event: string, fields?: Record<string, unknown>) => emit("error", event, fields),
 };
 
+/** Return only `*@domain` for operational logs so personal local-parts stay out of log sinks. */
+export function redactEmailForLog(address: string | null | undefined): string {
+  if (!address) return "unknown";
+  const at = address.lastIndexOf("@");
+  if (at <= 0 || at === address.length - 1) return "redacted";
+  return `*@${address.slice(at + 1).trim().toLowerCase()}`;
+}
+
 /** Never leak an arbitrary error's message if it might embed a URL/secret context. */
 export function safeErrorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message.slice(0, 500);
-  return String(err).slice(0, 500);
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[redacted]")
+    .replace(/([?&](?:token|key|secret|code|password|api_key|access_token)=)[^&\s]+/gi, "$1[redacted]")
+    .replace(/\b(mv_(?:sess|jmap)_)[A-Za-z0-9_-]{8,}/g, "$1[redacted]")
+    .slice(0, 500);
 }

@@ -11,6 +11,7 @@ export class AppError extends Error {
     readonly code: ErrorCode | string,
     message: string,
     readonly details?: unknown,
+    readonly retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = "AppError";
@@ -26,8 +27,8 @@ export const forbidden = (msg = "Not permitted", details?: unknown) =>
 export const notFound = (msg = "Not found") => new AppError(404, ErrorCodes.NotFound, msg);
 export const conflict = (msg: string, details?: unknown) =>
   new AppError(409, ErrorCodes.Conflict, msg, details);
-export const rateLimited = (msg = "Too many requests") =>
-  new AppError(429, ErrorCodes.RateLimited, msg);
+export const rateLimited = (msg = "Too many requests", retryAfterSeconds?: number) =>
+  new AppError(429, ErrorCodes.RateLimited, msg, undefined, retryAfterSeconds);
 export const badOrigin = (msg = "Cross-origin request rejected") =>
   new AppError(403, ErrorCodes.BadOrigin, msg);
 export const upstream = (msg: string, details?: unknown) =>
@@ -39,6 +40,9 @@ export const upstream = (msg: string, details?: unknown) =>
  */
 export function handleError(err: Error, c: Context): Response {
   if (err instanceof AppError) {
+    if (err.retryAfterSeconds && err.retryAfterSeconds > 0) {
+      c.header("Retry-After", String(Math.ceil(err.retryAfterSeconds)));
+    }
     return c.json({ error: { code: err.code, message: err.message, details: err.details } }, err.status);
   }
   if (err instanceof ZodError) {
@@ -55,11 +59,14 @@ export function handleError(err: Error, c: Context): Response {
   }
   const isProd = (c.env?.ENVIRONMENT ?? "production").toLowerCase() !== "development";
   const message = isProd ? "Internal server error" : err.message || "Internal server error";
+  const requestId = typeof c.get === "function" ? (c.get("requestId") as string | undefined) : undefined;
+  if (requestId) c.header("X-Request-Id", requestId);
   if (isProd) {
     // The response stays generic; the reason goes to the server log. Without this the only
     // record of a production 500 was its status code, which is how a D1 "DB overloaded"
     // rejection stayed invisible while every screen reported an internal error.
     log.error("unhandled_error", {
+      requestId,
       path: c.req.path,
       method: c.req.method,
       errorName: err.name,

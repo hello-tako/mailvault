@@ -16,6 +16,7 @@ import {
 import { analyzeAndPersistMessageDecision, readMessagePlainText } from "../ai/triage";
 import { evaluateEmailDecisions } from "../ai/typesafe-jev";
 import type { AppEnv } from "../app-env";
+import { isDataPlaneOwner } from "../auth";
 import {
   resolveWorkspaceAiConfig,
   toAiConfigStatus,
@@ -41,8 +42,11 @@ async function requireAdminWorkspace(c: Context<AppEnv>) {
 
 export const aiRoute = new Hono<AppEnv>()
   .get("/api/ai/status", async (c) => {
-    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
-    const cfg = await resolveWorkspaceAiConfig(c.env, ws.id);
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    const cfg = await resolveWorkspaceAiConfig(c.env, ws.id, {
+      allowHostFallback: isDataPlaneOwner(c.env, actor),
+    });
     return c.json(toAiConfigStatus(cfg));
   })
 
@@ -61,8 +65,10 @@ export const aiRoute = new Hono<AppEnv>()
   })
 
   .post("/api/ai/test", async (c) => {
-    const { ws } = await requireAdminWorkspace(c);
-    const cfg = await resolveWorkspaceAiConfig(c.env, ws.id);
+    const { actor, ws } = await requireAdminWorkspace(c);
+    const cfg = await resolveWorkspaceAiConfig(c.env, ws.id, {
+      allowHostFallback: isDataPlaneOwner(c.env, actor),
+    });
 
     const probeWorkers = async (): Promise<{
       ok: boolean;

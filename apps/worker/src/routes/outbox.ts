@@ -9,9 +9,10 @@ import {
 } from "@mailvault/shared";
 import { z } from "zod";
 import type { AppEnv } from "../app-env";
-import { maxSendsPerDay } from "../env";
-import { AppError, badRequest, notFound } from "../lib/errors";
+import { isDevelopment, maxSendsPerDay } from "../env";
+import { AppError, badRequest, notFound, rateLimited } from "../lib/errors";
 import { log } from "../lib/logging";
+import { checkRateLimit, parsePositiveInt, rateLimitHeaders } from "../lib/rate-limit";
 import { nowIso } from "../lib/util";
 import { listDomains } from "../db/domains";
 import { listContacts } from "../db/contacts";
@@ -48,6 +49,18 @@ const dayStart = () => `${nowIso().slice(0, 10)}T00:00:00.000Z`;
  */
 export const outboxRoute = new Hono<AppEnv>()
   .post("/api/outbox", async (c) => {
+    if (!isDevelopment(c.env) || c.env.OUTBOX_BURST_PER_MIN) {
+      const burstLimit = parsePositiveInt(c.env.OUTBOX_BURST_PER_MIN, 30, 1, 500);
+      const rl = await checkRateLimit(c.env.DB, {
+        key: `outbox:${actorOf(c).email.toLowerCase()}`,
+        limit: burstLimit,
+        windowSeconds: 60,
+      });
+      for (const [k, v] of Object.entries(rateLimitHeaders(rl))) c.header(k, v);
+      if (!rl.allowed) {
+        throw rateLimited("Outbound burst rate limit exceeded. Wait a moment before sending again.", rl.retryAfterSeconds);
+      }
+    }
     const input = await readJson(c, ComposeInputSchema);
     const result = await sendOutbound(
       {
@@ -72,7 +85,7 @@ export const outboxRoute = new Hono<AppEnv>()
     );
 
     if (!result.ok) {
-      log.warn("outbox_refused", { actor: actorOf(c).email, code: result.code });
+      log.warn("outbox_refused", { actor: actorOf(c).email, errorCode: result.code });
       // A refusal is the mailbox declining something the owner asked for, so it is a 400
       // with the machine code kept so the compose screen can explain a reply-auth refusal.
       throw new AppError(400, result.code, result.message);
@@ -162,19 +175,25 @@ export const outboxRoute = new Hono<AppEnv>()
       c.env.MAIL_BUCKET,
     );
     let engine: "queue" | "workflow" | "cron" = "cron";
-    if (!longHorizon && c.env.SCHEDULER_Q) {
-      await c.env.SCHEDULER_Q.send({ id }, { delaySeconds: Math.min(Math.max(delaySeconds, 5), QUEUE_MAX_DELAY_SECONDS) });
-      engine = "queue";
-    } else if (c.env.MAIL_TIMER_WORKFLOW) {
-      await c.env.MAIL_TIMER_WORKFLOW.create({
-        id: `sched-${id}`,
-        params: {
-          kind: "scheduled_send",
-          targetId: id,
-          wakeAt: sendAt,
-        },
-      });
-      engine = "workflow";
+    try {
+      if (!longHorizon && c.env.SCHEDULER_Q) {
+        await c.env.SCHEDULER_Q.send({ id }, { delaySeconds: Math.min(Math.max(delaySeconds, 5), QUEUE_MAX_DELAY_SECONDS) });
+        engine = "queue";
+      } else if (c.env.MAIL_TIMER_WORKFLOW) {
+        await c.env.MAIL_TIMER_WORKFLOW.create({
+          id: `sched-${id}`,
+          params: {
+            kind: "scheduled_send",
+            targetId: id,
+            wakeAt: sendAt,
+          },
+        });
+        engine = "workflow";
+      }
+    } catch (err) {
+      // Remove orphaned WAITING row when immediate enqueue fails so client retries do not double-send.
+      await cancelScheduledSend(c.env.DB, id, c.env.MAIL_BUCKET).catch(() => false);
+      throw err;
     }
     log.info("send_scheduled", { id, actor: actorOf(c).email, sendAt, engine });
     return c.json({ id, sendAt, engine }, 201);

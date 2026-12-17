@@ -80,26 +80,34 @@ export async function registerSaasAccount(
   const { hash, salt } = await hashPassword(input.password);
   const mode = input.mode ?? "BYOC";
 
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO users (id, email, display_name, password_hash, password_salt, status, created_at, updated_at, last_login_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'ACTIVE', ?6, ?6, ?6)`,
-      )
-      .bind(userId, email, displayName, hash, salt, now),
-    db
-      .prepare(
-        `INSERT INTO workspaces (id, slug, name, owner_user_id, plan, mode, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, 'FREE', ?5, ?6, ?6)`,
-      )
-      .bind(workspaceId, slug, workspaceName, userId, mode, now),
-    db
-      .prepare(
-        `INSERT INTO workspace_members (workspace_id, user_id, role, created_at)
-         VALUES (?1, ?2, 'owner', ?3)`,
-      )
-      .bind(workspaceId, userId, now),
-  ]);
+  try {
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO users (id, email, display_name, password_hash, password_salt, status, created_at, updated_at, last_login_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, 'ACTIVE', ?6, ?6, ?6)`,
+        )
+        .bind(userId, email, displayName, hash, salt, now),
+      db
+        .prepare(
+          `INSERT INTO workspaces (id, slug, name, owner_user_id, plan, mode, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, 'FREE', ?5, ?6, ?6)`,
+        )
+        .bind(workspaceId, slug, workspaceName, userId, mode, now),
+      db
+        .prepare(
+          `INSERT INTO workspace_members (workspace_id, user_id, role, created_at)
+           VALUES (?1, ?2, 'owner', ?3)`,
+        )
+        .bind(workspaceId, userId, now),
+    ]);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (/UNIQUE constraint failed/i.test(msg)) {
+      throw conflict("An account with this email already exists.");
+    }
+    throw err;
+  }
 
   return {
     user: { id: userId, email, displayName, status: "ACTIVE", createdAt: now },
@@ -245,8 +253,8 @@ export async function verifySaasSessionToken(
   const now = nowIso();
   const row = await db
     .prepare(
-      `SELECT s.id AS session_id,
-              u.id AS user_id, u.email, u.display_name, u.status, u.created_at AS user_created_at,
+      `SELECT s.id AS session_id, s.last_seen_at,
+              u.id AS user_id, u.email, u.display_name, u.status, u.email_verified_at, u.created_at AS user_created_at,
               w.id AS ws_id, w.slug, w.name AS ws_name, w.owner_user_id, w.plan, w.mode,
               m.role
          FROM user_sessions s
@@ -262,10 +270,12 @@ export async function verifySaasSessionToken(
     .bind(tokenHash, now)
     .first<{
       session_id: string;
+      last_seen_at: string | null;
       user_id: string;
       email: string;
       display_name: string | null;
       status: string;
+      email_verified_at: string | null;
       user_created_at: string;
       ws_id: string;
       slug: string;
@@ -277,11 +287,15 @@ export async function verifySaasSessionToken(
     }>();
 
   if (!row) return null;
-  await db
-    .prepare(`UPDATE user_sessions SET last_seen_at = ?2 WHERE id = ?1`)
-    .bind(row.session_id, now)
-    .run()
-    .catch(() => undefined);
+  // Throttle last_seen_at writes to once every 5 minutes to avoid a blocking D1 UPDATE on every read.
+  const lastSeenMs = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
+  if (!Number.isFinite(lastSeenMs) || Date.now() - lastSeenMs > 5 * 60_000) {
+    await db
+      .prepare(`UPDATE user_sessions SET last_seen_at = ?2 WHERE id = ?1`)
+      .bind(row.session_id, now)
+      .run()
+      .catch(() => undefined);
+  }
 
   return {
     sessionId: row.session_id,
@@ -290,6 +304,7 @@ export async function verifySaasSessionToken(
       email: row.email,
       displayName: row.display_name,
       status: row.status,
+      emailVerifiedAt: row.email_verified_at,
       createdAt: row.user_created_at,
     },
     workspace: {
