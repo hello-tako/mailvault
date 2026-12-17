@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "WebWorker"],
+    "types": [],
+    "baseUrl": ".",
+    "paths": {
+      "postal-mime": ["../worker/node_modules/postal-mime/postal-mime.d.ts"]
+    },
+    "noEmit": true
+  },
+  "include": ["src/**/*.ts"]
+}

@@ -10,6 +10,7 @@ import type {
   BillingProvider,
   BulkMessageAction,
   BulkMessageResult,
+  ByocBulkMessagesInput,
   ByocConnectInput,
   ByocConnectionSummary,
   ByocCreateAliasInput,
@@ -20,7 +21,9 @@ import type {
   ByocExpressSetupInput,
   ByocExpressSetupResult,
   ByocMailboxAlias,
+  ByocMailboxCounts,
   ByocMailboxMessage,
+  ByocPatchAliasInput,
   ByocPatchMessageInput,
   ByocPreflightInput,
   ByocPreflightResult,
@@ -29,6 +32,7 @@ import type {
   ByocProvisionStep,
   ByocProvisioningEventView,
   ByocRoutingAddressInput,
+  ByocSendEmailInput,
   ByocStepInput,
   ByocTokenGuide,
   CalendarRsvpInput,
@@ -807,16 +811,20 @@ export const api = {
     request<ByocProbeResult>("/saas/cloudflare/probe", mutation(to ? { to } : {})),
   cloudflareCheckProbe: (probeId: string) =>
     request<ByocProbeResult>(`/saas/cloudflare/probe/${encodeURIComponent(probeId)}`),
-  // Live Sovereign BYOC Mailbox (queries customer's own Cloudflare D1 directly)
-  byocListMessages: (opts: { folder?: string; q?: string; limit?: number } = {}) =>
+  // Live Sovereign BYOC Mailbox (queries customer's own Cloudflare D1 / Worker)
+  byocListMessages: (opts: { folder?: string; q?: string; limit?: number; cursor?: string } = {}) =>
     request<{
       items: ByocMailboxMessage[];
-      counts: { inbox: number; unread: number; starred: number; archived: number; trash: number };
+      nextCursor: string | null;
+      counts: ByocMailboxCounts;
       meta: {
         primaryDomain: string | null;
         primaryAlias: string | null;
         customDomain: string | null;
+        workersDevUrl: string | null;
         nodeUrl: string | null;
+        domains: string[];
+        canSend: boolean;
       };
     }>(`/saas/mailbox/messages${qs(opts)}`),
   byocGetMessage: (id: string, opts: { remoteImages?: boolean } = {}) =>
@@ -833,15 +841,43 @@ export const api = {
       `/saas/mailbox/messages/${encodeURIComponent(id)}`,
       mutation(undefined, "DELETE"),
     ),
+  byocBulkMessages: (input: ByocBulkMessagesInput) =>
+    request<{ action: ByocBulkMessagesInput["action"]; affected: number }>(
+      "/saas/mailbox/bulk",
+      mutation(input),
+    ),
+  byocEmptyTrash: () =>
+    request<{ deleted: number }>("/saas/mailbox/empty-trash", mutation({})),
+  byocSendEmail: (input: ByocSendEmailInput) =>
+    request<{ id: string; messageId: string | null; sent: boolean }>(
+      "/saas/mailbox/send",
+      mutation(input),
+    ),
+  byocRawMessageHref: (id: string) =>
+    `/api/saas/mailbox/messages/${encodeURIComponent(id)}/raw`,
+  byocAttachmentHref: (id: string, attId: string) =>
+    `/api/saas/mailbox/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attId)}`,
   byocSummarizeMessage: (id: string, lang: "vi" | "en" | "ja" = "vi") =>
     request<AiGenerationOutcome<{ summary: string; keyPoints: string[]; actionItems: string[] }>>(
       `/saas/mailbox/messages/${encodeURIComponent(id)}/summarize?lang=${lang}`,
       mutation({}),
     ),
   byocListAliases: () =>
-    request<{ items: ByocMailboxAlias[]; primaryDomain: string | null }>("/saas/mailbox/aliases"),
+    request<{ items: ByocMailboxAlias[]; primaryDomain: string | null; domains: string[] }>(
+      "/saas/mailbox/aliases",
+    ),
   byocCreateAlias: (input: ByocCreateAliasInput) =>
     request<ByocMailboxAlias>("/saas/mailbox/aliases", mutation(input)),
+  byocPatchAlias: (address: string, patch: ByocPatchAliasInput) =>
+    request<{ updated: boolean }>(
+      `/saas/mailbox/aliases/${encodeURIComponent(address)}`,
+      mutation(patch, "PATCH"),
+    ),
+  byocDeleteAlias: (address: string) =>
+    request<{ deleted: boolean }>(
+      `/saas/mailbox/aliases/${encodeURIComponent(address)}`,
+      mutation(undefined, "DELETE"),
+    ),
   byocSendTestEmail: (to?: string) =>
     request<{ sent: boolean; to: string }>("/saas/mailbox/test-email", mutation(to ? { to } : {})),
   cloudflareDeployments: () =>

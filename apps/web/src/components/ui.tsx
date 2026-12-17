@@ -219,6 +219,8 @@ export function CopyButton({ text, label, small }: { text: string; label?: strin
  */
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -241,7 +243,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key !== "Tab") return;
@@ -269,7 +271,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
       document.body.style.overflow = prevOverflow;
       prevFocus?.focus({ preventScroll: true });
     };
-  }, [onClose]);
+  }, []);
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>

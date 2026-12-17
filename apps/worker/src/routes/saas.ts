@@ -2,14 +2,17 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import {
+  ByocBulkMessagesInputSchema,
   ByocConnectInputSchema,
   ByocCreateAliasInputSchema,
   ByocCreateZoneInputSchema,
   ByocExpressSetupInputSchema,
+  ByocPatchAliasInputSchema,
   ByocPatchMessageInputSchema,
   ByocPreflightInputSchema,
   ByocProvisionInputSchema,
   ByocRoutingAddressInputSchema,
+  ByocSendEmailInputSchema,
   ByocStepInputSchema,
   CfHexIdSchema,
   SaasChangePasswordInputSchema,
@@ -96,12 +99,19 @@ import {
   startCloudflareOAuth,
 } from "../saas/cf-oauth";
 import {
+  bulkByocMessages,
   createByocAlias,
+  deleteByocAlias,
   deleteByocMessage,
+  emptyByocTrash,
   getByocMessage,
   listByocAliases,
   listByocMessages,
+  patchByocAlias,
   patchByocMessage,
+  proxyByocAttachment,
+  proxyByocRawMessage,
+  sendByocEmail,
   sendByocMailboxTestEmail,
   summarizeByocMessage,
   type ByocMailboxFolder,
@@ -144,6 +154,13 @@ const ProbeIdSchema = z
   .string()
   .trim()
   .regex(/^[A-Za-z0-9_-]{8,64}$/, "Invalid probe identifier");
+const MAILBOX_SEND_JSON_CAP = 2 * 1024 * 1024;
+const MailboxItemIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9._-]{1,128}$/, "Invalid identifier")
+  .refine((v) => v !== "." && v !== "..", "Invalid identifier");
+const MailboxAliasAddressSchema = z.string().trim().toLowerCase().email().max(320);
 
 async function readOptionalJson<T extends z.ZodTypeAny>(
   c: Context<AppEnv>,
@@ -927,15 +944,41 @@ export const saasRoute = new Hono<AppEnv>()
   .get("/api/saas/mailbox/messages", async (c) => {
     const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
     const folderRaw = c.req.query("folder") || "inbox";
-    const allowedFolders: ByocMailboxFolder[] = ["inbox", "unread", "starred", "archived", "trash", "all"];
+    const allowedFolders: ByocMailboxFolder[] = [
+      "inbox",
+      "unread",
+      "starred",
+      "sent",
+      "archived",
+      "spam",
+      "trash",
+      "all",
+    ];
     const folder: ByocMailboxFolder = allowedFolders.includes(folderRaw as ByocMailboxFolder)
       ? (folderRaw as ByocMailboxFolder)
       : "inbox";
     const q = c.req.query("q") || undefined;
+    const cursor = c.req.query("cursor") || undefined;
     const limitRaw = Number(c.req.query("limit") || 50);
     const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
-    const data = await listByocMessages(c.env, ws.id, { folder, q, limit });
+    const data = await listByocMessages(c.env, ws.id, { folder, q, limit, cursor });
     return c.json(data);
+  })
+
+  .get("/api/saas/mailbox/messages/:id/raw", async (c) => {
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const parsedId = MailboxItemIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid message ID.");
+    return proxyByocRawMessage(c.env, ws.id, parsedId.data);
+  })
+
+  .get("/api/saas/mailbox/messages/:id/attachments/:attId", async (c) => {
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const parsedId = MailboxItemIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid message ID.");
+    const parsedAttId = MailboxItemIdSchema.safeParse(c.req.param("attId"));
+    if (!parsedAttId.success) throw badRequest("Invalid attachment ID.");
+    return proxyByocAttachment(c.env, ws.id, parsedId.data, parsedAttId.data);
   })
 
   .get("/api/saas/mailbox/messages/:id", async (c) => {
@@ -957,6 +1000,38 @@ export const saasRoute = new Hono<AppEnv>()
   .delete("/api/saas/mailbox/messages/:id", async (c) => {
     const { ws } = await requireAdminWorkspace(c);
     const out = await deleteByocMessage(c.env, ws.id, c.req.param("id"));
+    return c.json(out);
+  })
+
+  .post("/api/saas/mailbox/bulk", async (c) => {
+    const body = await readJson(c, ByocBulkMessagesInputSchema, AUTH_JSON_CAP);
+    const ws =
+      body.action === "delete"
+        ? (await requireAdminWorkspace(c)).ws
+        : await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const out = await bulkByocMessages(c.env, ws.id, body);
+    return c.json(out);
+  })
+
+  .post("/api/saas/mailbox/empty-trash", async (c) => {
+    const { ws } = await requireAdminWorkspace(c);
+    const out = await emptyByocTrash(c.env, ws.id);
+    return c.json(out);
+  })
+
+  .post("/api/saas/mailbox/send", async (c) => {
+    const actor = actorOf(c);
+    if (!isDataPlaneOwner(c.env, actor) && !actor.emailVerified) {
+      throw forbidden("Verify your email address before sending email.");
+    }
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await enforceAuthRateLimit(c, `byoc:send:${ws.id}`, 30, 60);
+    await assertDailyQuota(c.env, ws.id, actor, "sends", 1);
+    const body = await readJson(c, ByocSendEmailInputSchema, MAILBOX_SEND_JSON_CAP);
+    const out = await sendByocEmail(c.env, ws.id, body);
+    if (out.sent) {
+      await incrementDailyUsage(c.env.DB, ws.id, "sends", 1);
+    }
     return c.json(out);
   })
 
@@ -989,8 +1064,9 @@ export const saasRoute = new Hono<AppEnv>()
     const eff = await getEffectiveWorkspaceEntitlements(c.env, ws.id, actor);
     if (!eff.isSelfHostedExempt) {
       const existing = await listByocAliases(c.env, ws.id);
+      const targetDomain = (body.domain ?? existing.primaryDomain ?? "").toLowerCase();
       const alreadyExists = existing.items.some(
-        (a) => a.address.toLowerCase() === `${body.localPart}@${existing.primaryDomain ?? ""}`.toLowerCase(),
+        (a) => a.address.toLowerCase() === `${body.localPart}@${targetDomain}`.toLowerCase(),
       );
       if (!alreadyExists && existing.items.length >= eff.entitlements.aliasesLimit) {
         throw planLimitError(
@@ -1007,6 +1083,23 @@ export const saasRoute = new Hono<AppEnv>()
     }
     const alias = await createByocAlias(c.env, ws.id, body);
     return c.json(alias, 201);
+  })
+
+  .patch("/api/saas/mailbox/aliases/:address", async (c) => {
+    const { ws } = await requireAdminWorkspace(c);
+    const parsedAddr = MailboxAliasAddressSchema.safeParse(c.req.param("address"));
+    if (!parsedAddr.success) throw badRequest("Invalid alias address.");
+    const body = await readJson(c, ByocPatchAliasInputSchema, AUTH_JSON_CAP);
+    const out = await patchByocAlias(c.env, ws.id, parsedAddr.data, body);
+    return c.json(out);
+  })
+
+  .delete("/api/saas/mailbox/aliases/:address", async (c) => {
+    const { ws } = await requireAdminWorkspace(c);
+    const parsedAddr = MailboxAliasAddressSchema.safeParse(c.req.param("address"));
+    if (!parsedAddr.success) throw badRequest("Invalid alias address.");
+    const out = await deleteByocAlias(c.env, ws.id, parsedAddr.data);
+    return c.json(out);
   })
 
   .post("/api/saas/mailbox/test-email", async (c) => {

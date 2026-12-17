@@ -128,7 +128,9 @@ function GmailWorkspaceShell({
     inbox: 0,
     unread: 0,
     starred: 0,
+    sent: 0,
     archived: 0,
+    spam: 0,
     trash: 0,
   });
   const [byocAliases, setByocAliases] = useState<ByocMailboxAlias[]>([]);
@@ -138,7 +140,9 @@ function GmailWorkspaceShell({
     nodeUrl: string | null;
   }>({ primaryAlias: null, primaryDomain: null, nodeUrl: null });
   const [addAliasTick, setAddAliasTick] = useState(0);
-  const [sendTestTick, setSendTestTick] = useState(0);
+  const [composeTick, setComposeTick] = useState(0);
+  const [copiedByocAlias, setCopiedByocAlias] = useState<string | null>(null);
+  const copiedByocAliasTimerRef = useRef<number | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [resendingVerify, setResendingVerify] = useState(false);
   const [verifyBannerMsg, setVerifyBannerMsg] = useState<string | null>(null);
@@ -162,7 +166,9 @@ function GmailWorkspaceShell({
   const byocFolder: ByocFolder =
     byocFolderParam === "unread" ||
     byocFolderParam === "starred" ||
+    byocFolderParam === "sent" ||
     byocFolderParam === "archived" ||
+    byocFolderParam === "spam" ||
     byocFolderParam === "trash"
       ? byocFolderParam
       : "inbox";
@@ -375,13 +381,34 @@ function GmailWorkspaceShell({
     "M"
   ).toUpperCase();
 
+  useEffect(() => {
+    return () => {
+      if (copiedByocAliasTimerRef.current !== null) {
+        window.clearTimeout(copiedByocAliasTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyByocAlias(address: string) {
+    const ok = await copyText(address);
+    if (!ok) return;
+    setCopiedByocAlias(address);
+    if (copiedByocAliasTimerRef.current !== null) {
+      window.clearTimeout(copiedByocAliasTimerRef.current);
+    }
+    copiedByocAliasTimerRef.current = window.setTimeout(() => {
+      copiedByocAliasTimerRef.current = null;
+      setCopiedByocAlias((cur) => (cur === address ? null : cur));
+    }, 1500);
+  }
+
   const byocMailFolders = [
     {
       id: "inbox",
       to: "/inbox",
       label: t("byocmail.navInbox"),
       Icon: IconInbox,
-      count: byocCounts.inbox,
+      count: byocCounts.unread,
       unreadStyle: byocCounts.unread > 0,
       active: byocFolder === "inbox",
     },
@@ -404,6 +431,15 @@ function GmailWorkspaceShell({
       active: byocFolder === "starred",
     },
     {
+      id: "sent",
+      to: "/inbox?folder=sent",
+      label: t("inbox.sentTab"),
+      Icon: IconSent,
+      count: byocCounts.sent,
+      unreadStyle: false,
+      active: byocFolder === "sent",
+    },
+    {
       id: "archived",
       to: "/inbox?folder=archived",
       label: t("byocmail.navArchived"),
@@ -411,6 +447,15 @@ function GmailWorkspaceShell({
       count: byocCounts.archived,
       unreadStyle: false,
       active: byocFolder === "archived",
+    },
+    {
+      id: "spam",
+      to: "/inbox?folder=spam",
+      label: t("inbox.spamTab"),
+      Icon: IconShieldAlert,
+      count: byocCounts.spam,
+      unreadStyle: false,
+      active: byocFolder === "spam",
     },
     {
       id: "trash",
@@ -447,7 +492,7 @@ function GmailWorkspaceShell({
             onAliasesChange={setByocAliases}
             onMetaChange={setByocMeta}
             triggerAddAliasSignal={addAliasTick}
-            triggerTestEmailSignal={sendTestTick}
+            triggerComposeSignal={composeTick}
           />
         );
       }
@@ -657,17 +702,17 @@ function GmailWorkspaceShell({
           <aside className={`gmail-rail${drawerOpen ? " is-open" : ""}`} aria-label={t("nav.mailGroup")}>
             {isByocMailSurface ? (
               <>
-                {session?.byoc?.hasStoredToken ? (
+                {session?.byoc?.hasStoredToken && session.byoc.storageMode !== "EPHEMERAL" ? (
                   <button
                     type="button"
                     className="gmail-compose-fab"
                     onClick={() => {
                       setDrawerOpen(false);
-                      setSendTestTick((n) => n + 1);
+                      setComposeTick((n) => n + 1);
                     }}
                   >
-                    <IconSent size={17} />
-                    <span>{t("byocmail.sendTestBtn")}</span>
+                    <IconCompose size={18} />
+                    <span>{t("inbox.compose")}</span>
                   </button>
                 ) : null}
 
@@ -702,29 +747,51 @@ function GmailWorkspaceShell({
                 </div>
                 <div className="stack" style={{ gap: 2, padding: "2px 4px" }}>
                   {byocAliases.length > 0 ? (
-                    byocAliases.map((al) => (
-                      <button
-                        type="button"
-                        key={al.address}
-                        className="rail-link ghost"
-                        style={{ fontSize: 12.5, justifyContent: "flex-start" }}
-                        title={t("common.copyX", { what: al.address })}
-                        onClick={() => void copyText(al.address)}
-                      >
-                        <IconAlias size={14} />
-                        <span className="rail-link-label">{al.address}</span>
-                      </button>
-                    ))
+                    byocAliases.map((al) => {
+                      const paused = al.status === "PAUSED";
+                      const copied = copiedByocAlias === al.address;
+                      return (
+                        <button
+                          type="button"
+                          key={al.address}
+                          className="rail-link ghost"
+                          style={{
+                            fontSize: 12.5,
+                            justifyContent: "flex-start",
+                            opacity: paused ? 0.6 : undefined,
+                          }}
+                          title={t("common.copyX", { what: al.address })}
+                          onClick={() => void handleCopyByocAlias(al.address)}
+                        >
+                          <IconAlias size={14} />
+                          <span className="rail-link-label">{al.address}</span>
+                          {copied ? (
+                            <span className="pill ok" style={{ fontSize: 10.5, padding: "1px 7px" }}>
+                              {t("common.copied")}
+                            </span>
+                          ) : paused ? (
+                            <span className="pill neutral" style={{ fontSize: 10.5, padding: "1px 7px" }}>
+                              {t("rule.paused")}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })
                   ) : byocMeta.primaryAlias ? (
                     <button
                       type="button"
                       className="rail-link ghost"
                       style={{ fontSize: 12.5, justifyContent: "flex-start" }}
                       title={t("common.copyX", { what: byocMeta.primaryAlias })}
-                      onClick={() => void copyText(byocMeta.primaryAlias!)}
+                      onClick={() => void handleCopyByocAlias(byocMeta.primaryAlias!)}
                     >
                       <IconAlias size={14} />
                       <span className="rail-link-label">{byocMeta.primaryAlias}</span>
+                      {copiedByocAlias === byocMeta.primaryAlias ? (
+                        <span className="pill ok" style={{ fontSize: 10.5, padding: "1px 7px" }}>
+                          {t("common.copied")}
+                        </span>
+                      ) : null}
                     </button>
                   ) : null}
                 </div>

@@ -277,6 +277,34 @@ export interface ByocExpressSetupResult {
   resources: Record<string, unknown>;
 }
 
+export interface ByocMailboxAttachment {
+  id: string;
+  filename: string;
+  contentType: string;
+  size: number;
+}
+
+export interface ByocMailboxThreadItem {
+  id: string;
+  sender: string;
+  senderName: string | null;
+  subject: string;
+  preview: string;
+  direction: "IN" | "OUT";
+  isRead: boolean;
+  receivedAt: string;
+}
+
+export interface ByocMailboxCounts {
+  inbox: number;
+  unread: number;
+  starred: number;
+  sent: number;
+  archived: number;
+  spam: number;
+  trash: number;
+}
+
 export interface ByocMailboxMessage {
   id: string;
   sender: string;
@@ -297,6 +325,10 @@ export interface ByocMailboxMessage {
   archived: boolean;
   trashed: boolean;
   isSpam?: boolean;
+  messageIdHeader?: string | null;
+  inReplyTo?: string | null;
+  attachments?: ByocMailboxAttachment[];
+  thread?: ByocMailboxThreadItem[];
   receivedAt: string;
 }
 
