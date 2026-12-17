@@ -1,4 +1,5 @@
-import { MailStatus, type MailboxStat, type MessageSummary } from "@mailvault/shared";
+import { MailStatus } from "@mailvault/shared/constants";
+import type { MailboxStat, MessageSummary } from "@mailvault/shared";
 
 /**
  * How many mailboxes are laid out before the rest collapse behind a count. Six fills a

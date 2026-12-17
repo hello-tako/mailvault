@@ -93,16 +93,17 @@ export function AliasDetail({ id }: { id: string }) {
               </div>
               <div className="row wrap" style={{ justifyContent: "flex-end" }}>
                 <CopyButton text={a.address} label={t("common.copyAddress")} />
-                <button className="small" onClick={() => patch({ pinned: !a.pinned })}>
+                <button type="button" className="small" onClick={() => patch({ pinned: !a.pinned })}>
                   {t(a.pinned ? "aliases.unpin" : "aliases.pin")}
                 </button>
-                <button className="small" onClick={() => patch({ archived: !a.archived })}>
+                <button type="button" className="small" onClick={() => patch({ archived: !a.archived })}>
                   {t(a.archived ? "aliases.unarchive" : "aliases.archive")}
                 </button>
-                <button className="small" onClick={() => navigate(`/inbox?alias=${a.id}`)}>
+                <button type="button" className="small" onClick={() => navigate(`/inbox?alias=${a.id}`)}>
                   {t("alias.openInbox")}
                 </button>
                 <button
+                  type="button"
                   className="small"
                   title={t("alias.muteHint")}
                   onClick={() => {
@@ -179,7 +180,7 @@ export function AliasDetail({ id }: { id: string }) {
           </div>
 
           <div className="row-end mt">
-            <button className="primary" disabled={!dirty} onClick={save}>
+            <button type="button" className="primary" disabled={!dirty} onClick={save}>
               {t("common.save")}
             </button>
           </div>

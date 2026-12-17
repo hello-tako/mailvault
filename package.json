@@ -12,6 +12,7 @@
     "build": "pnpm --filter @mailvault/web build && pnpm --filter @mailvault/worker build",
     "build:web": "pnpm --filter @mailvault/web build",
     "lint": "eslint .",
+    "check:css": "node scripts/check-css-contract.mjs",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "typecheck": "pnpm -r typecheck",

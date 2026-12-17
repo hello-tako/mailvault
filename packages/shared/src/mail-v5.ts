@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SAAS_PLAN_CATALOG, type PlanEntitlements } from "./constants";
 import { CF_HEX_ID_RE, WorkspacePlanSchema } from "./saas";
 
 // ── Commercial SaaS Plans & Billing (Dodo Payments / SePay VietQR) ─────────
@@ -17,80 +18,7 @@ export type BillingProvider = z.infer<typeof BillingProviderSchema>;
 export const StoredBillingProviderSchema = z.enum(["dodo", "sepay", "stripe", "polar"]);
 export type StoredBillingProvider = z.infer<typeof StoredBillingProviderSchema>;
 
-export interface PlanEntitlements {
-  tier: SaasPlanTier;
-  name: string;
-  priceUsdMonthly: number;
-  priceVndMonthly: number;
-  seatsLimit: number;
-  domainsLimit: number;
-  aliasesLimit: number;
-  sendsPerDayLimit: number;
-  aiRequestsPerDay: number;
-  byocFleetAutoUpdate: boolean;
-  sharedInbox: boolean;
-  /** Retained for type compatibility; always false until MAILBOX_SHARD is bound and read/write. */
-  doSqliteSharding: boolean;
-}
-
-export const SAAS_PLAN_CATALOG: Record<SaasPlanTier, PlanEntitlements> = {
-  FREE: {
-    tier: "FREE",
-    name: "Starter BYOC",
-    priceUsdMonthly: 0,
-    priceVndMonthly: 0,
-    seatsLimit: 1,
-    domainsLimit: 1,
-    aliasesLimit: 5,
-    sendsPerDayLimit: 50,
-    aiRequestsPerDay: 10,
-    byocFleetAutoUpdate: false,
-    sharedInbox: false,
-    doSqliteSharding: false,
-  },
-  PRO: {
-    tier: "PRO",
-    name: "Pro Sovereign",
-    priceUsdMonthly: 9,
-    priceVndMonthly: 229_000,
-    seatsLimit: 3,
-    domainsLimit: 5,
-    aliasesLimit: 50,
-    sendsPerDayLimit: 300,
-    aiRequestsPerDay: 100,
-    byocFleetAutoUpdate: true,
-    sharedInbox: false,
-    doSqliteSharding: false,
-  },
-  TEAM: {
-    tier: "TEAM",
-    name: "Team Shared Mail",
-    priceUsdMonthly: 29,
-    priceVndMonthly: 729_000,
-    seatsLimit: 15,
-    domainsLimit: 25,
-    aliasesLimit: 250,
-    sendsPerDayLimit: 1000,
-    aiRequestsPerDay: 500,
-    byocFleetAutoUpdate: true,
-    sharedInbox: true,
-    doSqliteSharding: false,
-  },
-  AGENCY: {
-    tier: "AGENCY",
-    name: "Agency Fleet Enterprise",
-    priceUsdMonthly: 79,
-    priceVndMonthly: 1_990_000,
-    seatsLimit: 100,
-    domainsLimit: 250,
-    aliasesLimit: 2000,
-    sendsPerDayLimit: 3000,
-    aiRequestsPerDay: 2000,
-    byocFleetAutoUpdate: true,
-    sharedInbox: true,
-    doSqliteSharding: false,
-  },
-};
+export { SAAS_PLAN_CATALOG, type PlanEntitlements };
 
 export const BillingCheckoutInputSchema = z.object({
   plan: PaidPlanTierSchema,

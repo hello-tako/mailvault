@@ -69,12 +69,12 @@ export function UnsubscribeCard({
             </button>
           ) : null}
           {url && (!oneClick || !messageId) && !doneAt ? (
-            <a className="small primary" href={url} target="_blank" rel="noopener noreferrer nofollow">
+            <a className="btn small primary" href={url} target="_blank" rel="noopener noreferrer nofollow">
               {t("msg.unsubscribeGo")}
             </a>
           ) : null}
           {mailto && !doneAt ? (
-            <a className="small ghost" href={mailto}>
+            <a className="btn small ghost" href={mailto}>
               {t("msg.unsubscribeMail")}
             </a>
           ) : null}

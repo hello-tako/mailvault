@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { MailStatus } from "@mailvault/shared";
+import { MailStatus } from "@mailvault/shared/constants";
 import { t } from "../lib/i18n";
+import { copyText } from "../lib/clipboard";
 import { ArtMailbox, ArtSearch, ArtAlias, ArtDomain } from "./Icons";
 
 /** Stable tint choices for `Monogram`, so one sender always wears one colour. */
@@ -33,7 +34,7 @@ export function Monogram({ name, large }: { name: string; large?: boolean }) {
 
 export function Loading({ label }: { label?: string }) {
   return (
-    <div className="loading">
+    <div className="loading" role="status">
       <span className="spinner" /> {label ?? t("common.loading")}
     </div>
   );
@@ -65,7 +66,7 @@ export function SkeletonCards({ count = 4 }: { count?: number }) {
 }
 
 export function ErrorBanner({ message }: { message: string }) {
-  return <div className="banner error">{message}</div>;
+  return <div className="banner error" role="alert">{message}</div>;
 }
 
 
@@ -193,23 +194,7 @@ export function CopyButton({ text, label, small }: { text: string; label?: strin
   }, [copied]);
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      try {
-        document.execCommand("copy");
-      } catch {
-        /* ignore */
-      }
-      document.body.removeChild(ta);
-    }
-    setCopied(true);
+    if (await copyText(text)) setCopied(true);
   }
 
   return (
@@ -262,13 +247,26 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
  * returns to the trigger.
  */
 export interface MenuItem {
+  id?: string;
   label: string;
   onSelect: () => void;
   danger?: boolean;
   disabled?: boolean;
 }
 
-export function Menu({ label, items, small }: { label?: string; items: MenuItem[]; small?: boolean }) {
+export function Menu({
+  label,
+  ariaLabel,
+  triggerClassName,
+  items,
+  small,
+}: {
+  label?: React.ReactNode;
+  ariaLabel?: string;
+  triggerClassName?: string;
+  items: MenuItem[];
+  small?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
   const [left, setLeft] = useState(false);
@@ -289,10 +287,11 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
 
     // Portal + viewport-fixed placement ensures popovers are never clipped by horizontally
     // scrollable action strips (such as mobile `.mail-actions`) or `.card` overflow boundaries.
-    if (pop && trigger) {
+    const place = () => {
+      if (!pop || !trigger) return;
       const rect = trigger.getBoundingClientRect();
       const popWidth = Math.max(pop.offsetWidth || 196, 196);
-      const bars = Array.from(document.querySelectorAll<HTMLElement>(".mobile-bottom-nav, .sidebar"));
+      const bars = Array.from(document.querySelectorAll<HTMLElement>(".mobile-bottom-nav"));
       const bar = bars
         .map((el) => el.getBoundingClientRect())
         .find((r) => r.height > 0 && r.top > window.innerHeight / 2 && r.bottom >= window.innerHeight - 1);
@@ -315,8 +314,9 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
           : { right: Math.max(8, window.innerWidth - rect.right) }),
         maxHeight,
       });
-      pop.querySelector<HTMLButtonElement>("[role='menuitem']:not([disabled])")?.focus({ preventScroll: true });
-    }
+    };
+    place();
+    pop?.querySelector<HTMLButtonElement>("[role='menuitem']:not([disabled])")?.focus({ preventScroll: true });
 
     const close = () => {
       setOpen(false);
@@ -345,9 +345,13 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
 
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
     };
   }, [open]);
 
@@ -358,7 +362,8 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
       <button
         type="button"
         ref={triggerRef}
-        className={small ? "small" : ""}
+        className={triggerClassName ?? (small ? "small" : "")}
+        aria-label={ariaLabel}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
@@ -382,10 +387,10 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
               maxHeight: coords?.maxHeight,
             }}
           >
-            {items.map((item) => (
+            {items.map((item, idx) => (
               <button
                 type="button"
-                key={item.label}
+                key={item.id ?? `${item.label}-${idx}`}
                 role="menuitem"
                 className={item.danger ? "danger" : ""}
                 disabled={item.disabled}

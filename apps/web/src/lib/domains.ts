@@ -1,10 +1,5 @@
-import {
-  MailStatus,
-  PreflightClassification,
-  type Domain,
-  type PreflightResult,
-  type ProvisionOutcome,
-} from "@mailvault/shared";
+import { MailStatus, PreflightClassification } from "@mailvault/shared/constants";
+import type { Domain, PreflightResult, ProvisionOutcome } from "@mailvault/shared";
 
 /** Coarse bucket used by the Domains filter. `labelKey` is a string-layer key, not a label. */
 export type Bucket = "ready" | "conflict" | "error" | "unconfigured" | "other";

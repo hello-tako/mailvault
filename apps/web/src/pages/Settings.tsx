@@ -13,10 +13,18 @@ type Status = { tone: "ok" | "error"; text: string } | null;
 const errText = (e: unknown) =>
   e instanceof ApiClientError ? e.message : e instanceof Error ? e.message : t("set.requestFailed");
 
-function AppearanceCard() {
+function readDensity(): "cozy" | "compact" {
+  try {
+    return localStorage.getItem("mailvault-density") === "compact" ? "compact" : "cozy";
+  } catch {
+    return "cozy";
+  }
+}
+
+function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
   const current = lang();
   const { choice } = useTheme();
-  const [, setDensity] = useState(localStorage.getItem("mailvault-density") ?? "cozy");
+  const [density, setDensity] = useState<"cozy" | "compact">(readDensity);
   const [insights, setInsights] = useState(() => insightsOpen());
 
   return (
@@ -65,59 +73,67 @@ function AppearanceCard() {
         </div>
       </div>
 
-      <div className="setting-row">
-        <span className="label">
-          <b>{t("set.density")}</b>
-          <span className="faint" style={{ fontSize: 13 }}>
-            {t("set.densityCozy")} / {t("set.densityCompact")}
-          </span>
-        </span>
-        <div className="seg" role="group" aria-label={t("set.density")}>
-          {(["cozy", "compact"] as const).map((d) => (
-            <button
-              key={d}
-              type="button"
-              aria-pressed={(localStorage.getItem("mailvault-density") ?? "cozy") === d}
-              className={(localStorage.getItem("mailvault-density") ?? "cozy") === d ? "active" : ""}
-              onClick={() => {
-                localStorage.setItem("mailvault-density", d);
-                setDensity(d);
-              }}
-            >
-              {t(d === "cozy" ? "set.densityCozy" : "set.densityCompact")}
-            </button>
-          ))}
-        </div>
-      </div>
+      {!controlPlaneOnly ? (
+        <>
+          <div className="setting-row">
+            <span className="label">
+              <b>{t("set.density")}</b>
+              <span className="faint" style={{ fontSize: 13 }}>
+                {t("set.densityCozy")} / {t("set.densityCompact")}
+              </span>
+            </span>
+            <div className="seg" role="group" aria-label={t("set.density")}>
+              {(["cozy", "compact"] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={density === d}
+                  className={density === d ? "active" : ""}
+                  onClick={() => {
+                    try {
+                      localStorage.setItem("mailvault-density", d);
+                    } catch {
+                      /* ignore storage errors */
+                    }
+                    setDensity(d);
+                  }}
+                >
+                  {t(d === "cozy" ? "set.densityCozy" : "set.densityCompact")}
+                </button>
+              ))}
+            </div>
+          </div>
 
-      <div className="setting-row">
-        <span className="label">
-          <b>{t("set.insightsTitle")}</b>
-          <span className="faint" style={{ fontSize: 13 }}>{t("set.insightsHint")}</span>
-        </span>
-        <div className="seg" role="group" aria-label={t("set.insightsLabel")}>
-          <button
-            type="button"
-            className={!insights ? "active" : ""}
-            onClick={() => {
-              setInsights(false);
-              setInsightsOpen(false);
-            }}
-          >
-            {t("set.insightsFold")}
-          </button>
-          <button
-            type="button"
-            className={insights ? "active" : ""}
-            onClick={() => {
-              setInsights(true);
-              setInsightsOpen(true);
-            }}
-          >
-            {t("set.insightsOpen")}
-          </button>
-        </div>
-      </div>
+          <div className="setting-row">
+            <span className="label">
+              <b>{t("set.insightsTitle")}</b>
+              <span className="faint" style={{ fontSize: 13 }}>{t("set.insightsHint")}</span>
+            </span>
+            <div className="seg" role="group" aria-label={t("set.insightsLabel")}>
+              <button
+                type="button"
+                className={!insights ? "active" : ""}
+                onClick={() => {
+                  setInsights(false);
+                  setInsightsOpen(false);
+                }}
+              >
+                {t("set.insightsFold")}
+              </button>
+              <button
+                type="button"
+                className={insights ? "active" : ""}
+                onClick={() => {
+                  setInsights(true);
+                  setInsightsOpen(true);
+                }}
+              >
+                {t("set.insightsOpen")}
+              </button>
+            </div>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -233,7 +249,7 @@ export function Settings() {
           </Link>
         </div>
 
-        <AppearanceCard />
+        <AppearanceCard controlPlaneOnly={controlPlaneOnly} />
         {session && !controlPlaneOnly ? <NotificationsCard /> : null}
       </div>
     </div>

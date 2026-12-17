@@ -36,10 +36,10 @@ export class ErrorBoundary extends Component<Props, State> {
         <h1>Something here stopped drawing / Màn hình này vừa lỗi</h1>
         <p className="muted">{this.state.error.message}</p>
         <div className="row">
-          <button className="primary" onClick={() => window.location.reload()}>
+          <button type="button" className="primary" onClick={() => window.location.reload()}>
             Reload / Tải lại
           </button>
-          <button onClick={() => this.setState({ error: null })}>Try again / Thử lại</button>
+          <button type="button" onClick={() => this.setState({ error: null })}>Try again / Thử lại</button>
         </div>
       </div>
     );

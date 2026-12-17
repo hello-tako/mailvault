@@ -24,15 +24,8 @@ import {
   routingConsoleUrl,
   type Bucket,
 } from "../lib/domains";
-import {
-  AuthPolicy,
-  ConflictType,
-  MailStatus,
-  PreflightClassification,
-  type Domain,
-  type PreflightResult,
-  type ProvisionOutcome,
-} from "@mailvault/shared";
+import { AuthPolicy, ConflictType, MailStatus, PreflightClassification } from "@mailvault/shared/constants";
+import type { Domain, PreflightResult, ProvisionOutcome } from "@mailvault/shared";
 
 const CLASS_PILL: Record<string, { cls: string; key: string }> = {
   [PreflightClassification.ReadyToProvision]: { cls: "ready", key: "cls.readyToProvision" },
@@ -55,7 +48,7 @@ function RoutingHint({ d }: { d: Domain }) {
   if (!href) return null;
   return (
     <a
-      className="small"
+      className="btn small"
       href={href}
       target="_blank"
       rel="noopener noreferrer"
@@ -407,10 +400,11 @@ export function Domains() {
       <div className="page-head">
         <h1>{t("dom.title")}</h1>
         <div className="actions">
-          <button onClick={runSync} disabled={busy}>
+          <button type="button" onClick={runSync} disabled={busy}>
             {busy ? t("common.working") : t("dom.sync")}
           </button>
           <button
+            type="button"
             className="ghost small"
             onClick={() => runPreflight(allZones)}
             disabled={busy || allZones.length === 0}
@@ -418,6 +412,7 @@ export function Domains() {
             {t("dom.preflightAll")}
           </button>
           <button
+            type="button"
             className="ghost small"
             onClick={runVerify}
             disabled={busy}
@@ -439,7 +434,7 @@ export function Domains() {
           title={t("dom.emptyTitle")}
           hint={t("dom.emptyHint")}
           action={
-            <button className="primary" onClick={runSync} disabled={busy}>
+            <button type="button" className="primary" onClick={runSync} disabled={busy}>
               {t("dom.sync")}
             </button>
           }
@@ -471,7 +466,7 @@ export function Domains() {
               })}
               hint={t("dom.noMatchHint")}
               action={
-                <button className="small" onClick={() => setFilter("all")}>
+                <button type="button" className="small" onClick={() => setFilter("all")}>
                   {t("dom.showAll")}
                 </button>
               }
@@ -509,7 +504,7 @@ export function Domains() {
                 {/* Bulk actions belong to the selection, so they appear with it — and on a
                     phone they appear at the bottom, where the thumb already is. */}
                 <div className="head-actions">
-                  <button className="ghost small" onClick={selectVisibleEligible} disabled={busy}>
+                  <button type="button" className="ghost small" onClick={selectVisibleEligible} disabled={busy}>
                     {t("dom.selectEligible")}
                   </button>
                 </div>
@@ -567,6 +562,7 @@ export function Domains() {
                       <>
                         {hasEvidence ? (
                           <button
+                            type="button"
                             className="small"
                             onClick={() => toggleExpand(zoneId)}
                             aria-expanded={open}
@@ -577,6 +573,7 @@ export function Domains() {
                         {d.mailStatus === MailStatus.Ready && (
                           <>
                             <button
+                              type="button"
                               className="small"
                               onClick={() => navigate(`/inbox?domain=${d.id}`)}
                             >
@@ -584,6 +581,7 @@ export function Domains() {
                             </button>
                             {d.sendingStatus !== "ENABLED" ? (
                               <button
+                                type="button"
                                 className="small"
                                 onClick={() => setSendingFor(d)}
                                 disabled={busy}
@@ -658,10 +656,11 @@ export function Domains() {
                 {t("dom.selected", { n: selectedZones.length, total: visible.length })}
               </span>
               <div className="actions">
-                <button className="ghost small" onClick={() => setSelected(new Set())}>
+                <button type="button" className="ghost small" onClick={() => setSelected(new Set())}>
                   {t("dom.clear")}
                 </button>
                 <button
+                  type="button"
                   className="small"
                   onClick={() => runPreflight(selectedZones)}
                   disabled={busy}
@@ -669,6 +668,7 @@ export function Domains() {
                   {t("dom.preflightN", { n: selectedZones.length })}
                 </button>
                 <button
+                  type="button"
                   className="primary small"
                   onClick={() => {
                     setTakeover(false);
@@ -761,8 +761,9 @@ export function Domains() {
           )}
 
           <div className="row-end">
-            <button onClick={() => setConfirmProvision(false)}>{t("common.cancel")}</button>
+            <button type="button" onClick={() => setConfirmProvision(false)}>{t("common.cancel")}</button>
             <button
+              type="button"
               className="primary"
               onClick={runProvision}
               disabled={
@@ -784,8 +785,9 @@ export function Domains() {
             {t("dom.retryWarn")}
           </div>
           <div className="row-end">
-            <button onClick={() => setRetryTakeover(null)}>{t("common.cancel")}</button>
+            <button type="button" onClick={() => setRetryTakeover(null)}>{t("common.cancel")}</button>
             <button
+              type="button"
               className="danger"
               onClick={() => runRetry(retryTakeover, true)}
               disabled={busy}
@@ -985,9 +987,10 @@ function SendingDialog({
             </>
           )}
           <div className="row-end">
-            <button onClick={onClose}>{t("common.cancel")}</button>
+            <button type="button" onClick={onClose}>{t("common.cancel")}</button>
             {preview.alreadyEnabled ? null : (
               <button
+                type="button"
                 className="primary"
                 disabled={blocked || busy}
                 aria-busy={busy}

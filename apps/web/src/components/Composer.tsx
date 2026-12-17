@@ -1,13 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ApiClientError } from "../lib/api";
 import { formatBytes, fullTime } from "../lib/format";
-import {
-  SEND_LIMITS,
-  type MailTemplate,
-  type MessageDetail,
-  type RecipientSuggestion,
-  type SendOutcome,
-} from "@mailvault/shared";
+import { SEND_LIMITS } from "@mailvault/shared/constants";
+import type { MailTemplate, MessageDetail, RecipientSuggestion, SendOutcome } from "@mailvault/shared";
 import { t } from "../lib/i18n";
 import { clearDraft, draftIsBlank, readDraft, saveDraft } from "../lib/drafts";
 import type { SendableAlias } from "../lib/useOutbox";

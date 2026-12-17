@@ -1,16 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiClientError, ALIASES_EXPORT_HREF } from "../lib/api";
-import {
-  LocalPartMode,
-  MailStatus,
-  localPartProblem,
-  normalizeLocalPartInput,
-  type Alias,
-  type CreateAliasInput,
-  type Domain,
-  type ImportAliasesInput,
-  type UpdateAliasInput,
-} from "@mailvault/shared";
+import { LocalPartMode, MailStatus, localPartProblem, normalizeLocalPartInput } from "@mailvault/shared/constants";
+import type { Alias, CreateAliasInput, Domain, ImportAliasesInput, UpdateAliasInput } from "@mailvault/shared";
 import { navigate } from "../lib/router";
 import { withStepUp } from "../lib/passkeys";
 import { useAsync } from "../lib/useAsync";
@@ -79,7 +70,7 @@ function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreat
           <div className="muted" style={{ marginBottom: 14 }}>
             {t("aliases.noReadyDomain")}
           </div>
-          <button className="primary" onClick={() => (onClose(), navigate("/domains"))}>
+          <button type="button" className="primary" onClick={() => (onClose(), navigate("/domains"))}>
             {t("aliases.goToDomains")}
           </button>
         </>
@@ -230,10 +221,10 @@ export function Aliases({ openNew }: { openNew: boolean }) {
       <div className="page-head">
         <h1>{t("aliases.title")}</h1>
         <div className="actions">
-          <button className="small ghost" onClick={() => (window.location.href = ALIASES_EXPORT_HREF)}>
+          <button type="button" className="small ghost" onClick={() => (window.location.href = ALIASES_EXPORT_HREF)}>
             {t("aliases.export")}
           </button>
-          <button className="small ghost" onClick={() => importFile.current?.click()}>
+          <button type="button" className="small ghost" onClick={() => importFile.current?.click()}>
             {t("aliases.import")}
           </button>
           {/* Hidden until chosen: an import is a file pick, not a text field. */}
@@ -248,7 +239,7 @@ export function Aliases({ openNew }: { openNew: boolean }) {
               if (file) void importFromFile(file);
             }}
           />
-          <button className="primary" onClick={() => setShowNew(true)}>
+          <button type="button" className="primary" onClick={() => setShowNew(true)}>
             {t("dash.newAlias")}
           </button>
         </div>
@@ -309,10 +300,10 @@ export function Aliases({ openNew }: { openNew: boolean }) {
               actions={
                 <>
                   <CopyButton text={a.address} label={t("common.copyAddress")} />
-                  <button className="small" onClick={() => navigate(`/inbox?alias=${a.id}`)}>
+                  <button type="button" className="small" onClick={() => navigate(`/inbox?alias=${a.id}`)}>
                     {t("aliases.mailHere")}
                   </button>
-                  <button className="small" onClick={() => toggleStatus(a)}>
+                  <button type="button" className="small" onClick={() => toggleStatus(a)}>
                     {t(a.status === "ACTIVE" ? "aliases.disable" : "aliases.enable")}
                   </button>
                   <Menu
@@ -377,7 +368,7 @@ function Empty({ q, onCreate }: { q: string; onCreate: () => void }) {
       hint={t(q ? "aliases.emptySearchHint" : "aliases.emptyHint")}
       action={
         q ? null : (
-          <button className="primary" onClick={onCreate}>
+          <button type="button" className="primary" onClick={onCreate}>
             {t("dash.newAlias")}
           </button>
         )

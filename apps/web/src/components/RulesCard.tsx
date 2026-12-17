@@ -3,7 +3,8 @@ import { api, ApiClientError } from "../lib/api";
 import { useAsync } from "../lib/useAsync";
 import { relativeTime } from "../lib/format";
 import { rulePhrases, t } from "../lib/i18n";
-import { describeRule, type Rule, type RuleAction, type RuleMatch } from "@mailvault/shared";
+import { describeRule } from "@mailvault/shared/constants";
+import type { Rule, RuleAction, RuleMatch } from "@mailvault/shared";
 import { Menu } from "./ui";
 
 function ruleSummary(r: Rule): string {
@@ -102,7 +103,7 @@ export function RulesCard() {
                   </div>
                 </div>
                 <div className="row" style={{ gap: 6 }}>
-                  <button className="ghost small" disabled={busy} onClick={() => toggleEnabled(r)}>
+                  <button type="button" className="ghost small" disabled={busy} onClick={() => toggleEnabled(r)}>
                     {t(r.enabled ? "rule.pause" : "rule.resume")}
                   </button>
                   <Menu

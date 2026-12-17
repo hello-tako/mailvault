@@ -10,6 +10,7 @@ import { useSelection } from "../lib/useSelection";
 import { VIEWS, queryFor, type View } from "../lib/mailviews";
 import { selectableMailboxes } from "../lib/mailboxes";
 import { useMediaQuery } from "../lib/useMediaQuery";
+import { MQ_BELOW_DESKTOP, MQ_SPLIT_PANE } from "../lib/breakpoints";
 import { NEW_MAIL_EVENT } from "../lib/live";
 import { t, lang } from "../lib/i18n";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading, SkeletonList } from "../components/ui";
@@ -17,7 +18,8 @@ import { IconChevronDown, IconCompose, IconTag } from "../components/Icons";
 import { MsgItem } from "../components/MessageRow";
 import { BulkBar } from "../components/mail/BulkBar";
 import { InboxToolbar } from "../components/mail/InboxToolbar";
-import { BulkMessageAction, type InboxCategoryTab, type MessageSummary } from "@mailvault/shared";
+import { BulkMessageAction } from "@mailvault/shared/constants";
+import type { InboxCategoryTab, MessageSummary } from "@mailvault/shared";
 
 const JEV_CATEGORIES: Array<{ key: InboxCategoryTab; label: string }> = [
   { key: "primary", label: "inbox.catPrimary" },
@@ -27,7 +29,15 @@ const JEV_CATEGORIES: Array<{ key: InboxCategoryTab; label: string }> = [
   { key: "social", label: "inbox.catSocialShort" },
 ];
 
-const LABEL_COLORS = ["#6366f1", "#10b981", "#f59e0b", "#ef4444", "#0ea5e9", "#ec4899", "#8b5cf6"];
+const LABEL_COLORS = ["#4f46e5", "#047857", "#b45309", "#dc2626", "#0369a1", "#be185d", "#7c3aed"];
+
+function labelChipStyle(color: string) {
+  return {
+    background: `color-mix(in srgb, ${color} 18%, var(--surface))`,
+    borderColor: `color-mix(in srgb, ${color} 45%, var(--border))`,
+    color: "var(--text)",
+  };
+}
 
 const MessageDetail = lazy(() => import("./MessageDetail").then((m) => ({ default: m.MessageDetail })));
 const Composer = lazy(() => import("../components/Composer").then((m) => ({ default: m.Composer })));
@@ -78,7 +88,6 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
   const [undoTrashIds, setUndoTrashIds] = useState<string[] | null>(null);
   const [undoToastNotice, setUndoToastNotice] = useState<string | null>(null);
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
-  const [localSyncSeq, setLocalSyncSeq] = useState<number>(0);
   const { openCompose } = useComposeDock();
   const [pages, setPages] = useState<{ cursor: string | null; shown: number }[]>([{ cursor: null, shown: 0 }]);
   const [offset, setOffset] = useState(0);
@@ -90,7 +99,8 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
   const [confirmDelete, setConfirmDelete] = useState(false);
   const labelPopoverRef = useRef<HTMLDivElement | null>(null);
 
-  const wide = useMediaQuery("(min-width: 900px)");
+  const wide = useMediaQuery(MQ_SPLIT_PANE);
+  const belowDesktop = useMediaQuery(MQ_BELOW_DESKTOP);
   const openId = wide ? route.get("open") : null;
 
   // Keep local folder view & top-bar search synchronized with URL parameters.
@@ -368,21 +378,16 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
   );
 
   useEffect(() => {
-    let active = true;
     const syncOnce = () => {
       void localMailCache
         .getLastSeq()
         .then((sinceSeq) => api.deltaSync(sinceSeq, 100))
         .then((delta) => localMailCache.applyDelta(delta))
-        .then((seq) => {
-          if (active && seq > 0) setLocalSyncSeq(seq);
-        })
         .catch(() => undefined);
     };
     syncOnce();
     window.addEventListener(NEW_MAIL_EVENT, syncOnce);
     return () => {
-      active = false;
       window.removeEventListener(NEW_MAIL_EVENT, syncOnce);
     };
   }, []);
@@ -477,10 +482,11 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
         className={`small label-trigger${activeLabel ? " is-active" : ""}`}
         aria-expanded={labelsOpen}
         aria-haspopup="dialog"
+        style={activeLabel ? labelChipStyle(activeLabel.color) : undefined}
         onClick={() => setLabelsOpen((o) => !o)}
       >
         {activeLabel ? (
-          <span className="label-dot" style={{ background: activeLabel.color }} />
+          <span className="label-dot" aria-hidden="true" style={{ background: activeLabel.color }} />
         ) : (
           <IconTag size={14} />
         )}
@@ -506,12 +512,13 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
               key={lbl.id}
               type="button"
               className={`label-pop-item${labelId === lbl.id ? " active" : ""}`}
+              style={labelId === lbl.id ? labelChipStyle(lbl.color) : undefined}
               onClick={() => {
                 setLabelId(labelId === lbl.id ? null : lbl.id);
                 setLabelsOpen(false);
               }}
             >
-              <span className="label-dot" style={{ background: lbl.color }} />
+              <span className="label-dot" aria-hidden="true" style={{ background: lbl.color }} />
               <span className="label-pop-name">{lbl.name}</span>
               {(lbl.messageCount ?? 0) > 0 ? (
                 <span className="faint" style={{ fontSize: 11, marginLeft: "auto" }}>
@@ -595,6 +602,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
           action={
             scope ? (
               <button
+                type="button"
                 className="small"
                 onClick={() => {
                   setQ("");
@@ -607,7 +615,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
                 {t("inbox.clearFilters")}
               </button>
             ) : (
-              <button className="primary" onClick={() => navigate("/aliases?new=1")}>
+              <button type="button" className="primary" onClick={() => navigate("/aliases?new=1")}>
                 {t("dash.newAlias")}
               </button>
             )
@@ -673,10 +681,10 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
                 to: cursorMode ? page.shown + items.length : Math.min(offset + PAGE, total),
                 total,
               })}
-              {localSyncSeq > 0 ? ` (${t("inbox.localSynced", { seq: localSyncSeq })})` : ""}
             </span>
             <div className="row">
               <button
+                type="button"
                 className="small"
                 disabled={!hasPrev}
                 onClick={() =>
@@ -686,6 +694,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
                 {t("inbox.newer")}
               </button>
               <button
+                type="button"
                 className="small"
                 disabled={!hasNext}
                 onClick={() => {
@@ -887,7 +896,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
         list
       )}
 
-      {!wide && !composing ? (
+      {belowDesktop && !composing ? (
         <button
           type="button"
           className="mobile-compose-fab"
@@ -945,6 +954,7 @@ function ScheduledStrip({ refreshKey = 0 }: { refreshKey?: number }) {
         {data.items.map((item) => (
           <button
             key={item.id}
+            type="button"
             className="ghost small"
             onClick={() => {
               void api.cancelScheduled(item.id).then(reload);

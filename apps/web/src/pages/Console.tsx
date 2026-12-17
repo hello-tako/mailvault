@@ -1,13 +1,9 @@
-import { Suspense, lazy, useEffect, useState } from "react";
-import {
-  SAAS_PLAN_CATALOG,
-  type BillingInvoice,
-  type PlanEntitlements,
-  type SaasSessionView,
-  type WorkspaceRole,
-} from "@mailvault/shared";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { SAAS_PLAN_CATALOG, SAAS_PLAN_ORDER } from "@mailvault/shared/constants";
+import type { BillingInvoice, PlanEntitlements, SaasSessionView, WorkspaceRole } from "@mailvault/shared";
 import { api, ApiClientError, type CheckoutProvider } from "../lib/api";
-import { relativeTime } from "../lib/format";
+import { formatVnd, relativeTime } from "../lib/format";
+import { copyText } from "../lib/clipboard";
 import { t } from "../lib/i18n";
 import { registerPasskey, removePasskey } from "../lib/passkeys";
 import { Link, useRoute } from "../lib/router";
@@ -15,6 +11,7 @@ import { useAsync } from "../lib/useAsync";
 import { ByocCloudCard } from "../components/ByocCloudCard";
 import { AiEngineCard } from "../components/AiEngineCard";
 import { EcosystemSuiteCard } from "../components/EcosystemSuiteCard";
+import { PricingCard } from "../components/PricingCard";
 import {
   IconAlias,
   IconCloud,
@@ -42,12 +39,6 @@ export type ConsoleSection =
   | "domains"
   | "aliases"
   | "contacts";
-
-const PLAN_ORDER: Array<"FREE" | "PRO" | "TEAM" | "AGENCY"> = ["FREE", "PRO", "TEAM", "AGENCY"];
-
-function formatVnd(amount: number): string {
-  return `${amount.toLocaleString("vi-VN")}₫`;
-}
 
 function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return "—";
@@ -84,7 +75,7 @@ function ConsoleOverview({
       <div className="page-head">
         <div>
           <h1>{t("console.overviewTitle")}</h1>
-          <p>{session?.workspace?.name ?? "MailVault Workspace"}</p>
+          <p>{session?.workspace?.name ?? t("console.workspaceDefault")}</p>
         </div>
         <Link to="/onboarding" className="btn primary small">
           <IconSparkles size={14} />
@@ -113,7 +104,11 @@ function ConsoleOverview({
             {byoc?.connected ? t("console.connected") : t("console.notReady")}
           </span>
           <span className="faint" style={{ fontSize: 12.5 }}>
-            {byoc?.zones?.length ? `${byoc.zones.length} zone(s)` : t("console.connectHint")}
+            {byoc?.zones?.length
+              ? t(byoc.zones.length === 1 ? "console.zonesCount" : "console.zonesCountPlural", {
+                  n: byoc.zones.length,
+                })
+              : t("console.connectHint")}
           </span>
         </div>
         <div className="kpi-card">
@@ -128,10 +123,15 @@ function ConsoleOverview({
         <div className="kpi-card">
           <span className="faint" style={{ fontSize: 12.5 }}>{t("console.kpiQuota")}</span>
           <span className="kpi-value" style={{ fontSize: 20 }}>
-            {billing.data?.entitlements.sendsPerDayLimit ?? 50}/day
+            {t("console.perDay", { n: billing.data?.entitlements.sendsPerDayLimit ?? 50 })}
           </span>
           <span className="faint" style={{ fontSize: 12.5 }}>
-            {billing.data?.entitlements.domainsLimit ?? 1} domains
+            {t(
+              (billing.data?.entitlements.domainsLimit ?? 1) === 1
+                ? "console.domainsCount"
+                : "console.domainsCountPlural",
+              { n: billing.data?.entitlements.domainsLimit ?? 1 },
+            )}
           </span>
         </div>
       </div>
@@ -363,10 +363,10 @@ function ConsoleByoc({
             <table>
               <thead>
                 <tr>
-                  <th>Account</th>
-                  <th>Domain</th>
-                  <th>Status</th>
-                  <th>Started</th>
+                  <th>{t("console.colAccount")}</th>
+                  <th>{t("console.colDomain")}</th>
+                  <th>{t("console.colStatus")}</th>
+                  <th>{t("console.colStarted")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -536,7 +536,7 @@ function ConsoleBilling({
 
   const b = billing.data;
   const plans: PlanEntitlements[] =
-    plansReq.data?.plans?.length ? plansReq.data.plans : PLAN_ORDER.map((k) => SAAS_PLAN_CATALOG[k]);
+    plansReq.data?.plans?.length ? plansReq.data.plans : SAAS_PLAN_ORDER.map((k) => SAAS_PLAN_CATALOG[k]);
   const providersConfigured = b?.providersConfigured ?? { dodo: false, sepay: false };
   const activeQrInvoice =
     pendingInvoice?.status === "PENDING" && pendingInvoice.qrUrl
@@ -647,12 +647,9 @@ function ConsoleBilling({
   }
 
   async function copyCode(code: string) {
-    try {
-      await navigator.clipboard.writeText(code);
+    if (await copyText(code)) {
       setCopiedCode(true);
       setTimeout(() => setCopiedCode(false), 1600);
-    } catch {
-      /* ignore */
     }
   }
 
@@ -778,54 +775,14 @@ function ConsoleBilling({
           const isSelected = selectedPlan === p.tier && !isCurrent;
           const isPopular = p.tier === "PRO";
           return (
-            <article
+            <PricingCard
               key={p.tier}
-              className={`pricing-card${isCurrent ? " is-current" : ""}${isSelected ? " is-selected" : ""}${isPopular && !isSelected ? " is-popular" : ""}`}
+              plan={p}
+              variant="console"
+              isPopular={isPopular}
+              isCurrent={isCurrent}
+              isSelected={isSelected}
             >
-              <div className="row spread wrap" style={{ gap: 6 }}>
-                <h3 style={{ fontSize: 16, margin: 0 }}>{p.name}</h3>
-                {isCurrent ? (
-                  <span className="pill ready">{t("cloud.currentPlanBadge")}</span>
-                ) : isSelected ? (
-                  <span className="pill accent">{t("billing.selectedPlanBadge", { plan: p.tier })}</span>
-                ) : isPopular ? (
-                  <span className="pill accent">{t("cloud.recommendedBadge")}</span>
-                ) : null}
-              </div>
-
-              <div className="pricing-price">
-                {p.priceUsdMonthly === 0 ? (
-                  <>
-                    <strong>{t("cloud.freePrice")}</strong>
-                    <div className="faint" style={{ width: "100%", fontSize: 12.5 }} aria-hidden="true">
-                      &nbsp;
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <strong>${p.priceUsdMonthly}</strong>
-                    <span className="faint">{t("cloud.perMonth")}</span>
-                    <div className="faint" style={{ width: "100%", fontSize: 12.5 }}>
-                      {formatVnd(p.priceVndMonthly)}
-                      {t("cloud.perMonth")}
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <ul className="pricing-features">
-                <li>✓ {t("cloud.featureSeats", { n: p.seatsLimit })}</li>
-                <li>✓ {t("cloud.featureDomains", { n: p.domainsLimit })}</li>
-                <li>✓ {t("cloud.featureAliases", { n: p.aliasesLimit })}</li>
-                <li>✓ {t("cloud.featureSends", { n: p.sendsPerDayLimit })}</li>
-                <li>✓ {t("cloud.featureAi", { n: p.aiRequestsPerDay })}</li>
-                <li className={p.byocFleetAutoUpdate ? "" : "faint"}>
-                  {p.byocFleetAutoUpdate ? "✓" : "—"} {t("cloud.featureFleet")}
-                </li>
-                <li className={p.sharedInbox ? "" : "faint"}>
-                  {p.sharedInbox ? "✓" : "—"} {t("cloud.featureShared")}
-                </li>
-              </ul>
 
               {p.tier !== "FREE" ? (
                 <div className="stack" style={{ gap: 6, marginTop: "auto" }}>
@@ -850,7 +807,7 @@ function ConsoleBilling({
                   ) : null}
                 </div>
               ) : null}
-            </article>
+            </PricingCard>
           );
         })}
       </div>
@@ -910,11 +867,11 @@ function ConsoleBilling({
             <table>
               <thead>
                 <tr>
-                  <th>Plan</th>
-                  <th>Provider</th>
-                  <th>Amount</th>
-                  <th>Status</th>
-                  <th>Created</th>
+                  <th>{t("console.colPlan")}</th>
+                  <th>{t("console.colProvider")}</th>
+                  <th>{t("console.colAmount")}</th>
+                  <th>{t("console.colStatus")}</th>
+                  <th>{t("console.colCreated")}</th>
                   <th>{t("billing.colAction")}</th>
                 </tr>
               </thead>
@@ -1141,10 +1098,10 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
             <table>
               <thead>
                 <tr>
-                  <th>Email</th>
-                  <th>Name</th>
-                  <th>Role</th>
-                  <th>Joined</th>
+                  <th>{t("console.colEmail")}</th>
+                  <th>{t("console.colName")}</th>
+                  <th>{t("console.colRole")}</th>
+                  <th>{t("console.colJoined")}</th>
                   {canManage ? <th>{t("billing.colAction")}</th> : null}
                 </tr>
               </thead>
@@ -1209,9 +1166,9 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
             <table>
               <thead>
                 <tr>
-                  <th>Email</th>
-                  <th>Role</th>
-                  <th>Status</th>
+                  <th>{t("console.colEmail")}</th>
+                  <th>{t("console.colRole")}</th>
+                  <th>{t("console.colStatus")}</th>
                   <th>{t("billing.colAction")}</th>
                 </tr>
               </thead>
@@ -1479,9 +1436,9 @@ function ConsoleSecurity({
               <table>
                 <thead>
                   <tr>
-                    <th>Device</th>
-                    <th>IP</th>
-                    <th>Created</th>
+                    <th>{t("console.colDevice")}</th>
+                    <th>{t("console.colIp")}</th>
+                    <th>{t("console.colCreated")}</th>
                     <th>{t("billing.colAction")}</th>
                   </tr>
                 </thead>
@@ -1539,8 +1496,14 @@ export function Console({
   onSessionRefresh?: () => void;
 }) {
   const { query } = useRoute();
+  const navRef = useRef<HTMLElement>(null);
   const controlPlaneOnly = Boolean(session?.controlPlaneOnly);
   const isOperator = Boolean((session?.isOperator ?? true) && !controlPlaneOnly);
+
+  useEffect(() => {
+    const activeEl = navRef.current?.querySelector<HTMLElement>(".rail-link.active");
+    activeEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest", inline: "center" });
+  }, [section]);
 
   const navItems: Array<{ id: ConsoleSection; to: string; label: string; Icon: typeof IconCloud }> = [
     { id: "overview", to: "/console", label: t("console.navOverview"), Icon: IconGauge },
@@ -1560,7 +1523,7 @@ export function Console({
 
   return (
     <div className="console-layout">
-      <aside className="console-nav" aria-label={t("console.title")}>
+      <aside className="console-nav" ref={navRef} aria-label={t("console.title")}>
         <span className="rail-heading">{t("console.title")}</span>
         {navItems.map(({ id, to, label, Icon }) => (
           <Link key={id} to={to} className={`rail-link${section === id ? " active" : ""}`}>

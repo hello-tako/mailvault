@@ -1,36 +1,6 @@
 import { z } from "zod";
-
-/**
- * Sending. Most of these ceilings are Cloudflare's, not ours, and they are quoted so a
- * rejected compose can say which one was hit instead of passing an upstream error
- * through untranslated. The ones that are ours say so.
- */
-// Ours, not Cloudflare's: Email Sending carries up to 25 MiB and inbound accepts 20 MiB, but
-// a compose body is JSON with base64 inside, and 15 MiB of assembled message is already ~3x
-// the practical single-file size the old 5 MiB ceiling allowed. Room to grow, still far from
-// the wire cap.
-const MAX_TOTAL_BYTES = 15 * 1024 * 1024;
-
-export const SEND_LIMITS = {
-  /** Combined to + cc + bcc, as one message. */
-  maxRecipients: 50,
-  /** Subject is capped by Email Sending at 998 characters. */
-  maxSubjectChars: 998,
-  /** Whole message including body and attachments, measured in UTF-8 bytes. */
-  maxTotalBytes: MAX_TOTAL_BYTES,
-  /** Maximum single binary-streamed staged attachment size (Cloudflare 25 MiB ceiling). */
-  maxStageAttachmentBytes: 25 * 1024 * 1024,
-  /** Our own guard on how many addresses one person may compose at once. */
-  maxDraftAddresses: 50,
-  /** Our own guard on how many files one message may carry. Cloudflare counts bytes, not files. */
-  maxAttachments: 8,
-  /**
-   * Base64 of a whole message's worth of bytes: four characters for every three, so this is the
-   * ceiling on the *encoded* form. Not a limit of its own — a number a request can be measured
-   * against before any of it is decoded, which is the only thing decoding costs.
-   */
-  maxTotalBase64Chars: Math.ceil(MAX_TOTAL_BYTES / 3) * 4,
-} as const;
+import { SEND_LIMITS } from "./constants";
+export { SEND_LIMITS };
 
 const Base64Content = z
   .string()

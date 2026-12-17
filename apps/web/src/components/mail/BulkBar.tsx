@@ -1,5 +1,5 @@
 import { t } from "../../lib/i18n";
-import { BulkMessageAction } from "@mailvault/shared";
+import { BulkMessageAction } from "@mailvault/shared/constants";
 import type { View } from "../../lib/mailviews";
 
 /**

@@ -25,9 +25,9 @@ export function resolveTheme(choice: ThemeChoice, prefersLight: boolean): Theme 
 function readStored(): ThemeChoice {
   try {
     const v = localStorage.getItem(STORAGE_KEY);
-    return v === "graphite" || v === "paper" || v === "system" ? v : "paper";
+    return v === "graphite" || v === "paper" || v === "system" ? v : "system";
   } catch {
-    return "paper";
+    return "system";
   }
 }
 
@@ -41,7 +41,11 @@ const listeners = new Set<() => void>();
 
 function apply(): void {
   applied = resolveTheme(choice, prefersLight());
-  if (typeof document !== "undefined") document.documentElement.dataset.theme = applied;
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.theme = applied;
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", applied === "paper" ? "#e7eef8" : "#070b14");
+  }
 }
 
 apply();

@@ -5,7 +5,7 @@ import { withStepUp } from "../../lib/passkeys";
 import { copyText } from "../../lib/clipboard";
 import { t } from "../../lib/i18n";
 import { Modal } from "../ui";
-import { PreflightClassification } from "@mailvault/shared";
+import { PreflightClassification } from "@mailvault/shared/constants";
 
 /**
  * The Mail Setup wizard (plan W2, docs/DOMAIN-SETUP-WIZARD-2026-10-25.md): one screen that
@@ -176,6 +176,7 @@ export function SetupWizard({
                   style={{ width: 110 }}
                 />
                 <button
+                  type="button"
                   className="primary small"
                   disabled={busy || !data.token.readsZone}
                   title={data.token.readsZone ? undefined : t("wiz.tokenBad")}
@@ -247,7 +248,7 @@ export function SetupWizard({
                     {t("wiz.takeoverTick")}
                   </label>
                 ) : null}
-                <button className="primary small" disabled={busy} onClick={() => void enableReceiving()}>
+                <button type="button" className="primary small" disabled={busy} onClick={() => void enableReceiving()}>
                   {t("wiz.enableReceiving")}
                 </button>
               </span>
@@ -263,7 +264,7 @@ export function SetupWizard({
                 : t("wiz.sendingPendingDetail")
             }
           >
-            <button className="small" onClick={onOpenSending}>
+            <button type="button" className="small" onClick={onOpenSending}>
               {t(data.sending.enabled ? "wiz.reviewSending" : "wiz.enableSending")}
             </button>
           </StepCard>
@@ -275,6 +276,7 @@ export function SetupWizard({
               detail={t("wiz.queueDetail")}
             >
               <button
+                type="button"
                 className="ghost small"
                 onClick={() => {
                   void copyText(
@@ -292,6 +294,7 @@ export function SetupWizard({
               <span className="row wrap" style={{ gap: 8, alignItems: "center" }}>
                 <span className="faint">{t("wiz.spfDetail")}</span>
                 <button
+                  type="button"
                   className="small"
                   disabled={busy}
                   onClick={() => {
@@ -324,12 +327,13 @@ export function SetupWizard({
               {probe && !probe.arrived ? (
                 <span className="row" style={{ gap: 8 }}>
                   <span className="faint">{pollCount > 0 ? `${pollCount}s` : ""}</span>
-                  <button className="small" disabled={busy} onClick={() => void pollProbe()}>
+                  <button type="button" className="small" disabled={busy} onClick={() => void pollProbe()}>
                     {t("wiz.dnsRetry")}
                   </button>
                 </span>
               ) : !probe ? (
                 <button
+                  type="button"
                   className="small"
                   disabled={busy}
                   onClick={() => {
@@ -354,7 +358,7 @@ export function SetupWizard({
 
           {next.includes("probe-dns") ? (
             <StepCard tone="error" title={t("wiz.dnsTitle")} detail={t("wiz.dnsDetail")}>
-              <button className="small" disabled={busy} onClick={load}>
+              <button type="button" className="small" disabled={busy} onClick={load}>
                 {t("wiz.dnsRetry")}
               </button>
             </StepCard>

@@ -1,111 +1,27 @@
 import { z } from "zod";
 import { AliasStatus, LocalPartMode } from "./enums";
 import { SIGNATURE_HTML_MAX_LENGTH } from "./mail-v4";
-
-/**
- * Alias rules. Local parts are intentionally conservative: only `a-z 0-9 . _ -`,
- * never leading/trailing separators, no consecutive dots, max 64 chars. This is a
- * deliberate subset of RFC 5321 — we do not support quoting or exotic syntax.
- */
-export const LOCAL_PART_MAX_LENGTH = 64;
-export const LABEL_MAX_LENGTH = 120;
-export const NOTES_MAX_LENGTH = 1000;
-/** System-reserved local parts that could collide with future control addresses. */
-export const RESERVED_LOCAL_PARTS = [
-  "postmaster",
-  "abuse",
-  "admin",
-  "administrator",
-  "root",
-  "webmaster",
-  "hostmaster",
-  "mailer-daemon",
-  "daemon",
-  "noreply",
-  "no-reply",
-  "support",
-  "security",
-];
-
-const LOCAL_PART_ALLOWED = /^[a-z0-9._-]+$/;
-
-export function isValidLocalPart(localPart: string): boolean {
-  if (localPart.length === 0 || localPart.length > LOCAL_PART_MAX_LENGTH) return false;
-  if (!LOCAL_PART_ALLOWED.test(localPart)) return false;
-  if (localPart.startsWith(".") || localPart.endsWith(".")) return false;
-  if (localPart.startsWith("-") || localPart.endsWith("-")) return false;
-  if (localPart.startsWith("_") || localPart.endsWith("_")) return false;
-  if (localPart.includes("..")) return false;
-  if (RESERVED_LOCAL_PARTS.includes(localPart)) return false;
-  return true;
-}
-
-/** Lowercase + trim a user-supplied local part before validation. */
-export function normalizeLocalPartInput(input: string): string {
-  return input.trim().toLowerCase();
-}
-
-/**
- * The wording of each reason, so the same rule can speak the reader's language. English is
- * the default because the Worker validates in English; the app passes its own phrases so the
- * live message under the input matches the rest of the screen.
- */
-export interface LocalPartPhrases {
-  empty: string;
-  tooLong: (max: number, actual: number) => string;
-  badChar: (ch: string) => string;
-  doubleDot: string;
-  startsWith: string;
-  endsWith: string;
-  reserved: (value: string) => string;
-}
-
-export const EN_LOCAL_PART: LocalPartPhrases = {
-  empty: "Enter the name you want before the @",
-  tooLong: (max, actual) => `At most ${max} characters (this is ${actual})`,
-  badChar: (ch) => `“${ch}” is not allowed — use letters a-z, numbers, dot, dash or underscore`,
-  doubleDot: "No two dots in a row",
-  startsWith: "Cannot start with a dot, dash or underscore",
-  endsWith: "Cannot end with a dot, dash or underscore",
-  reserved: (value) => `“${value}” is reserved for system addresses`,
-};
-
-/**
- * Why a name typed by a person will not work, phrased so they can fix it. Null means the
- * normalized name is acceptable.
- *
- * The input is normalized first, so `Tung` is not an error — it becomes `tung`. Everything
- * else the old single "Invalid local part" message hid is named separately here, because
- * the previous behaviour was a 400 with no way to know what to change.
- */
-export function localPartProblem(raw: string, phrases: LocalPartPhrases = EN_LOCAL_PART): string | null {
-  const value = normalizeLocalPartInput(raw);
-  if (!value) return phrases.empty;
-  if (value.length > LOCAL_PART_MAX_LENGTH) return phrases.tooLong(LOCAL_PART_MAX_LENGTH, value.length);
-  const bad = value.match(/[^a-z0-9._-]/);
-  if (bad) return phrases.badChar(bad[0] as string);
-  if (value.includes("..")) return phrases.doubleDot;
-  if (/^[._-]/.test(value)) return phrases.startsWith;
-  if (/[._-]$/.test(value)) return phrases.endsWith;
-  if (RESERVED_LOCAL_PARTS.includes(value)) return phrases.reserved(value);
-  return null;
-}
-
-/** True when the normalized name is usable. */
-export function isUsableLocalPartInput(raw: string): boolean {
-  return localPartProblem(raw) === null;
-}
-
-/** Turn an arbitrary service name (e.g. "GitHub HQ!") into a safe prefix ("github-hq"). */
-export function sanitizeServicePrefix(input: string): string {
-  return input
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^[-._]+|[-._]+$/g, "")
-    .replace(/[-._]{2,}/g, "-")
-    .slice(0, 30);
-}
+export {
+  LOCAL_PART_MAX_LENGTH,
+  LABEL_MAX_LENGTH,
+  NOTES_MAX_LENGTH,
+  RESERVED_LOCAL_PARTS,
+  EN_LOCAL_PART,
+  isValidLocalPart,
+  normalizeLocalPartInput,
+  localPartProblem,
+  isUsableLocalPartInput,
+  sanitizeServicePrefix,
+  type LocalPartPhrases,
+} from "./constants";
+import {
+  LABEL_MAX_LENGTH,
+  NOTES_MAX_LENGTH,
+  isValidLocalPart,
+  normalizeLocalPartInput,
+  localPartProblem,
+  sanitizeServicePrefix,
+} from "./constants";
 
 export const AliasSchema = z.object({
   id: z.string(),

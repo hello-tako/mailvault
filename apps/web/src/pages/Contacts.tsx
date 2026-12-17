@@ -385,7 +385,7 @@ export function Contacts() {
                     </div>
                   ) : null}
                 </div>
-                <Link className="small" to={`/messages/${ev.messageId}`}>
+                <Link className="btn small" to={`/messages/${ev.messageId}`}>
                   {t("hub.openInvite")}
                 </Link>
               </div>

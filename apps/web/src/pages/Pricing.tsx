@@ -1,16 +1,16 @@
-import { SAAS_PLAN_CATALOG, type PlanEntitlements } from "@mailvault/shared";
+import { SAAS_PLAN_CATALOG, SAAS_PLAN_ORDER } from "@mailvault/shared/constants";
+import type { PlanEntitlements } from "@mailvault/shared";
+import { api } from "../lib/api";
 import { Link } from "../lib/router";
 import { t } from "../lib/i18n";
+import { useAsync } from "../lib/useAsync";
+import { PricingCard } from "../components/PricingCard";
 import { PublicFooter, PublicNav } from "../components/PublicNav";
 
-const PLAN_ORDER: Array<"FREE" | "PRO" | "TEAM" | "AGENCY"> = ["FREE", "PRO", "TEAM", "AGENCY"];
-
-function formatVnd(amount: number): string {
-  return `${amount.toLocaleString("vi-VN")}₫`;
-}
-
 export function Pricing({ authenticated = false }: { authenticated?: boolean }) {
-  const plans: PlanEntitlements[] = PLAN_ORDER.map((k) => SAAS_PLAN_CATALOG[k]);
+  const plansReq = useAsync(() => api.billingPlans(), []);
+  const plans: PlanEntitlements[] =
+    plansReq.data?.plans?.length ? plansReq.data.plans : SAAS_PLAN_ORDER.map((k) => SAAS_PLAN_CATALOG[k]);
 
   return (
     <div className="mkt-shell">
@@ -34,51 +34,7 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
                 : `/register?plan=${p.tier}`;
 
             return (
-              <article
-                key={p.tier}
-                className={`pricing-card${isPopular ? " is-popular" : ""}`}
-              >
-                <div className="pricing-head">
-                  {isPopular ? (
-                    <span className="pill accent">{t("cloud.recommendedBadge")}</span>
-                  ) : null}
-                  <h2>{p.name}</h2>
-                </div>
-
-                <div className="pricing-price">
-                  {p.priceUsdMonthly === 0 ? (
-                    <>
-                      <strong style={{ fontSize: 22 }}>{t("cloud.freePrice")}</strong>
-                      <div className="faint" style={{ width: "100%", fontSize: 13 }} aria-hidden="true">
-                        &nbsp;
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <strong>${p.priceUsdMonthly}</strong>
-                      <span className="faint">{t("cloud.perMonth")}</span>
-                      <div className="faint" style={{ width: "100%", fontSize: 13 }}>
-                        {formatVnd(p.priceVndMonthly)}
-                        {t("cloud.perMonth")}
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                <ul className="pricing-features">
-                  <li>✓ {t("cloud.featureSeats", { n: p.seatsLimit })}</li>
-                  <li>✓ {t("cloud.featureDomains", { n: p.domainsLimit })}</li>
-                  <li>✓ {t("cloud.featureSends", { n: p.sendsPerDayLimit })}</li>
-                  <li className={p.byocFleetAutoUpdate ? "" : "faint"}>
-                    {p.byocFleetAutoUpdate ? "✓" : "—"} {t("cloud.featureFleet")}
-                  </li>
-                  <li className={p.sharedInbox ? "" : "faint"}>
-                    {p.sharedInbox ? "✓" : "—"} {t("cloud.featureShared")}
-                  </li>
-                  <li>✓ {t("cloud.featureAliases", { n: p.aliasesLimit })}</li>
-                  <li>✓ {t("cloud.featureAi", { n: p.aiRequestsPerDay })}</li>
-                </ul>
-
+              <PricingCard key={p.tier} plan={p} variant="marketing" isPopular={isPopular}>
                 <div style={{ marginTop: "auto", paddingTop: 8 }}>
                   <Link
                     to={targetUrl}
@@ -88,12 +44,12 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
                     {p.tier === "FREE" ? t("mkt.planStartFree") : t("mkt.planSelect", { name: p.tier })}
                   </Link>
                 </div>
-              </article>
+              </PricingCard>
             );
           })}
         </div>
 
-        <section className="mkt-faq" aria-label="FAQ">
+        <section className="mkt-faq" aria-label={t("mkt.faqLabel")}>
           <h2 style={{ textAlign: "center", marginBottom: 12 }}>{t("mkt.faqTitle")}</h2>
           <details className="fold">
             <summary>{t("mkt.faq1Q")}</summary>
@@ -122,7 +78,7 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
         </section>
       </main>
 
-      <PublicFooter />
+      <PublicFooter authenticated={authenticated} />
     </div>
   );
 }

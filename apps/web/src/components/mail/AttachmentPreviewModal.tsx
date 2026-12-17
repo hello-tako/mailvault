@@ -106,7 +106,7 @@ export function AttachmentPreviewModal({
         ) : null}
 
         <div className="row-end">
-          <a className="small primary" href={downloadUrl} rel="noreferrer">
+          <a className="btn small primary" href={downloadUrl} rel="noreferrer">
             {t("msg.download")}
           </a>
           <button type="button" className="small" onClick={onClose}>

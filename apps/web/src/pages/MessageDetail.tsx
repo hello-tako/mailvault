@@ -18,22 +18,8 @@ import { Fold } from "../components/mail/Fold";
 import { AttachmentPreviewModal } from "../components/mail/AttachmentPreviewModal";
 import { DeliveryReport } from "../components/mail/DeliveryReport";
 import { UnsubscribeCard, parseUnsubscribe } from "../components/mail/UnsubscribeCard";
-import {
-  AuthVerdict,
-  BulkMessageAction,
-  MessageDirection,
-  SendStatus,
-  type AiGenerationOutcome,
-  type Attachment,
-  type CalendarRsvpStatus,
-  type Label,
-  type MessageAiDecision,
-  type MessageAssignment,
-  type MessageDetail as MessageDetailDto,
-  type MessageInternalNote,
-  type SharedTicketStatus,
-  type SmartReplyOption,
-} from "@mailvault/shared";
+import { AuthVerdict, BulkMessageAction, MessageDirection, SendStatus } from "@mailvault/shared/constants";
+import type { AiGenerationOutcome, Attachment, CalendarRsvpStatus, Label, MessageAiDecision, MessageAssignment, MessageDetail as MessageDetailDto, MessageInternalNote, SharedTicketStatus, SmartReplyOption } from "@mailvault/shared";
 
 // The editor is needed only when a reply starts; the reader should not carry it.
 const Composer = lazy(() => import("../components/Composer").then((m) => ({ default: m.Composer })));
@@ -509,7 +495,7 @@ export function MessageDetail({
           </button>
         ) : (
           <Link className="btn ghost small" to="/inbox">
-            ← {t("msg.back")}
+            {t("msg.back")}
           </Link>
         )}
       </div>
@@ -560,8 +546,13 @@ export function MessageDetail({
                   <span
                     key={lbl.id}
                     className="pill"
-                    style={{ borderColor: lbl.color, color: lbl.color }}
+                    style={{
+                      background: `color-mix(in srgb, ${lbl.color} 18%, var(--surface))`,
+                      borderColor: `color-mix(in srgb, ${lbl.color} 45%, var(--border))`,
+                      color: "var(--text)",
+                    }}
                   >
+                    <span className="label-dot" aria-hidden="true" style={{ background: lbl.color }} />
                     {lbl.name}
                   </span>
                 ))}
@@ -569,6 +560,7 @@ export function MessageDetail({
             ) : null}
             <div className="row wrap mail-actions">
               <button
+                type="button"
                 className="small primary"
                 onClick={() => setReplying(true)}
                 disabled={!canReply}
@@ -577,6 +569,7 @@ export function MessageDetail({
                 {t("msg.reply")}
               </button>
               <button
+                type="button"
                 className="small"
                 disabled={summarizing}
                 onClick={() => {
@@ -592,11 +585,11 @@ export function MessageDetail({
                 <span>{summarizing ? t("common.working") : t("ai.summarizeBtn")}</span>
               </button>
               {data.trashedAt ? (
-                <button className="small" onClick={() => void restoreFromTrash()}>
+                <button type="button" className="small" onClick={() => void restoreFromTrash()}>
                   {t("msg.restoreFromTrash")}
                 </button>
               ) : (
-                <button className="small ghost" onClick={() => void moveToTrash()}>
+                <button type="button" className="small ghost" onClick={() => void moveToTrash()}>
                   <IconTrash size={14} />
                   <span>{t("bulk.trash")}</span>
                 </button>
@@ -812,13 +805,23 @@ export function MessageDetail({
                       <button
                         key={lbl.id}
                         type="button"
-                        className={`small ${active ? "primary" : "ghost"}`}
-                        style={{
-                          borderColor: lbl.color,
-                          ...(active ? { background: lbl.color, color: "#fff" } : { color: lbl.color }),
-                        }}
+                        className={active ? "small" : "small ghost"}
+                        aria-pressed={active}
+                        style={
+                          active
+                            ? {
+                                background: `color-mix(in srgb, ${lbl.color} 18%, var(--surface))`,
+                                borderColor: `color-mix(in srgb, ${lbl.color} 45%, var(--border))`,
+                                color: "var(--text)",
+                              }
+                            : {
+                                borderColor: `color-mix(in srgb, ${lbl.color} 35%, var(--border))`,
+                                color: "var(--text)",
+                              }
+                        }
                         onClick={() => void toggleMessageLabel(lbl.id, active)}
                       >
+                        <span className="label-dot" aria-hidden="true" style={{ background: lbl.color }} />
                         {active ? "✓ " : "+ "}
                         {lbl.name}
                       </button>
@@ -1102,6 +1105,7 @@ export function MessageDetail({
                 {t("msg.secretsHiddenBody")}
               </div>
               <button
+                type="button"
                 className="small danger"
                 style={{ marginTop: 8 }}
                 onClick={() => setRevealedUnverifiedId(id)}
@@ -1160,6 +1164,7 @@ export function MessageDetail({
               <h2>{t("msg.body")}</h2>
               <div className="row wrap body-tools">
                 <button
+                  type="button"
                   className="small ghost"
                   aria-label={t("msg.zoomOut")}
                   disabled={zoom === 0}
@@ -1172,6 +1177,7 @@ export function MessageDetail({
                   A−
                 </button>
                 <button
+                  type="button"
                   className="small ghost"
                   aria-label={t("msg.zoomIn")}
                   disabled={zoom === 2}
@@ -1184,17 +1190,17 @@ export function MessageDetail({
                   A+
                 </button>
                 {html && (
-                  <button className="small ghost" onClick={() => setShowText((s) => !s)}>
+                  <button type="button" className="small ghost" onClick={() => setShowText((s) => !s)}>
                     {t(showText ? "msg.showHtml" : "msg.showPlain")}
                   </button>
                 )}
                 {html && !remoteImages && (
-                  <button className="small" onClick={() => setRemoteImages(true)}>
+                  <button type="button" className="small" onClick={() => setRemoteImages(true)}>
                     {t("msg.loadImages")}
                   </button>
                 )}
                 {remoteImages && (
-                  <button className="small ghost" onClick={() => setRemoteImages(false)}>
+                  <button type="button" className="small ghost" onClick={() => setRemoteImages(false)}>
                     {t("msg.hideImages")}
                   </button>
                 )}
@@ -1232,7 +1238,7 @@ export function MessageDetail({
                       {a.contentType} · {formatBytes(a.size)}
                     </span>
                     {/* Authenticated same-origin download; never a public URL. */}
-                    <a className="small" href={attachmentHref(data.id, a.id)} rel="noreferrer">
+                    <a className="btn small" href={attachmentHref(data.id, a.id)} rel="noreferrer">
                       {t("msg.download")}
                     </a>
                     <button
@@ -1244,7 +1250,7 @@ export function MessageDetail({
                     </button>
                     {SAFE_INLINE_IMAGE_RE.test(a.contentType) ? (
                       <a
-                        className="small"
+                        className="btn small"
                         href={`${attachmentHref(data.id, a.id)}?inline=1`}
                         target="_blank"
                         rel="noreferrer"
@@ -1339,6 +1345,7 @@ export function MessageDetail({
                   {data.vcard.email ? <div className="addr">{data.vcard.email}</div> : null}
                   {data.vcard.email ? (
                     <button
+                      type="button"
                       className="small"
                       onClick={() => {
                         void api
@@ -1401,7 +1408,7 @@ export function MessageDetail({
                 <strong>{t("msg.resendNotice")}</strong>
                 {t("msg.resendBody")}
               </div>
-              <button className="small" style={{ marginTop: 8 }} onClick={() => setConfirmResend(true)}>
+              <button type="button" className="small" style={{ marginTop: 8 }} onClick={() => setConfirmResend(true)}>
                 {t("msg.resendAction")}
               </button>
             </div>

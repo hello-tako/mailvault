@@ -4,7 +4,9 @@ import { Link } from "../lib/router";
 import { relativeTime, senderName } from "../lib/format";
 import { copyText } from "../lib/clipboard";
 import { t } from "../lib/i18n";
-import { AuthVerdict, MessageDirection, type MessageSummary } from "@mailvault/shared";
+import { Monogram } from "./ui";
+import { AuthVerdict, MessageDirection } from "@mailvault/shared/constants";
+import type { MessageSummary } from "@mailvault/shared";
 
 function CodeChip({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);
@@ -72,7 +74,6 @@ export function MsgItem({
   const sender = senderName(m.headerFrom, m.envelopeFrom);
   const sent = m.direction === MessageDirection.Out;
   const displaySender = sent ? `${t("msg.toPrefix")} ${m.headerTo || m.aliasAddress}` : sender;
-  const initial = (displaySender.replace(/[^a-zA-Z0-9\u00C0-\u1EF9]/g, "")[0] || "M").toUpperCase();
   const showBimi =
     !sent && m.authVerdict === AuthVerdict.Trusted && Boolean(m.bimiLogoUrl) && !bimiFailed;
   const href = wide ? (openHref ?? `/inbox?open=${encodeURIComponent(m.id)}`) : `/messages/${m.id}`;
@@ -86,8 +87,16 @@ export function MsgItem({
       onPointerDown={
         swipe
           ? (e) => {
+              if (e.pointerType !== "touch") return;
               swipedRef.current = false;
               swipeStart.current = { x: e.clientX, y: e.clientY };
+            }
+          : undefined
+      }
+      onPointerCancel={
+        swipe
+          ? () => {
+              swipeStart.current = null;
             }
           : undefined
       }
@@ -144,7 +153,7 @@ export function MsgItem({
               onError={() => setBimiFailed(true)}
             />
           ) : (
-            initial
+            <Monogram name={displaySender} />
           )}
         </button>
 

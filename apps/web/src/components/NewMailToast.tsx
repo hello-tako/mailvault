@@ -87,6 +87,7 @@ export function NewMailToast() {
             <span className="msg-count">{t("toast.sendFailed")}</span>
             <span className="actions">
               <button
+                type="button"
                 className="small primary"
                 onClick={() => {
                   setSendFailed(false);
@@ -96,6 +97,7 @@ export function NewMailToast() {
                 {t("toast.viewSent")}
               </button>
               <button
+                type="button"
                 className="ghost small"
                 aria-label={t("common.close")}
                 onClick={() => setSendFailed(false)}
@@ -109,6 +111,7 @@ export function NewMailToast() {
         <span className="msg-count">{t("toast.newMail", { n: count ?? 0 })}</span>
         <span className="actions">
           <button
+            type="button"
             className="small primary"
             onClick={() => {
               setCount(null);
@@ -117,7 +120,7 @@ export function NewMailToast() {
           >
             {t("toast.view")}
           </button>
-          <button className="ghost small" aria-label={t("common.close")} onClick={() => setCount(null)}>
+          <button type="button" className="ghost small" aria-label={t("common.close")} onClick={() => setCount(null)}>
             ✕
           </button>
         </span>

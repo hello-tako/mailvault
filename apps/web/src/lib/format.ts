@@ -1,4 +1,4 @@
-import { SendStatus } from "@mailvault/shared";
+import { SendStatus } from "@mailvault/shared/constants";
 import { lang, t } from "./i18n";
 
 /** Presentation-only formatting helpers. */
@@ -16,19 +16,32 @@ export function sendPill(status: SendStatus): string {
   return "error";
 }
 
+export function formatVnd(amount: number): string {
+  return `${amount.toLocaleString("vi-VN")}₫`;
+}
+
 export function relativeTime(iso: string | null | undefined): string {
   if (!iso) return "";
   const t0 = new Date(iso).getTime();
   if (Number.isNaN(t0)) return "";
   const diff = Date.now() - t0;
   const s = Math.round(diff / 1000);
-  if (s < 60) return t("time.justNow");
-  const m = Math.round(s / 60);
-  if (m < 60) return t("time.mAgo", { n: m });
-  const h = Math.round(m / 60);
-  if (h < 24) return t("time.hAgo", { n: h });
-  const d = Math.round(h / 24);
-  if (d < 7) return t("time.dAgo", { n: d });
+  if (s < 0) {
+    const fm = Math.max(1, Math.round(-s / 60));
+    if (fm < 60) return t("time.inMin", { n: fm });
+    const fh = Math.round(fm / 60);
+    if (fh < 24) return t("time.inHour", { n: fh });
+    const fd = Math.round(fh / 24);
+    if (fd < 7) return t("time.inDay", { n: fd });
+  } else {
+    if (s < 60) return t("time.justNow");
+    const m = Math.round(s / 60);
+    if (m < 60) return t("time.mAgo", { n: m });
+    const h = Math.round(m / 60);
+    if (h < 24) return t("time.hAgo", { n: h });
+    const d = Math.round(h / 24);
+    if (d < 7) return t("time.dAgo", { n: d });
+  }
   const locale = lang() === "vi" ? "vi-VN" : "en-GB";
   return new Date(t0).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
 }
