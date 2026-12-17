@@ -5,7 +5,7 @@
  * second, unaccessed copy of private mail. Navigations are network-first and fall back
  * to the cached shell only when offline.
  */
-const CACHE = "mailvault-shell-v8";
+const CACHE = "mailvault-shell-v9";
 const SHELL_URLS = ["/", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -21,14 +21,26 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-async function cacheLater(request, response) {
-  if (!response || !response.ok || response.type !== "basic") return;
-  if (request.mode === "navigate") {
-    const ct = (response.headers.get("content-type") || "").toLowerCase();
-    if (!ct.includes("text/html")) return;
-  }
+function shouldCache(request, response) {
+  if (!response || !response.ok || response.type !== "basic") return false;
+  const ct = ((response.headers && response.headers.get("content-type")) || "").toLowerCase();
+  if (request.mode === "navigate") return ct.includes("text/html");
+  // Never let an SPA HTML fallback poison cached JS/CSS/static subresources.
+  if (ct.includes("text/html")) return false;
+  return true;
+}
+
+async function putInCache(request, response) {
   const cache = await caches.open(CACHE);
-  await cache.put(request, response.clone());
+  await cache.put(request, response);
+}
+
+function cacheLater(event, request, response) {
+  if (!shouldCache(request, response)) return;
+  // Clone synchronously before returning `response` or awaiting anything.
+  const copy = response.clone();
+  const write = putInCache(request, copy).catch(() => undefined);
+  if (event && typeof event.waitUntil === "function") event.waitUntil(write);
 }
 
 self.addEventListener("fetch", (event) => {
@@ -36,7 +48,16 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;
+  if (
+    url.pathname === "/sw.js" ||
+    url.pathname === "/api" ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname === "/c" ||
+    url.pathname.startsWith("/c/") ||
+    url.pathname.startsWith("/.well-known/")
+  ) {
+    return;
+  }
 
   if (request.mode === "navigate") {
     // no-store: a deploy must reach an installed client on the next open. Without it the
@@ -45,7 +66,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request, { cache: "no-store" })
         .then((response) => {
-          void cacheLater(request, response);
+          cacheLater(event, request, response);
           return response;
         })
         .catch(async () => (await caches.match(request)) || (await caches.match("/")) || Response.error()),
@@ -53,13 +74,35 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Immutable content-hashed build assets: cache-first.
+  if (url.pathname.startsWith("/assets/")) {
+    event.respondWith(
+      caches.match(request).then((hit) => {
+        if (hit) return hit;
+        return fetch(request).then((response) => {
+          cacheLater(event, request, response);
+          return response;
+        });
+      }),
+    );
+    return;
+  }
+
+  // Unhashed same-origin static files (/icons/*, /theme-init.js, /manifest.webmanifest, /images/*):
+  // stale-while-revalidate so deploys propagate without stalling offline-ready loads.
   event.respondWith(
     caches.match(request).then((hit) => {
-      if (hit) return hit;
-      return fetch(request).then((response) => {
-        void cacheLater(request, response);
-        return response;
-      });
+      const network = fetch(request)
+        .then((response) => {
+          cacheLater(event, request, response);
+          return response;
+        })
+        .catch(() => hit || Response.error());
+      if (hit) {
+        if (typeof event.waitUntil === "function") event.waitUntil(network.then(() => undefined));
+        return hit;
+      }
+      return network;
     }),
   );
 });
@@ -82,7 +125,7 @@ self.addEventListener("fetch", (event) => {
  *   wakes does not surface an old message as if it were new.
  * Anything missing (signed out, no session, odd response) falls back to the generic note.
  */
-const NEW_MAIL_WINDOW_MS = 5 * 60 * 1000;
+const NEW_MAIL_WINDOW_MS = 15 * 60 * 1000;
 
 /*
  * The strings the worker writes onto a lock screen. It shares no code with the app bundle
@@ -91,8 +134,8 @@ const NEW_MAIL_WINDOW_MS = 5 * 60 * 1000;
  * would have started with.
  */
 const NOTE_COPY = {
-  en: { arrived: "New mail arrived", noSubject: "(no subject)" },
-  vi: { arrived: "Thư mới đã tới", noSubject: "(không có chủ đề)" },
+  en: { arrived: "New mail arrived", noSubject: "(no subject)", markRead: "Mark read", archive: "File" },
+  vi: { arrived: "Thư mới đã tới", noSubject: "(không có chủ đề)", markRead: "Đánh dấu đã đọc", archive: "Lưu trữ" },
 };
 let uiLang = null;
 
@@ -184,13 +227,14 @@ async function newMailNote() {
 
 self.addEventListener("push", (event) => {
   event.waitUntil(
-    newMailNote().then((note) =>
-      self.registration.showNotification(note.title, {
+    newMailNote().then((note) => {
+      const copy = noteCopy();
+      return self.registration.showNotification(note.title, {
         ...(note.messageId
           ? {
               actions: [
-                { action: "read", title: "Mark read" },
-                { action: "archive", title: "File" },
+                { action: "read", title: copy.markRead },
+                { action: "archive", title: copy.archive },
               ],
             }
           : {}),
@@ -200,8 +244,8 @@ self.addEventListener("push", (event) => {
         tag: note.tag,
         renotify: Boolean(note.renotify),
         data: { url: note.url, messageId: note.messageId || null },
-      }),
-    ),
+      });
+    }),
   );
 });
 
@@ -258,4 +302,4 @@ self.addEventListener("notificationclick", (event) => {
  * inside the real worker): the runtime never reads this. The push path cannot be driven
  * from a page, and these decisions are the security-relevant part of it.
  */
-self.__mailvaultNotify = { newMailNote, pickNewMail, senderLabel, safeSubject, genericNote, setNoteLang };
+self.__mailvaultNotify = { newMailNote, pickNewMail, senderLabel, safeSubject, genericNote, setNoteLang, noteCopy };

@@ -241,23 +241,91 @@ export async function getStorageAndCostSnapshot(
   };
 }
 
-/** Sweep expired sessions, auth tokens, OAuth states, and rate-limit buckets in one batch. */
+const DAY_MS = 86_400_000;
+
+/** Sweep expired sessions, auth tokens, OAuth states, rate-limit buckets, and aged operational rows. */
 export async function sweepExpiredAuthArtifacts(
   db: D1Database,
   nowMs = Date.now(),
-): Promise<{ sessions: number; authTokens: number; oauthStates: number; rateLimits: number }> {
+): Promise<{
+  sessions: number;
+  authTokens: number;
+  oauthStates: number;
+  rateLimits: number;
+  stepUpGrants: number;
+  syncLog: number;
+  billingWebhookEvents: number;
+  inboundStaging: number;
+}> {
   const cutoffIso = new Date(nowMs).toISOString();
+  const sevenDaysAgoIso = new Date(nowMs - 7 * DAY_MS).toISOString();
+  const thirtyDaysAgoIso = new Date(nowMs - 30 * DAY_MS).toISOString();
+  const ninetyDaysAgoIso = new Date(nowMs - 90 * DAY_MS).toISOString();
+
   const res = await db.batch([
-    db.prepare(`DELETE FROM user_sessions WHERE expires_at <= ?1`).bind(cutoffIso),
-    db.prepare(`DELETE FROM auth_tokens WHERE expires_at <= ?1`).bind(cutoffIso),
+    db
+      .prepare(
+        `DELETE FROM user_sessions
+          WHERE expires_at <= ?1 OR (revoked_at IS NOT NULL AND revoked_at <= ?2)`,
+      )
+      .bind(cutoffIso, sevenDaysAgoIso),
+    db
+      .prepare(
+        `DELETE FROM auth_tokens
+          WHERE expires_at <= ?1 OR (used_at IS NOT NULL AND used_at <= ?2)`,
+      )
+      .bind(cutoffIso, sevenDaysAgoIso),
     db.prepare(`DELETE FROM oauth_states WHERE expires_at <= ?1`).bind(cutoffIso),
   ]);
-  const rateLimits = await sweepExpiredRateLimits(db, nowMs).catch(() => 0);
+
+  const [rateLimits, stepUpGrants, syncLog, billingWebhookEvents, inboundStaging] = await Promise.all([
+    sweepExpiredRateLimits(db, nowMs).catch(() => 0),
+    db
+      .prepare(`DELETE FROM step_up_grants WHERE expires_at <= ?1`)
+      .bind(cutoffIso)
+      .run()
+      .then((r) => Number(r.meta?.changes ?? 0))
+      .catch(() => 0),
+    db
+      .prepare(
+        `DELETE FROM sync_log
+          WHERE changed_at <= ?1
+            AND seq < COALESCE((SELECT MAX(seq) FROM sync_log), 0) - 1000`,
+      )
+      .bind(thirtyDaysAgoIso)
+      .run()
+      .then((r) => Number(r.meta?.changes ?? 0))
+      .catch(() => 0),
+    db
+      .prepare(`DELETE FROM billing_webhook_events WHERE received_at <= ?1`)
+      .bind(ninetyDaysAgoIso)
+      .run()
+      .then((r) => Number(r.meta?.changes ?? 0))
+      .catch(() => 0),
+    db
+      .prepare(
+        `DELETE FROM inbound_staging
+          WHERE updated_at <= ?1
+            AND (
+              state = 'COMMITTED'
+              OR (state = 'TOMBSTONED' AND writes_settled = 1 AND cleanup_confirmed = 1)
+            )`,
+      )
+      .bind(sevenDaysAgoIso)
+      .run()
+      .then((r) => Number(r.meta?.changes ?? 0))
+      .catch(() => 0),
+  ]);
+
   return {
     sessions: Number(res[0]?.meta?.changes ?? 0),
     authTokens: Number(res[1]?.meta?.changes ?? 0),
     oauthStates: Number(res[2]?.meta?.changes ?? 0),
     rateLimits,
+    stepUpGrants,
+    syncLog,
+    billingWebhookEvents,
+    inboundStaging,
   };
 }
 

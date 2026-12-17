@@ -8,7 +8,8 @@ import type { AppEnv } from "../app-env";
 
 type Ctx = Context<AppEnv>;
 
-const MAX_JSON_BODY_BYTES = 25 * 1024 * 1024;
+export const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
+export const LARGE_JSON_BODY_BYTES = 25 * 1024 * 1024;
 
 /** Parse + validate a JSON body; a schema failure becomes a 400 VALIDATION_ERROR. */
 export async function readJson<T extends ZodTypeAny>(

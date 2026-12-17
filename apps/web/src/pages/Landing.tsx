@@ -56,10 +56,10 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
 
               <div className="mkt-hero-visual">
                 <img
-                  src="/images/hero-workspace.jpg"
+                  src="/images/hero-workspace.webp"
                   alt={t("mkt.heroVisualAlt")}
-                  width={1280}
-                  height={800}
+                  width={1344}
+                  height={756}
                   loading="eager"
                   decoding="async"
                   fetchPriority="high"
@@ -74,7 +74,7 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
         </section>
 
         {/* Trust Metrics Band */}
-        <section className="mkt-stats-band" aria-label="Platform highlights">
+        <section className="mkt-stats-band" aria-label={t("mkt.highlights")}>
           <div className="mkt-container">
             <div className="mkt-stats-grid">
               <div className="mkt-stat-card">
@@ -105,10 +105,10 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
               <div className="mkt-showcase-row">
                 <div className="mkt-showcase-media">
                   <img
-                    src="/images/byoc-sovereign.jpg"
+                    src="/images/byoc-sovereign.webp"
                     alt={t("mkt.show1Title")}
-                    width={1024}
-                    height={768}
+                    width={1152}
+                    height={864}
                     loading="lazy"
                     decoding="async"
                   />
@@ -141,10 +141,10 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
               <div className="mkt-showcase-row is-reversed">
                 <div className="mkt-showcase-media">
                   <img
-                    src="/images/ai-dual-brain.jpg"
+                    src="/images/ai-dual-brain.webp"
                     alt={t("mkt.show2Title")}
-                    width={1024}
-                    height={768}
+                    width={1152}
+                    height={864}
                     loading="lazy"
                     decoding="async"
                   />
@@ -177,10 +177,10 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
               <div className="mkt-showcase-row">
                 <div className="mkt-showcase-media">
                   <img
-                    src="/images/enterprise-security.jpg"
+                    src="/images/enterprise-security.webp"
                     alt={t("mkt.show3Title")}
-                    width={1024}
-                    height={768}
+                    width={1152}
+                    height={864}
                     loading="lazy"
                     decoding="async"
                   />
@@ -264,7 +264,7 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
         </section>
       </main>
 
-      <PublicFooter />
+      <PublicFooter authenticated={authenticated} />
     </div>
   );
 }

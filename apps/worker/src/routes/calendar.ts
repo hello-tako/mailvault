@@ -3,11 +3,18 @@ import { z } from "zod";
 import { CalendarRsvpInputSchema } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
 import { listCalendarEvents, saveCalendarRsvp } from "../db/calendar";
-import { getMessageDetail } from "../db/messages";
+import { getAttachmentStorageMap, getMessageDetail, getMessageRow } from "../db/messages";
 import { badRequest, notFound } from "../lib/errors";
 import { log } from "../lib/logging";
-import { buildImipReplyIcs, readInviteFull, type ParsedCalendarInviteFull } from "../mail/calendars";
+import {
+  buildImipReplyIcs,
+  extractInlineInvite,
+  parseBareEmailAddress,
+  readInviteFull,
+  type ParsedCalendarInviteFull,
+} from "../mail/calendars";
 import { sendOutbound } from "../mail/send";
+import { getObject } from "../storage/r2";
 import { actorOf, readJson } from "./_helpers";
 
 const IdParam = z.object({ id: z.string().min(1) });
@@ -38,16 +45,43 @@ export const calendarRoute = new Hono<AppEnv>()
     if (!detail) throw notFound("Message not found");
 
     let invite: ParsedCalendarInviteFull | null = null;
-    for (const att of detail.attachments) {
-      const isIcs = att.contentType.startsWith("text/calendar") || /\.ics$/i.test(att.filename);
-      if (!isIcs) continue;
-      const row = await c.env.DB
-        .prepare(`SELECT r2_key, size FROM attachments WHERE id = ?1`)
-        .bind(att.id)
-        .first<{ r2_key: string; size: number }>();
-      if (!row) continue;
-      invite = await readInviteFull(c.env.MAIL_BUCKET, row.r2_key, Number(row.size));
-      if (invite) break;
+    const icsAtts = detail.attachments.filter(
+      (att) => att.contentType.startsWith("text/calendar") || /\.ics$/i.test(att.filename),
+    );
+    if (icsAtts.length > 0) {
+      const storageMap = await getAttachmentStorageMap(
+        c.env.DB,
+        icsAtts.map((att) => att.id),
+      );
+      for (const att of icsAtts) {
+        const row = storageMap.get(att.id);
+        if (!row) continue;
+        invite = await readInviteFull(c.env.MAIL_BUCKET, row.r2Key, row.size);
+        if (invite) break;
+      }
+    }
+
+    if (!invite && detail.parsedR2Key) {
+      const parsedObj = await getObject(c.env.MAIL_BUCKET, detail.parsedR2Key).catch(() => null);
+      if (parsedObj) {
+        try {
+          const parsed = (await parsedObj.json()) as { text?: string | null; html?: string | null };
+          invite = await extractInlineInvite({ text: parsed.text, html: parsed.html });
+        } catch {
+          /* ignore unreadable parsed JSON */
+        }
+      }
+    }
+
+    if (!invite) {
+      const msgRow = await getMessageRow(c.env.DB, id);
+      if (msgRow?.raw_r2_key && Number(msgRow.raw_size) <= 2 * 1024 * 1024) {
+        const rawObj = await getObject(c.env.MAIL_BUCKET, msgRow.raw_r2_key).catch(() => null);
+        if (rawObj) {
+          const rawBytes = new Uint8Array(await rawObj.arrayBuffer());
+          invite = await extractInlineInvite({ rawBytes });
+        }
+      }
     }
 
     if (!invite) {
@@ -55,7 +89,11 @@ export const calendarRoute = new Hono<AppEnv>()
     }
 
     const eventUid = invite.uid || `mailvault-${detail.id}`;
-    const organizer = invite.organizer || detail.replyTo || detail.envelopeFrom || null;
+    const organizer =
+      parseBareEmailAddress(invite.organizer) ||
+      parseBareEmailAddress(detail.replyTo) ||
+      parseBareEmailAddress(detail.envelopeFrom) ||
+      null;
     const summary = invite.summary || detail.subject || "Calendar Event";
     const ics = organizer
       ? buildImipReplyIcs({

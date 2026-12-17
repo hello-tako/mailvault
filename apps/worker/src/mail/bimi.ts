@@ -1,4 +1,5 @@
 import { AuthVerdict, type BimiInfo } from "@mailvault/shared";
+import { AppError } from "../lib/errors";
 import { nowIso } from "../lib/util";
 import { bareDomain, registrableDomain } from "./auth";
 import {
@@ -171,6 +172,68 @@ export async function resolveVerifiedBimi(
     .catch(() => undefined);
 
   return found;
+}
+
+export const MAX_BIMI_DECOMPRESSED_BYTES = 512 * 1024;
+
+/**
+ * Decode raw BIMI SVG/SVGZ bytes to UTF-8 text. `.svgz` (gzip-compressed) payloads are
+ * decompressed through a bounded `DecompressionStream("gzip")` (default 512 KiB) to stop
+ * gzip bombs before sanitization.
+ */
+export async function decodeBimiSvgBytes(
+  bytes: Uint8Array,
+  options: { pathname?: string; contentEncoding?: string | null; maxOutputBytes?: number } = {},
+): Promise<string> {
+  const maxBytes = options.maxOutputBytes ?? MAX_BIMI_DECOMPRESSED_BYTES;
+  const hasGzipMagic = bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  if (!hasGzipMagic) {
+    if (bytes.byteLength > maxBytes) {
+      throw new AppError(
+        502,
+        "BIMI_TOO_LARGE",
+        `Upstream BIMI SVG exceeds ${Math.round(maxBytes / 1024)} KiB limit.`,
+      );
+    }
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new AppError(
+          502,
+          "BIMI_TOO_LARGE",
+          `Decompressed BIMI SVG exceeds ${Math.round(maxBytes / 1024)} KiB limit.`,
+        );
+      }
+      chunks.push(value);
+    }
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError(502, "BIMI_INVALID_SVG", "Upstream BIMI .svgz is corrupt or unsupported.");
+  } finally {
+    reader.releaseLock();
+  }
+
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8").decode(out);
 }
 
 /**

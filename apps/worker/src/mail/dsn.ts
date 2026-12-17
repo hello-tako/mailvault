@@ -36,7 +36,7 @@ function mapDsnStatus(action: string, statusField: string, diagnostic: string): 
 } | null {
   const act = action.toLowerCase();
   const st = statusField.trim();
-  const smtpMatch = /\b([245]\d{2})\b/.exec(diagnostic);
+  const smtpMatch = /(?:^|;\s*|\bsmtp;\s*)([245]\d{2})(?:\b|[- ])/i.exec(diagnostic);
   const smtpCode =
     smtpMatch?.[1] ??
     (st.startsWith("5.") ? "550" : st.startsWith("4.") ? "450" : st.startsWith("2.") ? "250" : null);
@@ -163,6 +163,7 @@ export async function correlateInboundDsn(
   db: D1Database,
   dsnMessageId: string,
   report: InboundDsnReport,
+  opts: { allowSuppress?: boolean; dsnAliasId?: string | null } = {},
 ): Promise<{
   matchedOutboundId: string | null;
   updatedRecipients: number;
@@ -194,14 +195,17 @@ export async function correlateInboundDsn(
 
   const outbound = await db
     .prepare(
-      `SELECT id FROM messages
+      `SELECT id, alias_id FROM messages
         WHERE direction = 'OUT' AND (${whereParts.join(" OR ")})
         ORDER BY received_at DESC LIMIT 1`,
     )
     .bind(...provList, ...intList)
-    .first<{ id: string }>();
+    .first<{ id: string; alias_id: string | null }>();
 
   if (!outbound) {
+    return { matchedOutboundId: null, updatedRecipients: 0, terminalFailed: false };
+  }
+  if (opts.dsnAliasId && outbound.alias_id && outbound.alias_id !== opts.dsnAliasId) {
     return { matchedOutboundId: null, updatedRecipients: 0, terminalFailed: false };
   }
 
@@ -215,11 +219,11 @@ export async function correlateInboundDsn(
     (existingRecips ?? []).map((r) => [r.address.toLowerCase(), r.list]),
   );
 
-  // Prevent spoofed/forged inbound DSNs from injecting unrelated recipients into a tracked send.
-  const matchedRecipients =
-    listByAddr.size > 0
-      ? report.recipients.filter((r) => listByAddr.has(r.recipient.toLowerCase()))
-      : report.recipients;
+  // Never accept arbitrary recipients when the outbound row has no tracked recipient list.
+  if (listByAddr.size === 0) {
+    return { matchedOutboundId: null, updatedRecipients: 0, terminalFailed: false };
+  }
+  const matchedRecipients = report.recipients.filter((r) => listByAddr.has(r.recipient.toLowerCase()));
 
   if (matchedRecipients.length === 0) {
     return { matchedOutboundId: null, updatedRecipients: 0, terminalFailed: false };
@@ -250,18 +254,20 @@ export async function correlateInboundDsn(
   await db.batch(stmts);
   await refreshSendStatuses(db, [outboundId]);
 
-  // Auto-suppress hard 5xx bounces reported via correlated DSNs so future sends avoid reputation damage.
-  const suppressions: UpsertSuppressionInput[] = matchedRecipients
-    .filter((r) => r.status === SendStatus.Bounced && (r.smtpCode?.startsWith("5") ?? false))
-    .map((r) => ({
-      address: r.recipient,
-      reason: "BOUNCE_HARD",
-      source: "INBOUND_DSN",
-      smtpCode: r.smtpCode,
-      detail: r.detail,
-    }));
-  if (suppressions.length > 0) {
-    await upsertSuppressionsBatch(db, suppressions).catch(() => undefined);
+  // Auto-suppress hard 5xx bounces ONLY when the inbound DSN passed authentication (`allowSuppress`).
+  if (opts.allowSuppress) {
+    const suppressions: UpsertSuppressionInput[] = matchedRecipients
+      .filter((r) => r.status === SendStatus.Bounced && (r.smtpCode?.startsWith("5") ?? false))
+      .map((r) => ({
+        address: r.recipient,
+        reason: "BOUNCE_HARD",
+        source: "INBOUND_DSN",
+        smtpCode: r.smtpCode,
+        detail: r.detail,
+      }));
+    if (suppressions.length > 0) {
+      await upsertSuppressionsBatch(db, suppressions).catch(() => undefined);
+    }
   }
 
   const refreshed = await db

@@ -104,10 +104,15 @@ function editDistanceAtMostOne(a: string, b: string): boolean {
   return edits <= 1;
 }
 
+const MAX_DOMAIN_LENGTH = 253;
+const MAX_LABEL_LENGTH = 63;
+const MAX_PUNYCODE_INT = 0x7fffffff;
+
 /** Minimal RFC 3492 Punycode label decoder (`xn--...` -> Unicode) so workerd needs no extra dep. */
 function decodePunycodeLabel(label: string): string {
-  if (!label.toLowerCase().startsWith("xn--")) return label;
+  if (label.length > MAX_LABEL_LENGTH || !label.toLowerCase().startsWith("xn--")) return label;
   const input = label.slice(4).toLowerCase();
+  if (input.length === 0) return label;
   const base = 36;
   const tMin = 1;
   const tMax = 26;
@@ -121,19 +126,24 @@ function decodePunycodeLabel(label: string): string {
   const lastDelim = input.lastIndexOf("-");
   let pos = 0;
   if (lastDelim >= 0) {
+    if (lastDelim > MAX_LABEL_LENGTH) return label;
     for (let k = 0; k < lastDelim; k += 1) {
-      output.push(input.charCodeAt(k));
+      const code = input.charCodeAt(k);
+      if (code >= 0x80) return label;
+      output.push(code);
     }
     pos = lastDelim + 1;
   }
 
   const adapt = (deltaArg: number, numPoints: number, firstTime: boolean): number => {
-    let delta = firstTime ? Math.floor(deltaArg / damp) : deltaArg >> 1;
+    if (!Number.isFinite(deltaArg) || deltaArg < 0 || numPoints <= 0) return base;
+    let delta = firstTime ? Math.floor(deltaArg / damp) : Math.floor(deltaArg / 2);
     delta += Math.floor(delta / numPoints);
     let k = 0;
     while (delta > ((base - tMin) * tMax) >> 1) {
       delta = Math.floor(delta / (base - tMin));
       k += base;
+      if (k > MAX_PUNYCODE_INT) return base;
     }
     return k + Math.floor(((base - tMin + 1) * delta) / (delta + skew));
   };
@@ -144,24 +154,34 @@ function decodePunycodeLabel(label: string): string {
     return base;
   };
 
+  let outerSteps = 0;
   while (pos < input.length) {
+    outerSteps += 1;
+    if (outerSteps > MAX_LABEL_LENGTH) return label;
     const oldi = i;
     let w = 1;
+    let innerSteps = 0;
     for (let k = base; ; k += base) {
-      if (pos >= input.length) return label;
+      innerSteps += 1;
+      if (innerSteps > MAX_LABEL_LENGTH || pos >= input.length) return label;
       const digit = digitOf(input.charCodeAt(pos));
       pos += 1;
       if (digit >= base) return label;
+      if (digit > Math.floor((MAX_PUNYCODE_INT - i) / w)) return label;
       i += digit * w;
       const t = k <= bias ? tMin : k >= bias + tMax ? tMax : k - bias;
       if (digit < t) break;
+      if (w > Math.floor(MAX_PUNYCODE_INT / (base - t))) return label;
       w *= base - t;
     }
     const outLen = output.length + 1;
+    if (outLen > MAX_LABEL_LENGTH) return label;
     bias = adapt(i - oldi, outLen, oldi === 0);
-    n += Math.floor(i / outLen);
+    const deltaN = Math.floor(i / outLen);
+    if (!Number.isFinite(deltaN) || deltaN > 0x10ffff - n) return label;
+    n += deltaN;
+    if (n >= 0xd800 && n <= 0xdfff) return label;
     i %= outLen;
-    if (n > 0x10ffff) return label;
     output.splice(i, 0, n);
     i += 1;
   }
@@ -174,10 +194,11 @@ function decodePunycodeLabel(label: string): string {
 }
 
 export function toUnicodeDomain(domain: string): string {
-  return domain
-    .split(".")
-    .map((part) => decodePunycodeLabel(part))
-    .join(".");
+  if (domain.length > MAX_DOMAIN_LENGTH) return domain;
+  const labels = domain.split(".");
+  if (labels.some((part) => part.length > MAX_LABEL_LENGTH)) return domain;
+  const decoded = labels.map((part) => decodePunycodeLabel(part)).join(".");
+  return decoded.length <= MAX_DOMAIN_LENGTH ? decoded : domain;
 }
 
 function hasMixedConfusableScripts(label: string): boolean {
@@ -209,7 +230,11 @@ export function analyzeHomographSpoofing(input: HomographCheckInput): HomographR
     bareDomain(input.headerFrom) ??
     bareDomain(input.envelopeFrom);
 
-  if (!rawDomain) {
+  if (
+    !rawDomain ||
+    rawDomain.length > MAX_DOMAIN_LENGTH ||
+    rawDomain.split(".").some((label) => label.length > MAX_LABEL_LENGTH)
+  ) {
     return {
       suspicious: false,
       isPunycode: false,

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiClientError } from "../../lib/api";
 import { t } from "../../lib/i18n";
 
@@ -18,6 +18,11 @@ export function UnsubscribeCard({
   const [busy, setBusy] = useState(false);
   const [doneAt, setDoneAt] = useState<string | null>(unsubscribedAt ?? null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDoneAt(unsubscribedAt ?? null);
+    setError(null);
+  }, [unsubscribedAt, messageId]);
 
   async function runOneClick() {
     if (!messageId || busy) return;
@@ -69,12 +74,12 @@ export function UnsubscribeCard({
             </button>
           ) : null}
           {url && (!oneClick || !messageId) && !doneAt ? (
-            <a className="small primary" href={url} target="_blank" rel="noopener noreferrer nofollow">
+            <a className="btn small primary" href={url} target="_blank" rel="noopener noreferrer nofollow">
               {t("msg.unsubscribeGo")}
             </a>
           ) : null}
           {mailto && !doneAt ? (
-            <a className="small ghost" href={mailto}>
+            <a className="btn small ghost" href={mailto}>
               {t("msg.unsubscribeMail")}
             </a>
           ) : null}

@@ -1,8 +1,10 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { Link, matchRoute, navigate, useRoute } from "./lib/router";
 import type { ByocMailboxAlias, MessageCounters, SaasSessionView } from "@mailvault/shared";
 import { NEW_MAIL_EVENT, connectLive } from "./lib/live";
 import { ApiClientError, SESSION_EXPIRED_EVENT, api } from "./lib/api";
+import { MQ_DESKTOP, MQ_SPLIT_PANE } from "./lib/breakpoints";
+import { copyText } from "./lib/clipboard";
 import { t, useLang } from "./lib/i18n";
 import { setTheme, theme, useTheme } from "./lib/theme";
 import {
@@ -13,7 +15,6 @@ import {
   IconCloud,
   IconCompose,
   IconInbox,
-  IconLogOut,
   IconMenu,
   IconMoon,
   IconSearch,
@@ -29,16 +30,16 @@ import {
 import { ComposeDockProvider, useComposeDock } from "./lib/composeDock";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { CommandPalette } from "./components/CommandPalette";
-import { Loading, Modal } from "./components/ui";
+import { Loading, Menu, Modal } from "./components/ui";
 import { NewMailToast } from "./components/NewMailToast";
 import { MailboxRail } from "./components/mail/MailboxRail";
-import { AuthPortal } from "./pages/AuthPortal";
-import { Landing } from "./pages/Landing";
-import { Pricing } from "./pages/Pricing";
-import { Inbox } from "./pages/Inbox";
 import type { ConsoleSection } from "./pages/Console";
 import type { ByocFolder, ByocMailboxCounts } from "./pages/ByocMailbox";
 
+const AuthPortal = lazy(() => import("./pages/AuthPortal").then((m) => ({ default: m.AuthPortal })));
+const Landing = lazy(() => import("./pages/Landing").then((m) => ({ default: m.Landing })));
+const Pricing = lazy(() => import("./pages/Pricing").then((m) => ({ default: m.Pricing })));
+const Inbox = lazy(() => import("./pages/Inbox").then((m) => ({ default: m.Inbox })));
 const Onboarding = lazy(() => import("./pages/Onboarding").then((m) => ({ default: m.Onboarding })));
 const ByocMailbox = lazy(() => import("./pages/ByocMailbox").then((m) => ({ default: m.ByocMailbox })));
 const Console = lazy(() => import("./pages/Console").then((m) => ({ default: m.Console })));
@@ -52,6 +53,7 @@ const AUTH_ROUTES = new Set([
   "/forgot-password",
   "/reset-password",
   "/verify-email",
+  "/accept-invite",
 ]);
 
 const SHORTCUTS: Array<[string, string]> = [
@@ -88,6 +90,16 @@ function resolveConsoleSection(path: string, query: URLSearchParams): ConsoleSec
   return null;
 }
 
+function isByocManagedReady(session: SaasSessionView | null | undefined): boolean {
+  const byoc = session?.byoc;
+  return Boolean(
+    byoc?.connected &&
+      byoc.storageMode === "MANAGED" &&
+      byoc.workerName &&
+      byoc.d1DatabaseId,
+  );
+}
+
 function GmailWorkspaceShell({
   session,
   onSignedOut,
@@ -95,11 +107,19 @@ function GmailWorkspaceShell({
 }: {
   session: SaasSessionView | null;
   onSignedOut: () => void;
-  onSessionRefresh: () => void;
+  onSessionRefresh: () => void | Promise<unknown>;
 }) {
   const { path, query } = useRoute();
   const { openCompose } = useComposeDock();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("mailvault-rail-collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchInput, setSearchInput] = useState(() => query.get("q") ?? "");
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
@@ -108,7 +128,9 @@ function GmailWorkspaceShell({
     inbox: 0,
     unread: 0,
     starred: 0,
+    sent: 0,
     archived: 0,
+    spam: 0,
     trash: 0,
   });
   const [byocAliases, setByocAliases] = useState<ByocMailboxAlias[]>([]);
@@ -118,7 +140,9 @@ function GmailWorkspaceShell({
     nodeUrl: string | null;
   }>({ primaryAlias: null, primaryDomain: null, nodeUrl: null });
   const [addAliasTick, setAddAliasTick] = useState(0);
-  const [sendTestTick, setSendTestTick] = useState(0);
+  const [composeTick, setComposeTick] = useState(0);
+  const [copiedByocAlias, setCopiedByocAlias] = useState<string | null>(null);
+  const copiedByocAliasTimerRef = useRef<number | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [resendingVerify, setResendingVerify] = useState(false);
   const [verifyBannerMsg, setVerifyBannerMsg] = useState<string | null>(null);
@@ -134,7 +158,7 @@ function GmailWorkspaceShell({
     !consoleSection &&
     !isOnboarding &&
     !isSettings &&
-    (path === "/inbox" || (path === "/" && byocReady));
+    (path === "/inbox" || byocReady);
   const inMailSurface = isOwnerMailSurface || isByocMailSurface;
 
   const activeView = query.get("view") ?? "all";
@@ -142,7 +166,9 @@ function GmailWorkspaceShell({
   const byocFolder: ByocFolder =
     byocFolderParam === "unread" ||
     byocFolderParam === "starred" ||
+    byocFolderParam === "sent" ||
     byocFolderParam === "archived" ||
+    byocFolderParam === "spam" ||
     byocFolderParam === "trash"
       ? byocFolderParam
       : "inbox";
@@ -151,7 +177,16 @@ function GmailWorkspaceShell({
 
   useEffect(() => {
     setDrawerOpen(false);
-  }, [path, activeView, activeDomain]);
+  }, [path, activeView, activeDomain, byocFolder]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen]);
 
   useEffect(() => {
     setSearchInput(query.get("q") ?? "");
@@ -173,8 +208,8 @@ function GmailWorkspaceShell({
           setCounters(c);
           if ("setAppBadge" in navigator) {
             const unread = c.inbox?.unread ?? 0;
-            if (unread > 0) void navigator.setAppBadge(unread);
-            else void navigator.clearAppBadge();
+            if (unread > 0) void navigator.setAppBadge(unread).catch(() => undefined);
+            else void navigator.clearAppBadge().catch(() => undefined);
           }
         })
         .catch(() => undefined);
@@ -192,6 +227,7 @@ function GmailWorkspaceShell({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        if (isControlPlaneOnly) return;
         e.preventDefault();
         setPalette((open) => !open);
         return;
@@ -207,13 +243,17 @@ function GmailWorkspaceShell({
           return;
         }
         e.preventDefault();
-        if (e.key === "/") setPalette(true);
-        else setHelp(true);
+        if (e.key === "/") {
+          if (searchInputRef.current) searchInputRef.current.focus();
+          else if (!isControlPlaneOnly) setPalette(true);
+        } else {
+          setHelp(true);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [isControlPlaneOnly]);
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -247,10 +287,20 @@ function GmailWorkspaceShell({
     }
   }
 
+  function buildSearchUrl(cleaned: string): string {
+    const next = new URLSearchParams();
+    for (const key of ["view", "folder", "domain", "alias", "cat", "label"]) {
+      const val = query.get(key);
+      if (val) next.set(key, val);
+    }
+    if (cleaned) next.set("q", cleaned);
+    const qs = next.toString();
+    return qs ? `/inbox?${qs}` : "/inbox";
+  }
+
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const cleaned = searchInput.trim();
-    navigate(cleaned ? `/inbox?q=${encodeURIComponent(cleaned)}` : "/inbox");
+    navigate(buildSearchUrl(searchInput.trim()));
   }
 
   const mailFolders = [
@@ -331,13 +381,34 @@ function GmailWorkspaceShell({
     "M"
   ).toUpperCase();
 
+  useEffect(() => {
+    return () => {
+      if (copiedByocAliasTimerRef.current !== null) {
+        window.clearTimeout(copiedByocAliasTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyByocAlias(address: string) {
+    const ok = await copyText(address);
+    if (!ok) return;
+    setCopiedByocAlias(address);
+    if (copiedByocAliasTimerRef.current !== null) {
+      window.clearTimeout(copiedByocAliasTimerRef.current);
+    }
+    copiedByocAliasTimerRef.current = window.setTimeout(() => {
+      copiedByocAliasTimerRef.current = null;
+      setCopiedByocAlias((cur) => (cur === address ? null : cur));
+    }, 1500);
+  }
+
   const byocMailFolders = [
     {
       id: "inbox",
       to: "/inbox",
       label: t("byocmail.navInbox"),
       Icon: IconInbox,
-      count: byocCounts.inbox,
+      count: byocCounts.unread,
       unreadStyle: byocCounts.unread > 0,
       active: byocFolder === "inbox",
     },
@@ -360,6 +431,15 @@ function GmailWorkspaceShell({
       active: byocFolder === "starred",
     },
     {
+      id: "sent",
+      to: "/inbox?folder=sent",
+      label: t("inbox.sentTab"),
+      Icon: IconSent,
+      count: byocCounts.sent,
+      unreadStyle: false,
+      active: byocFolder === "sent",
+    },
+    {
       id: "archived",
       to: "/inbox?folder=archived",
       label: t("byocmail.navArchived"),
@@ -367,6 +447,15 @@ function GmailWorkspaceShell({
       count: byocCounts.archived,
       unreadStyle: false,
       active: byocFolder === "archived",
+    },
+    {
+      id: "spam",
+      to: "/inbox?folder=spam",
+      label: t("inbox.spamTab"),
+      Icon: IconShieldAlert,
+      count: byocCounts.spam,
+      unreadStyle: false,
+      active: byocFolder === "spam",
     },
     {
       id: "trash",
@@ -382,7 +471,15 @@ function GmailWorkspaceShell({
   const renderMainContent = () => {
     if (isOnboarding) return <Onboarding onComplete={onSessionRefresh} />;
     if (isSettings) return <Settings />;
-    if (consoleSection) return <Console section={consoleSection} session={session} />;
+    if (consoleSection) {
+      return (
+        <Console
+          section={consoleSection}
+          session={session}
+          onSessionRefresh={onSessionRefresh}
+        />
+      );
+    }
 
     if (isControlPlaneOnly) {
       if (path === "/inbox" || byocReady) {
@@ -395,7 +492,7 @@ function GmailWorkspaceShell({
             onAliasesChange={setByocAliases}
             onMetaChange={setByocMeta}
             triggerAddAliasSignal={addAliasTick}
-            triggerTestEmailSignal={sendTestTick}
+            triggerComposeSignal={composeTick}
           />
         );
       }
@@ -405,7 +502,13 @@ function GmailWorkspaceShell({
     const msgMatch = matchRoute("/messages/:id", path);
     if (msgMatch?.id) return <MessageDetail key={msgMatch.id} id={msgMatch.id} />;
     const aliasMatch = matchRoute("/aliases/:id", path);
-    if (aliasMatch?.id) return <AliasDetail id={aliasMatch.id} />;
+    if (aliasMatch?.id) {
+      return (
+        <div className="console-content">
+          <AliasDetail id={aliasMatch.id} />
+        </div>
+      );
+    }
 
     return (
       <Inbox
@@ -415,8 +518,51 @@ function GmailWorkspaceShell({
     );
   };
 
+  function toggleNavigation() {
+    if (typeof window !== "undefined" && window.matchMedia(MQ_DESKTOP).matches) {
+      setRailCollapsed((prev) => {
+        const next = !prev;
+        try {
+          localStorage.setItem("mailvault-rail-collapsed", next ? "1" : "0");
+        } catch {
+          /* ignore */
+        }
+        return next;
+      });
+      return;
+    }
+    setDrawerOpen((v) => !v);
+  }
+
+  const accountMenuItems = session?.user
+    ? [
+        { id: "acct-email", label: session.user.email, onSelect: () => {}, disabled: true },
+        {
+          id: "acct-console",
+          label: t("console.title"),
+          onSelect: () => navigate(isControlPlaneOnly ? "/console/byoc" : "/console"),
+        },
+        {
+          id: "acct-settings",
+          label: t("nav.settings"),
+          onSelect: () => navigate("/settings"),
+        },
+        ...(session.authMode === "saas-session"
+          ? [
+              {
+                id: "acct-signout",
+                label: t("saas.signOut"),
+                danger: true,
+                disabled: signingOut,
+                onSelect: () => void handleSignOut(),
+              },
+            ]
+          : []),
+      ]
+    : [];
+
   return (
-    <div className="gmail-shell">
+    <div className={`gmail-shell${railCollapsed && inMailSurface ? " is-rail-collapsed" : ""}`}>
       {/* Unified 64px Google Workspace / Gmail Top Bar */}
       <header className="gmail-topbar">
         <div className="gmail-topbar-left">
@@ -424,8 +570,9 @@ function GmailWorkspaceShell({
             <button
               type="button"
               className="icon-btn"
-              aria-label={t("nav.menu")}
-              onClick={() => setDrawerOpen((v) => !v)}
+              aria-label={t("nav.toggleRail")}
+              aria-expanded={drawerOpen || !railCollapsed}
+              onClick={toggleNavigation}
             >
               <IconMenu size={20} />
             </button>
@@ -442,6 +589,7 @@ function GmailWorkspaceShell({
             <div className="search-pill">
               <IconSearch size={18} style={{ color: "var(--faint)", flexShrink: 0 }} />
               <input
+                ref={searchInputRef}
                 type="search"
                 aria-label={t("inbox.searchPlaceholder")}
                 placeholder={t("inbox.searchPlaceholder")}
@@ -455,7 +603,7 @@ function GmailWorkspaceShell({
                   aria-label={t("common.clearSearch")}
                   onClick={() => {
                     setSearchInput("");
-                    navigate("/inbox");
+                    navigate(buildSearchUrl(""));
                   }}
                 >
                   ✕
@@ -497,10 +645,9 @@ function GmailWorkspaceShell({
         )}
 
         <div className="gmail-topbar-right">
-          {inMailSurface ? (
-            <Link to="/console" className="btn ghost small hide-mobile">
-              <IconCloud size={16} />
-              <span>{t("console.title")}</span>
+          {!inMailSurface ? (
+            <Link to="/settings" className="icon-btn hide-mobile" aria-label={t("nav.settings")}>
+              <IconSliders size={18} />
             </Link>
           ) : null}
           <button
@@ -511,34 +658,21 @@ function GmailWorkspaceShell({
           >
             {currentTheme === "paper" ? <IconMoon size={18} /> : <IconSun size={18} />}
           </button>
-          <Link to="/settings" className="icon-btn hide-mobile" aria-label={t("nav.settings")}>
-            <IconSliders size={18} />
-          </Link>
           {session?.user ? (
-            <div className="row" style={{ gap: 6 }}>
-              <span
-                className="avatar sm"
-                title={session.user.email}
-              >
-                {session.user.avatarUrl ? (
-                  <img src={session.user.avatarUrl} alt="" />
-                ) : (
-                  userInitial
-                )}
-              </span>
-              {session.authMode === "saas-session" ? (
-                <button
-                  type="button"
-                  className="icon-btn"
-                  disabled={signingOut}
-                  aria-label={t("saas.signOut")}
-                  title={t("saas.signOut")}
-                  onClick={() => void handleSignOut()}
-                >
-                  <IconLogOut size={17} />
-                </button>
-              ) : null}
-            </div>
+            <Menu
+              ariaLabel={t("nav.accountMenu")}
+              triggerClassName="icon-btn"
+              label={
+                <span className="avatar sm" title={session.user.email}>
+                  {session.user.avatarUrl ? (
+                    <img src={session.user.avatarUrl} alt="" />
+                  ) : (
+                    userInitial
+                  )}
+                </span>
+              }
+              items={accountMenuItems}
+            />
           ) : null}
         </div>
       </header>
@@ -568,17 +702,19 @@ function GmailWorkspaceShell({
           <aside className={`gmail-rail${drawerOpen ? " is-open" : ""}`} aria-label={t("nav.mailGroup")}>
             {isByocMailSurface ? (
               <>
-                <button
-                  type="button"
-                  className="gmail-compose-fab"
-                  onClick={() => {
-                    setDrawerOpen(false);
-                    setSendTestTick((n) => n + 1);
-                  }}
-                >
-                  <IconSent size={17} />
-                  <span>{t("byocmail.sendTestBtn")}</span>
-                </button>
+                {session?.byoc?.hasStoredToken && session.byoc.storageMode !== "EPHEMERAL" ? (
+                  <button
+                    type="button"
+                    className="gmail-compose-fab"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      setComposeTick((n) => n + 1);
+                    }}
+                  >
+                    <IconCompose size={18} />
+                    <span>{t("inbox.compose")}</span>
+                  </button>
+                ) : null}
 
                 <nav className="rail-nav">
                   {byocMailFolders.map(({ id, to, label, Icon, count, unreadStyle, active }) => (
@@ -600,7 +736,7 @@ function GmailWorkspaceShell({
                   <button
                     type="button"
                     className="ghost small"
-                    style={{ minHeight: 24, padding: "0 8px", fontSize: 12 }}
+                    style={{ padding: "0 10px", fontSize: 12 }}
                     onClick={() => {
                       setDrawerOpen(false);
                       setAddAliasTick((n) => n + 1);
@@ -611,17 +747,52 @@ function GmailWorkspaceShell({
                 </div>
                 <div className="stack" style={{ gap: 2, padding: "2px 4px" }}>
                   {byocAliases.length > 0 ? (
-                    byocAliases.slice(0, 6).map((al) => (
-                      <div key={al.address} className="rail-link" style={{ height: 34, fontSize: 12.5 }}>
-                        <IconAlias size={14} />
-                        <span className="rail-link-label">{al.address}</span>
-                      </div>
-                    ))
+                    byocAliases.map((al) => {
+                      const paused = al.status === "PAUSED";
+                      const copied = copiedByocAlias === al.address;
+                      return (
+                        <button
+                          type="button"
+                          key={al.address}
+                          className="rail-link ghost"
+                          style={{
+                            fontSize: 12.5,
+                            justifyContent: "flex-start",
+                            opacity: paused ? 0.6 : undefined,
+                          }}
+                          title={t("common.copyX", { what: al.address })}
+                          onClick={() => void handleCopyByocAlias(al.address)}
+                        >
+                          <IconAlias size={14} />
+                          <span className="rail-link-label">{al.address}</span>
+                          {copied ? (
+                            <span className="pill ok" style={{ fontSize: 10.5, padding: "1px 7px" }}>
+                              {t("common.copied")}
+                            </span>
+                          ) : paused ? (
+                            <span className="pill neutral" style={{ fontSize: 10.5, padding: "1px 7px" }}>
+                              {t("rule.paused")}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })
                   ) : byocMeta.primaryAlias ? (
-                    <div className="rail-link" style={{ height: 34, fontSize: 12.5 }}>
+                    <button
+                      type="button"
+                      className="rail-link ghost"
+                      style={{ fontSize: 12.5, justifyContent: "flex-start" }}
+                      title={t("common.copyX", { what: byocMeta.primaryAlias })}
+                      onClick={() => void handleCopyByocAlias(byocMeta.primaryAlias!)}
+                    >
                       <IconAlias size={14} />
                       <span className="rail-link-label">{byocMeta.primaryAlias}</span>
-                    </div>
+                      {copiedByocAlias === byocMeta.primaryAlias ? (
+                        <span className="pill ok" style={{ fontSize: 10.5, padding: "1px 7px" }}>
+                          {t("common.copied")}
+                        </span>
+                      ) : null}
+                    </button>
                   ) : null}
                 </div>
 
@@ -657,7 +828,7 @@ function GmailWorkspaceShell({
                     setDrawerOpen(false);
                     openCompose({
                       onSent: (outcome) => {
-                        const wideNow = window.matchMedia("(min-width: 900px)").matches;
+                        const wideNow = window.matchMedia(MQ_SPLIT_PANE).matches;
                         navigate(
                           wideNow
                             ? `/inbox?view=sent&open=${encodeURIComponent(outcome.id)}`
@@ -685,13 +856,15 @@ function GmailWorkspaceShell({
                 </nav>
 
                 <div className="rail-divider" role="separator" />
-                <MailboxRail current={activeDomain ?? undefined} />
+                <MailboxRail current={activeDomain ?? undefined} counters={counters} />
 
                 <div className="gmail-rail-footer">
                   <Link to="/console" className="rail-link">
                     <IconCloud size={17} />
                     <span className="rail-link-label">{t("console.title")}</span>
-                    <span className="pill accent">{session?.workspace?.plan ?? "PRO"}</span>
+                    <span className="pill accent">
+                      {session?.isOperator ? "OPERATOR" : (session?.workspace?.plan ?? "FREE")}
+                    </span>
                   </Link>
                   <Link to="/settings" className="rail-link">
                     <IconSliders size={17} />
@@ -711,21 +884,25 @@ function GmailWorkspaceShell({
           </main>
         </div>
       ) : (
-        <ErrorBoundary>
-          <Suspense fallback={<Loading />}>{renderMainContent()}</Suspense>
-        </ErrorBoundary>
+        <main style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+          <ErrorBoundary>
+            <Suspense fallback={<Loading />}>{renderMainContent()}</Suspense>
+          </ErrorBoundary>
+        </main>
       )}
 
-      {/* Thumb-friendly sticky Mobile Bottom Navigation Bar (<= 820px) */}
-      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+      {/* Thumb-friendly sticky Mobile Bottom Navigation Bar (< 1024px) */}
+      <nav className="mobile-bottom-nav" aria-label={t("nav.mobileNav")}>
         <Link to="/inbox" className={`mobile-bottom-link${inMailSurface ? " active" : ""}`}>
           <IconInbox size={20} />
           <span>{t("nav.mailShort")}</span>
         </Link>
-        <Link to="/onboarding" className={`mobile-bottom-link${isOnboarding ? " active" : ""}`}>
-          <IconSparkles size={20} />
-          <span>{t("nav.setupShort")}</span>
-        </Link>
+        {isControlPlaneOnly && !byocReady ? (
+          <Link to="/onboarding" className={`mobile-bottom-link${isOnboarding ? " active" : ""}`}>
+            <IconSparkles size={20} />
+            <span>{t("nav.setupShort")}</span>
+          </Link>
+        ) : null}
         <Link
           to={isControlPlaneOnly ? "/console/byoc" : "/console"}
           className={`mobile-bottom-link${consoleSection ? " active" : ""}`}
@@ -759,87 +936,188 @@ function GmailWorkspaceShell({
 }
 
 export function App() {
-  const { path } = useRoute();
+  const { path, query } = useRoute();
   useLang();
   useTheme();
 
   const [sessionChecked, setSessionChecked] = useState(false);
+  const [sessionError, setSessionError] = useState(false);
   const [session, setSession] = useState<SaasSessionView | null>(null);
 
-  const inspectSession = useCallback(() => {
-    void api
-      .saasSession()
-      .then((s) => {
-        setSession(s);
-        setSessionChecked(true);
-      })
-      .catch(() => {
-        setSessionChecked(true);
-      });
+  const inspectSession = useCallback(async (): Promise<SaasSessionView | null> => {
+    try {
+      const s = await api.saasSession();
+      setSession(s);
+      setSessionError(false);
+      setSessionChecked(true);
+      return s;
+    } catch {
+      setSessionError(true);
+      setSessionChecked(true);
+      return null;
+    }
   }, []);
 
   useEffect(() => {
-    inspectSession();
-    const onExpired = () => inspectSession();
+    void inspectSession();
+    let cooling = false;
+    const onExpired = () => {
+      if (cooling) return;
+      cooling = true;
+      setTimeout(() => {
+        cooling = false;
+      }, 1500);
+      void inspectSession();
+    };
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, [inspectSession]);
 
   const isAuthRoute = AUTH_ROUTES.has(path);
 
+  useEffect(() => {
+    if (!sessionChecked || !session?.authenticated) return;
+    if (path !== "/login" && path !== "/register") return;
+    const plan = query.get("plan");
+    const next = query.get("next");
+    const defaultDest = session.controlPlaneOnly
+      ? isByocManagedReady(session)
+        ? "/inbox"
+        : "/onboarding"
+      : "/inbox";
+    const dest = plan
+      ? `/console/billing?plan=${encodeURIComponent(plan)}`
+      : next && next.startsWith("/") && !next.startsWith("//")
+        ? next
+        : defaultDest;
+    navigate(dest, true);
+  }, [sessionChecked, session, path, query]);
+
   const handleAuthenticated = useCallback(
     (targetPath?: string) => {
-      const dest = targetPath ?? "/console";
-      if (typeof window !== "undefined" && window.location.search) {
-        window.history.replaceState({}, "", `${window.location.pathname}#${dest}`);
-      }
-      navigate(dest, true);
-      inspectSession();
+      void inspectSession().then((fresh) => {
+        const isDefaultConsole = Boolean(fresh?.controlPlaneOnly && targetPath === "/console");
+        const dest =
+          targetPath && !isDefaultConsole
+            ? targetPath
+            : fresh?.controlPlaneOnly
+              ? isByocManagedReady(fresh)
+                ? "/inbox"
+                : "/onboarding"
+              : "/inbox";
+        if (typeof window !== "undefined" && (window.location.search || window.location.pathname !== "/")) {
+          window.history.replaceState({}, "", `/#${dest}`);
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+          return;
+        }
+        navigate(dest, true);
+      });
     },
     [inspectSession],
   );
 
   const handleSignedOut = useCallback(() => {
-    setSession((prev) =>
-      prev
-        ? { ...prev, authenticated: false, authMode: "unauthenticated", user: null, workspace: null }
-        : {
-            authenticated: false,
-            authMode: "unauthenticated",
-            saasRegistrationOpen: true,
-            user: null,
-            workspace: null,
-            byoc: null,
-          },
-    );
+    try {
+      localStorage.removeItem("mailvault-draft");
+      localStorage.removeItem("mailvault-last-unread");
+      sessionStorage.removeItem("mailvault-plan-intent");
+      if (typeof indexedDB !== "undefined") {
+        indexedDB.deleteDatabase("mailvault-local-v1");
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+    setSession((prev) => ({
+      authenticated: false,
+      authMode: "unauthenticated",
+      saasRegistrationOpen: prev?.saasRegistrationOpen ?? true,
+      controlPlaneOnly: false,
+      isOperator: false,
+      googleOAuthEnabled: prev?.googleOAuthEnabled,
+      cloudflareOAuthEnabled: prev?.cloudflareOAuthEnabled,
+      emailSendingAvailable: prev?.emailSendingAvailable,
+      user: null,
+      workspace: null,
+      byoc: null,
+    }));
     navigate("/", true);
-    inspectSession();
+    void inspectSession();
   }, [inspectSession]);
 
   if (!sessionChecked) {
     return (
-      <div className="auth-loading" aria-busy="true">
+      <div className="auth-loading" aria-busy="true" aria-label={t("common.loading")}>
         <VaultMark size={40} />
       </div>
     );
   }
 
+  const splash = (
+    <div className="auth-loading" aria-busy="true" aria-label={t("common.loading")}>
+      <VaultMark size={40} />
+    </div>
+  );
+
   // Dedicated public Pricing page accessible both before & after login
   if (path === "/pricing") {
-    return <Pricing authenticated={Boolean(session?.authenticated)} />;
+    return (
+      <Suspense fallback={splash}>
+        <Pricing authenticated={Boolean(session?.authenticated)} />
+      </Suspense>
+    );
   }
 
-  // Explicit auth routes render pure centered AuthPortal
+  // Explicit auth routes render pure centered AuthPortal (redirect already-signed-in users off login/register)
   if (isAuthRoute) {
-    return <AuthPortal session={session} onAuthenticated={handleAuthenticated} />;
+    if (session?.authenticated && (path === "/login" || path === "/register")) {
+      return splash;
+    }
+    return (
+      <Suspense fallback={splash}>
+        <AuthPortal session={session} onAuthenticated={handleAuthenticated} />
+      </Suspense>
+    );
+  }
+
+  // Fail closed when session introspection fails: never mount authenticated shell with session = null.
+  if (sessionError || !session) {
+    return (
+      <div className="auth-page">
+        <main className="auth-box stack" style={{ textAlign: "center", gap: 14 }}>
+          <VaultMark size={40} />
+          <h1>MailVault</h1>
+          <p className="muted" style={{ margin: 0 }}>
+            {t("console.sessionError")}
+          </p>
+          <button
+            type="button"
+            className="primary block"
+            onClick={() => {
+              setSessionChecked(false);
+              void inspectSession();
+            }}
+          >
+            {t("common.retry")}
+          </button>
+        </main>
+      </div>
+    );
   }
 
   // Unauthenticated visitor routing: strict separation between Landing (`/`) and Auth (`/login`)
-  if (session?.authenticated === false) {
+  if (!session.authenticated) {
     if (session.saasRegistrationOpen && (path === "/" || path === "")) {
-      return <Landing authenticated={false} />;
+      return (
+        <Suspense fallback={splash}>
+          <Landing authenticated={false} />
+        </Suspense>
+      );
     }
-    return <AuthPortal session={session} onAuthenticated={handleAuthenticated} />;
+    return (
+      <Suspense fallback={splash}>
+        <AuthPortal session={session} onAuthenticated={handleAuthenticated} />
+      </Suspense>
+    );
   }
 
   const shell = (

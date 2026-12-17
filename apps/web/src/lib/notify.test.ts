@@ -9,6 +9,13 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 type Summary = Record<string, unknown>;
 
+interface NoteCopy {
+  arrived: string;
+  noSubject: string;
+  markRead: string;
+  archive: string;
+}
+
 interface Notify {
   newMailNote: () => Promise<{ title: string; body: string; tag: string; url: string; renotify?: boolean }>;
   pickNewMail: (items: Array<Summary | null> | null, now: number) => Summary | null;
@@ -16,7 +23,10 @@ interface Notify {
   safeSubject: (item: Summary) => string;
   genericNote: () => { title: string; body: string; tag: string; url: string };
   setNoteLang: (value: string | null) => void;
+  noteCopy: () => NoteCopy;
 }
+
+const listeners = new Map<string, Array<(event: unknown) => void>>();
 
 function api(): Notify {
   const holder = globalThis as unknown as { __mailvaultNotify?: Notify };
@@ -42,8 +52,21 @@ function mail(id: string, over: Summary = {}): Summary {
 }
 
 beforeAll(async () => {
-  const path = "../../public/sw.js";
-  await import(/* @vite-ignore */ path);
+  const origAdd = globalThis.addEventListener.bind(globalThis);
+  const spy = vi.spyOn(globalThis, "addEventListener").mockImplementation((type, listener, options) => {
+    if (typeof listener === "function") {
+      const list = listeners.get(String(type)) ?? [];
+      list.push(listener as (event: unknown) => void);
+      listeners.set(String(type), list);
+    }
+    return origAdd(type, listener as EventListenerOrEventListenerObject, options);
+  });
+  try {
+    const path = "../../public/sw.js";
+    await import(/* @vite-ignore */ path);
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 describe("sender label", () => {
@@ -83,6 +106,13 @@ describe("which message may be quoted", () => {
     expect(api().pickNewMail([mail("f", { receivedAt: new Date(NOW + 10 * MINUTE).toISOString() })], NOW)).toBeNull();
     expect(api().pickNewMail([null, {}, mail("z", { receivedAt: "not a date" })], NOW)).toBeNull();
     expect(api().pickNewMail(null, NOW)).toBeNull();
+  });
+
+  it("uses a 15-minute window (accepts 10 min old, rejects 20 min old)", () => {
+    const tenMin = mail("m10m", { receivedAt: new Date(NOW - 10 * MINUTE).toISOString() });
+    const twentyMin = mail("m20m", { receivedAt: new Date(NOW - 20 * MINUTE).toISOString() });
+    expect(api().pickNewMail([tenMin], NOW)?.id).toBe("m10m");
+    expect(api().pickNewMail([twentyMin], NOW)).toBeNull();
   });
 });
 
@@ -177,5 +207,103 @@ describe("building the notification", () => {
       api().setNoteLang("fr");
       expect((await note(() => new Response("nope", { status: 403 }))).body).toBe("New mail arrived");
     });
+
+    it("localizes notification action titles in noteCopy and push events", async () => {
+      const pushListener = listeners.get("push")?.[0];
+      expect(pushListener).toBeTypeOf("function");
+      const showNotification = vi.fn(async () => undefined);
+      Object.defineProperty(globalThis, "registration", {
+        value: { showNotification },
+        configurable: true,
+        writable: true,
+      });
+
+      const items = [mail("m13", { receivedAt: new Date(NOW - 20_000).toISOString() })];
+      globalThis.fetch = vi.fn(async () => Response.json({ items })) as unknown as typeof fetch;
+      vi.useFakeTimers();
+      vi.setSystemTime(NOW);
+      try {
+        api().setNoteLang("en");
+        expect(api().noteCopy().markRead).toBe("Mark read");
+        expect(api().noteCopy().archive).toBe("File");
+        let pendingEn: Promise<unknown> | undefined;
+        pushListener!({ waitUntil: (p: Promise<unknown>) => void (pendingEn = p) });
+        await pendingEn;
+        expect(showNotification).toHaveBeenLastCalledWith(
+          "GitHub",
+          expect.objectContaining({
+            actions: [
+              { action: "read", title: "Mark read" },
+              { action: "archive", title: "File" },
+            ],
+          }),
+        );
+
+        api().setNoteLang("vi");
+        expect(api().noteCopy().markRead).toBe("Đánh dấu đã đọc");
+        expect(api().noteCopy().archive).toBe("Lưu trữ");
+        let pendingVi: Promise<unknown> | undefined;
+        pushListener!({ waitUntil: (p: Promise<unknown>) => void (pendingVi = p) });
+        await pendingVi;
+        expect(showNotification).toHaveBeenLastCalledWith(
+          "GitHub",
+          expect.objectContaining({
+            actions: [
+              { action: "read", title: "Đánh dấu đã đọc" },
+              { action: "archive", title: "Lưu trữ" },
+            ],
+          }),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+});
+
+describe("fetch interception boundaries", () => {
+  it("ignores /api/, /c/, /.well-known/, and /sw.js requests", () => {
+    const fetchListener = listeners.get("fetch")?.[0];
+    expect(fetchListener).toBeTypeOf("function");
+    const origin = self.location.origin;
+
+    for (const path of ["/api/messages", "/c/secret-portal-token", "/.well-known/jmap", "/sw.js"]) {
+      const respondWith = vi.fn();
+      const waitUntil = vi.fn();
+      fetchListener!({
+        request: { method: "GET", url: `${origin}${path}`, mode: "cors" },
+        respondWith,
+        waitUntil,
+      });
+      expect(respondWith, path).not.toHaveBeenCalled();
+    }
+  });
+
+  it("never caches text/html responses on non-navigate asset requests", async () => {
+    const fetchListener = listeners.get("fetch")?.[0];
+    const origin = self.location.origin;
+    const put = vi.fn(async () => undefined);
+    vi.stubGlobal("caches", {
+      match: vi.fn(async () => undefined),
+      open: vi.fn(async () => ({ put })),
+    });
+    const htmlFallback = new Response("<html>SPA</html>", {
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
+    Object.defineProperty(htmlFallback, "type", { value: "basic" });
+    globalThis.fetch = vi.fn(async () => htmlFallback) as unknown as typeof fetch;
+
+    let responsePromise: Promise<Response> | undefined;
+    const waits: Promise<unknown>[] = [];
+    fetchListener!({
+      request: { method: "GET", url: `${origin}/assets/missing-chunk.js`, mode: "no-cors" },
+      respondWith: (p: Promise<Response>) => void (responsePromise = p),
+      waitUntil: (p: Promise<unknown>) => void waits.push(p),
+    });
+    await responsePromise;
+    await Promise.all(waits);
+    expect(put).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

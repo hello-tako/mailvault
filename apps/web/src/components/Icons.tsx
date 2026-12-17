@@ -302,16 +302,6 @@ export function IconChevronDown(p: IconProps) {
   );
 }
 
-export function IconFilter(p: IconProps) {
-  return (
-    <Icon {...p}>
-      <path d="M4 6h16" />
-      <path d="M7 12h10" />
-      <path d="M10 18h4" />
-    </Icon>
-  );
-}
-
 export function IconTag(p: IconProps) {
   return (
     <Icon {...p}>

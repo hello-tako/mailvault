@@ -9,9 +9,11 @@
   },
   "type": "module",
   "scripts": {
-    "build": "pnpm --filter @mailvault/web build && pnpm --filter @mailvault/worker build",
+    "build": "pnpm run build:sovereign && pnpm --filter @mailvault/web build && pnpm --filter @mailvault/worker build",
+    "build:sovereign": "node scripts/build-sovereign-worker.mjs",
     "build:web": "pnpm --filter @mailvault/web build",
     "lint": "eslint .",
+    "check:css": "node scripts/check-css-contract.mjs",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "typecheck": "pnpm -r typecheck",
@@ -29,7 +31,7 @@
     "dev": "pnpm --filter @mailvault/worker dev",
     "web:dev": "pnpm --filter @mailvault/web dev",
     "clean": "rm -rf apps/*/dist apps/*/.wrangler node_modules/.vite && pnpm -r exec rm -rf dist .turbo",
-    "deploy": "pnpm build:web && pnpm --filter @mailvault/worker run deploy",
+    "deploy": "pnpm run build:sovereign && pnpm build:web && pnpm --filter @mailvault/worker run deploy",
     "db:migrations:generate": "pnpm --filter @mailvault/worker db:migrations:generate",
     "db:migrate:local": "pnpm --filter @mailvault/worker db:migrate:local",
     "db:migrate:remote": "pnpm --filter @mailvault/worker db:migrate:remote"

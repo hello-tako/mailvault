@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { MailStatus } from "@mailvault/shared";
+import { MailStatus } from "@mailvault/shared/constants";
 import { t } from "../lib/i18n";
+import { copyText } from "../lib/clipboard";
 import { ArtMailbox, ArtSearch, ArtAlias, ArtDomain } from "./Icons";
 
 /** Stable tint choices for `Monogram`, so one sender always wears one colour. */
@@ -33,7 +34,7 @@ export function Monogram({ name, large }: { name: string; large?: boolean }) {
 
 export function Loading({ label }: { label?: string }) {
   return (
-    <div className="loading">
+    <div className="loading" role="status">
       <span className="spinner" /> {label ?? t("common.loading")}
     </div>
   );
@@ -65,7 +66,7 @@ export function SkeletonCards({ count = 4 }: { count?: number }) {
 }
 
 export function ErrorBanner({ message }: { message: string }) {
-  return <div className="banner error">{message}</div>;
+  return <div className="banner error" role="alert">{message}</div>;
 }
 
 
@@ -162,6 +163,7 @@ export function Row({
         <div className="entity-id">{summary}</div>
         {actions ? (
           <button
+            type="button"
             className="ghost small entity-toggle"
             aria-expanded={open}
             aria-controls={panel}
@@ -192,27 +194,12 @@ export function CopyButton({ text, label, small }: { text: string; label?: strin
   }, [copied]);
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      try {
-        document.execCommand("copy");
-      } catch {
-        /* ignore */
-      }
-      document.body.removeChild(ta);
-    }
-    setCopied(true);
+    if (await copyText(text)) setCopied(true);
   }
 
   return (
     <button
+      type="button"
       className={`small ${small ? "ghost" : ""} ${copied ? "is-copied" : ""}`}
       onClick={copy}
       aria-label={t("common.copyX", { what: text })}
@@ -231,18 +218,75 @@ export function CopyButton({ text, label, small }: { text: string; label?: strin
  * the whole class of problem, and keeps a sheet above the bottom navigation instead of under it.
  */
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const focusables = () =>
+      Array.from(
+        dialogRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+
+    const raf = requestAnimationFrame(() => {
+      const nodes = focusables();
+      const firstField = nodes.find((n) => n.tagName !== "BUTTON") ?? nodes[0];
+      (firstField ?? dialogRef.current)?.focus({ preventScroll: true });
+    });
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const nodes = focusables();
+      if (nodes.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = nodes[0]!;
+      const last = nodes[nodes.length - 1]!;
+      if (e.shiftKey) {
+        if (document.activeElement === first || !dialogRef.current?.contains(document.activeElement)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !dialogRef.current?.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+      prevFocus?.focus({ preventScroll: true });
+    };
+  }, []);
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="modal"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
         <div className="row spread">
           <h2>{title}</h2>
-          <button className="ghost small" onClick={onClose} aria-label={t("common.close")}>
+          <button type="button" className="ghost small" onClick={onClose} aria-label={t("common.close")}>
             ✕
           </button>
         </div>
@@ -260,13 +304,26 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
  * returns to the trigger.
  */
 export interface MenuItem {
+  id?: string;
   label: string;
   onSelect: () => void;
   danger?: boolean;
   disabled?: boolean;
 }
 
-export function Menu({ label, items, small }: { label?: string; items: MenuItem[]; small?: boolean }) {
+export function Menu({
+  label,
+  ariaLabel,
+  triggerClassName,
+  items,
+  small,
+}: {
+  label?: React.ReactNode;
+  ariaLabel?: string;
+  triggerClassName?: string;
+  items: MenuItem[];
+  small?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
   const [left, setLeft] = useState(false);
@@ -287,10 +344,11 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
 
     // Portal + viewport-fixed placement ensures popovers are never clipped by horizontally
     // scrollable action strips (such as mobile `.mail-actions`) or `.card` overflow boundaries.
-    if (pop && trigger) {
+    const place = () => {
+      if (!pop || !trigger) return;
       const rect = trigger.getBoundingClientRect();
       const popWidth = Math.max(pop.offsetWidth || 196, 196);
-      const bars = Array.from(document.querySelectorAll<HTMLElement>(".mobile-bottom-nav, .sidebar"));
+      const bars = Array.from(document.querySelectorAll<HTMLElement>(".mobile-bottom-nav"));
       const bar = bars
         .map((el) => el.getBoundingClientRect())
         .find((r) => r.height > 0 && r.top > window.innerHeight / 2 && r.bottom >= window.innerHeight - 1);
@@ -313,8 +371,9 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
           : { right: Math.max(8, window.innerWidth - rect.right) }),
         maxHeight,
       });
-      pop.querySelector<HTMLButtonElement>("[role='menuitem']:not([disabled])")?.focus({ preventScroll: true });
-    }
+    };
+    place();
+    pop?.querySelector<HTMLButtonElement>("[role='menuitem']:not([disabled])")?.focus({ preventScroll: true });
 
     const close = () => {
       setOpen(false);
@@ -343,9 +402,13 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
 
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
     };
   }, [open]);
 
@@ -354,8 +417,10 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
   return (
     <div className="menu" ref={wrapRef}>
       <button
+        type="button"
         ref={triggerRef}
-        className={small ? "small" : ""}
+        className={triggerClassName ?? (small ? "small" : "")}
+        aria-label={ariaLabel}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
@@ -379,9 +444,10 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
               maxHeight: coords?.maxHeight,
             }}
           >
-            {items.map((item) => (
+            {items.map((item, idx) => (
               <button
-                key={item.label}
+                type="button"
+                key={item.id ?? `${item.label}-${idx}`}
                 role="menuitem"
                 className={item.danger ? "danger" : ""}
                 disabled={item.disabled}
@@ -420,8 +486,8 @@ export function ConfirmDialog({
     <Modal title={title} onClose={onClose}>
       <div className="muted" style={{ marginBottom: 18 }}>{description}</div>
       <div className="row-end">
-        <button onClick={onClose}>{t("common.cancel")}</button>
-        <button className={danger ? "danger" : "primary"} onClick={onConfirm}>
+        <button type="button" onClick={onClose}>{t("common.cancel")}</button>
+        <button type="button" className={danger ? "danger" : "primary"} onClick={onConfirm}>
           {confirmLabel}
         </button>
       </div>

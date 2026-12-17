@@ -1,11 +1,7 @@
 import { CopyButton } from "../ui";
 import { t } from "../../lib/i18n";
-import {
-  AuthVerdict,
-  type ExtractedCode,
-  type MessageAuth,
-  type VerificationLink,
-} from "@mailvault/shared";
+import { AuthVerdict } from "@mailvault/shared/constants";
+import type { ExtractedCode, MessageAuth, VerificationLink } from "@mailvault/shared";
 
 /**
  * The two things this mailbox exists to surface — a code and a magic link — and the verdict
@@ -77,7 +73,7 @@ export function LinkCard({ link }: { link: VerificationLink }) {
         <CopyButton text={target} label={t("msg.copyLink")} />
         {/* Explicit user action only: never auto-followed, never prefetched. */}
         <a
-          className="small"
+          className="btn small"
           href={target}
           target="_blank"
           rel="noopener noreferrer nofollow"
@@ -87,7 +83,7 @@ export function LinkCard({ link }: { link: VerificationLink }) {
         </a>
         {wrapped && (
           <a
-            className="small ghost"
+            className="btn small ghost"
             href={link.url}
             target="_blank"
             rel="noopener noreferrer nofollow"

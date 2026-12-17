@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, relativeTime, senderName } from "./format";
+import { formatBytes, formatVnd, relativeTime, senderName } from "./format";
 
 describe("formatBytes", () => {
   it("formats common magnitudes", () => {
@@ -27,6 +27,24 @@ describe("relativeTime", () => {
     expect(relativeTime(new Date(now - 5 * 60_000).toISOString())).toBe("5m ago");
     expect(relativeTime(new Date(now - 3 * 3_600_000).toISOString())).toBe("3h ago");
     expect(relativeTime(new Date(now - 2 * 86_400_000).toISOString())).toBe("2d ago");
+  });
+  it("buckets future timestamps without printing just now", () => {
+    const now = Date.now();
+    expect(relativeTime(new Date(now + 10_000).toISOString())).toBe("in 1m");
+    expect(relativeTime(new Date(now + 5 * 60_000).toISOString())).toBe("in 5m");
+    expect(relativeTime(new Date(now + 2 * 3_600_000).toISOString())).toBe("in 2h");
+    expect(relativeTime(new Date(now + 3 * 86_400_000).toISOString())).toBe("in 3d");
+    const far = new Date(now + 14 * 86_400_000).toISOString();
+    expect(relativeTime(far)).not.toBe("just now");
+    expect(relativeTime(far)).toMatch(/\d{4}/);
+  });
+});
+
+describe("formatVnd", () => {
+  it("formats VND amounts with Vietnamese locale separators", () => {
+    expect(formatVnd(0)).toBe("0₫");
+    expect(formatVnd(229_000)).toBe("229.000₫");
+    expect(formatVnd(1_990_000)).toBe("1.990.000₫");
   });
 });
 

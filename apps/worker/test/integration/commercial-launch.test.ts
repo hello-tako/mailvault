@@ -324,7 +324,7 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
     });
     expect(outcome.email).toBe("founder.oauth@gmail.com");
     expect(outcome.sessionToken.startsWith("mv_sess_")).toBe(true);
-    expect(outcome.redirectUrl).toBe("https://mail.tung.codes/#/cloud");
+    expect(outcome.redirectUrl).toBe("https://mail.tung.codes/#/onboarding");
 
     // Replaying the same OAuth state must fail because oauth_states row was atomically deleted
     await expect(
@@ -490,7 +490,12 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       CTX,
     );
     const cookie = { Cookie: `mv_session=${encodeURIComponent(extractCookieValue(regRes.headers.get("set-cookie"), "mv_session"))}` };
+    await DB.prepare(`UPDATE users SET email_verified_at = ?1 WHERE email = 'express@brand.example'`)
+      .bind(new Date().toISOString())
+      .run();
 
+    const custAccId = "11111111111111111111111111111111";
+    const custZoneId = "22222222222222222222222222222222";
     let schemaExecuted = false;
     let workerUploadedAt = 0;
     let catchAllSetAt = 0;
@@ -503,10 +508,11 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       const ok = (result: unknown, extra?: Record<string, unknown>) =>
         Response.json({ success: true, errors: [], messages: [], result, ...extra });
 
-      if (url.includes("/accounts?per_page=")) return ok([{ id: "cf-cust-777", name: "Brand CF" }]);
+      if (url.includes("/tokens/verify")) return ok({ status: "active" });
+      if (url.includes("/accounts?per_page=")) return ok([{ id: custAccId, name: "Brand CF" }]);
       if (url.includes("/zones?")) {
         return ok(
-          [{ id: "z-brand-1", name: "brand.example", status: "active", type: "full", account: { id: "cf-cust-777", name: "Brand CF" } }],
+          [{ id: custZoneId, name: "brand.example", status: "active", type: "full", account: { id: custAccId, name: "Brand CF" } }],
           { result_info: { page: 1, per_page: 50, total_pages: 1, count: 1, total_count: 1 } },
         );
       }
@@ -539,13 +545,17 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       if (url.includes("/email/sending") && method === "POST") {
         return ok({ name: "send.brand.example", enabled: true, tag: "t-send" });
       }
+      if (url.includes("/workers/subdomain") && method === "GET") return ok({ subdomain: "brand-cf" });
+      if (url.includes("/workers/scripts/") && url.endsWith("/subdomain") && method === "POST") {
+        return ok({ enabled: true });
+      }
       if (url.includes("/workers/scripts/") && method === "PUT") {
         workerUploadedAt = ++callSeq;
         return ok({ id: "mail-vault" });
       }
       if (url.includes("/workers/domains") && method === "PUT") {
         const payload = JSON.parse(String(init?.body ?? "{}")) as { zone_id?: string };
-        workersDomainHadZoneId = payload.zone_id === "z-brand-1";
+        workersDomainHadZoneId = payload.zone_id === custZoneId;
         return ok({ hostname: "mail.brand.example" });
       }
       return realFetch(input, init);
@@ -576,7 +586,8 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
     expect(body.domain).toBe("brand.example");
     expect(body.primaryAlias).toBe("hello@brand.example");
     expect(body.d1DatabaseId).toBe("cust-d1-777");
-    expect(body.mailboxUrl).toContain("https://mail.brand.example/?key=");
+    expect(body.mailboxUrl).toBe("https://mail.brand.example");
+    expect((body as { oneTimeAccessKey?: string | null }).oneTimeAccessKey).toBeTruthy();
     expect(schemaExecuted).toBe(true);
     expect(workerUploadedAt).toBeGreaterThan(0);
     expect(catchAllSetAt).toBeGreaterThan(workerUploadedAt);
@@ -613,7 +624,12 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       CTX,
     );
     const cookie = { Cookie: `mv_session=${encodeURIComponent(extractCookieValue(regRes.headers.get("set-cookie"), "mv_session"))}` };
+    await DB.prepare(`UPDATE users SET email_verified_at = ?1 WHERE email = 'free@indie.example'`)
+      .bind(new Date().toISOString())
+      .run();
 
+    const freeAccId = "33333333333333333333333333333333";
+    const freeZoneId = "44444444444444444444444444444444";
     let uploadedMetadataBindings: Array<{ type?: string; name?: string }> = [];
     const customerMessages: Array<Record<string, unknown>> = [
       {
@@ -647,10 +663,11 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       const fail = (status: number, message: string) =>
         Response.json({ success: false, errors: [{ message }], messages: [], result: null }, { status });
 
-      if (url.includes("/accounts?per_page=")) return ok([{ id: "cf-free-1", name: "Indie Free CF" }]);
+      if (url.includes("/tokens/verify")) return ok({ status: "active" });
+      if (url.includes("/accounts?per_page=")) return ok([{ id: freeAccId, name: "Indie Free CF" }]);
       if (url.includes("/zones?")) {
         return ok(
-          [{ id: "z-indie-1", name: "indie.example", status: "active", type: "full", account: { id: "cf-free-1", name: "Indie Free CF" } }],
+          [{ id: freeZoneId, name: "indie.example", status: "active", type: "full", account: { id: freeAccId, name: "Indie Free CF" } }],
           { result_info: { page: 1, per_page: 50, total_pages: 1, count: 1, total_count: 1 } },
         );
       }
@@ -702,6 +719,10 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       }
       if (url.includes("/email/routing/enable") && method === "POST") return ok({ enabled: true });
       if (url.includes("/email/routing") && method === "GET") return ok({ enabled: false, status: "unconfigured" });
+      if (url.includes("/workers/subdomain") && method === "GET") return ok({ subdomain: "indie-cf" });
+      if (url.includes("/workers/scripts/") && url.endsWith("/subdomain") && method === "POST") {
+        return ok({ enabled: true });
+      }
       if (url.includes("/workers/scripts/") && method === "PUT") {
         const fd = init?.body as FormData;
         const metaPart = fd?.get("metadata") as Blob | null;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import type { MessageCounters } from "@mailvault/shared";
 import { api } from "../../lib/api";
 import { useAsync } from "../../lib/useAsync";
 import { selectableMailboxes } from "../../lib/mailboxes";
@@ -18,15 +19,30 @@ import { IconGlobe, IconInbox } from "../Icons";
  * Only domains that can actually receive are offered: an empty list for a broken mailbox is a
  * mystery, while a missing entry with a reason on the Domains screen is not.
  */
-export function MailboxRail({ current }: { current?: string }) {
+export function MailboxRail({
+  current,
+  counters: externalCounters,
+}: {
+  current?: string;
+  counters?: MessageCounters | null;
+}) {
   const domains = useAsync(() => api.listDomains(), []);
-  const counters = useAsync(() => api.messageCounters(), []);
+  const fetchedCounters = useAsync(
+    () => (externalCounters !== undefined ? Promise.resolve(externalCounters) : api.messageCounters()),
+    [externalCounters !== undefined],
+  );
+  const countersData = externalCounters !== undefined ? externalCounters : fetchedCounters.data;
 
   useEffect(() => {
-    const refresh = () => counters.reload();
+    if (externalCounters !== undefined) return;
+    const refresh = () => fetchedCounters.reload();
     window.addEventListener(NEW_MAIL_EVENT, refresh);
-    return () => window.removeEventListener(NEW_MAIL_EVENT, refresh);
-  }, [counters.reload]);
+    window.addEventListener("mailvault:counters-changed", refresh);
+    return () => {
+      window.removeEventListener(NEW_MAIL_EVENT, refresh);
+      window.removeEventListener("mailvault:counters-changed", refresh);
+    };
+  }, [externalCounters !== undefined, fetchedCounters.reload]);
 
   const mailboxes = useMemo(
     () =>
@@ -38,21 +54,26 @@ export function MailboxRail({ current }: { current?: string }) {
   );
 
   if (mailboxes.length === 0) return null;
-  const totalUnread = counters.data?.inbox.unread ?? 0;
+  const totalUnread = countersData?.inbox.unread ?? 0;
 
   return (
     <nav className="rail-mailboxes" aria-label={t("rail.mailboxes")}>
       <span className="rail-heading">{t("rail.mailboxes")}</span>
       <ul>
         <li>
-          <button type="button" className={current ? "" : "active"} onClick={() => navigate("/inbox")}>
+          <button
+            type="button"
+            className={current ? "" : "active"}
+            aria-current={current ? undefined : "page"}
+            onClick={() => navigate("/inbox")}
+          >
             <IconInbox size={14} />
             <span className="mbx-name">{t("inbox.allMailboxes")}</span>
             {totalUnread > 0 ? <span className="mbx-count">{totalUnread}</span> : null}
           </button>
         </li>
         {mailboxes.map((m) => {
-          const unread = counters.data?.mailboxes.find((b) => b.domainId === m.domainId)?.unread ?? 0;
+          const unread = countersData?.mailboxes.find((b) => b.domainId === m.domainId)?.unread ?? 0;
           return (
             <li key={m.domainId}>
               <button

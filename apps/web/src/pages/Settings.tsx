@@ -7,16 +7,25 @@ import { THEME_CHOICES, setTheme, themeName, useTheme, type ThemeChoice } from "
 import { insightsOpen, setInsightsOpen } from "../lib/insights";
 import { Link } from "../lib/router";
 import { IconAuto, IconMoon, IconSun } from "../components/Icons";
+import { ErrorBanner } from "../components/ui";
 
 type Status = { tone: "ok" | "error"; text: string } | null;
 
 const errText = (e: unknown) =>
   e instanceof ApiClientError ? e.message : e instanceof Error ? e.message : t("set.requestFailed");
 
-function AppearanceCard() {
+function readDensity(): "cozy" | "compact" {
+  try {
+    return localStorage.getItem("mailvault-density") === "compact" ? "compact" : "cozy";
+  } catch {
+    return "cozy";
+  }
+}
+
+function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
   const current = lang();
   const { choice } = useTheme();
-  const [, setDensity] = useState(localStorage.getItem("mailvault-density") ?? "cozy");
+  const [density, setDensity] = useState<"cozy" | "compact">(readDensity);
   const [insights, setInsights] = useState(() => insightsOpen());
 
   return (
@@ -65,59 +74,68 @@ function AppearanceCard() {
         </div>
       </div>
 
-      <div className="setting-row">
-        <span className="label">
-          <b>{t("set.density")}</b>
-          <span className="faint" style={{ fontSize: 13 }}>
-            {t("set.densityCozy")} / {t("set.densityCompact")}
-          </span>
-        </span>
-        <div className="seg" role="group" aria-label={t("set.density")}>
-          {(["cozy", "compact"] as const).map((d) => (
-            <button
-              key={d}
-              type="button"
-              aria-pressed={(localStorage.getItem("mailvault-density") ?? "cozy") === d}
-              className={(localStorage.getItem("mailvault-density") ?? "cozy") === d ? "active" : ""}
-              onClick={() => {
-                localStorage.setItem("mailvault-density", d);
-                setDensity(d);
-              }}
-            >
-              {t(d === "cozy" ? "set.densityCozy" : "set.densityCompact")}
-            </button>
-          ))}
-        </div>
-      </div>
+      {!controlPlaneOnly ? (
+        <>
+          <div className="setting-row">
+            <span className="label">
+              <b>{t("set.density")}</b>
+              <span className="faint" style={{ fontSize: 13 }}>
+                {t("set.densityCozy")} / {t("set.densityCompact")}
+              </span>
+            </span>
+            <div className="seg" role="group" aria-label={t("set.density")}>
+              {(["cozy", "compact"] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={density === d}
+                  className={density === d ? "active" : ""}
+                  onClick={() => {
+                    try {
+                      localStorage.setItem("mailvault-density", d);
+                    } catch {
+                      /* ignore storage errors */
+                    }
+                    setDensity(d);
+                    window.dispatchEvent(new CustomEvent("mailvault:density-changed"));
+                  }}
+                >
+                  {t(d === "cozy" ? "set.densityCozy" : "set.densityCompact")}
+                </button>
+              ))}
+            </div>
+          </div>
 
-      <div className="setting-row">
-        <span className="label">
-          <b>{t("set.insightsTitle")}</b>
-          <span className="faint" style={{ fontSize: 13 }}>{t("set.insightsHint")}</span>
-        </span>
-        <div className="seg" role="group" aria-label={t("set.insightsLabel")}>
-          <button
-            type="button"
-            className={!insights ? "active" : ""}
-            onClick={() => {
-              setInsights(false);
-              setInsightsOpen(false);
-            }}
-          >
-            {t("set.insightsFold")}
-          </button>
-          <button
-            type="button"
-            className={insights ? "active" : ""}
-            onClick={() => {
-              setInsights(true);
-              setInsightsOpen(true);
-            }}
-          >
-            {t("set.insightsOpen")}
-          </button>
-        </div>
-      </div>
+          <div className="setting-row">
+            <span className="label">
+              <b>{t("set.insightsTitle")}</b>
+              <span className="faint" style={{ fontSize: 13 }}>{t("set.insightsHint")}</span>
+            </span>
+            <div className="seg" role="group" aria-label={t("set.insightsLabel")}>
+              <button
+                type="button"
+                className={!insights ? "active" : ""}
+                onClick={() => {
+                  setInsights(false);
+                  setInsightsOpen(false);
+                }}
+              >
+                {t("set.insightsFold")}
+              </button>
+              <button
+                type="button"
+                className={insights ? "active" : ""}
+                onClick={() => {
+                  setInsights(true);
+                  setInsightsOpen(true);
+                }}
+              >
+                {t("set.insightsOpen")}
+              </button>
+            </div>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -125,13 +143,25 @@ function AppearanceCard() {
 function NotificationsCard() {
   const [state, setState] = useState<PushState | null>(null);
   const [server, setServer] = useState<{ enabled: boolean; subscriptions: number } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
 
   const refresh = useCallback(async () => {
-    const [local, remote] = await Promise.all([pushState(), api.pushStatus().catch(() => null)]);
-    setState(local);
-    setServer(remote);
+    setLoading(true);
+    setLoadError(null);
+    const [localRes, remoteRes] = await Promise.allSettled([pushState(), api.pushStatus()]);
+    if (localRes.status === "fulfilled") setState(localRes.value);
+    else setState(null);
+    if (remoteRes.status === "fulfilled") setServer(remoteRes.value);
+    else setServer(null);
+    if (localRes.status === "rejected") {
+      setLoadError(errText(localRes.reason));
+    } else if (remoteRes.status === "rejected") {
+      setLoadError(errText(remoteRes.reason));
+    }
+    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -154,6 +184,23 @@ function NotificationsCard() {
 
   const subscribed = !!state?.subscribed;
   const configured = server?.enabled ?? false;
+  const unsupported = state?.support === "unsupported";
+  const insecure = state?.support === "insecure";
+  const denied = state?.permission === "denied";
+  const disabledReason =
+    loading && !state && !server
+      ? t("common.loading")
+      : loadError
+        ? loadError
+        : unsupported
+          ? t("push.unsupported")
+          : insecure
+            ? t("push.insecure")
+            : denied
+              ? t("push.declined")
+              : !configured
+                ? t("push.notConfigured")
+                : null;
 
   return (
     <div className="card">
@@ -169,10 +216,10 @@ function NotificationsCard() {
             <button
               type="button"
               className="primary small"
-              disabled={busy || !configured}
+              disabled={busy || Boolean(disabledReason)}
               onClick={() => void run(enablePush)}
             >
-              {t("set.turnOn")}
+              {busy ? t("common.working") : t("set.turnOn")}
             </button>
           ) : (
             <>
@@ -205,8 +252,25 @@ function NotificationsCard() {
         </div>
       </div>
 
+      {!subscribed && disabledReason && !loadError ? (
+        <p className="field-hint" style={{ margin: "10px 0 0" }}>
+          {disabledReason}
+        </p>
+      ) : null}
+
+      {loadError ? (
+        <div className="mt">
+          <ErrorBanner message={loadError} />
+        </div>
+      ) : null}
+
       {status ? (
-        <div className={`banner ${status.tone === "ok" ? "ok" : "error"} mt`}>{status.text}</div>
+        <div
+          className={`banner ${status.tone === "ok" ? "ok" : "error"} mt`}
+          role={status.tone === "error" ? "alert" : "status"}
+        >
+          {status.text}
+        </div>
       ) : null}
     </div>
   );
@@ -233,7 +297,7 @@ export function Settings() {
           </Link>
         </div>
 
-        <AppearanceCard />
+        <AppearanceCard controlPlaneOnly={controlPlaneOnly} />
         {session && !controlPlaneOnly ? <NotificationsCard /> : null}
       </div>
     </div>

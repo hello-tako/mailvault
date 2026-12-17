@@ -9,6 +9,7 @@ import {
   addPasskey,
   consumeChallenge,
   findPasskeyByCredential,
+  getOrCreatePasskeyUserId,
   listPasskeys,
   newChallenge,
   newGrant,
@@ -39,6 +40,7 @@ const CredentialResponse = z.object({
 const AssertionResponse = z.object({
   response: z.record(z.string(), z.unknown()),
   challenge: z.string().min(1),
+  operation: z.string().trim().min(1).max(64).optional(),
 });
 
 /**
@@ -52,7 +54,13 @@ export async function requireStepUp(
   c: Context<AppEnv>,
   operation: Parameters<typeof requireIrreversibleStepUp>[2] = "alias.purge",
 ): Promise<void> {
-  return requireIrreversibleStepUp(c.env.DB, c.req.header(STEP_UP_HEADER), operation);
+  const actor = c.get("actor");
+  return requireIrreversibleStepUp(
+    c.env.DB,
+    c.req.header(STEP_UP_HEADER),
+    operation,
+    actor ? { actorEmail: actor.email, sessionId: actor.sessionId ?? null } : undefined,
+  );
 }
 
 async function challengeFor(c: Context<AppEnv>, kind: "register" | "assert"): Promise<string> {
@@ -94,11 +102,13 @@ export const securityRoute = new Hono<AppEnv>()
     const existing = await listPasskeys(c.env.DB);
     // Once one passkey exists, adding another is itself a sensitive operation.
     if (existing.length > 0) await requireStepUp(c, "passkey.enroll");
+    const actor = actorOf(c);
     const challenge = await challengeFor(c, "register");
-    const options = await registrationOptions(rp, actorOf(c).email, existing);
+    const userId = await getOrCreatePasskeyUserId(c.env.DB, actor.email, existing);
+    const options = await registrationOptions(rp, actor.email, existing, userId);
     options.challenge = challenge;
     log.info("passkey_registration_started", {
-      actor: actorOf(c).email,
+      actor: actor.email,
       replacing: existing.length,
     });
     return c.json({ options, challenge });
@@ -122,12 +132,16 @@ export const securityRoute = new Hono<AppEnv>()
     if (existing.some((p) => p.credentialId === verified.credentialId)) {
       throw badRequest("That passkey is already registered here.");
     }
+    const actor = actorOf(c);
+    const userId = await getOrCreatePasskeyUserId(c.env.DB, actor.email, existing);
     const stored = await addPasskey(c.env.DB, {
       credentialId: verified.credentialId,
       publicKey: verified.publicKey,
       counter: verified.counter,
       transports: verified.transports,
       deviceLabel: body.deviceLabel?.trim() || null,
+      userId,
+      rpId: rp.rpID,
       requireEmptyTable: !hadKeys,
     });
     if (!stored) {
@@ -175,13 +189,21 @@ export const securityRoute = new Hono<AppEnv>()
 
     const passkey = await findPasskeyByCredential(c.env.DB, raw.id);
     if (!passkey) throw badRequest("That passkey is not registered here.");
+    if (passkey.rpId && passkey.rpId.toLowerCase() !== rp.rpID.toLowerCase()) {
+      throw badRequest("This passkey belongs to a different hostname");
+    }
 
     const verified = await verifyAssertion(rp, body.response as never, expected, passkey);
     if (!verified.ok) throw badRequest(verified.reason);
 
     await touchPasskey(c.env.DB, passkey.id, verified.newCounter);
-    const grant = await newGrant(c.env.DB, GRANT_TTL_MS);
-    log.info("step_up_granted", { actor: actorOf(c).email, passkeyId: passkey.id });
+    const actor = actorOf(c);
+    const grant = await newGrant(c.env.DB, GRANT_TTL_MS, {
+      actorEmail: actor.email,
+      sessionId: actor.sessionId ?? null,
+      operation: body.operation ?? null,
+    });
+    log.info("step_up_granted", { actor: actor.email, passkeyId: passkey.id });
     // Shown once, and only its hash is stored.
     return c.json({
       token: grant.token,

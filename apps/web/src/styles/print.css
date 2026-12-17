@@ -1,0 +1,121 @@
+/*
+ * MailVault Workspace — Print Stylesheet v5
+ * Hides all navigation, chrome, lists, overlays, and controls so the active message
+ * or document prints cleanly at full width on white paper.
+ */
+
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  .gmail-topbar,
+  .gmail-rail,
+  .drawer-backdrop,
+  .mobile-bottom-nav,
+  .mobile-compose-fab,
+  .toast-host,
+  .toast,
+  .compose-dock,
+  .inbox-bar,
+  .cat-tabs,
+  .bulkbar,
+  .inbox-split .inbox-pane-list,
+  .reader-bar,
+  .mail-actions,
+  .body-tools,
+  .pager,
+  .verify-strip,
+  .console-nav,
+  .mkt-nav,
+  .mkt-footer,
+  .mkt-mobile-drawer,
+  .auth-topbar-mini,
+  .auth-footer-links,
+  .palette-backdrop,
+  .modal-backdrop,
+  .menu-pop,
+  .byoc-split .byoc-list-pane,
+  .byoc-reader-bar,
+  .card.unsubscribe,
+  .actions,
+  .head-actions,
+  .entity-toggle,
+  .entity-actions,
+  button,
+  .btn,
+  .button,
+  .icon-btn {
+    display: none;
+  }
+
+  html,
+  body,
+  .gmail-shell,
+  .gmail-body,
+  .gmail-main,
+  .gmail-sheet,
+  .inbox-split,
+  .inbox-split.has-open,
+  .inbox-pane-reader,
+  .reader-shell,
+  .reader-content,
+  .byoc-split,
+  .byoc-split.has-selection .byoc-reader-pane,
+  .byoc-reader-pane,
+  .byoc-reader-body,
+  .console-layout,
+  .console-content,
+  .page,
+  .card,
+  .text-body {
+    display: block;
+    position: static;
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: #ffffff;
+    color: #000000;
+    overflow: visible;
+  }
+
+  .reader-subject {
+    font-size: 20pt;
+    margin-bottom: 8pt;
+    color: #000000;
+  }
+
+  .muted,
+  .faint {
+    color: #333333;
+  }
+
+  .email-frame {
+    border: 0;
+    border-radius: 0;
+    min-height: 500px;
+    height: auto;
+    background: #ffffff;
+  }
+
+  a {
+    color: #000000;
+    text-decoration: underline;
+  }
+
+  pre,
+  blockquote,
+  .code-card,
+  .link-card,
+  .thread-stack-card,
+  .attach {
+    break-inside: avoid;
+  }
+}

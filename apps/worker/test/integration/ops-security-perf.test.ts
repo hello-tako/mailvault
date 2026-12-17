@@ -168,7 +168,7 @@ describe("observability, ops status, caching & cost guardrails", () => {
     ]);
 
     const cleaned = await sweepExpiredAuthArtifacts(db);
-    expect(cleaned).toEqual({ sessions: 1, authTokens: 1, oauthStates: 1, rateLimits: 1 });
+    expect(cleaned).toMatchObject({ sessions: 1, authTokens: 1, oauthStates: 1, rateLimits: 1 });
   });
 });
 

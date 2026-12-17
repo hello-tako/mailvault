@@ -29,7 +29,7 @@ function securityHeaders(env: Env | undefined, url: string): Array<[string, stri
       [
         "default-src 'self'",
         "base-uri 'none'",
-        "object-src 'none'",
+        "object-src blob:", // verified same-origin %PDF- blob previews in <object>
         "frame-ancestors 'none'",
         "form-action 'none'",
         "script-src 'self'",

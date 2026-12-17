@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 /**
  * One panel of a message that explains rather than shows: the links it carries, the evidence
@@ -19,8 +19,17 @@ export function Fold({
   open: boolean;
   children: ReactNode;
 }) {
+  const [isOpen, setIsOpen] = useState(open);
+  useEffect(() => {
+    setIsOpen(open);
+  }, [open]);
+
   return (
-    <details className="fold" open={open}>
+    <details
+      className="fold"
+      open={isOpen}
+      onToggle={(e) => setIsOpen(e.currentTarget.open)}
+    >
       <summary>
         {title}
         {count ? <span className="fold-n">{count}</span> : null}

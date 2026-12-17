@@ -9,6 +9,7 @@ import type { AppEnv } from "../app-env";
 import { isDataPlaneOwner } from "../auth";
 import { ensureWorkspaceForActor } from "../db/saas";
 import { forbidden } from "../lib/errors";
+import { assertFeatureEntitlement } from "../saas/entitlements";
 import {
   deployWorkerBundleToCustomer,
   getWorkspaceFleetNode,
@@ -55,15 +56,22 @@ export const fleetRoute = new Hono<AppEnv>()
   .post("/api/fleet/releases", async (c) => {
     requirePlatformOperator(c);
     await requireOwnerOrAdmin(c);
-    const input = await readJson(c, PublishFleetReleaseInputSchema);
+    const input = await readJson(c, PublishFleetReleaseInputSchema, 6 * 1024 * 1024);
     const release = await publishFleetRelease(c.env, input);
     return c.json(release, 201);
   })
 
   .post("/api/fleet/deploy", async (c) => {
+    const actor = actorOf(c);
     const ws = await requireOwnerOrAdmin(c);
     const input = await readJson(c, FleetDeployInputSchema);
-    const report = await deployWorkerBundleToCustomer(c.env, ws.id, input);
+    if (input.version) {
+      await assertFeatureEntitlement(c.env, ws.id, actor, "byocFleetAutoUpdate");
+    }
+    const report = await deployWorkerBundleToCustomer(c.env, ws.id, {
+      ...input,
+      isDataPlaneOwner: isDataPlaneOwner(c.env, actor),
+    });
     return c.json(report, 200);
   })
 

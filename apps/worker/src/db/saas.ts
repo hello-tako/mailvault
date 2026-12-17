@@ -1,5 +1,10 @@
-import type { WorkspacePlan, WorkspaceRole } from "@mailvault/shared";
-import { conflict, forbidden, unauthorized } from "../lib/errors";
+import type {
+  SaasSessionItem,
+  WorkspaceInvitationView,
+  WorkspacePlan,
+  WorkspaceRole,
+} from "@mailvault/shared";
+import { badRequest, conflict, forbidden, notFound, unauthorized } from "../lib/errors";
 import { newId, nowIso, randomToken } from "../lib/util";
 import {
   hashPassword,
@@ -15,8 +20,16 @@ export interface SaasUserRecord {
   displayName: string | null;
   status: string;
   emailVerifiedAt?: string | null;
+  hasPassword?: boolean;
   avatarUrl?: string | null;
   createdAt: string;
+}
+
+export async function hashIpHint(rawIp: string | null | undefined): Promise<string | null> {
+  const trimmed = rawIp?.trim();
+  if (!trimmed) return null;
+  const digest = await sha256HexToken(`mv-ip-v1:${trimmed}`);
+  return digest.slice(0, 16);
 }
 
 export interface SaasWorkspaceRecord {
@@ -60,6 +73,7 @@ export async function registerSaasAccount(
     displayName?: string | null;
     workspaceName?: string | null;
     mode?: "BYOC" | "SELF_HOSTED";
+    hasPassword?: boolean;
   },
 ): Promise<{ user: SaasUserRecord; workspace: SaasWorkspaceRecord }> {
   const email = input.email.trim().toLowerCase();
@@ -79,15 +93,16 @@ export async function registerSaasAccount(
   const slug = `${slugifyWorkspace(workspaceName)}-${workspaceId.slice(0, 6)}`;
   const { hash, salt } = await hashPassword(input.password);
   const mode = input.mode ?? "BYOC";
+  const hasPassword = input.hasPassword === false ? 0 : 1;
 
   try {
     await db.batch([
       db
         .prepare(
-          `INSERT INTO users (id, email, display_name, password_hash, password_salt, status, created_at, updated_at, last_login_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, 'ACTIVE', ?6, ?6, ?6)`,
+          `INSERT INTO users (id, email, display_name, password_hash, password_salt, has_password, status, created_at, updated_at, last_login_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'ACTIVE', ?7, ?7, ?7)`,
         )
-        .bind(userId, email, displayName, hash, salt, now),
+        .bind(userId, email, displayName, hash, salt, hasPassword, now),
       db
         .prepare(
           `INSERT INTO workspaces (id, slug, name, owner_user_id, plan, mode, created_at, updated_at)
@@ -110,7 +125,7 @@ export async function registerSaasAccount(
   }
 
   return {
-    user: { id: userId, email, displayName, status: "ACTIVE", createdAt: now },
+    user: { id: userId, email, displayName, status: "ACTIVE", hasPassword: Boolean(hasPassword), createdAt: now },
     workspace: {
       id: workspaceId,
       slug,
@@ -132,7 +147,7 @@ export async function authenticateSaasUser(
   const email = input.email.trim().toLowerCase();
   const row = await db
     .prepare(
-      `SELECT id, email, display_name, password_hash, password_salt, status, created_at
+      `SELECT id, email, display_name, password_hash, password_salt, has_password, email_verified_at, status, created_at
          FROM users WHERE email = ?1`,
     )
     .bind(email)
@@ -142,12 +157,14 @@ export async function authenticateSaasUser(
       display_name: string | null;
       password_hash: string;
       password_salt: string;
+      has_password: number | null;
+      email_verified_at: string | null;
       status: string;
       created_at: string;
     }>();
 
-  if (!row) {
-    // Burn identical PBKDF2 work on unknown emails to prevent user enumeration timing leaks.
+  if (!row || row.has_password === 0) {
+    // Burn identical PBKDF2 work on unknown / passwordless emails to prevent enumeration timing leaks.
     await hashPassword(input.password, DUMMY_SALT);
     throw unauthorized("Invalid email or password.");
   }
@@ -193,6 +210,8 @@ export async function authenticateSaasUser(
       email: row.email,
       displayName: row.display_name,
       status: row.status,
+      emailVerifiedAt: row.email_verified_at,
+      hasPassword: row.has_password !== 0,
       createdAt: row.created_at,
     },
     workspace: {
@@ -223,6 +242,7 @@ export async function createSaasSession(
   const ttlMs = (input.ttlDays ?? 14) * 24 * 60 * 60 * 1000;
   const expiresAt = new Date(Date.now() + ttlMs).toISOString();
 
+  const ipDigest = await hashIpHint(input.ipHint);
   await db
     .prepare(
       `INSERT INTO user_sessions
@@ -235,7 +255,7 @@ export async function createSaasSession(
       input.userId,
       input.workspaceId,
       (input.userAgent ?? "").slice(0, 256) || null,
-      input.ipHint ?? null,
+      ipDigest,
       expiresAt,
       now,
     )
@@ -317,6 +337,53 @@ export async function verifySaasSessionToken(
       role: row.role,
     },
   };
+}
+
+export async function listUserSessions(
+  db: D1Database,
+  userId: string,
+  currentSessionId?: string | null,
+): Promise<SaasSessionItem[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, user_agent, ip_hint, created_at, last_seen_at, expires_at
+         FROM user_sessions
+        WHERE user_id = ?1 AND revoked_at IS NULL AND expires_at > ?2
+        ORDER BY last_seen_at DESC LIMIT 50`,
+    )
+    .bind(userId, nowIso())
+    .all<{
+      id: string;
+      user_agent: string | null;
+      ip_hint: string | null;
+      created_at: string;
+      last_seen_at: string;
+      expires_at: string;
+    }>();
+  return (results ?? []).map((r) => ({
+    id: r.id,
+    current: Boolean(currentSessionId && r.id === currentSessionId),
+    userAgent: r.user_agent,
+    ipHint: r.ip_hint,
+    createdAt: r.created_at,
+    lastSeenAt: r.last_seen_at,
+    expiresAt: r.expires_at,
+  }));
+}
+
+export async function revokeUserSessionById(
+  db: D1Database,
+  userId: string,
+  sessionId: string,
+): Promise<boolean> {
+  const res = await db
+    .prepare(
+      `UPDATE user_sessions SET revoked_at = ?3
+        WHERE id = ?1 AND user_id = ?2 AND revoked_at IS NULL`,
+    )
+    .bind(sessionId, userId, nowIso())
+    .run();
+  return Number(res.meta.changes ?? 0) > 0;
 }
 
 export async function revokeSaasSession(db: D1Database, rawToken: string): Promise<boolean> {
@@ -405,14 +472,51 @@ export async function ensureWorkspaceForActor(
   }
 
   // Bootstrap a deterministic self-hosted workspace for Cloudflare Access / dev-bypass actors.
-  const created = await registerSaasAccount(db, {
-    email,
-    password: `access-federated-${newId()}-${newId()}`,
-    displayName: email.split("@")[0] || "Owner",
-    workspaceName: "Primary MailVault",
-    mode: "SELF_HOSTED",
-  });
-  return created.workspace;
+  // Retry lookup once on concurrent first-time creation conflict.
+  try {
+    const created = await registerSaasAccount(db, {
+      email,
+      password: `access-federated-${newId()}-${newId()}`,
+      displayName: email.split("@")[0] || "Owner",
+      workspaceName: "Primary MailVault",
+      mode: "SELF_HOSTED",
+      hasPassword: false,
+    });
+    return created.workspace;
+  } catch (err) {
+    const retry = await db
+      .prepare(
+        `SELECT w.id, w.slug, w.name, w.owner_user_id, w.plan, w.mode, m.role
+           FROM users u
+           JOIN workspace_members m ON m.user_id = u.id
+           JOIN workspaces w ON w.id = m.workspace_id
+          WHERE u.email = ?1
+          ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, m.created_at ASC
+          LIMIT 1`,
+      )
+      .bind(email)
+      .first<{
+        id: string;
+        slug: string;
+        name: string;
+        owner_user_id: string;
+        plan: WorkspacePlan;
+        mode: "BYOC" | "SELF_HOSTED";
+        role: WorkspaceRole;
+      }>();
+    if (retry) {
+      return {
+        id: retry.id,
+        slug: retry.slug,
+        name: retry.name,
+        ownerUserId: retry.owner_user_id,
+        plan: retry.plan,
+        mode: retry.mode,
+        role: retry.role,
+      };
+    }
+    throw err;
+  }
 }
 
 export async function listWorkspaceMembers(
@@ -444,38 +548,279 @@ export async function listWorkspaceMembers(
   }));
 }
 
-export async function addWorkspaceMember(
+export async function listWorkspaceInvitations(
   db: D1Database,
   workspaceId: string,
-  input: { email: string; password?: string; displayName?: string; role: WorkspaceRole },
-): Promise<{ userId: string; email: string; role: WorkspaceRole }> {
+): Promise<WorkspaceInvitationView[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, email, display_name, role, expires_at, created_at
+         FROM workspace_invitations
+        WHERE workspace_id = ?1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?2
+        ORDER BY created_at DESC LIMIT 100`,
+    )
+    .bind(workspaceId, nowIso())
+    .all<{
+      id: string;
+      email: string;
+      display_name: string | null;
+      role: "admin" | "member";
+      expires_at: string;
+      created_at: string;
+    }>();
+  return (results ?? []).map((r) => ({
+    id: r.id,
+    email: r.email,
+    displayName: r.display_name,
+    role: r.role,
+    expiresAt: r.expires_at,
+    createdAt: r.created_at,
+  }));
+}
+
+/**
+ * Create a 72-hour expiring invitation token instead of pre-creating accounts with caller-chosen
+ * passwords or silently attaching existing users without consent.
+ */
+export async function createWorkspaceInvitation(
+  db: D1Database,
+  workspaceId: string,
+  invitedByUserId: string,
+  input: { email: string; displayName?: string; role: "admin" | "member" },
+): Promise<{ invitation: WorkspaceInvitationView; rawToken: string }> {
   const email = input.email.trim().toLowerCase();
+  const existingMember = await db
+    .prepare(
+      `SELECT m.user_id FROM workspace_members m
+         JOIN users u ON u.id = m.user_id
+        WHERE m.workspace_id = ?1 AND u.email = ?2 LIMIT 1`,
+    )
+    .bind(workspaceId, email)
+    .first<{ user_id: string }>();
+  if (existingMember) {
+    throw conflict("This email is already a member of the workspace.");
+  }
+
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const expiresAt = new Date(nowMs + 72 * 60 * 60_000).toISOString();
+  const id = newId();
+  const rawToken = `mv_inv_${randomToken(32)}`;
+  const tokenHash = await sha256HexToken(rawToken);
+  const displayName = input.displayName?.trim() || null;
+
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE workspace_invitations SET revoked_at = ?3
+          WHERE workspace_id = ?1 AND email = ?2 AND accepted_at IS NULL AND revoked_at IS NULL`,
+      )
+      .bind(workspaceId, email, now),
+    db
+      .prepare(
+        `INSERT INTO workspace_invitations
+           (id, workspace_id, email, display_name, role, token_hash, invited_by, expires_at, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+      )
+      .bind(id, workspaceId, email, displayName, input.role, tokenHash, invitedByUserId, expiresAt, now),
+  ]);
+
+  return {
+    invitation: { id, email, displayName, role: input.role, expiresAt, createdAt: now },
+    rawToken,
+  };
+}
+
+export async function revokeWorkspaceInvitation(
+  db: D1Database,
+  workspaceId: string,
+  invitationId: string,
+): Promise<boolean> {
+  const res = await db
+    .prepare(
+      `UPDATE workspace_invitations SET revoked_at = ?3
+        WHERE id = ?1 AND workspace_id = ?2 AND accepted_at IS NULL AND revoked_at IS NULL`,
+    )
+    .bind(invitationId, workspaceId, nowIso())
+    .run();
+  return Number(res.meta.changes ?? 0) > 0;
+}
+
+export async function acceptWorkspaceInvitation(
+  db: D1Database,
+  rawToken: string,
+  opts: { authenticatedUserId?: string; password?: string; displayName?: string },
+): Promise<{ user: SaasUserRecord; workspaceId: string; role: WorkspaceRole }> {
+  const tokenHash = await sha256HexToken(rawToken.trim());
   const now = nowIso();
-  let user = await db
-    .prepare(`SELECT id, email FROM users WHERE email = ?1`)
-    .bind(email)
-    .first<{ id: string; email: string }>();
-  if (!user) {
+  const inv = await db
+    .prepare(
+      `SELECT id, workspace_id, email, display_name, role
+         FROM workspace_invitations
+        WHERE token_hash = ?1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?2
+        LIMIT 1`,
+    )
+    .bind(tokenHash, now)
+    .first<{
+      id: string;
+      workspace_id: string;
+      email: string;
+      display_name: string | null;
+      role: "admin" | "member";
+    }>();
+  if (!inv) {
+    throw badRequest("Invitation link is invalid or has expired.");
+  }
+
+  let userRow = await db
+    .prepare(`SELECT id, email, display_name, status, email_verified_at, has_password, created_at FROM users WHERE email = ?1 LIMIT 1`)
+    .bind(inv.email)
+    .first<{
+      id: string;
+      email: string;
+      display_name: string | null;
+      status: string;
+      email_verified_at: string | null;
+      has_password: number | null;
+      created_at: string;
+    }>();
+
+  if (userRow) {
+    if (opts.authenticatedUserId && opts.authenticatedUserId !== userRow.id) {
+      throw forbidden("This invitation belongs to a different email address.");
+    }
+    if (!opts.authenticatedUserId) {
+      throw unauthorized("Sign in to your existing account to accept this workspace invitation.");
+    }
+  } else {
+    if (!opts.password || opts.password.length < 8) {
+      throw badRequest("A password of at least 8 characters is required to accept this invitation.");
+    }
     const userId = newId();
-    const { hash, salt } = await hashPassword(input.password || `invite-${newId()}`);
+    const { hash, salt } = await hashPassword(opts.password);
+    const displayName = opts.displayName?.trim() || inv.display_name || inv.email.split("@")[0] || "Member";
     await db
       .prepare(
-        `INSERT INTO users (id, email, display_name, password_hash, password_salt, status, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'ACTIVE', ?6, ?6)`,
+        `INSERT INTO users (id, email, display_name, password_hash, password_salt, has_password, email_verified_at, status, created_at, updated_at, last_login_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, 'ACTIVE', ?6, ?6, ?6)`,
       )
-      .bind(userId, email, input.displayName?.trim() || email.split("@")[0] || "Member", hash, salt, now)
+      .bind(userId, inv.email, displayName, hash, salt, now)
       .run();
-    user = { id: userId, email };
+    userRow = {
+      id: userId,
+      email: inv.email,
+      display_name: displayName,
+      status: "ACTIVE",
+      email_verified_at: now,
+      has_password: 1,
+      created_at: now,
+    };
   }
+
+  const consume = await db
+    .prepare(
+      `UPDATE workspace_invitations SET accepted_at = ?2
+        WHERE id = ?1 AND accepted_at IS NULL AND revoked_at IS NULL`,
+    )
+    .bind(inv.id, now)
+    .run();
+  if (Number(consume.meta.changes ?? 0) !== 1) {
+    throw badRequest("Invitation has already been used.");
+  }
+
   await db
     .prepare(
       `INSERT INTO workspace_members (workspace_id, user_id, role, created_at)
        VALUES (?1, ?2, ?3, ?4)
-       ON CONFLICT(workspace_id, user_id) DO UPDATE SET role = excluded.role`,
+       ON CONFLICT(workspace_id, user_id) DO NOTHING`,
     )
-    .bind(workspaceId, user.id, input.role, now)
+    .bind(inv.workspace_id, userRow.id, inv.role, now)
     .run();
-  return { userId: user.id, email: user.email, role: input.role };
+
+  return {
+    user: {
+      id: userRow.id,
+      email: userRow.email,
+      displayName: userRow.display_name,
+      status: userRow.status,
+      emailVerifiedAt: userRow.email_verified_at,
+      hasPassword: userRow.has_password !== 0,
+      createdAt: userRow.created_at,
+    },
+    workspaceId: inv.workspace_id,
+    role: inv.role,
+  };
+}
+
+export async function updateWorkspaceMemberRole(
+  db: D1Database,
+  workspaceId: string,
+  targetUserId: string,
+  newRole: WorkspaceRole,
+  callerRole: WorkspaceRole,
+): Promise<void> {
+  if (newRole === "owner" && callerRole !== "owner") {
+    throw forbidden("Only a workspace owner can assign the owner role.");
+  }
+  const current = await db
+    .prepare(`SELECT role FROM workspace_members WHERE workspace_id = ?1 AND user_id = ?2 LIMIT 1`)
+    .bind(workspaceId, targetUserId)
+    .first<{ role: WorkspaceRole }>();
+  if (!current) throw notFound("Workspace member not found.");
+  if (current.role === "owner" && callerRole !== "owner") {
+    throw forbidden("Only a workspace owner can modify another owner's role.");
+  }
+  if (current.role === "owner" && newRole !== "owner") {
+    const owners = await db
+      .prepare(`SELECT COUNT(*) AS c FROM workspace_members WHERE workspace_id = ?1 AND role = 'owner'`)
+      .bind(workspaceId)
+      .first<{ c: number }>();
+    if (Number(owners?.c ?? 0) <= 1) {
+      throw badRequest("Cannot demote the sole owner of a workspace.");
+    }
+  }
+  await db
+    .prepare(`UPDATE workspace_members SET role = ?3 WHERE workspace_id = ?1 AND user_id = ?2`)
+    .bind(workspaceId, targetUserId, newRole)
+    .run();
+}
+
+export async function removeWorkspaceMember(
+  db: D1Database,
+  workspaceId: string,
+  targetUserId: string,
+  callerRole: WorkspaceRole,
+): Promise<boolean> {
+  const current = await db
+    .prepare(`SELECT role FROM workspace_members WHERE workspace_id = ?1 AND user_id = ?2 LIMIT 1`)
+    .bind(workspaceId, targetUserId)
+    .first<{ role: WorkspaceRole }>();
+  if (!current) throw notFound("Workspace member not found.");
+  if (current.role === "owner" && callerRole !== "owner") {
+    throw forbidden("Only a workspace owner can remove an owner.");
+  }
+  if (current.role === "owner") {
+    const owners = await db
+      .prepare(`SELECT COUNT(*) AS c FROM workspace_members WHERE workspace_id = ?1 AND role = 'owner'`)
+      .bind(workspaceId)
+      .first<{ c: number }>();
+    if (Number(owners?.c ?? 0) <= 1) {
+      throw badRequest("Cannot remove the sole owner of a workspace.");
+    }
+  }
+  const now = nowIso();
+  await db.batch([
+    db
+      .prepare(`DELETE FROM workspace_members WHERE workspace_id = ?1 AND user_id = ?2`)
+      .bind(workspaceId, targetUserId),
+    db
+      .prepare(
+        `UPDATE user_sessions SET revoked_at = ?3
+          WHERE workspace_id = ?1 AND user_id = ?2 AND revoked_at IS NULL`,
+      )
+      .bind(workspaceId, targetUserId, now),
+  ]);
+  return true;
 }
 
 export async function findSaasUserByEmail(
@@ -485,7 +830,7 @@ export async function findSaasUserByEmail(
   const email = rawEmail.trim().toLowerCase();
   const row = await db
     .prepare(
-      `SELECT id, email, display_name, status, email_verified_at, avatar_url, created_at
+      `SELECT id, email, display_name, status, email_verified_at, has_password, avatar_url, created_at
          FROM users WHERE email = ?1 LIMIT 1`,
     )
     .bind(email)
@@ -495,6 +840,7 @@ export async function findSaasUserByEmail(
       display_name: string | null;
       status: string;
       email_verified_at: string | null;
+      has_password: number | null;
       avatar_url: string | null;
       created_at: string;
     }>();
@@ -505,6 +851,7 @@ export async function findSaasUserByEmail(
     displayName: row.display_name,
     status: row.status,
     emailVerifiedAt: row.email_verified_at,
+    hasPassword: row.has_password !== 0,
     avatarUrl: row.avatar_url,
     createdAt: row.created_at,
   };
@@ -601,7 +948,7 @@ export async function resetUserPassword(
   const { hash, salt } = await hashPassword(newPassword);
   await db.batch([
     db
-      .prepare(`UPDATE users SET password_hash = ?2, password_salt = ?3, updated_at = ?4 WHERE id = ?1`)
+      .prepare(`UPDATE users SET password_hash = ?2, password_salt = ?3, has_password = 1, updated_at = ?4 WHERE id = ?1`)
       .bind(userId, hash, salt, now),
     db
       .prepare(`UPDATE user_sessions SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`)
@@ -614,24 +961,34 @@ export async function changeUserPassword(
   userId: string,
   currentPassword: string | undefined,
   newPassword: string,
+  currentSessionId?: string | null,
 ): Promise<void> {
   const row = await db
-    .prepare(`SELECT password_hash, password_salt, google_sub FROM users WHERE id = ?1 LIMIT 1`)
+    .prepare(`SELECT password_hash, password_salt, has_password FROM users WHERE id = ?1 LIMIT 1`)
     .bind(userId)
-    .first<{ password_hash: string; password_salt: string; google_sub: string | null }>();
+    .first<{ password_hash: string; password_salt: string; has_password: number | null }>();
   if (!row) throw unauthorized("Account not found.");
+  const accountHasPassword = row.has_password !== 0;
   if (currentPassword) {
+    if (!accountHasPassword) throw unauthorized("Current password is incorrect.");
     const ok = await verifyPassword(currentPassword, row.password_hash, row.password_salt);
     if (!ok) throw unauthorized("Current password is incorrect.");
-  } else if (!row.google_sub) {
+  } else if (accountHasPassword) {
     throw unauthorized("Current password is required.");
   }
   const now = nowIso();
   const { hash, salt } = await hashPassword(newPassword);
-  await db
-    .prepare(`UPDATE users SET password_hash = ?2, password_salt = ?3, updated_at = ?4 WHERE id = ?1`)
-    .bind(userId, hash, salt, now)
-    .run();
+  await db.batch([
+    db
+      .prepare(`UPDATE users SET password_hash = ?2, password_salt = ?3, has_password = 1, updated_at = ?4 WHERE id = ?1`)
+      .bind(userId, hash, salt, now),
+    db
+      .prepare(
+        `UPDATE user_sessions SET revoked_at = ?2
+          WHERE user_id = ?1 AND revoked_at IS NULL AND (?3 IS NULL OR id <> ?3)`,
+      )
+      .bind(userId, now, currentSessionId ?? null),
+  ]);
 }
 
 /** Find, link, or create a BYOC SaaS user authenticated via verified Google OAuth 2.0 identity. */
@@ -640,17 +997,21 @@ export async function upsertGoogleSaasUser(
   input: {
     googleSub: string;
     email: string;
+    emailVerified?: boolean;
     displayName: string | null;
     avatarUrl: string | null;
     allowCreate: boolean;
   },
 ): Promise<{ user: SaasUserRecord; workspace: SaasWorkspaceRecord }> {
+  if (input.emailVerified === false) {
+    throw forbidden("Google account email must be verified.");
+  }
   const email = input.email.trim().toLowerCase();
   const now = nowIso();
 
   const existing = await db
     .prepare(
-      `SELECT id, email, display_name, status, email_verified_at, avatar_url, created_at
+      `SELECT id, email, google_sub, display_name, status, email_verified_at, has_password, avatar_url, created_at
          FROM users
         WHERE google_sub = ?1 OR email = ?2
         ORDER BY CASE WHEN google_sub = ?1 THEN 0 ELSE 1 END
@@ -660,9 +1021,11 @@ export async function upsertGoogleSaasUser(
     .first<{
       id: string;
       email: string;
+      google_sub: string | null;
       display_name: string | null;
       status: string;
       email_verified_at: string | null;
+      has_password: number | null;
       avatar_url: string | null;
       created_at: string;
     }>();
@@ -671,28 +1034,73 @@ export async function upsertGoogleSaasUser(
     if (existing.status !== "ACTIVE") {
       throw forbidden("This account is suspended.");
     }
-    await db
-      .prepare(
-        `UPDATE users
-            SET google_sub = COALESCE(google_sub, ?2),
-                email_verified_at = COALESCE(email_verified_at, ?3),
-                avatar_url = COALESCE(?4, avatar_url),
-                display_name = COALESCE(display_name, ?5),
-                last_login_at = ?3,
-                updated_at = ?3
-          WHERE id = ?1`,
-      )
-      .bind(existing.id, input.googleSub, now, input.avatarUrl, input.displayName)
-      .run();
+    if (existing.google_sub && existing.google_sub !== input.googleSub) {
+      throw forbidden("This email is already linked to a different Google account.");
+    }
+
+    const wasUnverifiedUnlinked = !existing.google_sub && !existing.email_verified_at;
+    if (wasUnverifiedUnlinked) {
+      // Defeat pre-account hijacking: wipe any unverified registrant password and revoke all prior sessions atomically.
+      const randomHash = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+      const randomSalt = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+      await db.batch([
+        db
+          .prepare(
+            `UPDATE users
+                SET google_sub = ?2,
+                    email_verified_at = ?3,
+                    password_hash = ?6,
+                    password_salt = ?7,
+                    has_password = 0,
+                    avatar_url = COALESCE(?4, avatar_url),
+                    display_name = COALESCE(?5, display_name),
+                    last_login_at = ?3,
+                    updated_at = ?3
+              WHERE id = ?1`,
+          )
+          .bind(
+            existing.id,
+            input.googleSub,
+            now,
+            input.avatarUrl ?? null,
+            input.displayName ?? null,
+            randomHash,
+            randomSalt,
+          ),
+        db
+          .prepare(`UPDATE user_sessions SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`)
+          .bind(existing.id, now),
+        db
+          .prepare(`UPDATE auth_tokens SET used_at = ?2 WHERE user_id = ?1 AND used_at IS NULL`)
+          .bind(existing.id, now),
+      ]);
+    } else {
+      await db
+        .prepare(
+          `UPDATE users
+              SET google_sub = COALESCE(google_sub, ?2),
+                  email_verified_at = COALESCE(email_verified_at, ?3),
+                  avatar_url = COALESCE(?4, avatar_url),
+                  display_name = COALESCE(display_name, ?5),
+                  last_login_at = ?3,
+                  updated_at = ?3
+            WHERE id = ?1`,
+        )
+        .bind(existing.id, input.googleSub, now, input.avatarUrl ?? null, input.displayName ?? null)
+        .run();
+    }
 
     const ws = await ensureWorkspaceForActor(db, { email: existing.email, userId: existing.id });
     return {
       user: {
         id: existing.id,
         email: existing.email,
-        displayName: existing.display_name ?? input.displayName,
+        displayName: wasUnverifiedUnlinked
+          ? (input.displayName ?? existing.display_name)
+          : (existing.display_name ?? input.displayName),
         status: existing.status,
         emailVerifiedAt: existing.email_verified_at ?? now,
+        hasPassword: wasUnverifiedUnlinked ? false : existing.has_password !== 0,
         avatarUrl: input.avatarUrl ?? existing.avatar_url,
         createdAt: existing.created_at,
       },
@@ -712,6 +1120,7 @@ export async function upsertGoogleSaasUser(
     displayName: input.displayName,
     workspaceName: input.displayName ? `${input.displayName}'s MailVault` : undefined,
     mode: "BYOC",
+    hasPassword: false,
   });
 
   await db

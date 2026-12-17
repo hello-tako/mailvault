@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { BulkMessageAction } from "./constants";
+export { BulkMessageAction };
 import { MessageSummarySchema } from "./message";
 import { MailStatus } from "./enums";
 import { InboxCategoryTabSchema, MessageFolderSchema } from "./mail-v3";
@@ -102,21 +104,6 @@ export type MessageListQuery = z.infer<typeof MessageListQuerySchema>;
  * owner created, so "junk" would mean "the alias I chose to hand over is misbehaving", and
  * the answer to that is to disable the alias, which is a decision with a visible place.
  */
-export const BulkMessageAction = {
-  Read: "read",
-  Unread: "unread",
-  Star: "star",
-  Unstar: "unstar",
-  Archive: "archive",
-  Unarchive: "unarchive",
-  Trash: "trash",
-  Untrash: "untrash",
-  Spam: "spam",
-  NotSpam: "not_spam",
-  Delete: "delete",
-} as const;
-export type BulkMessageAction = (typeof BulkMessageAction)[keyof typeof BulkMessageAction];
-
 /** 200 ids is the same ceiling the list page size uses, and keeps one D1 statement bounded. */
 export const BulkMessageInputSchema = z.object({
   ids: z.array(z.string().min(1)).min(1).max(200),

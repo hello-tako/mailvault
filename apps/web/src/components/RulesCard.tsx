@@ -3,8 +3,9 @@ import { api, ApiClientError } from "../lib/api";
 import { useAsync } from "../lib/useAsync";
 import { relativeTime } from "../lib/format";
 import { rulePhrases, t } from "../lib/i18n";
-import { describeRule, type Rule, type RuleAction, type RuleMatch } from "@mailvault/shared";
-import { Menu } from "./ui";
+import { describeRule } from "@mailvault/shared/constants";
+import type { Rule, RuleAction, RuleMatch } from "@mailvault/shared";
+import { ConfirmDialog, ErrorBanner, Loading, Menu } from "./ui";
 
 function ruleSummary(r: Rule): string {
   return describeRule(r.match, r.action, rulePhrases());
@@ -16,13 +17,15 @@ function ruleSummary(r: Rule): string {
  * outcome this app promises it will not have.
  */
 export function RulesCard() {
-  const { data, reload, error } = useAsync(() => api.listRules(), []);
+  const { data, loading, reload, error } = useAsync(() => api.listRules(), []);
   const [senderDomain, setSenderDomain] = useState("");
   const [subjectContains, setSubjectContains] = useState("");
   const [archive, setArchive] = useState(true);
   const [tag, setTag] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [deletingRule, setDeletingRule] = useState<Rule | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const rules = data?.items ?? [];
   const nothingToMatch = !senderDomain.trim() && !subjectContains.trim();
@@ -52,13 +55,18 @@ export function RulesCard() {
     }
   }
 
-  async function drop(r: Rule) {
+  async function confirmDrop() {
+    if (!deletingRule || busy) return;
     setBusy(true);
+    setDeleteError(null);
+    setProblem(null);
     try {
-      await api.deleteRule(r.id);
+      await api.deleteRule(deletingRule.id);
+      setDeletingRule(null);
+      setDeleteError(null);
       reload();
     } catch (err) {
-      setProblem(err instanceof ApiClientError ? err.message : t("rule.deleteFail"));
+      setDeleteError(err instanceof ApiClientError ? err.message : t("rule.deleteFail"));
     } finally {
       setBusy(false);
     }
@@ -66,9 +74,12 @@ export function RulesCard() {
 
   async function toggleEnabled(r: Rule) {
     setBusy(true);
+    setProblem(null);
     try {
       await api.updateRule(r.id, { enabled: !r.enabled });
       reload();
+    } catch (err) {
+      setProblem(err instanceof ApiClientError ? err.message : t("common.updateFail"));
     } finally {
       setBusy(false);
     }
@@ -81,8 +92,9 @@ export function RulesCard() {
         {t("rule.intro")}
       </p>
 
-      {error && <div className="banner error">{error}</div>}
-      {problem && <div className="banner error">{problem}</div>}
+      {loading && !data && <Loading />}
+      {error && <ErrorBanner message={error} />}
+      {problem && <ErrorBanner message={problem} />}
 
       {rules.length > 0 && (
         <ul className="msglist" style={{ marginBottom: 12 }}>
@@ -102,7 +114,7 @@ export function RulesCard() {
                   </div>
                 </div>
                 <div className="row" style={{ gap: 6 }}>
-                  <button className="ghost small" disabled={busy} onClick={() => toggleEnabled(r)}>
+                  <button type="button" className="ghost small" disabled={busy} onClick={() => void toggleEnabled(r)}>
                     {t(r.enabled ? "rule.pause" : "rule.resume")}
                   </button>
                   <Menu
@@ -112,7 +124,10 @@ export function RulesCard() {
                         label: t("rule.delete"),
                         danger: true,
                         disabled: busy,
-                        onSelect: () => drop(r),
+                        onSelect: () => {
+                          setDeleteError(null);
+                          setDeletingRule(r);
+                        },
                       },
                     ]}
                   />
@@ -187,6 +202,28 @@ export function RulesCard() {
           </form>
         </div>
       </details>
+
+      {deletingRule ? (
+        <ConfirmDialog
+          title={t("rule.delete")}
+          confirmLabel={t("rule.delete")}
+          description={
+            <>
+              <div>{ruleSummary(deletingRule)}</div>
+              {deleteError ? (
+                <div style={{ marginTop: 10 }}>
+                  <ErrorBanner message={deleteError} />
+                </div>
+              ) : null}
+            </>
+          }
+          onConfirm={() => void confirmDrop()}
+          onClose={() => {
+            setDeletingRule(null);
+            setDeleteError(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -196,10 +233,25 @@ export function RulesCard() {
  * have agreed about, rather than on a `From:` header anyone can type.
  */
 export function AddressReuseCard() {
-  const { data, error } = useAsync(() => api.addressReuse(), []);
+  const { data, loading, error } = useAsync(() => api.addressReuse(), []);
   const items = data?.items ?? [];
 
-  if (error) return null;
+  if (loading && !data) {
+    return (
+      <div className="card mt">
+        <h2 style={{ marginTop: 0 }}>{t("reuse.title")}</h2>
+        <Loading />
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="card mt">
+        <h2 style={{ marginTop: 0 }}>{t("reuse.title")}</h2>
+        <ErrorBanner message={error} />
+      </div>
+    );
+  }
   if (items.length === 0) {
     return (
       <div className="card mt">

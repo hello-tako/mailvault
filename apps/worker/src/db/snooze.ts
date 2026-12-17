@@ -85,6 +85,29 @@ export async function unsnoozeMessage(db: D1Database, messageId: string): Promis
   return changed;
 }
 
+/** Immediately cancel active snoozes for multiple visible messages. */
+export async function unsnoozeMessages(db: D1Database, messageIds: string[]): Promise<number> {
+  if (messageIds.length === 0) return 0;
+  let total = 0;
+  for (let start = 0; start < messageIds.length; start += 80) {
+    const slice = messageIds.slice(start, start + 80);
+    const placeholders = slice.map((_, i) => `?${i + 1}`).join(", ");
+    const res = await db
+      .prepare(
+        `UPDATE messages
+            SET snoozed_until = NULL
+          WHERE id IN (${placeholders}) AND ${visibleMessageSql("messages")} AND snoozed_until IS NOT NULL`,
+      )
+      .bind(...slice)
+      .run();
+    total += Number(res.meta.changes ?? 0);
+  }
+  if (total > 0) {
+    await bumpMessagesSync(db, messageIds, "upsert").catch(() => undefined);
+  }
+  return total;
+}
+
 /**
  * Resurface snoozed messages whose `snoozed_until <= now`: clears `snoozed_until`, marks them
  * unread so they float to attention in Inbox, bumps `sync_log`, and notifies open tabs.
@@ -130,9 +153,10 @@ export async function wakeDueSnoozedMessages(
       .prepare(
         `UPDATE messages
             SET snoozed_until = NULL, is_read = 0, archived = 0
-          WHERE id IN (${placeholders}) AND ${visibleMessageSql("messages")}`,
+          WHERE id IN (${placeholders}) AND ${visibleMessageSql("messages")}
+            AND snoozed_until IS NOT NULL AND snoozed_until <= ?${slice.length + 1}`,
       )
-      .bind(...slice)
+      .bind(...slice, now)
       .run();
   }
 

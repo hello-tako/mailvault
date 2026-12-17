@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  PORTAL_LABEL_MAX_LENGTH,
+  PORTAL_MAX_VIEWS_CAP,
+  PORTAL_TTL_DEFAULT_MINUTES,
+  PORTAL_TTL_MAX_MINUTES,
+  PORTAL_TTL_MIN_MINUTES,
+} from "./constants";
 
 /**
  * Portal links: what the owner hands to a buyer.
@@ -9,12 +16,13 @@ import { z } from "zod";
  * inside them, so a link that can be made is a link that can be used.
  */
 
-/** Shorter than a buyer needs to paste a code; longer than an order should stay open. */
-export const PORTAL_TTL_MIN_MINUTES = 5;
-export const PORTAL_TTL_MAX_MINUTES = 10080;
-export const PORTAL_TTL_DEFAULT_MINUTES = 60;
-export const PORTAL_MAX_VIEWS_CAP = 1000;
-export const PORTAL_LABEL_MAX_LENGTH = 80;
+export {
+  PORTAL_LABEL_MAX_LENGTH,
+  PORTAL_MAX_VIEWS_CAP,
+  PORTAL_TTL_DEFAULT_MINUTES,
+  PORTAL_TTL_MAX_MINUTES,
+  PORTAL_TTL_MIN_MINUTES,
+};
 
 export const CreatePortalLinkSchema = z.object({
   ttlMinutes: z

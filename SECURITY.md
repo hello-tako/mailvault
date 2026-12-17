@@ -147,7 +147,7 @@ read everything. Step-up protects what cannot be undone, not confidentiality.
 so success, error, 404 and SPA-document responses all get:
 
 - `Content-Security-Policy`: `default-src 'self'`; `script-src 'self'`;
-  `frame-ancestors 'none'`; `form-action 'none'`; `object-src 'none'`;
+  `frame-ancestors 'none'`; `form-action 'none'`; `object-src blob:` (verified same-origin `%PDF-` previews);
   `base-uri 'none'`; `connect-src 'self'`; `img-src 'self' data: blob:`;
   `frame-src 'self' blob: data:` (for the sandboxed email frame).
 - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,

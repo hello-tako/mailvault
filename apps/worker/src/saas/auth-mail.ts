@@ -58,15 +58,15 @@ async function resolveVerifiedSenderAddress(
 
 async function dispatchTransactionalEmail(
   env: Env,
-  params: { template: string; to: string; subject: string; text: string; html: string },
+  params: { template: string; to: string; subject: string; text: string; html: string; bypassInboundDsnSuppression?: boolean },
 ): Promise<boolean> {
   const recipientDomain = redactEmailForLog(params.to);
   if (!env.EMAIL) {
     log.warn("auth_email_binding_missing", { template: params.template, recipientDomain });
     return false;
   }
-  const suppressed = await isAddressSuppressed(env.DB, params.to);
-  if (suppressed) {
+  const suppressed = await isAddressSuppressed(env.DB, params.to).catch(() => null);
+  if (suppressed && !(params.bypassInboundDsnSuppression && suppressed.source === "INBOUND_DSN")) {
     writeMetric(env, "sending_auth", { outcome: "suppressed", reason: suppressed.reason });
     log.warn("auth_email_suppressed", {
       template: params.template,
@@ -132,6 +132,7 @@ export async function sendVerificationEmail(
     subject,
     text,
     html,
+    bypassInboundDsnSuppression: true,
   });
 }
 
@@ -159,15 +160,28 @@ export async function sendPasswordResetEmail(
     subject,
     text,
     html,
+    bypassInboundDsnSuppression: true,
   });
 }
 
-/** Sends an immediate live verification email to a customer's newly provisioned BYOC mailbox. */
+function stripSecretQuery(url: string | null, fallback: string): string {
+  if (!url) return fallback;
+  try {
+    const parsed = new URL(url);
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return fallback;
+  }
+}
+
+/** Sends an immediate live verification email to a customer's newly provisioned BYOC mailbox (never includes access keys). */
 export async function sendByocWelcomeTestEmail(
   env: Env,
   input: { to: string; domainName: string; mailboxUrl: string | null },
 ): Promise<boolean> {
-  const targetUrl = input.mailboxUrl ?? `https://mail.${input.domainName}`;
+  const targetUrl = stripSecretQuery(input.mailboxUrl, `https://mail.${input.domainName}`);
   const subject = `[MailVault] Hộp thư ${input.to} trên Cloudflare đã sẵn sàng`;
   const { text, html } = renderBrandedPair({
     preheader: `Tên miền ${input.domainName} đã sẵn sàng nhận thư trên Cloudflare.`,
@@ -176,6 +190,7 @@ export async function sendByocWelcomeTestEmail(
     bodyLines: [
       "Hệ thống MailVault BYOC Express đã hoàn tất khởi tạo hạ tầng trên tài khoản Cloudflare của chính bạn.",
       "Nếu bạn đọc được email này ngay trong hộp thư mới, toàn bộ luồng nhận thư thực tế đã vận hành thông suốt.",
+      "Vì lý do bảo mật, email này không chứa khóa truy cập node. Hãy mở hộp thư từ trang quản trị MailVault hoặc nhập khóa đã lưu.",
     ],
     metaRows: [
       { label: "Tên miền", value: input.domainName },
@@ -191,5 +206,95 @@ export async function sendByocWelcomeTestEmail(
     subject,
     text,
     html,
+  });
+}
+
+export async function sendWorkspaceInviteEmail(
+  env: Env,
+  input: { to: string; workspaceName: string; inviterEmail: string; role: string; inviteUrl: string },
+): Promise<boolean> {
+  const subject = `[MailVault] Bạn được mời tham gia workspace ${input.workspaceName}`;
+  const { text, html } = renderBrandedPair({
+    preheader: `Lời mời tham gia ${input.workspaceName} với vai trò ${input.role} (hết hạn sau 72 giờ).`,
+    heading: `Lời mời tham gia ${input.workspaceName}`,
+    greeting: "Xin chào,",
+    bodyLines: [
+      `${input.inviterEmail} đã mời bạn tham gia workspace "${input.workspaceName}" trên MailVault với vai trò ${input.role}.`,
+      "Nhấn nút bên dưới để chấp nhận lời mời và thiết lập quyền truy cập. Liên kết có hiệu lực trong 72 giờ.",
+    ],
+    cta: { label: "Chấp nhận lời mời", url: input.inviteUrl },
+    footnote: "Nếu bạn không mong đợi lời mời này, hãy bỏ qua email này.",
+  });
+  return dispatchTransactionalEmail(env, {
+    template: "workspace_invite",
+    to: input.to,
+    subject,
+    text,
+    html,
+    bypassInboundDsnSuppression: true,
+  });
+}
+
+export async function sendBillingNotificationEmail(
+  env: Env,
+  input: {
+    to: string;
+    event: "receipt" | "renewed" | "payment_failed" | "cancelled";
+    plan: string;
+    amountLabel?: string;
+    periodEnd?: string | null;
+    billingUrl: string;
+  },
+): Promise<boolean> {
+  const copy = {
+    receipt: {
+      subject: `[MailVault] Biên lai thanh toán gói ${input.plan}`,
+      heading: `Gói ${input.plan} đã được kích hoạt`,
+      lines: [
+        `Cảm ơn bạn đã nâng cấp lên MailVault ${input.plan}.`,
+        input.amountLabel ? `Số tiền thanh toán: ${input.amountLabel}.` : "Thanh toán của bạn đã được xác nhận.",
+      ],
+    },
+    renewed: {
+      subject: `[MailVault] Gia hạn thành công gói ${input.plan}`,
+      heading: `Đã gia hạn gói ${input.plan}`,
+      lines: [
+        `Gói đăng ký MailVault ${input.plan} của bạn đã được gia hạn thành công.`,
+        input.periodEnd ? `Chu kỳ hiện tại đến hết ngày ${input.periodEnd.slice(0, 10)}.` : "",
+      ].filter(Boolean),
+    },
+    payment_failed: {
+      subject: `[MailVault] Thanh toán gia hạn gói ${input.plan} không thành công`,
+      heading: "Cần cập nhật phương thức thanh toán",
+      lines: [
+        `Giao dịch gia hạn gói ${input.plan} không thể hoàn tất. Bạn có 3 ngày ân hạn để cập nhật thẻ trước khi workspace chuyển về gói FREE.`,
+      ],
+    },
+    cancelled: {
+      subject: `[MailVault] Xác nhận hủy gói ${input.plan}`,
+      heading: `Gói ${input.plan} đã được hủy`,
+      lines: [
+        input.periodEnd
+          ? `Gói ${input.plan} đã được đặt lịch hủy và sẽ kết thúc vào ngày ${input.periodEnd.slice(0, 10)}.`
+          : `Gói ${input.plan} của bạn đã kết thúc và workspace đã chuyển về gói FREE.`,
+      ],
+    },
+  }[input.event];
+
+  const { text, html } = renderBrandedPair({
+    preheader: copy.heading,
+    heading: copy.heading,
+    greeting: "Xin chào,",
+    bodyLines: copy.lines,
+    cta: { label: "Mở trang Thanh toán", url: input.billingUrl },
+    footnote: "Dữ liệu hộp thư BYOC trên Cloudflare của bạn không bao giờ bị xóa khi thay đổi gói.",
+  });
+  return dispatchTransactionalEmail(env, {
+    template: `billing_${input.event}`,
+    to: input.to,
+    subject: copy.subject,
+    text,
+    html,
+    bypassInboundDsnSuppression: true,
   });
 }

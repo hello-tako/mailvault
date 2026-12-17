@@ -1,6 +1,6 @@
 /*
- * MailVault Workspace — Design System v4 ("Sovereign Depth")
- * Single source of truth for colour, contrast, border weight, typography, spacing, shape, and elevation.
+ * MailVault Workspace — Design System v5 ("Sovereign Depth")
+ * Single source of truth for colour, WCAG AA inks, typography, radii, elevation, and z-index.
  * Every text/surface pair clears WCAG AA (>= 4.5:1) in both Dark (graphite) and Light (paper) themes.
  */
 
@@ -14,6 +14,7 @@
   --surface-3: #243350;
   --sunken: #0b111f;
   --hover: #19243a;
+  --email-paper: #f4f6f9;
 
   --border-soft: #22304a;
   --border: #32466a;
@@ -23,25 +24,26 @@
   --text: #f1f5f9;
   --muted: #cbd5e1;
   --faint: #94a3b8;
-  --on-accent: #ffffff;
 
   --accent: #60a5fa;
-  --accent-dim: #3b82f6;
   --accent-ink: #071020;
+  --on-accent: var(--accent-ink);
   --accent-tint: #142647;
   --accent-line: #2f5597;
   --accent-glow: rgb(96 165 250 / 0.34);
 
   --brand: #34d399;
-  --brand-tint: #092b22;
 
   --ok: #34d399;
+  --ok-ink: #042419;
   --ok-tint: #092b22;
   --ok-line: #16654a;
   --warn: #fbbf24;
+  --warn-ink: #241602;
   --warn-tint: #2e2009;
   --warn-line: #785012;
   --danger: #fb7185;
+  --danger-ink: #2c0710;
   --danger-tint: #33131b;
   --danger-line: #88293d;
 
@@ -52,56 +54,74 @@
   --fab-bg: #2563eb;
   --fab-ink: #ffffff;
 
-  --font-ui: "Manrope Variable", "Manrope", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --font-mono: var(--mono);
+  --toast-bg: #f1f5f9;
+  --toast-text: #0b1324;
+  --toast-action: #1d4ed8;
 
-  /* Crisp hierarchical type scale — no tiny hard-to-read copy */
+  --backdrop: rgb(7 11 20 / 0.58);
+
+  --media-frame-bg: var(--surface-2);
+  --media-frame-border: var(--border-strong);
+  --media-frame-shadow: var(--shadow-3), 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
+  --media-frame-shadow-hover: var(--shadow-3), 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
+  --media-img-bg: var(--surface-2);
+  --media-img-filter: brightness(0.92) contrast(1.04);
+
+  /* Typography */
+  --font-ui: "Manrope Variable", "Manrope", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --sans: var(--font-ui);
+  --mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
   --text-2xs: 12px;
-  --text-xs: 12.5px;
   --text-sm: 14px;
   --text-base: 15px;
   --text-lg: 17px;
   --text-h2: clamp(19px, 1.35vw + 14px, 24px);
   --text-h1: clamp(24px, 1.9vw + 16px, 31px);
-  --text-display: clamp(32px, 3.6vw + 18px, 54px);
-  --text-code: clamp(26px, 2vw + 18px, 38px);
 
   --leading-tight: 1.15;
   --leading-body: 1.58;
 
-  --space-0: 4px;
-  --space-1: 8px;
+  /* Spacing & Shape */
   --space-2: 12px;
-  --space-3: 16px;
-  --space-4: 24px;
-  --space-5: 36px;
-
   --radius-sm: 8px;
   --radius: 12px;
   --radius-lg: 16px;
   --radius-xl: 22px;
   --radius-pill: 9999px;
 
+  /* Elevation & Motion */
   --shadow-1: 0 2px 4px rgb(0 0 0 / 0.36), 0 1px 2px rgb(0 0 0 / 0.24);
   --shadow-2: 0 8px 20px -4px rgb(0 0 0 / 0.48), 0 2px 6px rgb(0 0 0 / 0.32);
   --shadow-3: 0 20px 44px -8px rgb(0 0 0 / 0.68), 0 4px 12px rgb(0 0 0 / 0.42);
-  --shadow: var(--shadow-1);
   --ring: 0 0 0 3px var(--accent-glow);
 
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --dur-1: 130ms;
   --dur-2: 220ms;
 
+  /* Shell Metrics */
   --topbar-h: 64px;
   --rail-w: 256px;
   --mobile-nav-h: 62px;
   --tap: 44px;
 
+  /* Skeleton Shimmer */
   --skel-base: #162238;
   --skel-shine: #253759;
 
-  --icon-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E");
+  /* Strict Stacking Scale */
+  --z-sticky: 10;
+  --z-topbar: 60;
+  --z-fab: 80;
+  --z-bottom-nav: 150;
+  --z-backdrop: 190;
+  --z-drawer: 200;
+  --z-popover: 300;
+  --z-dock: 900;
+  --z-modal: 1000;
+  --z-toast: 1100;
+  --z-menu: 1200;
 }
 
 /* Daylight Paper — Architectural Slate Canvas + Crisp Elevated White Surfaces + Bold Royal Cobalt */
@@ -114,6 +134,7 @@
   --surface-3: #dce7f7;
   --sunken: #f1f5fb;
   --hover: #edf3fb;
+  --email-paper: #ffffff;
 
   --border-soft: #cfd9e8;
   --border: #b4c3d8;
@@ -122,25 +143,26 @@
   --text: #0b1324;
   --muted: #334155;
   --faint: #475569;
-  --on-accent: #ffffff;
 
   --accent: #0f4cd6;
-  --accent-dim: #0a3aa8;
   --accent-ink: #ffffff;
+  --on-accent: var(--accent-ink);
   --accent-tint: #dce8ff;
   --accent-line: #93b4f8;
   --accent-glow: rgb(15 76 214 / 0.24);
 
   --brand: #047857;
-  --brand-tint: #d1fae5;
 
   --ok: #047857;
+  --ok-ink: #ffffff;
   --ok-tint: #dcfce7;
   --ok-line: #6ee7b7;
   --warn: #a15200;
+  --warn-ink: #ffffff;
   --warn-tint: #fef3c7;
   --warn-line: #f5b942;
   --danger: #be123c;
+  --danger-ink: #ffffff;
   --danger-tint: #ffe4e6;
   --danger-line: #fda4af;
 
@@ -151,12 +173,95 @@
   --fab-bg: #0f4cd6;
   --fab-ink: #ffffff;
 
+  --toast-bg: #0b1324;
+  --toast-text: #f8fafc;
+  --toast-action: #93c5fd;
+
+  --backdrop: rgb(11 19 36 / 0.42);
+
+  --media-frame-bg: var(--surface);
+  --media-frame-border: var(--border-strong);
+  --media-frame-shadow: var(--shadow-2);
+  --media-frame-shadow-hover: var(--shadow-3);
+  --media-img-bg: var(--surface-2);
+  --media-img-filter: none;
+
   --shadow-1: 0 1px 2px rgb(11 19 36 / 0.08), 0 2px 6px rgb(11 19 36 / 0.06);
   --shadow-2: 0 6px 18px -4px rgb(11 19 36 / 0.14), 0 2px 6px -1px rgb(11 19 36 / 0.08);
   --shadow-3: 0 20px 44px -10px rgb(11 19 36 / 0.22), 0 6px 16px -4px rgb(11 19 36 / 0.1);
 
   --skel-base: #e2eaf6;
   --skel-shine: #f4f8ff;
+}
 
-  --icon-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E");
+/* Pre-JS fallback so light-mode devices render Daylight Paper with zero dark FOUC */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+
+    --bg: #e7eef8;
+    --surface: #ffffff;
+    --surface-2: #edf3fb;
+    --surface-3: #dce7f7;
+    --sunken: #f1f5fb;
+    --hover: #edf3fb;
+    --email-paper: #ffffff;
+
+    --border-soft: #cfd9e8;
+    --border: #b4c3d8;
+    --border-strong: #879bb7;
+
+    --text: #0b1324;
+    --muted: #334155;
+    --faint: #475569;
+
+    --accent: #0f4cd6;
+    --accent-ink: #ffffff;
+    --on-accent: var(--accent-ink);
+    --accent-tint: #dce8ff;
+    --accent-line: #93b4f8;
+    --accent-glow: rgb(15 76 214 / 0.24);
+
+    --brand: #047857;
+
+    --ok: #047857;
+    --ok-ink: #ffffff;
+    --ok-tint: #dcfce7;
+    --ok-line: #6ee7b7;
+    --warn: #a15200;
+    --warn-ink: #ffffff;
+    --warn-tint: #fef3c7;
+    --warn-line: #f5b942;
+    --danger: #be123c;
+    --danger-ink: #ffffff;
+    --danger-tint: #ffe4e6;
+    --danger-line: #fda4af;
+
+    --primary: #0f4cd6;
+    --primary-press: #0a3aa8;
+    --primary-ink: #ffffff;
+
+    --fab-bg: #0f4cd6;
+    --fab-ink: #ffffff;
+
+    --toast-bg: #0b1324;
+    --toast-text: #f8fafc;
+    --toast-action: #93c5fd;
+
+    --backdrop: rgb(11 19 36 / 0.42);
+
+    --media-frame-bg: var(--surface);
+    --media-frame-border: var(--border-strong);
+    --media-frame-shadow: var(--shadow-2);
+    --media-frame-shadow-hover: var(--shadow-3);
+    --media-img-bg: var(--surface-2);
+    --media-img-filter: none;
+
+    --shadow-1: 0 1px 2px rgb(11 19 36 / 0.08), 0 2px 6px rgb(11 19 36 / 0.06);
+    --shadow-2: 0 6px 18px -4px rgb(11 19 36 / 0.14), 0 2px 6px -1px rgb(11 19 36 / 0.08);
+    --shadow-3: 0 20px 44px -10px rgb(11 19 36 / 0.22), 0 6px 16px -4px rgb(11 19 36 / 0.1);
+
+    --skel-base: #e2eaf6;
+    --skel-shine: #f4f8ff;
+  }
 }

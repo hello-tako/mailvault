@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { detectLang, en, lang, setLang, t, vi } from "./i18n";
+import { detectLang, initI18n, lang, setLang, t } from "./i18n";
+import { en } from "./i18n-en";
+import { vi } from "./i18n-vi";
 
 /*
  * The string layer is only safe if the two dictionaries stay aligned: a key the Vietnamese
@@ -103,20 +105,22 @@ describe("reading a string", () => {
     expect(t("dash.noSuchKey")).toBe("dash.noSuchKey");
   });
 
-  it("falls back to English, not to the key, when Vietnamese is missing a string", () => {
-    const held = vi["dash.title"] ?? "";
-    delete vi["dash.title"];
+  it("falls back to English, not to the key, when Vietnamese is missing a string", async () => {
+    const held = vi["nav.inbox"] ?? "";
+    delete vi["nav.inbox"];
     try {
       setLang("vi");
-      expect(t("dash.title")).toBe("Dashboard");
+      await initI18n();
+      expect(t("nav.inbox")).toBe("Inbox");
     } finally {
-      vi["dash.title"] = held;
+      vi["nav.inbox"] = held;
     }
   });
 
-  it("translates the same key differently per language", () => {
+  it("translates the same key differently per language", async () => {
     expect(t("nav.inbox")).toBe("Inbox");
     setLang("vi");
+    await initI18n();
     expect(t("nav.inbox")).toBe("Hộp thư");
   });
 });

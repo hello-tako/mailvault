@@ -157,6 +157,60 @@ export async function recordProvisioningEvent(
     .run();
 }
 
+export interface ProvisioningEventItem {
+  id: string;
+  step: string;
+  status: string;
+  detail: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+interface ProvisioningEventRow {
+  id: string;
+  event: string;
+  status: string | null;
+  details_json: string | null;
+  created_at: string;
+}
+
+function parseEventDetail(raw: string | null): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return parsed === null ? null : { value: parsed };
+  } catch {
+    return null;
+  }
+}
+
+export async function listProvisioningEvents(
+  db: D1Database,
+  domainId: string,
+  limit = 30,
+): Promise<ProvisioningEventItem[]> {
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit) || 30));
+  const { results } = await db
+    .prepare(
+      `SELECT id, event, status, details_json, created_at
+         FROM provisioning_events
+        WHERE domain_id = ?1
+        ORDER BY created_at DESC
+        LIMIT ?2`,
+    )
+    .bind(domainId, safeLimit)
+    .all<ProvisioningEventRow>();
+  return (results ?? []).map((row) => ({
+    id: row.id,
+    step: row.event,
+    status: row.status ?? "",
+    detail: parseEventDetail(row.details_json),
+    createdAt: row.created_at,
+  }));
+}
+
 export async function domainCountByStatus(
   db: D1Database,
 ): Promise<{ total: number; ready: number }> {

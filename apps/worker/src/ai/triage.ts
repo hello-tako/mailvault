@@ -42,13 +42,14 @@ export async function analyzeAndPersistMessageDecision(
   messageId: string,
   configOrWorkspaceId: ResolvedAiRuntimeConfig | string,
   fetchImpl?: typeof fetch,
+  opts?: { allowHostFallback?: boolean },
 ): Promise<{ detail: MessageDetail; decision: MessageAiDecision }> {
   const detail = await getMessageDetail(env.DB, messageId);
   if (!detail) throw notFound("Message not found");
 
   const config =
     typeof configOrWorkspaceId === "string"
-      ? await resolveWorkspaceAiConfig(env, configOrWorkspaceId)
+      ? await resolveWorkspaceAiConfig(env, configOrWorkspaceId, opts)
       : configOrWorkspaceId;
 
   const textExcerpt = await readMessagePlainText(

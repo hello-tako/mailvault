@@ -32,6 +32,7 @@ import { sweepExpiredStagedAttachments } from "./db/staged-attachments";
 import { evaluateOpsGuardrails, sweepExpiredAuthArtifacts } from "./db/ops";
 import { resolveAutoTriageAiConfig } from "./db/ai";
 import { analyzeAndPersistMessageDecision } from "./ai/triage";
+import { sweepExpiredBilling } from "./saas/billing";
 import { MailTimerWorkflow } from "./workflows/mail-timer";
 import { MailboxShard } from "./storage/mailbox-shard";
 
@@ -86,8 +87,33 @@ export default {
       const res = await app.fetch(request, env, ctx);
       return decorateResponse(env, request.url, res);
     }
+    // Normalize non-hash SPA deep links (e.g. /pricing, /register?plan=PRO) into hash routes
+    // so visiting them directly or via OAuth/email never silently drops the route to Landing.
+    if (
+      request.method === "GET" &&
+      /^\/(?:pricing|login|register|forgot-password|reset-password|verify-email|accept-invite|onboarding|inbox|settings|billing|upgrade|cloud|console(?:\/[a-z0-9-]+)*|domains|aliases|contacts)$/i.test(
+        url.pathname,
+      )
+    ) {
+      const target = `${url.origin}/#${url.pathname}${url.search}`;
+      return decorateResponse(
+        env,
+        request.url,
+        new Response(null, { status: 302, headers: { Location: target, "Cache-Control": "no-store" } }),
+      );
+    }
     const assetRes = await env.ASSETS.fetch(request);
-    return decorateResponse(env, request.url, assetRes);
+    const decorated = decorateResponse(env, request.url, assetRes);
+    if (url.pathname === "/sw.js" || url.pathname === "/index.html" || url.pathname === "/") {
+      const h = new Headers(decorated.headers);
+      h.set("Cache-Control", "no-cache, must-revalidate");
+      return new Response(decorated.body, {
+        status: decorated.status,
+        statusText: decorated.statusText,
+        headers: h,
+      });
+    }
+    return decorated;
   },
 
   /**
@@ -154,7 +180,12 @@ export default {
       await consumeDeliveryBatch(batch, env, ctx);
       return;
     }
-    await consumeIngestBatch(batch as MessageBatch<IngestJob>, env, ctx);
+    if (batch.queue === "mail-ingest") {
+      await consumeIngestBatch(batch as MessageBatch<IngestJob>, env, ctx);
+      return;
+    }
+    log.warn("unknown_queue_batch_ignored", { queue: batch.queue, count: batch.messages.length });
+    for (const message of batch.messages) message.ack();
   },
 
   /**
@@ -164,7 +195,14 @@ export default {
    * zone (section 9: no automatic domain mutation).
    */
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    void ctx;
+    // Run purge BEFORE deletion drain so newly expired trash is cleaned in the same sweep.
+    try {
+      const purgedTrash = await purgeExpiredTrash(env.DB, 30);
+      if (purgedTrash > 0) log.info("trash_auto_purged", { purgedTrash });
+    } catch (err) {
+      log.warn("trash_auto_purge_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
     try {
       const report = await drainDeletionJobs(env);
       log.info("deletion_drain", {
@@ -186,17 +224,29 @@ export default {
     }
 
     try {
-      const purgedTrash = await purgeExpiredTrash(env.DB, 30);
-      if (purgedTrash > 0) log.info("trash_auto_purged", { purgedTrash });
-    } catch (err) {
-      log.warn("trash_auto_purge_failed", { error: err instanceof Error ? err.message : "error" });
-    }
-
-    try {
       const { wokenIds } = await wakeDueSnoozedMessages(env);
       if (wokenIds.length > 0) log.info("snoozed_cron_woken", { count: wokenIds.length });
     } catch (err) {
       log.warn("snoozed_cron_wake_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
+    try {
+      const billingSweep = await sweepExpiredBilling(env.DB);
+      if (billingSweep.expiredInvoices + billingSweep.downgradedWorkspaces > 0) {
+        log.info("billing_expiry_swept", billingSweep);
+      }
+    } catch (err) {
+      log.warn("billing_expiry_sweep_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
+    // Throttle heavy hourly housekeeping (watchdog, FTS backfill, staged cleanup, ops guardrails)
+    // to once per hour when running on a 5-minute cron schedule.
+    const scheduledMinute = Number.isFinite(controller.scheduledTime)
+      ? new Date(controller.scheduledTime).getUTCMinutes()
+      : 0;
+    const isHourlyTick = controller.cron === "7 * * * *" || scheduledMinute < 5 || !controller.scheduledTime;
+    if (!isHourlyTick) {
+      return;
     }
 
     try {
@@ -208,7 +258,17 @@ export default {
 
     try {
       const cleaned = await sweepExpiredAuthArtifacts(env.DB);
-      if (cleaned.sessions + cleaned.authTokens + cleaned.oauthStates + cleaned.rateLimits > 0) {
+      if (
+        cleaned.sessions +
+          cleaned.authTokens +
+          cleaned.oauthStates +
+          cleaned.rateLimits +
+          cleaned.stepUpGrants +
+          cleaned.syncLog +
+          cleaned.billingWebhookEvents +
+          cleaned.inboundStaging >
+        0
+      ) {
         log.info("auth_artifacts_swept", cleaned);
       }
     } catch (err) {

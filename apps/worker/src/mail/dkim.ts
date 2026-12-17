@@ -44,6 +44,11 @@ export interface VerifyDkimOptions {
   limits?: Partial<DkimLimits>;
 }
 
+export interface VerifyDmarcOptions extends VerifyDkimOptions {
+  /** Also evaluate DMARC when the message carries no DKIM signature (default false). */
+  evaluateWithoutDkim?: boolean;
+}
+
 /** The fields of a mailauth 7.1.1 DKIM result that this module reads. */
 interface DkimResult {
   signingDomain?: string;
@@ -71,14 +76,14 @@ const DKIM_SIGNATURE_FIELD = "dkim-signature";
  * verify: unknown results are dropped, and DNS or deadline failures come back as temperror or as
  * no evidence at all.
  */
-export async function verifyDkim(
+export async function verifyDkimWithArc(
   raw: Uint8Array,
   options: VerifyDkimOptions = {},
-): Promise<VerifiedAuthEvidence[]> {
+): Promise<{ evidence: VerifiedAuthEvidence[]; arc?: unknown }> {
   const limits: DkimLimits = { ...DKIM_LIMITS, ...options.limits };
   if (countDkimSignatures(raw) > limits.maxSignatures) {
     log.warn("mail_dkim_unverified", { reason: "too_many_signatures" });
-    return [];
+    return { evidence: [] };
   }
   const resolver = boundedTxtResolver(options.resolveTxt ?? dohTxtResolver(), limits);
   try {
@@ -94,16 +99,27 @@ export async function verifyDkim(
     const multiFrom =
       typeof (verified as { fromFields?: unknown }).fromFields === "number" &&
       (verified as { fromFields: number }).fromFields > 1;
-    return (verified.results as DkimResult[]).flatMap((result) => {
+    const evidence = (verified.results as DkimResult[]).flatMap((result) => {
       const item = normalize(result, multiFrom);
       return item ? [item] : [];
     });
+    return {
+      evidence,
+      arc: (verified as { arc?: unknown }).arc,
+    };
   } catch (err) {
     log.warn("mail_dkim_unverified", {
       reason: codeOf(err) === "EDEADLINE" ? "deadline" : "verifier_error",
     });
-    return [];
+    return { evidence: [] };
   }
+}
+
+export async function verifyDkim(
+  raw: Uint8Array,
+  options: VerifyDkimOptions = {},
+): Promise<VerifiedAuthEvidence[]> {
+  return (await verifyDkimWithArc(raw, options)).evidence;
 }
 
 /** DKIM-Signature fields in the header block, counted before mailauth parses anything. */
@@ -200,27 +216,43 @@ function normalize(result: DkimResult, multiFrom = false): VerifiedAuthEvidence 
 export async function verifyDmarcOnAlignedDkimFail(
   authorFrom: string | null,
   dkimEvidence: VerifiedAuthEvidence[],
-  options: VerifyDkimOptions = {},
+  options: VerifyDmarcOptions = {},
 ): Promise<VerifiedAuthEvidence[]> {
   const fromDomain = bareDomain(authorFrom);
   const fromOrg = registrableDomain(fromDomain);
   if (!fromDomain || !fromOrg) return [];
 
-  const hasAlignedPass = dkimEvidence.some(
+  const hasExactPass = dkimEvidence.some(
+    (item) =>
+      item.mechanism === "dkim" &&
+      item.outcome === AuthOutcome.Pass &&
+      item.domain !== null &&
+      bareDomain(item.domain) === fromDomain,
+  );
+  if (hasExactPass) return [];
+
+  const hasRelaxedPass = dkimEvidence.some(
     (item) =>
       item.mechanism === "dkim" &&
       item.outcome === AuthOutcome.Pass &&
       domainsAlign(registrableDomain(item.domain), fromOrg),
   );
-  if (hasAlignedPass) return [];
-
-  const hasAlignedFail = dkimEvidence.some(
+  const hasRelaxedFail = dkimEvidence.some(
     (item) =>
       item.mechanism === "dkim" &&
       item.outcome === AuthOutcome.Fail &&
       domainsAlign(registrableDomain(item.domain), fromOrg),
   );
-  if (!hasAlignedFail) return [];
+  const hasDkimSignature = dkimEvidence.some(
+    (item) => item.mechanism === "dkim" && item.outcome !== AuthOutcome.None,
+  );
+  if (
+    !hasRelaxedPass &&
+    !hasRelaxedFail &&
+    !(options.evaluateWithoutDkim === true && !hasDkimSignature)
+  ) {
+    return [];
+  }
 
   const limits: DkimLimits = { ...DKIM_LIMITS, ...options.limits };
   const resolver = boundedTxtResolver(options.resolveTxt ?? dohTxtResolver(), limits);
@@ -236,6 +268,10 @@ export async function verifyDmarcOnAlignedDkimFail(
       for (const chunks of records) {
         const joined = chunks.join("").trim();
         if (!/^v\s*=\s*dmarc1\s*;/i.test(joined)) continue;
+        const adkimMatch = /(?:^|;)\s*adkim\s*=\s*([rs])/i.exec(joined);
+        const strictDkim = adkimMatch?.[1]?.toLowerCase() === "s";
+        if (strictDkim ? hasExactPass : hasRelaxedPass) return [];
+
         const isSubdomainFallback = qname === `_dmarc.${fromOrg}` && fromDomain !== fromOrg;
         const spMatch = /(?:^|;)\s*sp\s*=\s*([a-z]+)/i.exec(joined);
         const pMatch = /(?:^|;)\s*p\s*=\s*([a-z]+)/i.exec(joined);

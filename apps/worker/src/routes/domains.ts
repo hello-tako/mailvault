@@ -10,10 +10,11 @@ import {
   type DiscoveredZone,
 } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
-import { domainDenylist } from "../env";
+import { deliveryEventsQueue, domainDenylist } from "../env";
 import {
   getDomainByZoneId,
   listDomains,
+  listProvisioningEvents,
   recordProvisioningEvent,
   setDomainAuthPolicy,
   upsertDiscoveredZones,
@@ -24,18 +25,40 @@ import { runFullSetup, tokenReport } from "../provisioning/setup-run";
 import { publicMxResolvable, runWatchdog } from "../provisioning/watchdog";
 import { log } from "../lib/logging";
 import { badRequest, notFound, AppError } from "../lib/errors";
-import { actorOf, asApiError, cfClient, readJson } from "./_helpers";
+import { actorOf, asApiError, cfClient, parseQuery, readJson } from "./_helpers";
 import { requireStepUp } from "./security";
-import { preflightZone, verifyDeliveryPath } from "../provisioning/preflight";
+import { preflightZoneWithPath, verifyDeliveryPath } from "../provisioning/preflight";
 import { getSetting, setSetting } from "../db/settings";
 import { newId } from "../lib/util";
 import { sendOutbound } from "../mail/send";
 import { createAlias, deleteAlias } from "../db/aliases";
 import { drainDeletionJobs, requestAliasPurge } from "../db/deletions";
 import { isApexDnsRecord } from "../provisioning/mx";
-import type { CfDnsRecord } from "../cf/types";
+import { CloudflareApiError } from "../cf/api-client";
+import type { CfDnsRecord, CfEventSubscription } from "../cf/types";
 
 const ZoneIdParam = z.object({ id: z.string().min(1) });
+const EventsQuery = z.object({
+  limit: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.coerce.number().int().min(1).max(200).optional(),
+  ),
+});
+
+function findMatchingEventSubscription(
+  subs: CfEventSubscription[],
+  zoneId: string,
+  targetDomain: string,
+): CfEventSubscription | undefined {
+  const wanted = targetDomain.toLowerCase();
+  return subs.find(
+    (sub) =>
+      sub.enabled !== false &&
+      sub.source?.type === "email.sending" &&
+      sub.source?.zone_id === zoneId &&
+      (!sub.source?.domain || sub.source.domain.toLowerCase() === wanted),
+  );
+}
 const SetupRunBody = z.object({
   primaryLocal: z
     .string()
@@ -383,15 +406,34 @@ export const domainsRoute = new Hono<AppEnv>()
 
     // Parallel, best-effort: one read failing says something about the token, not the zone.
     const previewTarget = domain.sendingVia ?? domain.name;
-    const [pf, path, txt, sendingPreview, sendingNames, dnsPublic] = await Promise.all([
-      preflightZone(client, { zoneId, name: domain.name, status: domain.zoneStatus, type: domain.zoneType }, workerName)
-        .catch(() => null),
-      verifyDeliveryPath(client, zoneId, workerName, domain.name).catch(() => null),
+    const accountId = c.env.CF_ACCOUNT_ID?.trim() || "";
+    const fetchEventSubs = () =>
+      client.listEventSubscriptions
+        ? client
+            .listEventSubscriptions(accountId)
+            .then((items) => ({ ok: true as const, items }))
+            .catch((err: unknown) => ({
+              ok: false as const,
+              error: err instanceof CloudflareApiError ? err.message : "event-subscriptions-unavailable",
+            }))
+        : Promise.resolve(null);
+    const eagerSubs =
+      accountId && domain.sendingStatus === "ENABLED" ? fetchEventSubs() : null;
+
+    const [pfRes, txt, sendingPreview, sendingNames, dnsPublic, eagerSubsRes] = await Promise.all([
+      preflightZoneWithPath(
+        client,
+        { zoneId, name: domain.name, status: domain.zoneStatus, type: domain.zoneType },
+        workerName,
+      ).catch(() => null),
       client.listDnsRecords(zoneId, "TXT", domain.name).catch(() => null) as Promise<CfDnsRecord[] | null>,
       client.previewSending(zoneId, previewTarget).catch(() => null),
       client.listSendingDomains(zoneId).catch(() => null),
       publicMxResolvable(domain.name),
+      eagerSubs ?? Promise.resolve(null),
     ]);
+    const pf = pfRes?.preflight ?? null;
+    const path = pfRes?.path ?? null;
 
     const readsZone = !!pf && pf.classification !== PreflightClassification.ApiPermissionError;
     const tokenHint = readsZone
@@ -409,6 +451,29 @@ export const domainsRoute = new Hono<AppEnv>()
       (sendingNames ?? []).some((n: { name?: string; enabled?: boolean }) => n.enabled);
     const dmarcConflict =
       sendingPreview?.errors?.some((e: { code?: string }) => ["dmarc.multiple", "dmarc.incompatible"].includes(e.code ?? "")) ?? false;
+
+    let queueSubscription: SetupSnapshot["queueSubscription"];
+    if (sendingEnabled && accountId && client.listEventSubscriptions) {
+      const subsRes = eagerSubs ? eagerSubsRes : await fetchEventSubs();
+      if (subsRes?.ok) {
+        const match = findMatchingEventSubscription(subsRes.items, zoneId, previewTarget);
+        queueSubscription = {
+          subscribed: !!match,
+          subscriptionId: match?.id ?? null,
+          domain: previewTarget,
+          queueId: match?.destination?.queue_id ?? null,
+          error: null,
+        };
+      } else if (subsRes) {
+        queueSubscription = {
+          subscribed: false,
+          subscriptionId: null,
+          domain: previewTarget,
+          queueId: null,
+          error: subsRes.error,
+        };
+      }
+    }
 
     const snapshot: SetupSnapshot = {
       domain: {
@@ -437,9 +502,95 @@ export const domainsRoute = new Hono<AppEnv>()
         unavailableReason: sendingPreview ? null : "sending-preview-unavailable",
       },
       spf: { count: spfRecords.length, records: spfRecords },
+      ...(queueSubscription ? { queueSubscription } : {}),
     };
 
     return c.json({ ...snapshot, next: buildSetupNext(snapshot) });
+  })
+
+  /** Create (or confirm existing) Email Sending → Queues event subscription for this domain. */
+  .post("/api/domains/:id/event-subscription", async (c) => {
+    const { id: zoneId } = ZoneIdParam.parse({ id: c.req.param("id") });
+    const domain = await getDomainByZoneId(c.env.DB, zoneId);
+    if (!domain) throw notFound("Domain not found");
+    const accountId = c.env.CF_ACCOUNT_ID?.trim();
+    if (!accountId) {
+      throw new AppError(
+        503,
+        "ACCOUNT_ID_UNSET",
+        "CF_ACCOUNT_ID must be configured before creating a delivery-event queue subscription.",
+      );
+    }
+    const client = cfClient(c.env);
+    if (!client.listQueues || !client.listEventSubscriptions || !client.createEventSubscription) {
+      throw new AppError(501, "NOT_SUPPORTED", "Cloudflare client does not support event subscriptions.");
+    }
+    const queueName = deliveryEventsQueue(c.env);
+    const targetDomain = domain.sendingVia ?? domain.name;
+    try {
+      const [queues, existingSubs] = await Promise.all([
+        client.listQueues(accountId),
+        client.listEventSubscriptions(accountId),
+      ]);
+      const queue = queues.find((q) => q.queue_name === queueName);
+      if (!queue) {
+        throw new AppError(
+          404,
+          "QUEUE_NOT_FOUND",
+          `Cloudflare queue "${queueName}" was not found in the configured account.`,
+        );
+      }
+      const existing = findMatchingEventSubscription(existingSubs, zoneId, targetDomain);
+      if (existing) {
+        return c.json({
+          subscribed: true,
+          subscriptionId: existing.id,
+          domain: targetDomain,
+          queueId: existing.destination?.queue_id ?? queue.queue_id,
+          alreadyExisted: true,
+        });
+      }
+      const created = await client.createEventSubscription(accountId, {
+        name: `mailvault-delivery-${targetDomain}`.slice(0, 64),
+        zoneId,
+        domain: targetDomain,
+        queueId: queue.queue_id,
+      });
+      await recordProvisioningEvent(c.env.DB, domain.id, "provision:event_subscription", "DONE", {
+        subscriptionId: created.id ?? null,
+        domain: targetDomain,
+        queueId: queue.queue_id,
+        queueName,
+      });
+      log.info("domain_event_subscription_created", {
+        actor: actorOf(c).email,
+        zoneId,
+        domain: targetDomain,
+        queueId: queue.queue_id,
+        subscriptionId: created.id ?? null,
+      });
+      return c.json(
+        {
+          subscribed: true,
+          subscriptionId: created.id ?? null,
+          domain: targetDomain,
+          queueId: queue.queue_id,
+          alreadyExisted: false,
+        },
+        201,
+      );
+    } catch (err) {
+      throw asApiError(err);
+    }
+  })
+
+  /** Read-only provisioning audit trail (including backed-up MX/SPF records before takeovers). */
+  .get("/api/domains/:id/events", async (c) => {
+    const { id: zoneId } = ZoneIdParam.parse({ id: c.req.param("id") });
+    const { limit } = parseQuery(c, EventsQuery);
+    const domain = await getDomainByZoneId(c.env.DB, zoneId);
+    if (!domain) throw notFound("Domain not found");
+    return c.json({ items: await listProvisioningEvents(c.env.DB, domain.id, limit ?? 30) });
   })
 
   /** Retry = provision one domain; :id is the Cloudflare zone id. */

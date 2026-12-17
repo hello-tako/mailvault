@@ -19,9 +19,9 @@ export type ComposeDraftFields = Omit<ComposeDraft, "savedAt">;
 
 const KEY = "mailvault-draft";
 
-export function readDraft(): ComposeDraft | null {
+export function readDraft(slot = KEY): ComposeDraft | null {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(slot || KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<ComposeDraft>;
     if (typeof parsed.from !== "string") return null;
@@ -38,17 +38,17 @@ export function readDraft(): ComposeDraft | null {
   }
 }
 
-export function saveDraft(fields: ComposeDraftFields): void {
+export function saveDraft(fields: ComposeDraftFields, slot = KEY): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ ...fields, savedAt: new Date().toISOString() }));
+    localStorage.setItem(slot || KEY, JSON.stringify({ ...fields, savedAt: new Date().toISOString() }));
   } catch {
     // Quota or privacy mode: losing a draft beats crashing the composer.
   }
 }
 
-export function clearDraft(): void {
+export function clearDraft(slot = KEY): void {
   try {
-    localStorage.removeItem(KEY);
+    localStorage.removeItem(slot || KEY);
   } catch {
     /* nothing to do */
   }

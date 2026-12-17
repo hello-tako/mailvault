@@ -1,3 +1,4 @@
+import PostalMime from "postal-mime";
 import type { CalendarRsvpStatus } from "@mailvault/shared";
 import { getObject } from "../storage/r2";
 
@@ -69,10 +70,20 @@ function pick(lines: string[], key: string): string | null {
   return hit ? unescapeIcsText(hit.value) : null;
 }
 
-function extractMailto(raw: string | null): string | null {
+/** Extract a bare lowercase email address from `mailto:`, `"Name" <email>`, or plain `email`. */
+export function parseBareEmailAddress(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const cleaned = raw.replace(/^mailto:/i, "").trim().toLowerCase();
-  return /^[^@\s<>]+@[^@\s<>]+$/.test(cleaned) ? cleaned : null;
+  const unquoted = raw.replace(/"(?:\\.|[^"\\])*"/g, " ").trim();
+  const angle = /<\s*([^<>\s]+)\s*>/.exec(unquoted);
+  const candidate = (angle?.[1] ?? unquoted.replace(/^["']|["']$/g, ""))
+    .replace(/^mailto:/i, "")
+    .trim()
+    .toLowerCase();
+  return /^[^@\s<>]+@[^@\s<>]+$/.test(candidate) ? candidate : null;
+}
+
+function extractMailto(raw: string | null): string | null {
+  return parseBareEmailAddress(raw);
 }
 
 function sliceBlock(lines: string[], blockName: string): string[] | null {
@@ -101,15 +112,16 @@ function icsWhen(prop: { value: string; params: string } | null): string | null 
   return prop.value;
 }
 
-export async function readInviteFull(
-  bucket: R2Bucket,
-  r2Key: string,
-  size: number,
-): Promise<ParsedCalendarInviteFull | null> {
-  if (size > 64 * 1024) return null;
-  const obj = await getObject(bucket, r2Key).catch(() => null);
-  if (!obj) return null;
-  const lines = unfold(await obj.text());
+export function extractInlineVCalendar(raw: string): string | null {
+  const match = /BEGIN:VCALENDAR[\s\S]*?END:VCALENDAR/i.exec(raw);
+  if (!match) return null;
+  return match[0].length <= 64 * 1024 ? match[0] : null;
+}
+
+export function parseInviteText(raw: string): ParsedCalendarInviteFull | null {
+  if (!raw || raw.length > 64 * 1024) return null;
+  const block = extractInlineVCalendar(raw) ?? raw;
+  const lines = unfold(block);
   const method = pick(lines, "METHOD");
   const eventLines = sliceBlock(lines, "VEVENT");
   if (!eventLines) return null;
@@ -127,6 +139,81 @@ export async function readInviteFull(
     dtStartRaw: dtStartProp?.value ?? null,
     dtEndRaw: dtEndProp?.value ?? null,
   };
+}
+
+/**
+ * Fallback invite extractor when a message carries an inline `text/calendar` part (or raw
+ * `BEGIN:VCALENDAR` block) rather than a downloadable `.ics` attachment.
+ */
+export async function extractInlineInvite(input: {
+  text?: string | null;
+  html?: string | null;
+  rawBytes?: Uint8Array | null;
+}): Promise<ParsedCalendarInviteFull | null> {
+  if (input.text) {
+    const block = extractInlineVCalendar(input.text);
+    const parsed = block ? parseInviteText(block) : null;
+    if (parsed) return parsed;
+  }
+  if (input.html) {
+    const normalized = input.html
+      .replace(/<\s*br\s*\/?>/gi, "\n")
+      .replace(/<\/\s*(?:p|div|li|tr|pre)\s*>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&amp;/gi, "&")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'");
+    const block = extractInlineVCalendar(normalized);
+    const parsed = block ? parseInviteText(block) : null;
+    if (parsed) return parsed;
+  }
+  if (
+    input.rawBytes &&
+    input.rawBytes.byteLength > 0 &&
+    input.rawBytes.byteLength <= 2 * 1024 * 1024
+  ) {
+    try {
+      const mime = await PostalMime.parse(input.rawBytes);
+      for (const att of mime.attachments ?? []) {
+        const isCal =
+          (att.mimeType ?? "").toLowerCase().startsWith("text/calendar") ||
+          /\.ics$/i.test(att.filename ?? "");
+        if (!isCal) continue;
+        const content =
+          typeof att.content === "string"
+            ? att.content
+            : new TextDecoder("utf-8").decode(
+                att.content instanceof Uint8Array ? att.content : new Uint8Array(att.content),
+              );
+        const parsed = parseInviteText(content);
+        if (parsed) return parsed;
+      }
+      if (mime.text) {
+        const block = extractInlineVCalendar(mime.text);
+        const parsed = block ? parseInviteText(block) : null;
+        if (parsed) return parsed;
+      }
+    } catch {
+      /* fall through to raw block extraction */
+    }
+    const rawText = new TextDecoder("utf-8").decode(input.rawBytes);
+    const block = extractInlineVCalendar(rawText);
+    if (block) return parseInviteText(block);
+  }
+  return null;
+}
+
+export async function readInviteFull(
+  bucket: R2Bucket,
+  r2Key: string,
+  size: number,
+): Promise<ParsedCalendarInviteFull | null> {
+  if (size > 64 * 1024) return null;
+  const obj = await getObject(bucket, r2Key).catch(() => null);
+  if (!obj) return null;
+  return parseInviteText(await obj.text());
 }
 
 export async function readInvite(
@@ -168,8 +255,8 @@ export function buildImipReplyIcs(input: {
     ...(input.dtEndRaw ? [`DTEND:${input.dtEndRaw.replace(/[\r\n]/g, "")}`] : []),
     `SUMMARY:${escapeIcsText(input.summary || "Calendar Event")}`,
     ...(input.location ? [`LOCATION:${escapeIcsText(input.location)}`] : []),
-    `ORGANIZER:mailto:${input.organizer.replace(/[\r\n]/g, "")}`,
-    `ATTENDEE;PARTSTAT=${input.status}:mailto:${input.attendee.replace(/[\r\n]/g, "")}`,
+    `ORGANIZER:mailto:${input.organizer.replace(/^mailto:/i, "").replace(/[\r\n]/g, "")}`,
+    `ATTENDEE;PARTSTAT=${input.status}:mailto:${input.attendee.replace(/^mailto:/i, "").replace(/[\r\n]/g, "")}`,
     ...(input.comment ? [`COMMENT:${escapeIcsText(input.comment)}`] : []),
     "END:VEVENT",
     "END:VCALENDAR",

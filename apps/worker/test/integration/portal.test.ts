@@ -202,10 +202,19 @@ describe("a link that should not work", () => {
   it("stops after the number of looks it was given", async () => {
     await seedMessage({ codes: [code("222333", 0.9)] });
     const { token } = await mint({ ttlMinutes: 60, maxViews: 2 });
-    expect((await worker.fetch(req(`/c/${token}`), TEST_ENV, CTX)).status).toBe(200);
-    // Polling the JSON endpoint is not a second look, or a customer watching the page would
-    // spend their own allowance.
-    for (let i = 0; i < 5; i++) expect((await worker.fetch(req(`/c/${token}/code`), TEST_ENV, CTX)).status).toBe(200);
+    const firstPage = await worker.fetch(req(`/c/${token}`), TEST_ENV, CTX);
+    expect(firstPage.status).toBe(200);
+    const html = await firstPage.text();
+    const viewTicket = /VIEW_TICKET\s*=\s*"([^"]+)"/.exec(html)?.[1] ?? "";
+    expect(viewTicket.length).toBeGreaterThan(10);
+    // Polling with the viewer ticket minted by `/c/:token` does not spend another view.
+    for (let i = 0; i < 5; i++) {
+      expect(
+        (await worker.fetch(req(`/c/${token}/code`, { headers: { "x-portal-view": viewTicket } }), TEST_ENV, CTX))
+          .status,
+      ).toBe(200);
+    }
+    // Second page open consumes the 2nd view; ticketless `/code` poll must then be rejected (403).
     expect((await worker.fetch(req(`/c/${token}`), TEST_ENV, CTX)).status).toBe(200);
     expect((await worker.fetch(req(`/c/${token}/code`), TEST_ENV, CTX)).status).toBe(403);
   });

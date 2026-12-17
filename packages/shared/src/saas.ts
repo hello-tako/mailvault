@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+export const CF_HEX_ID_RE = /^[a-f0-9]{32}$/i;
+export const CfHexIdSchema = z
+  .string()
+  .trim()
+  .regex(CF_HEX_ID_RE, "Expected a 32-character hexadecimal Cloudflare ID");
+
 export const WorkspacePlanSchema = z.enum(["FREE", "PRO", "TEAM", "AGENCY"]);
 export type WorkspacePlan = z.infer<typeof WorkspacePlanSchema>;
 
@@ -47,15 +53,47 @@ export type SaasChangePasswordInput = z.infer<typeof SaasChangePasswordInputSche
 
 export const WorkspaceInviteMemberSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
-  password: z.string().min(8).max(128).optional(),
   displayName: z.string().trim().max(120).optional(),
-  role: WorkspaceRoleSchema.default("member"),
+  role: z.enum(["admin", "member"]).default("member"),
 });
 export type WorkspaceInviteMemberInput = z.infer<typeof WorkspaceInviteMemberSchema>;
 
+export const WorkspaceAcceptInviteSchema = z.object({
+  token: z.string().trim().min(20).max(256),
+  password: z.string().min(8).max(128).optional(),
+  displayName: z.string().trim().min(1).max(120).optional(),
+});
+export type WorkspaceAcceptInviteInput = z.infer<typeof WorkspaceAcceptInviteSchema>;
+
+export const WorkspaceUpdateMemberRoleSchema = z.object({
+  role: WorkspaceRoleSchema,
+});
+export type WorkspaceUpdateMemberRoleInput = z.infer<typeof WorkspaceUpdateMemberRoleSchema>;
+
+export interface WorkspaceInvitationView {
+  id: string;
+  email: string;
+  displayName: string | null;
+  role: "admin" | "member";
+  expiresAt: string;
+  createdAt: string;
+  /** Returned only when created and no email binding dispatched it (or in local/dev). */
+  inviteUrl?: string;
+}
+
+export interface SaasSessionItem {
+  id: string;
+  current: boolean;
+  userAgent: string | null;
+  ipHint: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+}
+
 export const ByocConnectInputSchema = z.object({
   apiToken: z.string().trim().min(20).max(512),
-  accountId: z.string().trim().max(64).optional(),
+  accountId: CfHexIdSchema.optional(),
   storageMode: ByocStorageModeSchema.default("MANAGED"),
 });
 export type ByocConnectInput = z.infer<typeof ByocConnectInputSchema>;
@@ -63,19 +101,30 @@ export type ByocConnectInput = z.infer<typeof ByocConnectInputSchema>;
 export const ByocProvisionInputSchema = z.object({
   /** Required when connection runs in EPHEMERAL zero-retention mode; optional in MANAGED mode. */
   apiToken: z.string().trim().min(20).max(512).optional(),
-  accountId: z.string().trim().max(64).optional(),
-  zoneId: z.string().trim().min(1).max(64).optional(),
-  primaryLocal: z.string().trim().min(1).max(64).optional(),
+  accountId: CfHexIdSchema.optional(),
+  zoneId: CfHexIdSchema.optional(),
+  primaryLocal: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9][a-z0-9._-]{0,62}$/, "Invalid email local part")
+    .optional(),
   provisionInfra: z.boolean().default(true),
   provisionDomain: z.boolean().default(true),
+  allowTakeover: z.boolean().default(false),
 });
 export type ByocProvisionInput = z.infer<typeof ByocProvisionInputSchema>;
 
 export const ByocExpressSetupInputSchema = z.object({
   apiToken: z.string().trim().min(20).max(512).optional(),
-  accountId: z.string().trim().max(64).optional(),
-  zoneId: z.string().trim().min(1).max(64).optional(),
-  primaryLocal: z.string().trim().min(1).max(64).default("hello"),
+  accountId: CfHexIdSchema.optional(),
+  zoneId: CfHexIdSchema.optional(),
+  primaryLocal: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9][a-z0-9._-]{0,62}$/, "Invalid email local part")
+    .default("hello"),
   storageMode: ByocStorageModeSchema.default("MANAGED"),
   workerName: z
     .string()
@@ -83,22 +132,177 @@ export const ByocExpressSetupInputSchema = z.object({
     .regex(/^[a-z0-9][a-z0-9-]{1,61}$/, "Lowercase letters, numbers, and hyphens")
     .default("mail-vault"),
   attachCustomDomain: z.boolean().default(true),
-  allowTakeover: z.boolean().default(true),
+  /** Must be explicitly opt-in after previewing conflicting MX/catch-all records. */
+  allowTakeover: z.boolean().default(false),
+  allowCustomDomainTakeover: z.boolean().default(false),
   sendTestEmail: z.boolean().default(true),
+  enableSending: z.boolean().default(true),
+  /** When true, creates a PENDING/RUNNING deployment and returns immediately for step-by-step execution via POST /deployments/:id/step. */
+  resumable: z.boolean().default(false),
+  /** Rotate OWNER_ACCESS_KEY instead of reusing the stored key on retry. */
+  rotateAccessKey: z.boolean().default(false),
 });
 export type ByocExpressSetupInput = z.infer<typeof ByocExpressSetupInputSchema>;
+
+export const ByocPreflightInputSchema = z.object({
+  apiToken: z.string().trim().min(20).max(512).optional(),
+  accountId: CfHexIdSchema.optional(),
+  zoneId: CfHexIdSchema,
+  workerName: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9-]{1,61}$/)
+    .default("mail-vault"),
+  customHostname: z.string().trim().toLowerCase().max(253).optional(),
+});
+export type ByocPreflightInput = z.infer<typeof ByocPreflightInputSchema>;
+
+export const ByocCreateZoneInputSchema = z.object({
+  apiToken: z.string().trim().min(20).max(512).optional(),
+  accountId: CfHexIdSchema.optional(),
+  name: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/, "Enter a valid domain name"),
+});
+export type ByocCreateZoneInput = z.infer<typeof ByocCreateZoneInputSchema>;
+
+export const ByocStepInputSchema = z.object({
+  apiToken: z.string().trim().min(20).max(512).optional(),
+  allowTakeover: z.boolean().optional(),
+  allowCustomDomainTakeover: z.boolean().optional(),
+  retryStepId: z.string().trim().min(1).max(64).optional(),
+});
+export type ByocStepInput = z.infer<typeof ByocStepInputSchema>;
+
+export const ByocRoutingAddressInputSchema = z.object({
+  apiToken: z.string().trim().min(20).max(512).optional(),
+  accountId: CfHexIdSchema.optional(),
+  email: z.string().trim().toLowerCase().email().max(320),
+});
+export type ByocRoutingAddressInput = z.infer<typeof ByocRoutingAddressInputSchema>;
+
+export interface ByocTokenGuide {
+  dashboardUrl: string;
+  templates: {
+    user: { free: string; full: string };
+    account: { free: string; full: string };
+  };
+  oauthAvailable?: boolean;
+  accountPermissions: string[];
+  zonePermissions: string[];
+  notes: string[];
+}
+
+export interface ByocPreflightResult {
+  zoneId: string;
+  domain: string;
+  zoneStatus: string;
+  zoneType: string;
+  eligible: boolean;
+  eligibilityReason: string | null;
+  classification: string;
+  routingEnabled: boolean;
+  catchAllOurs: boolean;
+  foreignCatchAll: boolean;
+  catchAllSummary: string | null;
+  foreignMx: Array<{ id?: string; name: string; content: string; priority?: number | null }>;
+  cloudflareMxCount: number;
+  spfRecords: string[];
+  hasDmarc: boolean;
+  customHostname: string;
+  customDomainConflicts: Array<{ id: string; type: string; name: string; content: string }>;
+  recipientMode: "verified_only" | "arbitrary" | "unknown";
+  sendingQuotaDaily: number | null;
+  sendingDmarcIssues: string[];
+}
+
+export interface ByocCreateZoneResult {
+  id: string;
+  name: string;
+  status: string;
+  nameServers: string[];
+}
+
+export interface ByocDeploymentView {
+  id: string;
+  cfAccountId: string;
+  status: "RUNNING" | "SUCCEEDED" | "PARTIAL" | "FAILED";
+  currentStep: string | null;
+  totalSteps: number;
+  steps: ByocProvisionStep[];
+  resources: Record<string, unknown>;
+  errorMessage?: string | null;
+  createdAt: string;
+  updatedAt?: string | null;
+  completedAt: string | null;
+}
+
+export interface ByocProvisioningEventView {
+  id: string;
+  deploymentId: string | null;
+  cfZoneId: string | null;
+  domainName: string | null;
+  eventType: string;
+  detail: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ByocProbeResult {
+  probeId: string;
+  to: string;
+  sent: boolean;
+  arrived: boolean;
+  messageId?: string | null;
+  receivedAt?: string | null;
+  detail?: string | null;
+}
 
 export interface ByocExpressSetupResult {
   deploymentId: string;
   accountId: string;
-  status: "SUCCEEDED" | "PARTIAL" | "FAILED";
+  status: "RUNNING" | "SUCCEEDED" | "PARTIAL" | "FAILED";
   durationMs: number;
   domain: string | null;
   primaryAlias: string | null;
   mailboxUrl: string | null;
+  workersDevUrl?: string | null;
   d1DatabaseId?: string | null;
+  storageMode?: ByocStorageMode;
+  /** Shown once upon initial generation or explicit rotation; never emailed or put in URLs. */
+  oneTimeAccessKey?: string | null;
+  recipientMode?: string | null;
   steps: ByocProvisionStep[];
   resources: Record<string, unknown>;
+}
+
+export interface ByocMailboxAttachment {
+  id: string;
+  filename: string;
+  contentType: string;
+  size: number;
+}
+
+export interface ByocMailboxThreadItem {
+  id: string;
+  sender: string;
+  senderName: string | null;
+  subject: string;
+  preview: string;
+  direction: "IN" | "OUT";
+  isRead: boolean;
+  receivedAt: string;
+}
+
+export interface ByocMailboxCounts {
+  inbox: number;
+  unread: number;
+  starred: number;
+  sent: number;
+  archived: number;
+  spam: number;
+  trash: number;
 }
 
 export interface ByocMailboxMessage {
@@ -112,10 +316,19 @@ export interface ByocMailboxMessage {
   htmlBody?: string | null;
   otpCode: string | null;
   rawKey?: string | null;
+  direction?: "IN" | "OUT";
+  threadKey?: string | null;
+  authVerdict?: string | null;
+  hasAttachments?: boolean;
   isRead: boolean;
   starred: boolean;
   archived: boolean;
   trashed: boolean;
+  isSpam?: boolean;
+  messageIdHeader?: string | null;
+  inReplyTo?: string | null;
+  attachments?: ByocMailboxAttachment[];
+  thread?: ByocMailboxThreadItem[];
   receivedAt: string;
 }
 
@@ -134,22 +347,51 @@ export const ByocCreateAliasInputSchema = z.object({
     .min(1)
     .max(64)
     .regex(/^[a-z0-9][a-z0-9._-]{0,62}$/, "Letters, numbers, dots, underscores, or hyphens"),
+  domain: z.string().trim().toLowerCase().max(253).optional(),
   label: z.string().trim().max(80).optional(),
 });
 export type ByocCreateAliasInput = z.infer<typeof ByocCreateAliasInputSchema>;
+
+export const ByocPatchAliasInputSchema = z.object({
+  label: z.string().trim().max(80).nullable().optional(),
+  status: z.enum(["ACTIVE", "PAUSED"]).optional(),
+});
+export type ByocPatchAliasInput = z.infer<typeof ByocPatchAliasInputSchema>;
 
 export const ByocPatchMessageInputSchema = z.object({
   isRead: z.boolean().optional(),
   starred: z.boolean().optional(),
   archived: z.boolean().optional(),
   trashed: z.boolean().optional(),
+  isSpam: z.boolean().optional(),
 });
 export type ByocPatchMessageInput = z.infer<typeof ByocPatchMessageInputSchema>;
+
+export const ByocBulkMessagesInputSchema = z.object({
+  ids: z.array(z.string().trim().min(1).max(128)).min(1).max(100),
+  action: z.enum(["read", "unread", "star", "unstar", "archive", "unarchive", "trash", "untrash", "spam", "not_spam", "delete"]),
+});
+export type ByocBulkMessagesInput = z.infer<typeof ByocBulkMessagesInputSchema>;
+
+export const ByocSendEmailInputSchema = z.object({
+  from: z.string().trim().toLowerCase().email().max(320),
+  fromName: z.string().trim().max(120).optional(),
+  to: z.array(z.string().trim().email().max(320)).min(1).max(50),
+  cc: z.array(z.string().trim().email().max(320)).max(50).optional(),
+  bcc: z.array(z.string().trim().email().max(320)).max(50).optional(),
+  subject: z.string().trim().max(998),
+  text: z.string().max(500_000).optional(),
+  html: z.string().max(500_000).optional(),
+  inReplyTo: z.string().trim().max(512).optional(),
+  references: z.array(z.string().trim().max(512)).max(20).optional(),
+});
+export type ByocSendEmailInput = z.infer<typeof ByocSendEmailInputSchema>;
 
 export interface ByocCapabilityCheck {
   capability:
     | "account"
     | "zones"
+    | "zone_settings"
     | "workers"
     | "d1"
     | "r2"
@@ -159,6 +401,9 @@ export interface ByocCapabilityCheck {
     | "email_routing"
     | "email_sending";
   ok: boolean;
+  required?: boolean;
+  /** Indicates whether the probe verified read access only (write is verified on deploy). */
+  verifiedScope?: "read" | "write" | "unknown";
   permission: string;
   detail?: string;
 }
@@ -168,12 +413,35 @@ export interface ByocDiscoveredZoneSummary {
   name: string;
   status: string;
   type: string;
+  accountId?: string;
+}
+
+export interface ByocAccountSummary {
+  id: string;
+  name: string;
+}
+
+export interface ByocDomainSummary {
+  id: string;
+  cfZoneId: string;
+  name: string;
+  zoneStatus: string;
+  workerName: string;
+  customDomain: string | null;
+  workersDevUrl: string | null;
+  mailStatus: string;
+  sendingDomain: string | null;
+  sendingStatus: string;
+  eventSubscriptionId: string | null;
+  tlsStatus: string;
+  primaryAlias: string | null;
+  updatedAt: string;
 }
 
 export interface ByocProvisionStep {
   id: string;
   label: string;
-  status: "ok" | "created" | "existing" | "skipped" | "blocked" | "failed";
+  status: "pending" | "running" | "ok" | "created" | "existing" | "skipped" | "blocked" | "failed";
   detail: string;
 }
 
@@ -181,6 +449,7 @@ export interface ByocConnectionSummary {
   connected: boolean;
   cfAccountId: string | null;
   cfAccountName: string | null;
+  authType?: "api_token" | "oauth" | null;
   storageMode: ByocStorageMode | null;
   hasStoredToken: boolean;
   tokenHint: string | null;
@@ -188,11 +457,23 @@ export interface ByocConnectionSummary {
   d1DatabaseId?: string | null;
   workerName?: string | null;
   customDomain?: string | null;
+  workersDevUrl?: string | null;
+  zoneId?: string | null;
   primaryDomain?: string | null;
   primaryAlias?: string | null;
+  sendingDomain?: string | null;
+  sendingStatus?: string | null;
+  recipientMode?: string | null;
+  sendingQuotaDaily?: number | null;
   r2Ready?: boolean;
+  tokenVerified?: boolean;
+  tokenType?: "user" | "account" | "unknown";
+  missingRequired?: string[];
+  saved?: boolean;
   capabilities: ByocCapabilityCheck[];
+  accounts?: ByocAccountSummary[];
   zones: ByocDiscoveredZoneSummary[];
+  domains?: ByocDomainSummary[];
   lastVerifiedAt: string | null;
 }
 
@@ -201,13 +482,16 @@ export interface SaasSessionView {
   authMode: "cloudflare-access" | "saas-session" | "dev-bypass" | "unauthenticated";
   saasRegistrationOpen: boolean;
   controlPlaneOnly?: boolean;
+  isOperator?: boolean;
   googleOAuthEnabled?: boolean;
+  cloudflareOAuthEnabled?: boolean;
   emailSendingAvailable?: boolean;
   user: {
     id: string;
     email: string;
     displayName: string | null;
     emailVerified?: boolean;
+    hasPassword?: boolean;
     avatarUrl?: string | null;
   } | null;
   workspace: {
@@ -215,6 +499,7 @@ export interface SaasSessionView {
     slug: string;
     name: string;
     plan: WorkspacePlan;
+    effectivePlan?: WorkspacePlan;
     role: WorkspaceRole;
     mode: "BYOC" | "SELF_HOSTED";
   } | null;

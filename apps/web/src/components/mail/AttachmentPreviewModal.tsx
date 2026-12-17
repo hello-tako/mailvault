@@ -88,12 +88,14 @@ export function AttachmentPreviewModal({
             />
           </div>
         ) : isPdf && pdfUrl ? (
-          <iframe
+          <object
             className="preview-frame"
-            sandbox=""
-            src={pdfUrl}
-            title={attachment.filename}
-          />
+            data={pdfUrl}
+            type="application/pdf"
+            aria-label={attachment.filename}
+          >
+            <p className="muted">{t("msg.previewUnsupported")}</p>
+          </object>
         ) : isText && textContent !== null ? (
           <pre
             className="text-plain"
@@ -106,7 +108,7 @@ export function AttachmentPreviewModal({
         ) : null}
 
         <div className="row-end">
-          <a className="small primary" href={downloadUrl} rel="noreferrer">
+          <a className="btn small primary" href={downloadUrl} rel="noreferrer">
             {t("msg.download")}
           </a>
           <button type="button" className="small" onClick={onClose}>

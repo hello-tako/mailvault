@@ -10,16 +10,31 @@ import type {
   BillingProvider,
   BulkMessageAction,
   BulkMessageResult,
+  ByocBulkMessagesInput,
   ByocConnectInput,
   ByocConnectionSummary,
   ByocCreateAliasInput,
+  ByocCreateZoneInput,
+  ByocCreateZoneResult,
+  ByocDeploymentView,
+  ByocDomainSummary,
   ByocExpressSetupInput,
   ByocExpressSetupResult,
   ByocMailboxAlias,
+  ByocMailboxCounts,
   ByocMailboxMessage,
+  ByocPatchAliasInput,
   ByocPatchMessageInput,
+  ByocPreflightInput,
+  ByocPreflightResult,
+  ByocProbeResult,
   ByocProvisionInput,
   ByocProvisionStep,
+  ByocProvisioningEventView,
+  ByocRoutingAddressInput,
+  ByocSendEmailInput,
+  ByocStepInput,
+  ByocTokenGuide,
   CalendarRsvpInput,
   CalendarRsvpRecord,
   ComposeInput,
@@ -92,7 +107,9 @@ import type {
   UpdateMailTemplateInput,
   UploadPgpKeyInput,
   UpsertContactInput,
+  SaasSessionItem,
   WorkspaceBillingSummary,
+  WorkspaceInvitationView,
   WorkspaceInviteMemberInput,
   WorkspaceRole,
 } from "@mailvault/shared";
@@ -103,7 +120,7 @@ import { grantHeaders } from "./grant";
  * tied to `BufferSource`, which is not what JSON carries, so they stay loose here and the
  * WebAuthn library does the conversion at the boundary.
  */
-export type CheckoutProvider = BillingProvider | "dodo";
+export type CheckoutProvider = BillingProvider;
 
 export interface PasskeyOptions {
   options: unknown;
@@ -278,6 +295,15 @@ export const api = {
   /** The Mail Setup wizard's one-read diagnosis (W1): read-only, ordered next steps. */
   domainSetup: (zoneId: string) =>
     request<Record<string, unknown>>(`/domains/${encodeURIComponent(zoneId)}/setup`),
+  createDomainEventSubscription: (zoneId: string) =>
+    request<{ subscribed: boolean; subscriptionId: string | null; domain: string; queueId: string | null; alreadyExisted?: boolean }>(
+      `/domains/${encodeURIComponent(zoneId)}/event-subscription`,
+      mutation({}),
+    ),
+  domainProvisioningEvents: (zoneId: string, limit = 30) =>
+    request<{ items: Array<{ id: string; step: string; status: string; detail: Record<string, unknown> | null; createdAt: string }> }>(
+      `/domains/${encodeURIComponent(zoneId)}/events${qs({ limit })}`,
+    ),
 
   /** Opt-in: Sync may itself enable mail on newly discovered zones preflight clears. */
   getAutoProvision: () => request<{ enabled: boolean }>("/domains/auto-provision"),
@@ -458,11 +484,19 @@ export const api = {
   listCalendarEvents: (limit = 100) =>
     request<{ items: CalendarRsvpRecord[] }>(`/calendar/events${qs({ limit })}`),
 
-  // Phase 5: Commercial Billing, BYOC Fleet Bundle Uploader, Shared Team Inbox & SQLite Sharding
+  // Commercial Billing, BYOC Fleet Bundle Uploader & Shared Team Inbox
   billingPlans: () => request<{ plans: PlanEntitlements[] }>("/billing/plans"),
   billingStatus: () => request<WorkspaceBillingSummary>("/billing/status"),
-  billingCheckout: (input: Omit<BillingCheckoutInput, "provider"> & { provider: CheckoutProvider }) =>
+  billingCheckout: (input: BillingCheckoutInput) =>
     request<BillingInvoice>("/billing/checkout", mutation(input)),
+  billingSyncInvoice: (invoiceId: string) =>
+    request<BillingInvoice>(`/billing/invoices/${encodeURIComponent(invoiceId)}/sync`, mutation({})),
+  billingPortal: () => request<{ url: string }>("/billing/portal", mutation({})),
+  billingCancel: () =>
+    request<{ cancelledAtPeriodEnd: boolean; currentPeriodEnd: string | null }>(
+      "/billing/cancel",
+      mutation({}),
+    ),
   fleetStatus: () =>
     request<{ node: FleetNode | null; releases: FleetRelease[]; fleetNodes: FleetNode[] }>(
       "/fleet/status",
@@ -476,6 +510,7 @@ export const api = {
       sha256: string;
       scriptUploaded: boolean;
       customDomainAttached: boolean;
+      customDomainError: string | null;
     }>("/fleet/deploy", mutation(input)),
   fleetRollout: (input: FleetRolloutInput) =>
     request<{
@@ -663,6 +698,7 @@ export const api = {
       user: { id: string; email: string; displayName: string | null };
       workspace: { id: string; slug: string; name: string };
       expiresAt: string;
+      verificationEmailSent?: boolean;
     }>("/saas/auth/register", mutation(input)),
   saasLogin: (input: SaasLoginInput) =>
     request<{
@@ -684,6 +720,9 @@ export const api = {
     ),
   saasChangePassword: (input: { currentPassword?: string; newPassword: string }) =>
     request<{ ok: boolean }>("/saas/auth/change-password", mutation(input)),
+  saasListSessions: () => request<{ items: SaasSessionItem[] }>("/saas/sessions"),
+  saasRevokeSession: (sessionId: string) =>
+    request<{ revoked: boolean }>(`/saas/sessions/${encodeURIComponent(sessionId)}`, mutation(undefined, "DELETE")),
   workspaceMembers: () =>
     request<{
       workspace: { id: string; name: string; role: WorkspaceRole };
@@ -694,24 +733,63 @@ export const api = {
         role: WorkspaceRole;
         createdAt: string;
       }>;
+      invitations?: WorkspaceInvitationView[];
+      seats?: { members: number; pendingInvites: number; used: number; limit: number };
     }>("/saas/workspace/members"),
   inviteWorkspaceMember: (input: WorkspaceInviteMemberInput) =>
-    request<{ userId: string; email: string; role: WorkspaceRole }>(
+    request<WorkspaceInvitationView & { emailSent?: boolean }>(
       "/saas/workspace/members",
       mutation(input),
     ),
-  cloudflareGuide: () =>
+  revokeWorkspaceInvitation: (invitationId: string) =>
+    request<{ revoked: boolean }>(
+      `/saas/workspace/invitations/${encodeURIComponent(invitationId)}`,
+      mutation(undefined, "DELETE"),
+    ),
+  acceptWorkspaceInvitation: (input: { token: string; password?: string; displayName?: string }) =>
     request<{
-      dashboardUrl: string;
-      accountPermissions: string[];
-      zonePermissions: string[];
-      notes: string[];
-    }>("/saas/cloudflare/guide"),
+      accepted: boolean;
+      workspaceId: string;
+      role: WorkspaceRole;
+      user: { id: string; email: string; displayName: string | null; emailVerified: boolean };
+    }>("/saas/workspace/invitations/accept", mutation(input)),
+  updateWorkspaceMemberRole: (userId: string, role: WorkspaceRole) =>
+    request<{ updated: boolean; role: WorkspaceRole }>(
+      `/saas/workspace/members/${encodeURIComponent(userId)}`,
+      mutation({ role }, "PATCH"),
+    ),
+  removeWorkspaceMember: (userId: string) =>
+    request<{ removed: boolean }>(
+      `/saas/workspace/members/${encodeURIComponent(userId)}`,
+      mutation(undefined, "DELETE"),
+    ),
+  cloudflareGuide: (lang?: string) =>
+    request<ByocTokenGuide>(`/saas/cloudflare/guide${qs({ lang })}`),
+  cloudflareOAuthStartUrl: (returnTo = "/onboarding") =>
+    `/api/saas/cloudflare/oauth/start${qs({ next: returnTo })}`,
   cloudflareStatus: () => request<ByocConnectionSummary>("/saas/cloudflare/status"),
   cloudflareConnect: (input: ByocConnectInput) =>
     request<ByocConnectionSummary>("/saas/cloudflare/connect", mutation(input)),
   cloudflareDisconnect: () =>
     request<{ removed: boolean }>("/saas/cloudflare/connect", mutation(undefined, "DELETE")),
+  cloudflarePreflight: (input: ByocPreflightInput) =>
+    request<ByocPreflightResult>("/saas/cloudflare/preflight", mutation(input)),
+  cloudflareCreateZone: (input: ByocCreateZoneInput) =>
+    request<ByocCreateZoneResult>("/saas/cloudflare/zones", mutation(input)),
+  cloudflareCheckZoneActivation: (zoneId: string, input: { apiToken?: string } = {}) =>
+    request<{ id: string; status: string; checked: boolean; message?: string }>(
+      `/saas/cloudflare/zones/${encodeURIComponent(zoneId)}/check`,
+      mutation(input),
+    ),
+  cloudflareAddRoutingAddress: (input: ByocRoutingAddressInput) =>
+    request<{ email: string; verified: boolean; created: boolean }>(
+      "/saas/cloudflare/routing-addresses",
+      mutation(input),
+    ),
+  cloudflareDomains: () =>
+    request<{ items: ByocDomainSummary[] }>("/saas/cloudflare/domains"),
+  cloudflareEvents: (limit = 30) =>
+    request<{ items: ByocProvisioningEventView[] }>(`/saas/cloudflare/events${qs({ limit })}`),
   cloudflareProvision: (input: ByocProvisionInput) =>
     request<{
       deploymentId: string;
@@ -722,16 +800,31 @@ export const api = {
     }>("/saas/cloudflare/provision", mutation(input)),
   cloudflareExpressSetup: (input: Partial<ByocExpressSetupInput>) =>
     request<ByocExpressSetupResult>("/saas/cloudflare/express-setup", mutation(input)),
-  // Live Sovereign BYOC Mailbox (queries customer's own Cloudflare D1 directly)
-  byocListMessages: (opts: { folder?: string; q?: string; limit?: number } = {}) =>
+  cloudflareGetDeployment: (deploymentId: string) =>
+    request<ByocDeploymentView>(`/saas/cloudflare/deployments/${encodeURIComponent(deploymentId)}`),
+  cloudflareRunDeploymentStep: (deploymentId: string, input: ByocStepInput = {}) =>
+    request<ByocDeploymentView & { done: boolean; result?: ByocExpressSetupResult }>(
+      `/saas/cloudflare/deployments/${encodeURIComponent(deploymentId)}/step`,
+      mutation(input),
+    ),
+  cloudflareSendProbe: (to?: string) =>
+    request<ByocProbeResult>("/saas/cloudflare/probe", mutation(to ? { to } : {})),
+  cloudflareCheckProbe: (probeId: string) =>
+    request<ByocProbeResult>(`/saas/cloudflare/probe/${encodeURIComponent(probeId)}`),
+  // Live Sovereign BYOC Mailbox (queries customer's own Cloudflare D1 / Worker)
+  byocListMessages: (opts: { folder?: string; q?: string; limit?: number; cursor?: string } = {}) =>
     request<{
       items: ByocMailboxMessage[];
-      counts: { inbox: number; unread: number; starred: number; archived: number; trash: number };
+      nextCursor: string | null;
+      counts: ByocMailboxCounts;
       meta: {
         primaryDomain: string | null;
         primaryAlias: string | null;
         customDomain: string | null;
+        workersDevUrl: string | null;
         nodeUrl: string | null;
+        domains: string[];
+        canSend: boolean;
       };
     }>(`/saas/mailbox/messages${qs(opts)}`),
   byocGetMessage: (id: string, opts: { remoteImages?: boolean } = {}) =>
@@ -748,15 +841,43 @@ export const api = {
       `/saas/mailbox/messages/${encodeURIComponent(id)}`,
       mutation(undefined, "DELETE"),
     ),
+  byocBulkMessages: (input: ByocBulkMessagesInput) =>
+    request<{ action: ByocBulkMessagesInput["action"]; affected: number }>(
+      "/saas/mailbox/bulk",
+      mutation(input),
+    ),
+  byocEmptyTrash: () =>
+    request<{ deleted: number }>("/saas/mailbox/empty-trash", mutation({})),
+  byocSendEmail: (input: ByocSendEmailInput) =>
+    request<{ id: string; messageId: string | null; sent: boolean }>(
+      "/saas/mailbox/send",
+      mutation(input),
+    ),
+  byocRawMessageHref: (id: string) =>
+    `/api/saas/mailbox/messages/${encodeURIComponent(id)}/raw`,
+  byocAttachmentHref: (id: string, attId: string) =>
+    `/api/saas/mailbox/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attId)}`,
   byocSummarizeMessage: (id: string, lang: "vi" | "en" | "ja" = "vi") =>
     request<AiGenerationOutcome<{ summary: string; keyPoints: string[]; actionItems: string[] }>>(
       `/saas/mailbox/messages/${encodeURIComponent(id)}/summarize?lang=${lang}`,
       mutation({}),
     ),
   byocListAliases: () =>
-    request<{ items: ByocMailboxAlias[]; primaryDomain: string | null }>("/saas/mailbox/aliases"),
+    request<{ items: ByocMailboxAlias[]; primaryDomain: string | null; domains: string[] }>(
+      "/saas/mailbox/aliases",
+    ),
   byocCreateAlias: (input: ByocCreateAliasInput) =>
     request<ByocMailboxAlias>("/saas/mailbox/aliases", mutation(input)),
+  byocPatchAlias: (address: string, patch: ByocPatchAliasInput) =>
+    request<{ updated: boolean }>(
+      `/saas/mailbox/aliases/${encodeURIComponent(address)}`,
+      mutation(patch, "PATCH"),
+    ),
+  byocDeleteAlias: (address: string) =>
+    request<{ deleted: boolean }>(
+      `/saas/mailbox/aliases/${encodeURIComponent(address)}`,
+      mutation(undefined, "DELETE"),
+    ),
   byocSendTestEmail: (to?: string) =>
     request<{ sent: boolean; to: string }>("/saas/mailbox/test-email", mutation(to ? { to } : {})),
   cloudflareDeployments: () =>

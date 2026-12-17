@@ -1,14 +1,21 @@
 /*
- * MailVault UI. Split by role, loaded in cascade order:
+ * MailVault UI — Design System v5.
+ * Loaded in strict cascade order (8 modules):
  *
- *   tokens      every colour, size, curve and shadow — the only place a value is decided
- *   base        document defaults, typography, utility vocabulary
- *   components  buttons, fields, cards, rows, popovers, sheets, lists, feedback
- *   screens     the shell and where things sit at each width
- *   motion      keyframes, list stagger, and the reduced-motion contract
+ *   1. tokens      colour, contrast inks, typography, radii, elevation, z-index scale
+ *   2. base        subsetted @font-face, document defaults, layout primitives, motion
+ *   3. components  buttons, inputs, tabs, cards, badges, banners, tables, folds, menus, modals, toast, palette
+ *   4. layout      authenticated workspace shell, topbar, rail/drawer, bottom nav, mobile FAB
+ *   5. mail        inbox toolbar, labels popover, bulk bar, rows, reader, insights, threads, composer, BYOC
+ *   6. marketing   public landing, pricing, footer, and centered auth portal
+ *   7. console     onboarding wizard, admin console shell, billing/usage, sub-page layouts
+ *   8. print       clean full-width reader print stylesheet
  */
 @import "./styles/tokens.css";
 @import "./styles/base.css";
 @import "./styles/components.css";
-@import "./styles/screens.css";
-@import "./styles/motion.css";
+@import "./styles/layout.css";
+@import "./styles/mail.css";
+@import "./styles/marketing.css";
+@import "./styles/console.css";
+@import "./styles/print.css";

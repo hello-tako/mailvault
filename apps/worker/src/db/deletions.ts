@@ -8,7 +8,7 @@ const MAX_BACKOFF_MS = 60 * 60 * 1000;
 const LEASE_MS = 60 * 1000;
 const ID_QUERY_BATCH = 80;
 const MESSAGE_BATCH = 25;
-const JOB_BATCH = 20;
+const JOB_BATCH = 100;
 
 interface DeletionMessageRow {
   id: string;

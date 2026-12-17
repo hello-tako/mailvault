@@ -25,18 +25,35 @@ export function NewMailToast() {
         .then((r) => r.total)
         .catch(() => null);
 
+    const readStorage = (storage: Storage, key: string): string | null => {
+      try {
+        return storage.getItem(key);
+      } catch {
+        return null;
+      }
+    };
+    const writeStorage = (storage: Storage, key: string, val: string) => {
+      try {
+        storage.setItem(key, val);
+      } catch {
+        /* private mode or quota exceeded */
+      }
+    };
     const remember = (v: number | null) => {
-      if (v !== null) localStorage.setItem("mailvault-last-unread", String(v));
+      if (v !== null) writeStorage(localStorage, "mailvault-last-unread", String(v));
     };
 
     void total().then((v) => {
       if (v === null || !alive) return;
-      // D5: arriving is the moment to say what arrived while away — the count above what
-      // was left unread last time — then remember today's floor for next time.
-      const lastSeen = Number(localStorage.getItem("mailvault-last-unread") ?? "0");
-      if (v > lastSeen && lastSeen >= 0 && sessionStorage.getItem("mailvault-said-hello") !== "1") {
-        sessionStorage.setItem("mailvault-said-hello", "1");
-        setCount(v - lastSeen);
+      // Seed silently on the very first visit so a brand-new browser does not spam the owner
+      // with "N new messages" for mail that was already unread.
+      const rawLast = readStorage(localStorage, "mailvault-last-unread");
+      if (rawLast !== null) {
+        const lastSeen = Number(rawLast);
+        if (Number.isFinite(lastSeen) && v > lastSeen && lastSeen >= 0 && readStorage(sessionStorage, "mailvault-said-hello") !== "1") {
+          writeStorage(sessionStorage, "mailvault-said-hello", "1");
+          setCount(v - lastSeen);
+        }
       }
       baseline.current = v;
       remember(v);
@@ -87,15 +104,17 @@ export function NewMailToast() {
             <span className="msg-count">{t("toast.sendFailed")}</span>
             <span className="actions">
               <button
+                type="button"
                 className="small primary"
                 onClick={() => {
                   setSendFailed(false);
-                  navigate("/inbox");
+                  navigate("/inbox?view=sent");
                 }}
               >
                 {t("toast.viewSent")}
               </button>
               <button
+                type="button"
                 className="ghost small"
                 aria-label={t("common.close")}
                 onClick={() => setSendFailed(false)}
@@ -109,6 +128,7 @@ export function NewMailToast() {
         <span className="msg-count">{t("toast.newMail", { n: count ?? 0 })}</span>
         <span className="actions">
           <button
+            type="button"
             className="small primary"
             onClick={() => {
               setCount(null);
@@ -117,7 +137,7 @@ export function NewMailToast() {
           >
             {t("toast.view")}
           </button>
-          <button className="ghost small" aria-label={t("common.close")} onClick={() => setCount(null)}>
+          <button type="button" className="ghost small" aria-label={t("common.close")} onClick={() => setCount(null)}>
             ✕
           </button>
         </span>

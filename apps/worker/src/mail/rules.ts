@@ -1,4 +1,4 @@
-import { describeRule, type Rule, type RuleMatch } from "@mailvault/shared";
+import { AuthVerdict, describeRule, type Rule, type RuleMatch } from "@mailvault/shared";
 import { log } from "../lib/logging";
 
 /** What is known about a message at the moment rules run. */
@@ -10,6 +10,8 @@ export interface RuleFacts {
   domainId: string;
   hasCode: boolean;
   hasAttachment: boolean;
+  /** When `AuthVerdict.Spoofed`, `Header From` (`authorDomain`) is never trusted for matching. */
+  authVerdict?: AuthVerdict;
 }
 
 function domainMatches(expectedRaw: string, candidate: string | null | undefined): boolean {
@@ -18,12 +20,11 @@ function domainMatches(expectedRaw: string, candidate: string | null | undefined
 }
 
 export function matches(match: RuleMatch, f: RuleFacts): boolean {
-  if (
-    match.senderDomain &&
-    !domainMatches(match.senderDomain, f.authorDomain) &&
-    !domainMatches(match.senderDomain, f.senderDomain)
-  ) {
-    return false;
+  if (match.senderDomain) {
+    const trustAuthor = f.authVerdict !== AuthVerdict.Spoofed;
+    const matchedAuthor = trustAuthor && domainMatches(match.senderDomain, f.authorDomain);
+    const matchedEnvelope = domainMatches(match.senderDomain, f.senderDomain);
+    if (!matchedAuthor && !matchedEnvelope) return false;
   }
   if (match.subjectContains && !(f.subject ?? "").toLowerCase().includes(match.subjectContains.toLowerCase())) return false;
   if (match.aliasId && match.aliasId !== f.aliasId) return false;

@@ -141,7 +141,7 @@ describe("a conversation page counts only the conversations it shows", () => {
   it("seeks the thread index instead of scanning the mailbox per row", async () => {
     const detail = await plan(THREADED_SQL);
     expect(detail).toContain("idx_messages_thread");
-    expect(detail).toContain("idx_messages_working_list");
+    expect(detail).toMatch(/idx_messages_working_(list|v5)/);
     expect(detail).not.toMatch(/SCAN t\b/);
     expect(detail).not.toMatch(/SCAN messages\b/);
   });

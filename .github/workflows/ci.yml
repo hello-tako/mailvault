@@ -44,6 +44,9 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      - name: CSS & HTML contract check
+        run: pnpm run check:css
+
       - name: Unit + integration tests
         run: pnpm -r test
 

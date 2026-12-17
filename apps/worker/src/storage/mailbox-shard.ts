@@ -179,7 +179,7 @@ export async function syncWorkspaceMailboxShard(
     `SELECT id, subject, COALESCE(header_from, envelope_from) AS sender, preview,
             received_at, raw_size, mod_seq
        FROM messages m
-      WHERE ${visibleMessageSql()} AND m.mod_seq >= ?1
+      WHERE ${visibleMessageSql()} AND m.mod_seq > ?1
       ORDER BY m.mod_seq ASC, m.received_at ASC
       LIMIT ?2`,
   )
@@ -213,13 +213,16 @@ export async function syncWorkspaceMailboxShard(
     engine = "DO_SQLITE";
     const stub = env.MAILBOX_SHARD.get(env.MAILBOX_SHARD.idFromName(name));
     if (items.length > 0) {
-      await stub.fetch(
+      const upsertRes = await stub.fetch(
         new Request("https://shard/upsert", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ items }),
         }),
       );
+      if (!upsertRes.ok) {
+        throw new Error(`MailboxShard upsert failed (HTTP ${upsertRes.status})`);
+      }
     }
     const statsRes = await stub.fetch(new Request("https://shard/stats"));
     if (statsRes.ok) {

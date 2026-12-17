@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { navigate } from "../lib/router";
 import { t, setLang, lang, type Lang } from "../lib/i18n";
@@ -37,7 +38,7 @@ function commands(): Item[] {
     { id: "go-inbox", group: t("pal.group.go"), label: t("nav.inbox"), icon: <IconInbox size={16} />, run: () => navigate("/inbox") },
     { id: "go-aliases", group: t("pal.group.go"), label: t("nav.aliases"), icon: <IconAlias size={16} />, run: () => navigate("/aliases") },
     { id: "go-domains", group: t("pal.group.go"), label: t("nav.domains"), icon: <IconGlobe size={16} />, run: () => navigate("/domains") },
-    { id: "go-dash", group: t("pal.group.go"), label: t("nav.dashboard"), icon: <IconGauge size={16} />, run: () => navigate("/") },
+    { id: "go-dash", group: t("pal.group.go"), label: t("nav.dashboard"), icon: <IconGauge size={16} />, run: () => navigate("/console") },
     { id: "go-settings", group: t("pal.group.go"), label: t("nav.settings"), icon: <IconSliders size={16} />, run: () => navigate("/settings") },
   ];
 }
@@ -55,7 +56,16 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, []);
+    const onWinKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onWinKey);
+    return () => window.removeEventListener("keydown", onWinKey);
+  }, [onClose]);
 
   const query = q.trim();
 
@@ -99,7 +109,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         id: `m-${m.id}`,
         group: t("pal.group.mail"),
         label: m.subject || t("inbox.noSubject"),
-        sub: `${senderName(m.headerFrom, m.envelopeFrom)} · ${relativeTime(m.receivedAt)}`,
+        sub: `${senderName(m.headerFrom, m.envelopeFrom)} — ${relativeTime(m.receivedAt)}`,
         run: () => navigate(`/messages/${m.id}`),
       })),
       ...aliases.map((a) => ({
@@ -164,7 +174,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 
   let lastGroup = "";
 
-  return (
+  return createPortal(
     <div className="palette-backdrop" onMouseDown={onClose}>
       <div
         className="palette"
@@ -224,6 +234,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           {query ? <span className="num">{items.length}</span> : null}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

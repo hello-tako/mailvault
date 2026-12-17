@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, ApiClientError } from "../lib/api";
 import { Link, navigate } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
@@ -25,7 +25,9 @@ export function AliasDetail({ id }: { id: string }) {
   const [notes, setNotes] = useState("");
   const [signatureHtml, setSignatureHtml] = useState("");
   const [dirty, setDirty] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const fieldId = useId();
 
   // Re-seed the form whenever the server copy changes (including after a save).
   useEffect(() => {
@@ -37,25 +39,45 @@ export function AliasDetail({ id }: { id: string }) {
   }, [data]);
 
   async function save() {
+    if (saving) return;
+    setSaving(true);
+    setNotice(null);
     try {
       await api.updateAlias(id, {
         label: label.trim() || null,
         notes: notes.trim() || null,
         signatureHtml: signatureHtml.trim() || null,
       });
-      setNotice(t("common.saved"));
+      setNotice({ tone: "ok", text: t("common.saved") });
       reload();
     } catch (e) {
-      setNotice(e instanceof ApiClientError ? e.message : t("common.saveFail"));
+      setNotice({ tone: "error", text: e instanceof ApiClientError ? e.message : t("common.saveFail") });
+    } finally {
+      setSaving(false);
     }
   }
 
   async function patch(changes: { pinned?: boolean; archived?: boolean }) {
+    setNotice(null);
     try {
       await api.updateAlias(id, changes);
       reload();
     } catch (e) {
-      setNotice(e instanceof ApiClientError ? e.message : t("common.updateFail"));
+      setNotice({ tone: "error", text: e instanceof ApiClientError ? e.message : t("common.updateFail") });
+    }
+  }
+
+  async function toggleMute(aliasId: string, currentlyMuted: boolean) {
+    setNotice(null);
+    try {
+      await api.setNotificationPref({
+        scopeType: "alias",
+        scopeValue: aliasId,
+        action: currentlyMuted ? "all" : "mute",
+      });
+      reloadPrefs();
+    } catch (e) {
+      setNotice({ tone: "error", text: e instanceof ApiClientError ? e.message : t("common.updateFail") });
     }
   }
 
@@ -73,7 +95,14 @@ export function AliasDetail({ id }: { id: string }) {
         <Link to="/aliases">{t("alias.back")}</Link>
       </div>
 
-      {notice && <div className="banner ok">{notice}</div>}
+      {notice && (
+        <div
+          className={`banner ${notice.tone}`}
+          role={notice.tone === "error" ? "alert" : "status"}
+        >
+          {notice.text}
+        </div>
+      )}
       {error && <ErrorBanner message={error} />}
 
       {a && stats && (
@@ -93,28 +122,20 @@ export function AliasDetail({ id }: { id: string }) {
               </div>
               <div className="row wrap" style={{ justifyContent: "flex-end" }}>
                 <CopyButton text={a.address} label={t("common.copyAddress")} />
-                <button className="small" onClick={() => patch({ pinned: !a.pinned })}>
+                <button type="button" className="small" onClick={() => patch({ pinned: !a.pinned })}>
                   {t(a.pinned ? "aliases.unpin" : "aliases.pin")}
                 </button>
-                <button className="small" onClick={() => patch({ archived: !a.archived })}>
+                <button type="button" className="small" onClick={() => patch({ archived: !a.archived })}>
                   {t(a.archived ? "aliases.unarchive" : "aliases.archive")}
                 </button>
-                <button className="small" onClick={() => navigate(`/inbox?alias=${a.id}`)}>
+                <button type="button" className="small" onClick={() => navigate(`/inbox?alias=${a.id}`)}>
                   {t("alias.openInbox")}
                 </button>
                 <button
+                  type="button"
                   className="small"
                   title={t("alias.muteHint")}
-                  onClick={() => {
-                    if (!a) return;
-                    void api
-                      .setNotificationPref({
-                        scopeType: "alias",
-                        scopeValue: a.id,
-                        action: notificationsMuted ? "all" : "mute",
-                      })
-                      .then(reloadPrefs);
-                  }}
+                  onClick={() => void toggleMute(a.id, notificationsMuted)}
                 >
                   {t(notificationsMuted ? "alias.unmute" : "alias.mute")}
                 </button>
@@ -132,8 +153,11 @@ export function AliasDetail({ id }: { id: string }) {
           <PortalLinks aliasId={a.id} />
 
           <div className="mt">
-            <h2>{t("alias.notes")}</h2>
+            <h2>
+              <label htmlFor={`${fieldId}-notes`}>{t("alias.notes")}</label>
+            </h2>
             <textarea
+              id={`${fieldId}-notes`}
               className="search"
               rows={3}
               style={{ width: "100%", resize: "vertical" }}
@@ -148,8 +172,11 @@ export function AliasDetail({ id }: { id: string }) {
           </div>
 
           <div className="mt">
-            <h2>{t("alias.label")}</h2>
+            <h2>
+              <label htmlFor={`${fieldId}-label`}>{t("alias.label")}</label>
+            </h2>
             <input
+              id={`${fieldId}-label`}
               className="search"
               value={label}
               maxLength={120}
@@ -162,8 +189,11 @@ export function AliasDetail({ id }: { id: string }) {
           </div>
 
           <div className="mt">
-            <h2>{t("alias.signature")}</h2>
+            <h2>
+              <label htmlFor={`${fieldId}-signature`}>{t("alias.signature")}</label>
+            </h2>
             <textarea
+              id={`${fieldId}-signature`}
               className="search mono"
               rows={4}
               style={{ width: "100%", resize: "vertical", fontSize: 12 }}
@@ -179,8 +209,8 @@ export function AliasDetail({ id }: { id: string }) {
           </div>
 
           <div className="row-end mt">
-            <button className="primary" disabled={!dirty} onClick={save}>
-              {t("common.save")}
+            <button type="button" className="primary" disabled={!dirty || saving} onClick={() => void save()}>
+              {saving ? t("common.working") : t("common.save")}
             </button>
           </div>
 

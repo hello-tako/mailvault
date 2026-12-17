@@ -155,14 +155,13 @@ describe("Phase 1 — Commercial BYOC SaaS & Dual-Brain AI (Workers AI + FPT AI 
       workspace: { name: "Acme Vietnam", role: "owner", mode: "BYOC" },
     });
 
-    // Owner invites a read/mail-only workspace member
-    const inviteRes = await worker.fetch(
+    // On FREE plan (seatsLimit = 1), inviting a 2nd seat returns 402 PLAN_LIMIT_EXCEEDED
+    const blockedInvite = await worker.fetch(
       req("/api/saas/workspace/members", {
         method: "POST",
         headers: { ...H, ...ownerCookie },
         body: JSON.stringify({
           email: "staff@acmecloud.vn",
-          password: "StaffPassword!2026",
           displayName: "Staff User",
           role: "member",
         }),
@@ -170,9 +169,55 @@ describe("Phase 1 — Commercial BYOC SaaS & Dual-Brain AI (Workers AI + FPT AI 
       saasEnv,
       CTX,
     );
-    expect(inviteRes.status).toBe(201);
+    expect(blockedInvite.status).toBe(402);
 
-    // Member logs in
+    // Upgrade workspace to PRO (seatsLimit = 3) so invitation succeeds
+    await DB.prepare(`UPDATE workspaces SET plan = 'PRO' WHERE slug LIKE 'acme%'`).run();
+    const wsRow = await DB.prepare(`SELECT id FROM workspaces WHERE name = 'Acme Vietnam' LIMIT 1`).first<{ id: string }>();
+    await DB.prepare(
+      `INSERT INTO workspace_subscriptions (workspace_id, plan, provider, status, seats_limit, domains_limit, sends_per_day_limit, updated_at)
+       VALUES (?1, 'PRO', 'manual', 'ACTIVE', 3, 5, 300, ?2)
+       ON CONFLICT(workspace_id) DO UPDATE SET plan = 'PRO', status = 'ACTIVE', seats_limit = 3`,
+    )
+      .bind(wsRow!.id, new Date().toISOString())
+      .run();
+
+    // Owner creates an expiring workspace invitation (no plaintext password sent by inviter)
+    const inviteRes = await worker.fetch(
+      req("/api/saas/workspace/members", {
+        method: "POST",
+        headers: { ...H, ...ownerCookie },
+        body: JSON.stringify({
+          email: "staff@acmecloud.vn",
+          displayName: "Staff User",
+          role: "member",
+        }),
+      }),
+      { ...saasEnv, ENVIRONMENT: "development" },
+      CTX,
+    );
+    expect(inviteRes.status).toBe(201);
+    const inviteBody = (await inviteRes.json()) as { inviteUrl?: string };
+    const inviteToken = new URLSearchParams(inviteBody.inviteUrl!.split("?")[1] ?? "").get("token")!;
+    expect(inviteToken.length).toBeGreaterThan(10);
+
+    // Staff accepts invitation and sets their own password
+    const acceptRes = await worker.fetch(
+      req("/api/saas/workspace/invitations/accept", {
+        method: "POST",
+        headers: H,
+        body: JSON.stringify({
+          token: inviteToken,
+          password: "StaffPassword!2026",
+          displayName: "Staff User",
+        }),
+      }),
+      saasEnv,
+      CTX,
+    );
+    expect(acceptRes.status).toBe(200);
+
+    // Member logs in with their newly chosen password
     const memberLogin = await worker.fetch(
       req("/api/saas/auth/login", {
         method: "POST",
@@ -282,6 +327,8 @@ describe("Phase 1 — Commercial BYOC SaaS & Dual-Brain AI (Workers AI + FPT AI 
       actions: [{ type: "drop" }],
     };
 
+    const cfAccId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const cfZoneId = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const cfMockFetch: typeof fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const method = (init?.method ?? "GET").toUpperCase();
@@ -292,29 +339,29 @@ describe("Phase 1 — Commercial BYOC SaaS & Dual-Brain AI (Workers AI + FPT AI 
         });
 
       if (url.includes("/accounts?per_page=")) {
-        return ok([{ id: "cf-acc-999", name: "Customer Cloudflare Org" }]);
+        return ok([{ id: cfAccId, name: "Customer Cloudflare Org" }]);
       }
       if (url.includes("/zones?")) {
         return ok(
           [
             {
-              id: "zone-cust-1",
+              id: cfZoneId,
               name: "customer.example",
               status: "active",
               type: "full",
-              account: { id: "cf-acc-999", name: "Customer Cloudflare Org" },
+              account: { id: cfAccId, name: "Customer Cloudflare Org" },
             },
           ],
           { result_info: { page: 1, per_page: 50, total_pages: 1, count: 1, total_count: 1 } },
         );
       }
-      if (url.endsWith("/zones/zone-cust-1") && method === "GET") {
+      if (url.endsWith(`/zones/${cfZoneId}`) && method === "GET") {
         return ok({
-          id: "zone-cust-1",
+          id: cfZoneId,
           name: "customer.example",
           status: "active",
           type: "full",
-          account: { id: "cf-acc-999", name: "Customer Cloudflare Org" },
+          account: { id: cfAccId, name: "Customer Cloudflare Org" },
         });
       }
       if (url.includes("/d1/database") && method === "GET") return ok([]);
@@ -409,17 +456,18 @@ describe("Phase 1 — Commercial BYOC SaaS & Dual-Brain AI (Workers AI + FPT AI 
       env,
       wsId,
       {
-        zoneId: "zone-cust-1",
+        zoneId: cfZoneId,
         primaryLocal: "founder",
         provisionInfra: true,
         provisionDomain: true,
+        allowTakeover: false,
       },
       cfMockFetch,
     );
 
     expect(report.status).toBe("SUCCEEDED");
     expect(report.resources).toMatchObject({
-      accountId: "cf-acc-999",
+      accountId: cfAccId,
       d1DatabaseId: "d1-uuid-created",
       domain: "customer.example",
       primaryAlias: "founder@customer.example",

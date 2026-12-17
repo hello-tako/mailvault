@@ -1,13 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type ApiClientError } from "../lib/api";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ApiClientError, api } from "../lib/api";
 import { formatBytes, fullTime } from "../lib/format";
-import {
-  SEND_LIMITS,
-  type MailTemplate,
-  type MessageDetail,
-  type RecipientSuggestion,
-  type SendOutcome,
-} from "@mailvault/shared";
+import { SEND_LIMITS } from "@mailvault/shared/constants";
+import type { MailTemplate, MessageDetail, RecipientSuggestion, SendOutcome } from "@mailvault/shared";
 import { t } from "../lib/i18n";
 import { clearDraft, draftIsBlank, readDraft, saveDraft } from "../lib/drafts";
 import type { SendableAlias } from "../lib/useOutbox";
@@ -83,6 +78,92 @@ async function readAsBase64(file: File): Promise<PendingFile> {
  * every keystroke; the Worker measures the assembled bytes and has the last word.
  */
 const SAFE_INLINE_IMAGE_RE = /^image\/(png|jpeg|gif|webp|avif)$/i;
+const SAFE_CID_SRC_RE = /^cid:[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/i;
+const LOCAL_DRAFT_PREFIX = "mailvault-draft";
+
+function escapeAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function plainToSimpleHtml(plain: string): string {
+  return plain
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\n/g, "<br>");
+}
+
+function htmlToPlain(rawHtml: string): string {
+  if (!rawHtml) return "";
+  const withBreaks = rawHtml
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|li|blockquote)>/gi, "\n");
+  if (typeof DOMParser !== "undefined") {
+    const doc = new DOMParser().parseFromString(withBreaks, "text/html");
+    return (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  return withBreaks.replace(/<[^>]+>/g, "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function isSafeLinkUrl(raw: string): boolean {
+  if (!/^(?:https?:\/\/|mailto:)/i.test(raw)) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol === "http:" || u.protocol === "https:") return Boolean(u.hostname);
+    if (u.protocol === "mailto:") return raw.slice("mailto:".length).trim().length > 0;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeEditorHtml(rawHtml: string): string {
+  if (!rawHtml) return "";
+  if (typeof DOMParser === "undefined") return plainToSimpleHtml(rawHtml);
+  const ALLOWED = new Set([
+    "b", "strong", "i", "em", "u", "br", "p", "div", "ul", "ol", "li", "blockquote", "a", "img",
+  ]);
+  const DROP_SUBTREE = new Set([
+    "script", "style", "iframe", "object", "embed", "svg", "math", "template", "noscript",
+  ]);
+  const parsed = new DOMParser().parseFromString(rawHtml, "text/html");
+  const serializeNode = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return (node.textContent ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return "";
+    const el = node as Element;
+    const tag = el.tagName.toLowerCase();
+    if (DROP_SUBTREE.has(tag)) return "";
+    if (tag === "br") return "<br>";
+    if (tag === "img") {
+      const src = (el.getAttribute("src") ?? "").trim();
+      if (SAFE_CID_SRC_RE.test(src)) {
+        const alt = escapeAttr(el.getAttribute("alt") ?? "");
+        return `<img src="${src}" alt="${alt}" />`;
+      }
+      return "";
+    }
+    const inner = Array.from(el.childNodes).map(serializeNode).join("");
+    if (!ALLOWED.has(tag)) return inner;
+    if (tag === "a") {
+      const href = (el.getAttribute("href") ?? "").trim();
+      if (/^(?:https?:\/\/|mailto:)/i.test(href)) {
+        return `<a href="${escapeAttr(href)}" rel="noopener noreferrer">${inner}</a>`;
+      }
+      return inner;
+    }
+    return `<${tag}>${inner}</${tag}>`;
+  };
+  return Array.from(parsed.body.childNodes).map(serializeNode).join("");
+}
 
 function rawPayloadBytes(text: string, files: PendingFile[]): number {
   return new TextEncoder().encode(text).byteLength + files.reduce((n, f) => n + f.size, 0);
@@ -126,6 +207,7 @@ function RecipientField({
   hint,
   value,
   onPick,
+  inputRef,
 }: {
   /** Stable because it is what the label points at: derived from a translated string, two
    *  Vietnamese labels could collapse to the same id and unlatch both fields. */
@@ -134,6 +216,7 @@ function RecipientField({
   hint: string;
   value: string;
   onPick: (next: string) => void;
+  inputRef?: React.RefObject<HTMLInputElement>;
 }) {
   const [items, setItems] = useState<RecipientSuggestion[]>([]);
   const [open, setOpen] = useState(false);
@@ -160,7 +243,11 @@ function RecipientField({
           setActive(0);
           setOpen(r.items.length > 0);
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (stale) return;
+          setItems([]);
+          setOpen(false);
+        });
     }, 200);
     return () => {
       stale = true;
@@ -198,6 +285,7 @@ function RecipientField({
     <div className="field recipient-field">
       <label htmlFor={id}>{label}</label>
       <input
+        ref={inputRef}
         id={id}
         value={value}
         onChange={(e) => {
@@ -263,8 +351,11 @@ export function Composer({
   onClose,
   onSent,
   onScheduled,
+  onSubjectChange,
+  draftSlot: draftSlotProp,
   initialCc,
   initialBody,
+  initialBodyHtml,
   initialTo,
   initialSubject,
   docked = false,
@@ -280,10 +371,16 @@ export function Composer({
   onSent: (outcome: SendOutcome) => void;
   /** A scheduled send left the composer waiting, not gone (B6). */
   onScheduled?: (scheduled: { id: string; sendAt: string }) => void;
+  /** Called whenever the subject text changes (e.g. to update a docked window title). */
+  onSubjectChange?: (subject: string) => void;
+  /** Explicit server/local autosave slot (e.g. docked window ID). Pass `null` to disable drafts. */
+  draftSlot?: string | null;
   /** Reply-all's copy line, prefilled (C8). */
   initialCc?: string;
   /** Optional AI Smart Reply draft body to prefill above the quoted message. */
   initialBody?: string;
+  /** Optional sanitized HTML body to prefill and open the rich editor immediately. */
+  initialBodyHtml?: string;
   /** Optional prefilled recipient address (e.g. from Contacts VIP Hub). */
   initialTo?: string;
   /** Optional prefilled subject. */
@@ -291,25 +388,84 @@ export function Composer({
   /** Render inside a floating bottom-right docked window instead of a blocking modal. */
   docked?: boolean;
 }) {
+  const uid = useId();
+  const replyCcId = `${uid}-reply-cc`;
+  const replySubjectId = `${uid}-reply-subject`;
+  const fromId = `${uid}-from`;
+  const toId = `${uid}-to`;
+  const ccId = `${uid}-cc`;
+  const bccId = `${uid}-bcc`;
+  const subjectId = `${uid}-subject`;
+  const fromNameId = `${uid}-fromname`;
+  const bodyId = `${uid}-body`;
+  const templateId = `${uid}-template`;
+  const templateNameId = `${uid}-template-name`;
+  const linkUrlId = `${uid}-link-url`;
+  const filesId = `${uid}-files`;
+  const delayId = `${uid}-delay`;
+  const scheduleId = `${uid}-schedule`;
+
   const isReply = !!replyTo;
   const isForward = !!forwardOf;
-  // The slot this composer autosaves into (B4): one for a new message, one per message
-  // being answered. Server-side, so the words follow the owner between devices.
+  // The slot this composer autosaves into (B4): explicit slot when docked, one per message
+  // being answered/forwarded, or "compose" for a standalone new message.
   const sourceAttachments = useMemo(
     () => (replyTo?.attachments ?? forwardOf?.attachments ?? []),
     [replyTo, forwardOf],
   );
 
   const draftSlot = useMemo(
-    () => (replyTo ? `reply-${replyTo.id}` : forwardOf ? null : "compose"),
-    [replyTo, forwardOf],
+    () =>
+      draftSlotProp !== undefined
+        ? draftSlotProp
+        : replyTo
+          ? `reply-${replyTo.id}`
+          : forwardOf
+            ? `forward-${forwardOf.id}`
+            : "compose",
+    [draftSlotProp, replyTo, forwardOf],
   );
+  const localDraftKey =
+    draftSlotProp !== undefined
+      ? draftSlotProp
+        ? `${LOCAL_DRAFT_PREFIX}:${draftSlotProp}`
+        : null
+      : !replyTo && !forwardOf
+        ? LOCAL_DRAFT_PREFIX
+        : null;
+
   // A new compose picks up where the last one left off. Replies and forwards have their own
   // message context, so neither reads nor clears the standalone compose draft slot.
   const [restoredDraft] = useState(() =>
-    replyTo || forwardOf || initialTo || initialSubject ? null : readDraft(),
+    replyTo ||
+    forwardOf ||
+    initialTo ||
+    initialCc ||
+    initialSubject ||
+    initialBody ||
+    initialBodyHtml ||
+    !localDraftKey
+      ? null
+      : readDraft(localDraftKey),
   );
   const initialQuote = useMemo(() => (replyTo ? quoteOf(replyTo) : ""), [replyTo]);
+  const defaultForwardSubject = useMemo(
+    () =>
+      forwardOf?.subject
+        ? /^fwd:/i.test(forwardOf.subject)
+          ? forwardOf.subject
+          : `Fwd: ${forwardOf.subject}`
+        : "",
+    [forwardOf],
+  );
+  const [initialRichBody] = useState(() =>
+    initialBodyHtml ? sanitizeEditorHtml(initialBodyHtml) : "",
+  );
+  const initialRich = initialRichBody
+    ? initialQuote
+      ? `${initialRichBody}${plainToSimpleHtml(initialQuote)}`
+      : initialRichBody
+    : "";
   const [from, setFrom] = useState(replyTo?.aliasAddress ?? restoredDraft?.from ?? sendableAliases[0]?.address ?? "");
   const [to, setTo] = useState(initialTo ?? restoredDraft?.to ?? "");
   const [cc, setCc] = useState(initialCc ?? restoredDraft?.cc ?? "");
@@ -318,11 +474,7 @@ export function Composer({
   // the owner can still reword it, and bring more people into the copy line.
   const [subject, setSubject] = useState(
     initialSubject ??
-      (forwardOf?.subject
-        ? /^fwd:/i.test(forwardOf.subject)
-          ? forwardOf.subject
-          : `Fwd: ${forwardOf.subject}`
-        : (replyTo?.subject ?? restoredDraft?.subject ?? "")),
+      (defaultForwardSubject || (replyTo?.subject ?? restoredDraft?.subject ?? "")),
   );
   const [fromName, setFromName] = useState("");
   const [attachOriginal, setAttachOriginal] = useState(true);
@@ -333,22 +485,89 @@ export function Composer({
   const [text, setText] = useState(() =>
     initialBody
       ? `${initialBody}${initialQuote}`
-      : replyTo
-        ? initialQuote
-        : (restoredDraft?.text ?? ""),
+      : initialBodyHtml
+        ? `${htmlToPlain(initialRichBody)}${initialQuote}`
+        : replyTo
+          ? initialQuote
+          : (restoredDraft?.text ?? ""),
   );
   // Phase 4: Rich WYSIWYG HTML mode, Canned Templates & Per-Alias HTML Signature
-  const [richMode, setRichMode] = useState(false);
-  const [richHtml, setRichHtml] = useState("");
+  const [richMode, setRichMode] = useState(() => Boolean(initialBodyHtml));
+  const [richHtml, setRichHtml] = useState(() => initialRich);
+  const richModeRef = useRef(richMode);
+  richModeRef.current = richMode;
+  const plainDirtyRef = useRef(false);
+  const [fmtState, setFmtState] = useState({
+    bold: false,
+    italic: false,
+    underline: false,
+    ul: false,
+    ol: false,
+    quote: false,
+  });
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("");
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const savedRangeRef = useRef<Range | null>(null);
+  const linkInputRef = useRef<HTMLInputElement>(null);
+
   const [includeSignature, setIncludeSignature] = useState(true);
   const [templates, setTemplates] = useState<MailTemplate[]>([]);
-  const [templatesLoaded, setTemplatesLoaded] = useState(false);
   const [templateNotice, setTemplateNotice] = useState<string | null>(null);
+  const [templateError, setTemplateError] = useState<string | null>(null);
+  const [saveTplOpen, setSaveTplOpen] = useState(false);
+  const [saveTplName, setSaveTplName] = useState("");
+  const [savingTpl, setSavingTpl] = useState(false);
+  const saveTplInputRef = useRef<HTMLInputElement>(null);
+
   const editorRef = useRef<HTMLDivElement>(null);
+  const toInputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<PendingFile[]>([]);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dirtyRef = useRef(Boolean(initialBody || initialTo || initialSubject));
+  const dirtyRef = useRef(
+    Boolean(initialBody || initialBodyHtml || initialTo || initialCc || initialSubject),
+  );
+
+  // Sync `from` once sendable aliases arrive or if the chosen/restored alias is no longer sendable.
+  useEffect(() => {
+    if (isReply || sendableAliases.length === 0) return;
+    if (!from || !sendableAliases.some((a) => a.address === from)) {
+      setFrom(sendableAliases[0]!.address);
+    }
+  }, [isReply, sendableAliases, from]);
+
+  // Notify parent (e.g. ComposeDockProvider) whenever the subject changes.
+  const onSubjectChangeRef = useRef(onSubjectChange);
+  onSubjectChangeRef.current = onSubjectChange;
+  const didMountSubjectRef = useRef(false);
+  useEffect(() => {
+    if (!didMountSubjectRef.current) {
+      didMountSubjectRef.current = true;
+      if (restoredDraft?.subject) onSubjectChangeRef.current?.(subject);
+      return;
+    }
+    onSubjectChangeRef.current?.(subject);
+  }, [subject, restoredDraft]);
+
+  // Populate editor DOM once on mount when opened with initialBodyHtml.
+  const populatedInitialRichRef = useRef(false);
+  useEffect(() => {
+    if (populatedInitialRichRef.current || !initialBodyHtml || !richMode) return;
+    if (editorRef.current) {
+      editorRef.current.innerHTML = initialRich;
+      populatedInitialRichRef.current = true;
+    }
+  }, [initialBodyHtml, initialRich, richMode]);
+
+  // Auto-clear transient template save confirmation after 4s.
+  useEffect(() => {
+    if (!templateNotice) return;
+    const timer = setTimeout(() => setTemplateNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [templateNotice]);
 
   const activeAliasSignature = useMemo(() => {
     const addr = isReply ? replyTo?.aliasAddress : from;
@@ -356,75 +575,63 @@ export function Composer({
   }, [sendableAliases, isReply, replyTo, from]);
 
   useEffect(() => {
-    if (templatesLoaded) return;
-    setTemplatesLoaded(true);
+    let cancelled = false;
     void api
       .listTemplates()
-      .then((res) => setTemplates(res.items))
-      .catch(() => undefined);
-  }, [templatesLoaded]);
-
-  function plainToSimpleHtml(plain: string): string {
-    return plain
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/\n/g, "<br>");
-  }
-
-  function sanitizeEditorHtml(rawHtml: string): string {
-    if (!rawHtml) return "";
-    if (typeof DOMParser === "undefined") return plainToSimpleHtml(rawHtml);
-    const ALLOWED = new Set([
-      "b", "strong", "i", "em", "u", "br", "p", "div", "ul", "ol", "li", "blockquote", "a",
-    ]);
-    const DROP_SUBTREE = new Set([
-      "script", "style", "iframe", "object", "embed", "svg", "math", "template", "noscript",
-    ]);
-    const parsed = new DOMParser().parseFromString(rawHtml, "text/html");
-    const serializeNode = (node: Node): string => {
-      if (node.nodeType === Node.TEXT_NODE) {
-        return (node.textContent ?? "")
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;");
-      }
-      if (node.nodeType !== Node.ELEMENT_NODE) return "";
-      const el = node as Element;
-      const tag = el.tagName.toLowerCase();
-      if (DROP_SUBTREE.has(tag)) return "";
-      const inner = Array.from(el.childNodes).map(serializeNode).join("");
-      if (!ALLOWED.has(tag)) return inner;
-      if (tag === "br") return "<br>";
-      if (tag === "a") {
-        const href = (el.getAttribute("href") ?? "").trim();
-        if (/^(?:https?:\/\/|mailto:)/i.test(href)) {
-          const safeHref = href
-            .replace(/&/g, "&amp;")
-            .replace(/"/g, "&quot;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;");
-          return `<a href="${safeHref}" rel="noopener noreferrer">${inner}</a>`;
+      .then((res) => {
+        if (!cancelled) setTemplates(res.items);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setTemplateError(
+            err instanceof Error && err.message ? err.message : t("set.requestFailed"),
+          );
         }
-        return inner;
-      }
-      return `<${tag}>${inner}</${tag}>`;
+      });
+    return () => {
+      cancelled = true;
     };
-    return Array.from(parsed.body.childNodes).map(serializeNode).join("");
-  }
+  }, []);
+
+  const refreshFmtState = useCallback(() => {
+    try {
+      const block = String(document.queryCommandValue("formatBlock") ?? "")
+        .replace(/[<>]/g, "")
+        .toLowerCase();
+      setFmtState({
+        bold: Boolean(document.queryCommandState("bold")),
+        italic: Boolean(document.queryCommandState("italic")),
+        underline: Boolean(document.queryCommandState("underline")),
+        ul: Boolean(document.queryCommandState("insertUnorderedList")),
+        ol: Boolean(document.queryCommandState("insertOrderedList")),
+        quote: block === "blockquote",
+      });
+    } catch {
+      /* ignore unsupported queryCommandState in test environments */
+    }
+  }, []);
 
   function toggleRichMode(nextRich: boolean) {
     if (nextRich === richMode) return;
     if (nextRich) {
-      const initial = sanitizeEditorHtml(richHtml) || plainToSimpleHtml(text);
+      const sanitized = plainDirtyRef.current ? "" : sanitizeEditorHtml(richHtml);
+      const initial = sanitized || plainToSimpleHtml(text);
+      plainDirtyRef.current = false;
       setRichHtml(initial);
       setRichMode(true);
       requestAnimationFrame(() => {
         if (editorRef.current) editorRef.current.innerHTML = initial;
+        refreshFmtState();
       });
     } else {
+      const currentHtml = editorRef.current?.innerHTML ?? richHtml;
       const plain = editorRef.current?.innerText ?? text;
+      setRichHtml(sanitizeEditorHtml(currentHtml));
       setText(plain);
+      plainDirtyRef.current = false;
+      setLinkOpen(false);
+      setLinkError(null);
+      savedRangeRef.current = null;
       setRichMode(false);
     }
   }
@@ -438,9 +645,63 @@ export function Composer({
         setText(editorRef.current.innerText);
         dirtyRef.current = true;
       }
+      refreshFmtState();
     } catch {
       /* ignore unsupported execCommand in test environments */
     }
+  }
+
+  function toggleLinkPopover() {
+    if (linkOpen) {
+      setLinkOpen(false);
+      setLinkUrl("");
+      setLinkError(null);
+      savedRangeRef.current = null;
+      return;
+    }
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (sel && sel.rangeCount > 0 && editorRef.current?.contains(sel.anchorNode)) {
+      savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+    } else {
+      savedRangeRef.current = null;
+    }
+    setLinkUrl("");
+    setLinkError(null);
+    setLinkOpen(true);
+    requestAnimationFrame(() => linkInputRef.current?.focus());
+  }
+
+  function closeLinkPopover() {
+    setLinkOpen(false);
+    setLinkUrl("");
+    setLinkError(null);
+    savedRangeRef.current = null;
+    editorRef.current?.focus();
+  }
+
+  function confirmInsertLink() {
+    const trimmed = linkUrl.trim();
+    if (!isSafeLinkUrl(trimmed)) {
+      setLinkError(t("composer.linkInvalid"));
+      linkInputRef.current?.focus();
+      return;
+    }
+    editorRef.current?.focus();
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    const saved = savedRangeRef.current;
+    if (sel && saved) {
+      try {
+        sel.removeAllRanges();
+        sel.addRange(saved);
+      } catch {
+        /* ignore if DOM changed since selection was saved */
+      }
+    }
+    savedRangeRef.current = null;
+    execFormat("createLink", trimmed);
+    setLinkOpen(false);
+    setLinkUrl("");
+    setLinkError(null);
   }
 
   function applyTemplate(tpl: MailTemplate) {
@@ -449,29 +710,49 @@ export function Composer({
     if (richMode) {
       const htmlChunk = tpl.bodyHtml ? sanitizeEditorHtml(tpl.bodyHtml) : plainToSimpleHtml(tpl.bodyText);
       const next = richHtml ? `${sanitizeEditorHtml(richHtml)}<br>${htmlChunk}` : htmlChunk;
+      plainDirtyRef.current = false;
       setRichHtml(next);
       if (editorRef.current) editorRef.current.innerHTML = next;
       setText((cur) => (cur ? `${cur}\n${tpl.bodyText}` : tpl.bodyText));
     } else {
+      plainDirtyRef.current = true;
       setRichHtml("");
       setText((cur) => (cur ? `${cur}\n${tpl.bodyText}` : tpl.bodyText));
     }
   }
 
+  function toggleSaveTemplateRow() {
+    if (saveTplOpen) {
+      setSaveTplOpen(false);
+      setSaveTplName("");
+      return;
+    }
+    setTemplateError(null);
+    setSaveTplName("");
+    setSaveTplOpen(true);
+    requestAnimationFrame(() => saveTplInputRef.current?.focus());
+  }
+
   async function saveCurrentAsTemplate() {
-    const name = window.prompt(t("composer.templateNamePrompt"));
-    if (!name?.trim()) return;
+    const name = saveTplName.trim();
+    if (!name || savingTpl) return;
+    setSavingTpl(true);
+    setTemplateError(null);
     try {
       const created = await api.createTemplate({
-        name: name.trim(),
+        name,
         subject,
         bodyText: text,
-        bodyHtml: richMode ? richHtml : null,
+        bodyHtml: richMode ? sanitizeEditorHtml(richHtml) : null,
       });
       setTemplates((prev) => [...prev, created]);
       setTemplateNotice(t("composer.templateSaved"));
+      setSaveTplOpen(false);
+      setSaveTplName("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("common.saveFail"));
+      setTemplateError(err instanceof Error && err.message ? err.message : t("common.saveFail"));
+    } finally {
+      setSavingTpl(false);
     }
   }
 
@@ -490,9 +771,13 @@ export function Composer({
       if (draft.bcc !== null) setBcc(draft.bcc);
       if (draft.subject !== null) setSubject(draft.subject);
       if (!isReply) {
-        if (draft.text !== null) setText(draft.text);
+        if (draft.text !== null) {
+          setText(draft.text);
+          if (!richModeRef.current) plainDirtyRef.current = true;
+        }
       } else if ((draft.text ?? "").trim()) {
         setText(draft.text!);
+        if (!richModeRef.current) plainDirtyRef.current = true;
       }
     }).catch(() => undefined);
     // Runs once: a hydrate that raced typing would overwrite the owner's words.
@@ -504,13 +789,18 @@ export function Composer({
     if (!draftSlot || !dirtyRef.current) return;
     const timer = setTimeout(() => {
       const effectiveText = isReply && text === initialQuote ? "" : text;
-      const effectiveSubject = isReply && subject === (replyTo?.subject ?? "") ? "" : subject;
+      const effectiveSubject = isReply
+        ? subject === (replyTo?.subject ?? "") ? "" : subject
+        : isForward
+          ? subject === defaultForwardSubject ? "" : subject
+          : subject;
       const blank = !to.trim() && !cc.trim() && !bcc.trim() && !effectiveSubject.trim() && !effectiveText.trim();
       if (blank) {
         void api.deleteDraft(draftSlot).catch(() => undefined);
-        if (!isReply && !isForward) clearDraft();
+        if (localDraftKey) clearDraft(localDraftKey);
         return;
       }
+      // Draft persistence is best-effort; localStorage holds the local copy when available.
       void api
         .saveDraft(draftSlot, {
           fromAddress: from || null,
@@ -522,19 +812,34 @@ export function Composer({
           replyToMessageId: isReply ? replyTo!.id : null,
         })
         .catch(() => undefined);
-      if (!isReply && !isForward && !draftIsBlank({ from, to, cc, subject, text })) {
-        saveDraft({ from, to, cc, subject, text });
-      } else if (!isReply && !isForward) {
-        clearDraft();
+      if (localDraftKey && !draftIsBlank({ from, to, cc, subject, text })) {
+        saveDraft({ from, to, cc, subject, text }, localDraftKey);
+      } else if (localDraftKey) {
+        clearDraft(localDraftKey);
       }
     }, 700);
     return () => clearTimeout(timer);
-  }, [draftSlot, isReply, isForward, initialQuote, replyTo, from, to, cc, bcc, subject, text]);
+  }, [draftSlot, localDraftKey, isReply, isForward, initialQuote, defaultForwardSubject, replyTo, from, to, cc, bcc, subject, text]);
   const body = useRef<HTMLTextAreaElement>(null);
   const sendKey = useRef(crypto.randomUUID());
 
   useEffect(() => {
-    body.current?.focus();
+    const focusInitial = () => {
+      if (!replyTo && !initialTo) {
+        toInputRef.current?.focus();
+      } else if (richModeRef.current) {
+        editorRef.current?.focus();
+      } else {
+        body.current?.focus();
+      }
+    };
+    if (docked) {
+      focusInitial();
+      return;
+    }
+    // Schedule after Modal's own requestAnimationFrame focus placement.
+    const raf = requestAnimationFrame(focusInitial);
+    return () => cancelAnimationFrame(raf);
   }, []);
 
   const otherParty = useMemo(() => {
@@ -554,27 +859,25 @@ export function Composer({
   const total = rawPayloadBytes(text, files);
   const overBudget =
     total > SEND_LIMITS.maxTotalBytes || totalBase64Chars(files) > SEND_LIMITS.maxTotalBase64Chars;
+  const hasBody =
+    text.trim().length > 0 || (richMode && /<img\b[^>]*\bsrc=["']cid:/i.test(richHtml));
   const canSend =
     !bindingMissing &&
     !overBudget &&
+    uploadingCount === 0 &&
     // A forward's body is the message it carries; an intro is optional when the original
     // rides along, required when it does not (the checkbox covers that choice).
     (isReply
-      ? text.trim().length > 0
+      ? hasBody
       : isForward
-        ? splitAddresses(to).length > 0 && (attachOriginal || text.trim().length > 0)
-        : splitAddresses(to).length > 0 && text.trim().length > 0);
+        ? splitAddresses(to).length > 0 && (attachOriginal || hasBody)
+        : splitAddresses(to).length > 0 && hasBody);
 
-  /**
-   * Read what was chosen, and say so when one of them cannot go.
-   *
-   * A file too big to fit is reported and skipped rather than failing the whole pick: dropping
-   * four good invoices because the fifth was a video nobody meant to attach would throw away
-   * work the owner just did.
-   */
   /** Markdown for one inline image, placed where the cursor is — the owner sees the
    * picture's place in the text as they write it, not after it leaves. */
   function insertAtCursor(snippet: string) {
+    dirtyRef.current = true;
+    plainDirtyRef.current = true;
     const el = body.current;
     if (!el) {
       setText((current) => current + snippet);
@@ -582,10 +885,62 @@ export function Composer({
     }
     const start = el.selectionStart ?? text.length;
     const end = el.selectionEnd ?? start;
-    setText(text.slice(0, start) + snippet + text.slice(end));
+    setText((current) => current.slice(0, start) + snippet + current.slice(end));
     requestAnimationFrame(() => {
       el.focus();
       el.setSelectionRange(start + snippet.length, start + snippet.length);
+    });
+  }
+
+  function insertInlineImage(cidToken: string, altText: string) {
+    if (richModeRef.current) {
+      const html = `<img src="cid:${cidToken}" alt="${escapeAttr(altText)}" />`;
+      editorRef.current?.focus();
+      let inserted = false;
+      try {
+        inserted = Boolean(document.execCommand("insertHTML", false, html));
+      } catch {
+        inserted = false;
+      }
+      if (!inserted && editorRef.current) {
+        editorRef.current.innerHTML += html;
+      }
+      dirtyRef.current = true;
+      if (editorRef.current) {
+        setRichHtml(editorRef.current.innerHTML);
+        setText(editorRef.current.innerText);
+      } else {
+        setRichHtml((cur) => cur + html);
+      }
+      return;
+    }
+    insertAtCursor(`![](cid:${cidToken})`);
+  }
+
+  function removeInlineImage(cidToken: string) {
+    if (richModeRef.current && editorRef.current) {
+      let changed = false;
+      for (const img of Array.from(editorRef.current.querySelectorAll("img"))) {
+        if (img.getAttribute("src") === `cid:${cidToken}`) {
+          img.remove();
+          changed = true;
+        }
+      }
+      if (changed) {
+        setRichHtml(editorRef.current.innerHTML);
+        setText(editorRef.current.innerText);
+        dirtyRef.current = true;
+      }
+    }
+    setRichHtml((cur) => {
+      if (!cur.includes(`cid:${cidToken}`)) return cur;
+      const escaped = cidToken.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return cur.replace(new RegExp(`<img\\b[^>]*\\bsrc=["']cid:${escaped}["'][^>]*>`, "gi"), "");
+    });
+    setText((current) => {
+      const next = current.replace(`![](cid:${cidToken})`, "");
+      if (next !== current && !richModeRef.current) plainDirtyRef.current = true;
+      return next;
     });
   }
 
@@ -593,16 +948,20 @@ export function Composer({
     const picked = [...(e.target.files ?? [])];
     // Cleared first, or choosing the same file again after removing it would be no change.
     e.target.value = "";
+    if (picked.length === 0) return;
+    setUploadError(null);
+    const errors: string[] = [];
     const room = SEND_LIMITS.maxAttachments - files.length;
-    if (picked.length > room)
-      setError(t("composer.tooManyFiles", { n: SEND_LIMITS.maxAttachments }));
+    if (picked.length > room) {
+      errors.push(t("composer.tooManyFiles", { n: SEND_LIMITS.maxAttachments }));
+    }
     const accepted: PendingFile[] = [];
     for (const f of picked.slice(0, Math.max(room, 0))) {
       // A file larger than a whole message can never be sent, and reading it into base64 to
       // find that out would freeze the tab. Everything else is kept and counted against the
       // budget below, which is where a message made of several near-limit files is caught.
       if (f.size > SEND_LIMITS.maxTotalBytes) {
-        setError(
+        errors.push(
           t("composer.fileTooLarge", { name: f.name, max: formatBytes(SEND_LIMITS.maxTotalBytes) }),
         );
         continue;
@@ -611,6 +970,7 @@ export function Composer({
       const cidToken = isInlineImg
         ? `cidfile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
         : undefined;
+      setUploadingCount((c) => c + 1);
       try {
         const staged = await api.stageAttachment(f, {
           filename: f.name,
@@ -626,19 +986,45 @@ export function Composer({
           stagedId: staged.id,
           ...(isInlineImg && cidToken ? { inline: true, cidToken } : {}),
         });
-      } catch {
-        // Fallback to inline base64 when offline or in a test environment without staging endpoint.
-        const base = await readAsBase64(f);
-        accepted.push(
-          isInlineImg && cidToken ? { ...base, inline: true, cidToken } : base,
-        );
+      } catch (err) {
+        const status = err instanceof ApiClientError ? err.status : undefined;
+        // Only fall back to base64 when the server explicitly reports staging is unsupported.
+        if (status === 404 || status === 501) {
+          try {
+            const base = await readAsBase64(f);
+            accepted.push(
+              isInlineImg && cidToken ? { ...base, inline: true, cidToken } : base,
+            );
+          } catch (readErr) {
+            const msg =
+              readErr instanceof Error && readErr.message
+                ? readErr.message
+                : t("send.err.badAttachment");
+            errors.push(`${f.name}: ${msg}`);
+          }
+        } else {
+          const msg =
+            err instanceof Error && err.message ? err.message : t("send.err.badAttachment");
+          errors.push(`${f.name}: ${msg}`);
+        }
+      } finally {
+        setUploadingCount((c) => Math.max(0, c - 1));
       }
+    }
+    if (errors.length > 0) {
+      setUploadError(errors.join(" "));
     }
     if (accepted.length > 0) {
       setFiles((current) => [...current, ...accepted]);
       const images = accepted.filter((f) => f.inline && f.cidToken);
       if (images.length) {
-        insertAtCursor(images.map((f) => `![](cid:${f.cidToken})`).join("\n"));
+        if (richModeRef.current) {
+          for (const img of images) {
+            insertInlineImage(img.cidToken!, img.name);
+          }
+        } else {
+          insertAtCursor(images.map((f) => `![](cid:${f.cidToken})`).join("\n"));
+        }
       }
     }
   }
@@ -677,7 +1063,13 @@ export function Composer({
         ? `\n\n-- \n${sigHtml.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").trim()}`
         : "";
       const finalText = sigPlain ? `${text}${sigPlain}` : text;
-      const baseHtml = richMode && richHtml.trim() ? richHtml : sigHtml ? plainToSimpleHtml(text) : undefined;
+      const sanitizedRich = richMode ? sanitizeEditorHtml(richHtml) : "";
+      const baseHtml =
+        richMode && sanitizedRich.trim()
+          ? sanitizedRich
+          : sigHtml
+            ? plainToSimpleHtml(text)
+            : undefined;
       const finalHtml =
         baseHtml !== undefined
           ? sigHtml
@@ -695,7 +1087,6 @@ export function Composer({
             targetMs > Date.now() + 365 * 86_400_000
           ) {
             setError(t("composer.scheduleAtInvalid"));
-            setBusy(false);
             return;
           }
           customIso = new Date(targetMs).toISOString();
@@ -743,11 +1134,14 @@ export function Composer({
           customIso ? undefined : delaySec,
           customIso,
         );
+        dirtyRef.current = false;
         if (draftSlot) void api.deleteDraft(draftSlot).catch(() => undefined);
-        if (!isReply && !isForward) clearDraft();
+        if (localDraftKey) clearDraft(localDraftKey);
+        if ((!docked || !onScheduled) && typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("mailvault:scheduled-changed"));
+        }
         onScheduled?.(scheduled);
-        setBusy(false);
-        onClose();
+        if (!docked || !onScheduled) onClose();
         return;
       }
       if (isForward && forwardOf) {
@@ -766,9 +1160,10 @@ export function Composer({
           },
           sendKey.current,
         );
+        dirtyRef.current = false;
         if (draftSlot) void api.deleteDraft(draftSlot).catch(() => undefined);
+        if (localDraftKey) clearDraft(localDraftKey);
         onSent(outcome);
-        setBusy(false);
         return;
       }
       const outcome = isReply
@@ -798,13 +1193,15 @@ export function Composer({
             },
             sendKey.current,
           );
-      if (!isReply && !isForward) clearDraft();
+      dirtyRef.current = false;
+      if (localDraftKey) clearDraft(localDraftKey);
       if (draftSlot) void api.deleteDraft(draftSlot).catch(() => undefined);
       onSent(outcome);
     } catch (err) {
       const code = (err as ApiClientError).code ?? "";
       const key = ERROR_KEYS[code];
       setError(key ? t(key) : (err as Error).message);
+    } finally {
       setBusy(false);
     }
   }
@@ -822,10 +1219,10 @@ export function Composer({
                   : t("composer.fromRow", { alias: replyTo.aliasAddress })}
               </div>
             </div>
-            <details className="composer-cc">
+            <details className="composer-cc" open={Boolean(initialCc)}>
               <summary>{t("composer.cc")}</summary>
               <RecipientField
-                id="reply-cc"
+                id={replyCcId}
                 label={t("composer.cc")}
                 hint="someone-else@example.com"
                 value={cc}
@@ -836,9 +1233,9 @@ export function Composer({
               />
             </details>
             <div className="field">
-              <label htmlFor="reply-subject">{t("composer.subject")}</label>
+              <label htmlFor={replySubjectId}>{t("composer.subject")}</label>
               <input
-                id="reply-subject"
+                id={replySubjectId}
                 value={subject}
                 onChange={(e) => {
                   dirtyRef.current = true;
@@ -851,13 +1248,13 @@ export function Composer({
         ) : (
           <>
             <div className="field">
-              <label htmlFor="compose-from">{t("composer.from")}</label>
+              <label htmlFor={fromId}>{t("composer.from")}</label>
               {sendableAliases.length === 0 ? (
                 <div className="composer-static">{t("composer.noAliases")}</div>
               ) : (
                 <>
                   <select
-                    id="compose-from"
+                    id={fromId}
                     value={from}
                     onChange={(e) => {
                       dirtyRef.current = true;
@@ -879,7 +1276,8 @@ export function Composer({
               )}
             </div>
             <RecipientField
-              id="compose-to"
+              id={toId}
+              inputRef={toInputRef}
               label={t("composer.to")}
               hint="someone@example.com"
               value={to}
@@ -891,10 +1289,10 @@ export function Composer({
             {recipientCount > 0 ? (
               <div className="field-hint">{t("composer.recipients", { n: recipientCount })}</div>
             ) : null}
-            <details className="composer-cc">
+            <details className="composer-cc" open={Boolean(initialCc)}>
               <summary>{t("composer.ccBcc")}</summary>
               <RecipientField
-                id="compose-cc"
+                id={ccId}
                 label={t("composer.cc")}
                 hint="someone-else@example.com"
                 value={cc}
@@ -904,7 +1302,7 @@ export function Composer({
                 }}
               />
               <RecipientField
-                id="compose-bcc"
+                id={bccId}
                 label={t("composer.bcc")}
                 hint="quiet-copy@example.com"
                 value={bcc}
@@ -928,9 +1326,9 @@ export function Composer({
               </div>
             ) : null}
             <div className="field">
-              <label htmlFor="compose-subject">{t("composer.subject")}</label>
+              <label htmlFor={subjectId}>{t("composer.subject")}</label>
               <input
-                id="compose-subject"
+                id={subjectId}
                 value={subject}
                 onChange={(e) => {
                   dirtyRef.current = true;
@@ -940,9 +1338,9 @@ export function Composer({
               />
             </div>
             <div className="field">
-              <label htmlFor="compose-fromname">{t("composer.fromName")}</label>
+              <label htmlFor={fromNameId}>{t("composer.fromName")}</label>
               <input
-                id="compose-fromname"
+                id={fromNameId}
                 value={fromName}
                 onChange={(e) => {
                   dirtyRef.current = true;
@@ -957,13 +1355,14 @@ export function Composer({
 
         <div className="field">
           <div className="row spread wrap" style={{ marginBottom: 4, gap: 6 }}>
-            <label htmlFor="compose-body" style={{ margin: 0 }}>{t("composer.body")}</label>
+            <label htmlFor={bodyId} style={{ margin: 0 }}>{t("composer.body")}</label>
             <div className="row wrap" style={{ gap: 4 }}>
               {templates.length > 0 ? (
                 <select
+                  id={templateId}
                   aria-label={t("composer.templates")}
                   defaultValue=""
-                  style={{ fontSize: 12, padding: "2px 6px" }}
+                  style={{ width: "auto", fontSize: 12, padding: "2px 6px" }}
                   onChange={(e) => {
                     const tpl = templates.find((x) => x.id === e.target.value);
                     if (tpl) applyTemplate(tpl);
@@ -981,64 +1380,244 @@ export function Composer({
               <button
                 type="button"
                 className="ghost small"
-                onClick={() => void saveCurrentAsTemplate()}
+                aria-expanded={saveTplOpen}
+                onClick={toggleSaveTemplateRow}
               >
                 {t("composer.saveTemplate")}
               </button>
               <button
                 type="button"
                 className="ghost small"
+                aria-pressed={richMode}
                 onClick={() => toggleRichMode(!richMode)}
               >
                 {t(richMode ? "composer.plainMode" : "composer.richMode")}
               </button>
             </div>
           </div>
+          {saveTplOpen ? (
+            <div className="row wrap" style={{ gap: 6, marginBottom: 6 }}>
+              <input
+                ref={saveTplInputRef}
+                id={templateNameId}
+                type="text"
+                value={saveTplName}
+                onChange={(e) => setSaveTplName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void saveCurrentAsTemplate();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setSaveTplOpen(false);
+                    setSaveTplName("");
+                  }
+                }}
+                placeholder={t("composer.templateNamePrompt")}
+                aria-label={t("composer.templateNamePrompt")}
+                style={{ flex: "1 1 180px", minHeight: 32, padding: "4px 8px", fontSize: 13 }}
+              />
+              <button
+                type="button"
+                className="primary small"
+                disabled={!saveTplName.trim() || savingTpl}
+                onClick={() => void saveCurrentAsTemplate()}
+              >
+                {t(savingTpl ? "common.working" : "common.save")}
+              </button>
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => {
+                  setSaveTplOpen(false);
+                  setSaveTplName("");
+                }}
+              >
+                {t("common.cancel")}
+              </button>
+            </div>
+          ) : null}
+          {templateError ? (
+            <div className="banner error" role="alert" style={{ marginBottom: 6, fontSize: 12 }}>
+              <span>{templateError}</span>
+              <button
+                type="button"
+                className="ghost small"
+                aria-label={t("common.close")}
+                onClick={() => setTemplateError(null)}
+              >
+                ✕
+              </button>
+            </div>
+          ) : null}
           {templateNotice ? (
-            <div className="banner ok" style={{ marginBottom: 6, fontSize: 12 }}>
-              {templateNotice}
+            <div className="banner ok" role="status" style={{ marginBottom: 6, fontSize: 12 }}>
+              <span>{templateNotice}</span>
+              <button
+                type="button"
+                className="ghost small"
+                aria-label={t("common.close")}
+                onClick={() => setTemplateNotice(null)}
+              >
+                ✕
+              </button>
             </div>
           ) : null}
           {richMode ? (
             <>
               <div className="wysiwyg-bar" role="toolbar" aria-label={t("composer.richMode")}>
-                <button type="button" className="ghost small" title={t("composer.bold")} onClick={() => execFormat("bold")}>
+                <button
+                  type="button"
+                  className="ghost small"
+                  aria-label={t("composer.bold")}
+                  title={t("composer.bold")}
+                  aria-pressed={fmtState.bold}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => execFormat("bold")}
+                >
                   <b>B</b>
                 </button>
-                <button type="button" className="ghost small" title={t("composer.italic")} onClick={() => execFormat("italic")}>
+                <button
+                  type="button"
+                  className="ghost small"
+                  aria-label={t("composer.italic")}
+                  title={t("composer.italic")}
+                  aria-pressed={fmtState.italic}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => execFormat("italic")}
+                >
                   <i>I</i>
                 </button>
-                <button type="button" className="ghost small" title={t("composer.underline")} onClick={() => execFormat("underline")}>
+                <button
+                  type="button"
+                  className="ghost small"
+                  aria-label={t("composer.underline")}
+                  title={t("composer.underline")}
+                  aria-pressed={fmtState.underline}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => execFormat("underline")}
+                >
                   <u>U</u>
                 </button>
-                <button type="button" className="ghost small" title={t("composer.listUl")} onClick={() => execFormat("insertUnorderedList")}>
+                <button
+                  type="button"
+                  className="ghost small"
+                  aria-label={t("composer.listUl")}
+                  title={t("composer.listUl")}
+                  aria-pressed={fmtState.ul}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => execFormat("insertUnorderedList")}
+                >
                   • List
                 </button>
-                <button type="button" className="ghost small" title={t("composer.listOl")} onClick={() => execFormat("insertOrderedList")}>
+                <button
+                  type="button"
+                  className="ghost small"
+                  aria-label={t("composer.listOl")}
+                  title={t("composer.listOl")}
+                  aria-pressed={fmtState.ol}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => execFormat("insertOrderedList")}
+                >
                   1. List
                 </button>
-                <button type="button" className="ghost small" title={t("composer.quote")} onClick={() => execFormat("formatBlock", "BLOCKQUOTE")}>
+                <button
+                  type="button"
+                  className="ghost small"
+                  aria-label={t("composer.quote")}
+                  title={t("composer.quote")}
+                  aria-pressed={fmtState.quote}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => execFormat("formatBlock", "BLOCKQUOTE")}
+                >
                   ❝
                 </button>
                 <button
                   type="button"
                   className="ghost small"
+                  aria-label={t("composer.link")}
                   title={t("composer.link")}
-                  onClick={() => {
-                    const url = window.prompt(t("composer.linkPrompt"));
-                    if (url && /^https?:\/\//i.test(url.trim())) {
-                      execFormat("createLink", url.trim());
-                    }
-                  }}
+                  aria-expanded={linkOpen}
+                  aria-pressed={linkOpen}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={toggleLinkPopover}
                 >
                   🔗
                 </button>
               </div>
+              {linkOpen ? (
+                <div
+                  className="stack"
+                  style={{
+                    gap: 4,
+                    padding: "6px 8px",
+                    borderLeft: "var(--border-w) solid var(--border)",
+                    borderRight: "var(--border-w) solid var(--border)",
+                    borderTop: "1px solid var(--border-soft)",
+                    background: "var(--surface-2)",
+                  }}
+                >
+                  <div className="row wrap" style={{ gap: 6 }}>
+                    <input
+                      ref={linkInputRef}
+                      id={linkUrlId}
+                      type="text"
+                      inputMode="url"
+                      value={linkUrl}
+                      onChange={(e) => {
+                        setLinkUrl(e.target.value);
+                        if (linkError) setLinkError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          confirmInsertLink();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          closeLinkPopover();
+                        }
+                      }}
+                      placeholder={t("composer.linkPrompt")}
+                      aria-label={t("composer.linkPrompt")}
+                      aria-invalid={Boolean(linkError)}
+                      style={{ flex: "1 1 180px", minHeight: 32, padding: "4px 8px", fontSize: 13 }}
+                    />
+                    <button
+                      type="button"
+                      className="primary small"
+                      onClick={confirmInsertLink}
+                    >
+                      {t("composer.link")}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost small"
+                      onClick={closeLinkPopover}
+                    >
+                      {t("common.cancel")}
+                    </button>
+                  </div>
+                  {linkError ? (
+                    <div className="field-hint is-error" role="alert">
+                      {linkError}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <div
                 ref={editorRef}
+                id={bodyId}
+                role="textbox"
+                aria-multiline="true"
+                aria-label={t("composer.body")}
                 className="wysiwyg-editor"
                 contentEditable
                 suppressContentEditableWarning
+                onKeyUp={refreshFmtState}
+                onMouseUp={refreshFmtState}
+                onFocus={refreshFmtState}
                 onPaste={(e) => {
                   e.preventDefault();
                   const pastedHtml = e.clipboardData.getData("text/html");
@@ -1064,12 +1643,13 @@ export function Composer({
             </>
           ) : (
             <textarea
-              id="compose-body"
+              id={bodyId}
               ref={body}
               rows={isReply ? 6 : 10}
               value={text}
               onChange={(e) => {
                 dirtyRef.current = true;
+                plainDirtyRef.current = true;
                 setRichHtml("");
                 setText(e.target.value);
               }}
@@ -1092,8 +1672,8 @@ export function Composer({
           {/* Left as the native control it is: the browser's own file picker is what brings
               "take a photo" and "browse files" on a phone, and restyling it as a button of ours
               would put an invisible input behind a visible label. */}
-          <label htmlFor="compose-files">{t("composer.attach")}</label>
-          <input id="compose-files" type="file" multiple onChange={onPickFiles} />
+          <label htmlFor={filesId}>{t("composer.attach")}</label>
+          <input id={filesId} type="file" multiple onChange={onPickFiles} />
           <div className="field-hint">
             {files.length > 0
               ? t("composer.attachBudget", {
@@ -1105,6 +1685,24 @@ export function Composer({
                   max: formatBytes(SEND_LIMITS.maxTotalBytes),
                 })}
           </div>
+          {uploadingCount > 0 ? (
+            <div className="field-hint" role="status" aria-busy="true">
+              {`${t("common.working")} (${uploadingCount})`}
+            </div>
+          ) : null}
+          {uploadError ? (
+            <div className="banner error" role="alert" style={{ fontSize: 13 }}>
+              <span>{uploadError}</span>
+              <button
+                type="button"
+                className="ghost small"
+                aria-label={t("common.close")}
+                onClick={() => setUploadError(null)}
+              >
+                ✕
+              </button>
+            </div>
+          ) : null}
           {files.length > 0 ? (
             <ul className="file-list">
               {files.map((f, i) => (
@@ -1122,9 +1720,13 @@ export function Composer({
                             current.map((file, j) => (j === i ? { ...file, inline } : file)),
                           );
                           if (!inline && f.cidToken) {
-                            setText((current) => current.replace(`![](cid:${f.cidToken})`, ""));
-                          } else if (inline && f.cidToken && !text.includes(`cid:${f.cidToken}`)) {
-                            insertAtCursor(`![](cid:${f.cidToken})`);
+                            removeInlineImage(f.cidToken);
+                          } else if (
+                            inline &&
+                            f.cidToken &&
+                            (richMode ? !richHtml.includes(`cid:${f.cidToken}`) : !text.includes(`cid:${f.cidToken}`))
+                          ) {
+                            insertInlineImage(f.cidToken, f.name);
                           }
                         }}
                       />
@@ -1137,10 +1739,15 @@ export function Composer({
                     aria-label={t("composer.removeFile", { name: f.name })}
                     onClick={() => {
                       if (f.stagedId) {
-                        void api.deleteStagedAttachment(f.stagedId).catch(() => undefined);
+                        void api.deleteStagedAttachment(f.stagedId).catch((err: unknown) => {
+                          if (err instanceof ApiClientError && err.status === 404) return;
+                          setUploadError(
+                            err instanceof Error && err.message ? err.message : t("common.deleteFail"),
+                          );
+                        });
                       }
                       setFiles((current) => current.filter((_, j) => j !== i));
-                      if (f.cidToken) setText((current) => current.replace(`![](cid:${f.cidToken})`, ""));
+                      if (f.cidToken) removeInlineImage(f.cidToken);
                     }}
                   >
                     ×
@@ -1194,7 +1801,7 @@ export function Composer({
           </p>
         )}
 
-        <div className="row spread composer-foot">
+        <div className="row spread wrap composer-foot">
           <span className="faint" style={{ fontSize: 13 }}>
             {t("composer.remaining", { n: remaining })}
           </span>
@@ -1205,14 +1812,16 @@ export function Composer({
             <button
               type="submit"
               className="primary"
-              disabled={!canSend || sendableAliases.length === 0}
+              disabled={!canSend || busy || sendableAliases.length === 0}
               aria-busy={busy}
             >
               {t(busy ? "composer.sending" : "composer.send")}
             </button>
             <select
+              id={delayId}
               aria-label={t("composer.sendDelay")}
               value={delaySec}
+              style={{ width: "auto" }}
               onChange={(e) => setDelaySec(Number(e.target.value))}
             >
               <option value={0}>{t("composer.delayNow")}</option>
@@ -1224,6 +1833,7 @@ export function Composer({
             </select>
             {delaySec === -1 ? (
               <input
+                id={scheduleId}
                 type="datetime-local"
                 aria-label={t("composer.scheduleAtLabel")}
                 value={customSendAt}

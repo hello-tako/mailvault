@@ -154,8 +154,9 @@ export const sendingRoute = new Hono<AppEnv>()
     await setDomainSendingVia(c.env.DB, domain.id, via);
     let status: SendingStatus = SendingStatus.Unknown;
     try {
-      status = (await stateOf(cfClient(c.env), domain.cloudflareZoneId, via ?? domain.name)).status;
-      await setDomainSending(c.env.DB, domain.id, { sendingStatus: status, sendingTag: null });
+      const state = await stateOf(cfClient(c.env), domain.cloudflareZoneId, via ?? domain.name);
+      status = state.status;
+      await setDomainSending(c.env.DB, domain.id, { sendingStatus: status, sendingTag: state.tag ?? null });
     } catch (err) {
       // The choice stands even when Cloudflare cannot be reached right now; the next refresh
       // fills the state in. Refusing here would leave the owner with a half-made decision.

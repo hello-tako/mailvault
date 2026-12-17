@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { PORTAL_MAX_VIEWS_CAP, type PortalLink, type PortalLinkCreated } from "@mailvault/shared";
+import { PORTAL_MAX_VIEWS_CAP } from "@mailvault/shared/constants";
+import type { PortalLink, PortalLinkCreated } from "@mailvault/shared";
 import { api, ApiClientError } from "../lib/api";
 import { useAsync } from "../lib/useAsync";
 import { fullTime, relativeTime } from "../lib/format";
@@ -142,7 +143,7 @@ export function PortalLinks({ aliasId }: { aliasId: string }) {
                       <span>{l.lastSeenAt ? t("portal.lastSeen", { at: relativeTime(l.lastSeenAt) }) : t("portal.never")}</span>
                     </div>
                   </div>
-                  <button className="ghost small" disabled={busy || !l.active} onClick={() => withdraw(l)}>
+                  <button type="button" className="ghost small" disabled={busy || !l.active} onClick={() => withdraw(l)}>
                     {t("portal.withdraw")}
                   </button>
                 </div>

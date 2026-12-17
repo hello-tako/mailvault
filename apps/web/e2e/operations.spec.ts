@@ -38,7 +38,8 @@ test("ticking rows arms a selection and one action moves all of it", async ({ pa
   await expect(page.locator(".msg.is-selected")).toHaveCount(2);
 
   await page.getByRole("button", { name: "Mark read" }).click();
-  await expect(page.locator(".bulkbar")).toHaveCount(0);
+  await expect(page.locator(".bulkbar:not(.is-idle)")).toHaveCount(0);
+  await expect(page.locator(".bulk-actions")).toHaveCount(0);
   await expect(page.locator(`[data-msg-id="${M1}"].unread`)).toHaveCount(0);
   await expect(page.locator(`[data-msg-id="${M2}"].unread`)).toHaveCount(0);
 });
@@ -52,11 +53,12 @@ test("shift-click covers the rows in between", async ({ page }) => {
   await expect(page.locator(".bulk-count")).toHaveText("3 selected");
   await expect(page.locator(".msg.is-selected")).toHaveCount(3);
 
-  // The master checkbox covers the page, and a second press lets go of all of it (unmounting BulkBar).
+  // The master checkbox covers the page, and a second press lets go of all of it (returning BulkBar to idle).
   await page.getByRole("checkbox", { name: "Select every message on this page" }).check();
   await expect(page.locator(".msg.is-selected")).toHaveCount(ids.length);
   await page.getByRole("checkbox", { name: "Select every message on this page" }).click();
-  await expect(page.locator(".bulkbar")).toHaveCount(0);
+  await expect(page.locator(".bulkbar:not(.is-idle)")).toHaveCount(0);
+  await expect(page.locator(".bulk-actions")).toHaveCount(0);
   await expect(page.locator(".msg.is-selected")).toHaveCount(0);
 });
 

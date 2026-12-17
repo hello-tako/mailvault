@@ -44,7 +44,7 @@ import { assessAuth, bareDomain, type VerifiedAuthEvidence } from "./auth";
 import { DEFAULT_TRUSTED_ARC_SEALERS, verifyArcChain } from "./arc";
 import { resolveVerifiedBimi } from "./bimi";
 import { correlateInboundDsn, parseInboundDsn, type InboundDsnReport } from "./dsn";
-import { verifyDkim, verifyDmarcOnAlignedDkimFail, type TxtResolver } from "./dkim";
+import { verifyDkimWithArc, verifyDmarcOnAlignedDkimFail, type TxtResolver } from "./dkim";
 import { AuthPolicy, AuthVerdict, type ArcAssessment, type MessageAuth } from "@mailvault/shared";
 import { extractOtp } from "./otp";
 import { extractLinks } from "./links";
@@ -435,13 +435,14 @@ export async function stageEmail(
   // Judged before anything is stored: a spoofed message must never reach the owner
   // looking like a verified one, and its "code"/"verify link" are what a phisher forges.
   const effectiveAuthor = authorAddress !== undefined ? authorAddress : headerFrom;
-  const [dkimEvidence, verifiedArc] = await Promise.all([
-    verifyDkim(bytes, { resolveTxt: options.resolveTxt }),
-    verifyArcChain(bytes, effectiveAuthor, {
-      resolveTxt: options.resolveTxt,
-      trustedSealers: trustedArcSealers(env, DEFAULT_TRUSTED_ARC_SEALERS),
-    }),
-  ]);
+  const { evidence: dkimEvidence, arc: preparsedArc } = await verifyDkimWithArc(bytes, {
+    resolveTxt: options.resolveTxt,
+  });
+  const verifiedArc = await verifyArcChain(bytes, effectiveAuthor, {
+    resolveTxt: options.resolveTxt,
+    trustedSealers: trustedArcSealers(env, DEFAULT_TRUSTED_ARC_SEALERS),
+    ...(preparsedArc !== undefined ? { preparsedArc } : {}),
+  });
   const dmarcEvidence = await verifyDmarcOnAlignedDkimFail(
     effectiveAuthor,
     dkimEvidence,
@@ -774,6 +775,7 @@ export async function commitIngest(
         domainId: job.domainId,
         hasCode: codes.length > 0,
         hasAttachment: staged.attachments.length > 0,
+        authVerdict: auth.verdict,
       });
     }
     await commitIngestRules(db, job.messageId, filed);
@@ -792,8 +794,9 @@ export async function commitIngest(
     ) {
       return deletedIngestDuplicate(job, env);
     }
-    if (env && shouldIndex && !(await indexIfEnabled(env, job.messageId)))
-      throw new Error("semantic_index_incomplete");
+    if (env && shouldIndex && !(await indexIfEnabled(env, job.messageId))) {
+      log.warn("semantic_index_deferred", { traceId, messageId: job.messageId });
+    }
     if (await isIngestDeletionBlocked(db, job.messageId, job.dedupeKey, job.aliasId))
       return deletedIngestDuplicate(job, env);
     await completeIngest(db, job.messageId);
@@ -804,9 +807,12 @@ export async function commitIngest(
   await markInboundStagingCommitted(db, job.messageId);
 
   let dsnFailedOutboundId: string | null = null;
-  if (staged.dsnReport) {
+  if (staged.dsnReport && auth.verdict !== "SPOOFED") {
     try {
-      const correlated = await correlateInboundDsn(db, job.messageId, staged.dsnReport);
+      const correlated = await correlateInboundDsn(db, job.messageId, staged.dsnReport, {
+        allowSuppress: true,
+        dsnAliasId: job.aliasId,
+      });
       if (correlated.matchedOutboundId) {
         await bumpMessagesSync(db, [correlated.matchedOutboundId], "upsert").catch(() => undefined);
         if (correlated.terminalFailed) {

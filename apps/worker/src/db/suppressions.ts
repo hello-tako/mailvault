@@ -1,3 +1,4 @@
+import { AppError } from "../lib/errors";
 import { nowIso } from "../lib/util";
 
 export type SuppressionReason = "BOUNCE_HARD" | "COMPLAINT" | "SUPPRESSED" | "MANUAL";
@@ -163,9 +164,11 @@ export async function findSuppressedAddresses(
         found.set(row.address.toLowerCase(), toEntry(row));
       }
     }
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
     // Minimal unit-test DB stubs may not implement `email_suppressions`.
-    return found;
+    if (/no such table:\s*email_suppressions/i.test(msg)) return found;
+    throw new AppError(503, "SUPPRESSION_CHECK_UNAVAILABLE", "Suppression list is temporarily unavailable.");
   }
   return found;
 }
@@ -183,8 +186,10 @@ export async function isAddressSuppressed(
       .bind(normalized)
       .first<SuppressionRow>();
     return row ? toEntry(row) : null;
-  } catch {
-    return null;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (/no such table:\s*email_suppressions/i.test(msg)) return null;
+    throw new AppError(503, "SUPPRESSION_CHECK_UNAVAILABLE", "Suppression list is temporarily unavailable.");
   }
 }
 

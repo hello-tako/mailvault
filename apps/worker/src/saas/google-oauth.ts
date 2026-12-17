@@ -1,10 +1,11 @@
+import { PaidPlanTierSchema } from "@mailvault/shared";
 import type { Env } from "../env";
-import { appOrigin, googleOAuthConfigured, saasPublicHosts } from "../env";
+import { allowedAppOrigins, googleOAuthConfigured } from "../env";
 import { badRequest, forbidden } from "../lib/errors";
 import { log } from "../lib/logging";
 import { nowIso, randomToken } from "../lib/util";
 import { createSaasSession, upsertGoogleSaasUser } from "../db/saas";
-import { sha256HexToken, toBase64Url } from "./crypto";
+import { sha256HexToken, timingSafeEqualBytes, toBase64Url } from "./crypto";
 
 export const OAUTH_STATE_COOKIE = "mv_oauth_state";
 
@@ -30,27 +31,19 @@ function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
-function resolveAllowedOrigin(env: Env, requestUrl: string): string {
-  const reqOrigin = new URL(requestUrl).origin;
-  const configured = new Set<string>(
-    appOrigin(env)
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean)
-      .map((item) => {
-        try {
-          return new URL(item).origin;
-        } catch {
-          return null;
-        }
-      })
-      .filter((o): o is string => Boolean(o)),
-  );
-  for (const host of saasPublicHosts(env)) {
-    configured.add(`https://${host}`);
+function sanitizeReturnTo(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed || !trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.length > 256) {
+    return null;
   }
-  if (configured.size === 0 || configured.has(reqOrigin)) return reqOrigin;
-  return [...configured][0]!;
+  return trimmed;
+}
+
+export function resolveAllowedAppOrigin(env: Env, requestUrl: string): string {
+  const reqOrigin = new URL(requestUrl).origin;
+  const configured = allowedAppOrigins(env);
+  if (configured.length === 0 || configured.includes(reqOrigin)) return reqOrigin;
+  return configured[0]!;
 }
 
 function buildOAuthCookie(requestUrl: string, value: string, maxAge: number): string {
@@ -58,29 +51,37 @@ function buildOAuthCookie(requestUrl: string, value: string, maxAge: number): st
   return `${OAUTH_STATE_COOKIE}=${encodeURIComponent(value)}; Path=/api/saas/auth/google; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
+export function clearGoogleOAuthStateCookie(requestUrl: string): string {
+  return buildOAuthCookie(requestUrl, "", 0);
+}
+
 export async function startGoogleOAuth(
   env: Env,
   requestUrl: string,
+  opts: { returnTo?: string | null; planIntent?: string | null } = {},
 ): Promise<{ authorizeUrl: string; stateCookie: string }> {
   if (!googleOAuthConfigured(env)) {
     throw badRequest("Google OAuth is not configured on this server.");
   }
-  const origin = resolveAllowedOrigin(env, requestUrl);
+  const origin = resolveAllowedAppOrigin(env, requestUrl);
   const state = randomToken(32);
   const codeVerifier = randomToken(48);
   const codeChallenge = await pkceChallengeS256(codeVerifier);
   const stateHash = await sha256HexToken(state);
   const now = nowIso();
   const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  const returnTo = sanitizeReturnTo(opts.returnTo);
+  const parsedPlan = PaidPlanTierSchema.safeParse(opts.planIntent?.trim().toUpperCase());
+  const planIntent = parsedPlan.success ? parsedPlan.data : null;
 
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM oauth_states WHERE expires_at <= ?1`).bind(now),
     env.DB
       .prepare(
-        `INSERT INTO oauth_states (state_hash, redirect_origin, code_verifier, expires_at, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)`,
+        `INSERT INTO oauth_states (state_hash, redirect_origin, code_verifier, return_to, plan_intent, purpose, expires_at, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'google_auth', ?6, ?7)`,
       )
-      .bind(stateHash, origin, codeVerifier, expiresAt, now),
+      .bind(stateHash, origin, codeVerifier, returnTo, planIntent, expiresAt, now),
   ]);
 
   const redirectUri = `${origin}/api/saas/auth/google/callback`;
@@ -122,24 +123,32 @@ export async function completeGoogleOAuth(
   const code = url.searchParams.get("code")?.trim();
   const state = url.searchParams.get("state")?.trim();
   const cookieState = readCookie(request, OAUTH_STATE_COOKIE);
-  if (!code || !state || !cookieState || state !== cookieState) {
+  const enc = new TextEncoder();
+  if (
+    !code ||
+    !state ||
+    !cookieState ||
+    !timingSafeEqualBytes(enc.encode(state), enc.encode(cookieState))
+  ) {
     throw badRequest("Invalid or expired Google OAuth state. Please try signing in again.");
   }
 
   const stateHash = await sha256HexToken(state);
   const now = nowIso();
+  // Atomically consume single-use state to eliminate concurrent replay windows.
   const row = await env.DB
     .prepare(
-      `SELECT redirect_origin, code_verifier
-         FROM oauth_states
-        WHERE state_hash = ?1 AND expires_at > ?2
-        LIMIT 1`,
+      `DELETE FROM oauth_states
+        WHERE state_hash = ?1 AND purpose = 'google_auth' AND expires_at > ?2
+       RETURNING redirect_origin, code_verifier, return_to, plan_intent`,
     )
     .bind(stateHash, now)
-    .first<{ redirect_origin: string; code_verifier: string }>();
-
-  // Consume single-use state immediately regardless of downstream outcome.
-  await env.DB.prepare(`DELETE FROM oauth_states WHERE state_hash = ?1`).bind(stateHash).run();
+    .first<{
+      redirect_origin: string;
+      code_verifier: string;
+      return_to: string | null;
+      plan_intent: string | null;
+    }>();
 
   if (!row) {
     throw badRequest("Google OAuth session expired. Please try again.");
@@ -196,6 +205,7 @@ export async function completeGoogleOAuth(
   const { user, workspace } = await upsertGoogleSaasUser(env.DB, {
     googleSub: profile.sub,
     email: profile.email,
+    emailVerified: true,
     displayName: profile.name ?? null,
     avatarUrl: profile.picture ?? null,
     allowCreate: opts.allowNewRegistration,
@@ -208,11 +218,34 @@ export async function completeGoogleOAuth(
     ipHint: request.headers.get("cf-connecting-ip"),
   });
 
+  let dest = "/inbox";
+  if (row.plan_intent) {
+    dest = `/console/billing?plan=${encodeURIComponent(row.plan_intent)}`;
+  } else if (row.return_to) {
+    dest = row.return_to;
+  } else if (workspace.mode === "BYOC") {
+    const byoc = await env.DB
+      .prepare(
+        `SELECT 1 AS ready
+           FROM byoc_connections
+          WHERE workspace_id = ?1
+            AND status = 'CONNECTED'
+            AND storage_mode = 'MANAGED'
+            AND worker_name IS NOT NULL
+            AND d1_database_id IS NOT NULL
+          LIMIT 1`,
+      )
+      .bind(workspace.id)
+      .first<{ ready: number }>()
+      .catch(() => null);
+    dest = byoc ? "/inbox" : "/onboarding";
+  }
+
   log.info("saas_google_oauth_authenticated", { userId: user.id, workspaceId: workspace.id });
   return {
     sessionToken: session.token,
-    redirectUrl: `${row.redirect_origin}/#/cloud`,
-    clearStateCookie: buildOAuthCookie(request.url, "", 0),
+    redirectUrl: `${row.redirect_origin}/#${dest}`,
+    clearStateCookie: clearGoogleOAuthStateCookie(request.url),
     email: user.email,
     workspaceId: workspace.id,
   };

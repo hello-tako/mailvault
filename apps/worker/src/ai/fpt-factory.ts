@@ -75,11 +75,16 @@ function buildRequestBody(req: FptChatRequest, model: string): Record<string, un
   return payload;
 }
 
+export function stripThinkTags(raw: string): string {
+  return raw.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<\/?think>/gi, "").trim();
+}
+
 interface OpenAiChatPayload {
   model?: string;
   choices?: Array<{
     message?: {
       content?: string | Array<{ type?: string; text?: string }> | null;
+      reasoning_content?: string | null;
     };
   }>;
   data?: {
@@ -87,6 +92,7 @@ interface OpenAiChatPayload {
     choices?: Array<{
       message?: {
         content?: string | Array<{ type?: string; text?: string }> | null;
+        reasoning_content?: string | null;
       };
     }>;
   };
@@ -96,40 +102,63 @@ async function invokeFptModel(
   url: string,
   req: FptChatRequest,
   model: string,
-): Promise<{ status: number; ok: boolean; result?: FptChatResult }> {
+): Promise<{ status: number; ok: boolean; retryable?: boolean; error?: string; result?: FptChatResult }> {
   const fetchFn = req.fetchImpl ?? fetch;
   const timeoutMs = DEEPSEEK_V4_PRO_RE.test(model) ? 35_000 : 20_000;
 
-  const res = await fetchFn(url, {
-    method: "POST",
-    redirect: "manual",
-    headers: {
-      Authorization: `Bearer ${req.apiKey}`,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
-    body: JSON.stringify(buildRequestBody(req, model)),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-
-  if (!res.ok) {
-    return { status: res.status, ok: false };
+  let res: Response;
+  try {
+    res = await fetchFn(url, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        Authorization: `Bearer ${req.apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(buildRequestBody(req, model)),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    return {
+      status: 0,
+      ok: false,
+      retryable: true,
+      error: err instanceof Error ? err.message : "Network or timeout error",
+    };
   }
 
-  const rawBody = (await res.json()) as OpenAiChatPayload;
+  if (!res.ok) {
+    return { status: res.status, ok: false, retryable: res.status === 429 || res.status >= 500 };
+  }
+
+  let rawBody: OpenAiChatPayload;
+  try {
+    rawBody = (await res.json()) as OpenAiChatPayload;
+  } catch {
+    throw new AppError(502, "FPT_AI_INVALID_JSON", "FPT AI Factory returned invalid JSON.");
+  }
+  if (!rawBody || typeof rawBody !== "object") {
+    throw new AppError(502, "FPT_AI_INVALID_JSON", "FPT AI Factory returned invalid JSON.");
+  }
   // Support both standard OpenAI payload and `neo.fpt.ai` gateway `{ code, data: { choices } }` envelopes.
   const body = rawBody.choices ? rawBody : (rawBody.data ?? rawBody);
 
-  const rawContent = body.choices?.[0]?.message?.content;
-  const text =
+  const message = body.choices?.[0]?.message;
+  const rawContent = message?.content;
+  const contentText =
     typeof rawContent === "string"
-      ? rawContent.trim()
+      ? stripThinkTags(rawContent)
       : Array.isArray(rawContent)
-        ? rawContent
-            .map((part) => (typeof part?.text === "string" ? part.text : ""))
-            .join("")
-            .trim()
+        ? stripThinkTags(
+            rawContent
+              .map((part) => (typeof part?.text === "string" ? part.text : ""))
+              .join(""),
+          )
         : "";
+  const reasoningText =
+    typeof message?.reasoning_content === "string" ? stripThinkTags(message.reasoning_content) : "";
+  const text = contentText || reasoningText;
 
   if (!text) {
     throw new AppError(502, "FPT_AI_EMPTY_RESPONSE", "FPT AI Factory returned an empty completion.");
@@ -156,24 +185,29 @@ export async function runFptChatCompletion(req: FptChatRequest): Promise<FptChat
   if (primary.ok && primary.result) return primary.result;
 
   const fallbackModel = siblingFailoverModel(req.baseUrl, req.model);
-  if (fallbackModel && (primary.status === 429 || primary.status >= 500)) {
+  if (fallbackModel && (primary.retryable || primary.status === 429 || primary.status >= 500)) {
     log.warn("fpt_ai_sibling_failover", {
       primaryModel: req.model,
       fallbackModel,
       status: primary.status,
+      ...(primary.error ? { error: primary.error } : {}),
     });
     const secondary = await invokeFptModel(url, req, fallbackModel);
     if (secondary.ok && secondary.result) return secondary.result;
     throw new AppError(
       502,
       "FPT_AI_UPSTREAM_ERROR",
-      `FPT AI Factory returned HTTP ${secondary.status} after sibling failover.`,
+      secondary.status === 0
+        ? `FPT AI Factory request failed after sibling failover (${secondary.error ?? "network error"}).`
+        : `FPT AI Factory returned HTTP ${secondary.status} after sibling failover.`,
     );
   }
 
   throw new AppError(
     502,
     "FPT_AI_UPSTREAM_ERROR",
-    `FPT AI Factory returned HTTP ${primary.status}.`,
+    primary.status === 0
+      ? `FPT AI Factory request failed (${primary.error ?? "network error"}).`
+      : `FPT AI Factory returned HTTP ${primary.status}.`,
   );
 }

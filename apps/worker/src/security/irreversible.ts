@@ -20,13 +20,27 @@ export type IrreversibleOperation =
 
 export const STEP_UP_HEADER = "x-mailvault-stepup";
 
+export interface StepUpContext {
+  actorEmail?: string;
+  sessionId?: string | null;
+}
+
 /** Shared server policy for handlers that cannot be undone. */
 export async function requireIrreversibleStepUp(
   db: D1Database,
   token: string | undefined,
   operation: IrreversibleOperation,
+  ctx?: StepUpContext,
 ): Promise<void> {
-  if (await grantIsValid(db, token)) return;
+  if (
+    await grantIsValid(db, token, {
+      actorEmail: ctx?.actorEmail,
+      sessionId: ctx && "sessionId" in ctx ? ctx.sessionId : undefined,
+      operation,
+    })
+  ) {
+    return;
+  }
   log.warn("step_up_required", { operation });
   throw forbidden("Unlock with your passkey first", { stepUpRequired: true });
 }

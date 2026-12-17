@@ -1,36 +1,6 @@
 import { z } from "zod";
-
-/**
- * Sending. Most of these ceilings are Cloudflare's, not ours, and they are quoted so a
- * rejected compose can say which one was hit instead of passing an upstream error
- * through untranslated. The ones that are ours say so.
- */
-// Ours, not Cloudflare's: Email Sending carries up to 25 MiB and inbound accepts 20 MiB, but
-// a compose body is JSON with base64 inside, and 15 MiB of assembled message is already ~3x
-// the practical single-file size the old 5 MiB ceiling allowed. Room to grow, still far from
-// the wire cap.
-const MAX_TOTAL_BYTES = 15 * 1024 * 1024;
-
-export const SEND_LIMITS = {
-  /** Combined to + cc + bcc, as one message. */
-  maxRecipients: 50,
-  /** Subject is capped by Email Sending at 998 characters. */
-  maxSubjectChars: 998,
-  /** Whole message including body and attachments, measured in UTF-8 bytes. */
-  maxTotalBytes: MAX_TOTAL_BYTES,
-  /** Maximum single binary-streamed staged attachment size (Cloudflare 25 MiB ceiling). */
-  maxStageAttachmentBytes: 25 * 1024 * 1024,
-  /** Our own guard on how many addresses one person may compose at once. */
-  maxDraftAddresses: 50,
-  /** Our own guard on how many files one message may carry. Cloudflare counts bytes, not files. */
-  maxAttachments: 8,
-  /**
-   * Base64 of a whole message's worth of bytes: four characters for every three, so this is the
-   * ceiling on the *encoded* form. Not a limit of its own — a number a request can be measured
-   * against before any of it is decoded, which is the only thing decoding costs.
-   */
-  maxTotalBase64Chars: Math.ceil(MAX_TOTAL_BYTES / 3) * 4,
-} as const;
+import { SEND_LIMITS } from "./constants";
+export { SEND_LIMITS };
 
 const Base64Content = z
   .string()
@@ -180,13 +150,13 @@ export type ScheduledForwardInput = z.infer<typeof ScheduledForwardInputSchema>;
  * as typed — they are a draft, not a recipient list, and are validated only when sent. */
 export const DraftInputSchema = z.object({
   id: z.string().trim().min(1).max(120),
-  fromAddress: z.string().trim().max(254).optional(),
-  to: z.string().max(2000).optional(),
-  cc: z.string().max(2000).optional(),
-  bcc: z.string().max(2000).optional(),
-  subject: z.string().max(SEND_LIMITS.maxSubjectChars).optional(),
-  text: z.string().max(200_000).optional(),
-  replyToMessageId: z.string().min(1).optional(),
+  fromAddress: z.string().trim().max(254).nullish(),
+  to: z.string().max(2000).nullish(),
+  cc: z.string().max(2000).nullish(),
+  bcc: z.string().max(2000).nullish(),
+  subject: z.string().max(SEND_LIMITS.maxSubjectChars).nullish(),
+  text: z.string().max(200_000).nullish(),
+  replyToMessageId: z.string().min(1).nullish(),
 });
 
 /** Autocomplete input: a fragment of an address or a display name, nothing more. */
@@ -203,6 +173,7 @@ export const RecipientSuggestionSchema = z.object({
   lastSeen: z.string(),
   /** True when this mailbox sent to that address, not just received from it. */
   outgoing: z.boolean().default(false),
+  contact: z.boolean().optional(),
 });
 export type RecipientSuggestion = z.infer<typeof RecipientSuggestionSchema>;
 
