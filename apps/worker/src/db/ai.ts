@@ -5,7 +5,7 @@ import type {
   UpdateAiConfigInput,
 } from "@mailvault/shared";
 import type { Env } from "../env";
-import { saasPublicSignupEnabled } from "../env";
+import { saasPublicHosts, saasPublicSignupEnabled } from "../env";
 import { nowIso } from "../lib/util";
 import { decryptSecret, encryptSecret, maskSecretHint } from "../saas/crypto";
 import { bumpMessagesSync } from "./sync";
@@ -55,20 +55,41 @@ function typesafeAad(workspaceId: string): string {
   return `workspace:${workspaceId}:typesafe-ai`;
 }
 
+function isMultiTenantPublic(env: Env): boolean {
+  return saasPublicSignupEnabled(env) || saasPublicHosts(env).length > 0;
+}
+
+function normalizeBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, "").toLowerCase();
+}
+
 export async function resolveWorkspaceAiConfig(
   env: Env,
   workspaceId: string,
+  opts: { allowHostFallback?: boolean } = {},
 ): Promise<ResolvedAiRuntimeConfig> {
   const row = await env.DB
     .prepare(`SELECT * FROM workspace_ai_configs WHERE workspace_id = ?1 LIMIT 1`)
     .bind(workspaceId)
     .first<WorkspaceAiConfigRow>();
 
+  const defaultFptBaseUrl = env.FPT_AI_BASE_URL?.trim() || DEFAULT_FPT_BASE_URL;
+  const fptBaseUrl = row?.fpt_base_url?.trim() || defaultFptBaseUrl;
+  const defaultTypesafeBaseUrl = env.TYPESAFE_BASE_URL?.trim() || DEFAULT_TYPESAFE_BASE_URL;
+  const typesafeBaseUrl = row?.typesafe_base_url?.trim() || defaultTypesafeBaseUrl;
+
+  // Never send host-owned API keys to a workspace-overridden endpoint, and on multi-tenant
+  // public instances restrict host fallback keys to verified data-plane owners only.
+  const canUseHostKeys = opts.allowHostFallback ?? !isMultiTenantPublic(env);
+  const fptUsesDefaultUrl = normalizeBaseUrl(fptBaseUrl) === normalizeBaseUrl(defaultFptBaseUrl);
+  const typesafeUsesDefaultUrl =
+    normalizeBaseUrl(typesafeBaseUrl) === normalizeBaseUrl(defaultTypesafeBaseUrl);
+
   let fptApiKey: string | null = null;
   let fptKeyHint: string | null = row?.fpt_key_hint ?? null;
   if (row?.encrypted_fpt_key) {
     fptApiKey = await decryptSecret(env, row.encrypted_fpt_key, fptAad(workspaceId));
-  } else if (env.FPT_AI_API_KEY?.trim()) {
+  } else if (canUseHostKeys && fptUsesDefaultUrl && env.FPT_AI_API_KEY?.trim()) {
     fptApiKey = env.FPT_AI_API_KEY.trim();
     fptKeyHint = maskSecretHint(fptApiKey);
   }
@@ -77,7 +98,7 @@ export async function resolveWorkspaceAiConfig(
   let typesafeKeyHint: string | null = row?.typesafe_key_hint ?? null;
   if (row?.encrypted_typesafe_key) {
     typesafeApiKey = await decryptSecret(env, row.encrypted_typesafe_key, typesafeAad(workspaceId));
-  } else if (env.TYPESAFE_API_KEY?.trim()) {
+  } else if (canUseHostKeys && typesafeUsesDefaultUrl && env.TYPESAFE_API_KEY?.trim()) {
     typesafeApiKey = env.TYPESAFE_API_KEY.trim();
     typesafeKeyHint = maskSecretHint(typesafeApiKey);
   }
@@ -86,16 +107,12 @@ export async function resolveWorkspaceAiConfig(
     workspaceId,
     generationMode: row?.generation_mode ?? "parallel",
     workersAiAvailable: Boolean(env.AI),
-    fptBaseUrl:
-      row?.fpt_base_url?.trim() || env.FPT_AI_BASE_URL?.trim() || DEFAULT_FPT_BASE_URL,
+    fptBaseUrl,
     fptModel: row?.fpt_model?.trim() || env.FPT_AI_MODEL?.trim() || DEFAULT_FPT_MODEL,
     fptApiKey,
     fptKeyHint,
     decisionEnabled: row ? row.decision_enabled === 1 : true,
-    typesafeBaseUrl:
-      row?.typesafe_base_url?.trim() ||
-      env.TYPESAFE_BASE_URL?.trim() ||
-      DEFAULT_TYPESAFE_BASE_URL,
+    typesafeBaseUrl,
     typesafeModel:
       row?.typesafe_model?.trim() || env.TYPESAFE_MODEL?.trim() || DEFAULT_TYPESAFE_MODEL,
     typesafeApiKey,
@@ -242,9 +259,10 @@ export async function updateWorkspaceAiConfig(
 export async function resolveAutoTriageAiConfig(
   env: Env,
 ): Promise<ResolvedAiRuntimeConfig | null> {
-  // On multi-tenant public signup instances, never let a tenant's workspace_ai_configs override
-  // the global inbound triage endpoint; restrict background triage to server env secrets only.
-  if (!saasPublicSignupEnabled(env)) {
+  // On multi-tenant public instances (either SAAS_PUBLIC_SIGNUP or SAAS_PUBLIC_HOSTS),
+  // never let an external tenant's workspace_ai_configs override the host inbound triage
+  // endpoint; restrict background triage strictly to server env secrets.
+  if (!isMultiTenantPublic(env)) {
     const row = await env.DB
       .prepare(
         `SELECT * FROM workspace_ai_configs

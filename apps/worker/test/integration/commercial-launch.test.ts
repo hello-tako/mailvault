@@ -247,6 +247,19 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
     );
     expect(ownerReg.status).toBe(201);
     const ownerTok = extractCookieValue(ownerReg.headers.get("set-cookie"), "mv_session");
+    // Unverified allowlisted owner registration cannot immediately claim the personal Data Plane.
+    const unverifiedDash = await worker.fetch(
+      makeReq("https://mail.tung.codes", "/api/dashboard", {
+        headers: { Cookie: `mv_session=${encodeURIComponent(ownerTok)}` },
+      }),
+      env,
+      CTX,
+    );
+    expect(unverifiedDash.status).toBe(403);
+    // Once email is verified, allowlisted owner gains full personal Data Plane access.
+    await DB.prepare(`UPDATE users SET email_verified_at = ?1 WHERE email = 'owner@tung.codes'`)
+      .bind(new Date().toISOString())
+      .run();
     const ownerDash = await worker.fetch(
       makeReq("https://mail.tung.codes", "/api/dashboard", {
         headers: { Cookie: `mv_session=${encodeURIComponent(ownerTok)}` },

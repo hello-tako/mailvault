@@ -21,6 +21,7 @@
     "test:e2e": "pnpm --filter @mailvault/web test:e2e",
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build:web && pnpm test:e2e",
     "ops:verify": "node scripts/ops/commercial-ops.mjs health",
+    "ops:backup:verify": "node scripts/ops/d1-restore-verify.mjs",
     "dev": "pnpm --filter @mailvault/worker dev",
     "web:dev": "pnpm --filter @mailvault/web dev",
     "clean": "rm -rf apps/*/dist apps/*/.wrangler node_modules/.vite && pnpm -r exec rm -rf dist .turbo",

@@ -4,6 +4,8 @@ import { isDataPlaneOwner, verifyAccessIdentity } from "./auth";
 import { checkCsrf } from "./security/headers";
 import { AppError, badOrigin, handleError, unauthorized } from "./lib/errors";
 import { log } from "./lib/logging";
+import { Elapsed, writeMetric } from "./lib/metrics";
+import { newTraceId } from "./lib/queue-retry";
 import { healthRoute } from "./routes/health";
 import { dashboardRoute } from "./routes/dashboard";
 import { domainsRoute } from "./routes/domains";
@@ -37,6 +39,7 @@ import { pgpRoute } from "./routes/pgp";
 import { legalRoute } from "./routes/legal";
 import { suppressionsRoute } from "./routes/suppressions";
 import { webhooksRoute } from "./routes/webhooks";
+import { opsRoute } from "./routes/ops";
 
 const PUBLIC_API_PATHS = new Set([
   "/api/health",
@@ -82,6 +85,39 @@ export function createApp(): Hono<AppEnv> {
 
   app.onError(handleError);
   app.notFound((c) => c.json({ error: { code: "NOT_FOUND", message: "Route not found" } }, 404));
+
+  // Attach correlation ID (`X-Request-Id`), default `private, no-store` on `/api/*`,
+  // and record API latency/status metrics + slow/5xx access logs.
+  app.use("/api/*", async (c, next) => {
+    const incoming = c.req.header("x-request-id")?.trim();
+    const requestId =
+      incoming && /^[A-Za-z0-9._-]{8,64}$/.test(incoming) ? incoming : newTraceId("req");
+    c.set("requestId", requestId);
+    const timer = new Elapsed();
+    await next();
+    const durationMs = timer.stop();
+    if (!c.res.headers.has("X-Request-Id")) {
+      c.res.headers.set("X-Request-Id", requestId);
+    }
+    if (c.res.status !== 101 && !c.res.headers.has("Cache-Control")) {
+      c.res.headers.set("Cache-Control", "private, no-store");
+    }
+    const status = c.res.status;
+    writeMetric(c.env, "http_api", {
+      outcome: status >= 500 ? "error" : status >= 400 ? "client_error" : "ok",
+      reason: `${Math.floor(status / 100)}xx`,
+      commitMs: durationMs,
+    });
+    if (status >= 500 || durationMs >= 1_000) {
+      log[status >= 500 ? "error" : "warn"]("api_request_slow_or_error", {
+        requestId,
+        method: c.req.method,
+        path: c.req.path,
+        status,
+        durationMs,
+      });
+    }
+  });
 
   // Public: coarse health + legal pages (required for Google OAuth & billing compliance).
   app.route("/", healthRoute);
@@ -166,6 +202,7 @@ export function createApp(): Hono<AppEnv> {
   app.route("/", pgpRoute);
   app.route("/", suppressionsRoute);
   app.route("/", webhooksRoute);
+  app.route("/", opsRoute);
 
   return app;
 }

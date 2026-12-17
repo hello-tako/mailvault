@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
+import { z } from "zod";
 import {
   ByocConnectInputSchema,
   ByocCreateAliasInputSchema,
@@ -39,8 +40,9 @@ import {
   revokeSaasSession,
 } from "../db/saas";
 import { googleOAuthConfigured, isPublicSaasRequest } from "../env";
-import { badRequest, forbidden } from "../lib/errors";
+import { AppError, badRequest, forbidden, rateLimited } from "../lib/errors";
 import { log } from "../lib/logging";
+import { checkRateLimit, clientIpFromHeaders, rateLimitHeaders } from "../lib/rate-limit";
 import { sendPasswordResetEmail, sendVerificationEmail } from "../saas/auth-mail";
 import {
   buildCloudflareTokenGuide,
@@ -80,6 +82,24 @@ function registrationAllowedForRequest(
   return !accessProtected && userCount === 0;
 }
 
+const AUTH_JSON_CAP = 64 * 1024;
+const TestEmailBodySchema = z.object({
+  to: z.string().trim().email().max(320).optional(),
+});
+
+async function enforceAuthRateLimit(
+  c: Context<AppEnv>,
+  key: string,
+  limit: number,
+  windowSeconds = 60,
+): Promise<void> {
+  const rl = await checkRateLimit(c.env.DB, { key, limit, windowSeconds });
+  for (const [k, v] of Object.entries(rateLimitHeaders(rl))) c.header(k, v);
+  if (!rl.allowed) {
+    throw rateLimited("Too many authentication attempts. Please try again shortly.", rl.retryAfterSeconds);
+  }
+}
+
 async function requireAdminWorkspace(c: Context<AppEnv>) {
   const actor = actorOf(c);
   const ws = await ensureWorkspaceForActor(c.env.DB, actor);
@@ -92,8 +112,10 @@ async function requireAdminWorkspace(c: Context<AppEnv>) {
 export const saasRoute = new Hono<AppEnv>()
   /** Public session introspection: tells the SPA whether Access, SaaS session, Google OAuth, or Sign-Up applies. */
   .get("/api/saas/session", async (c) => {
-    const userCount = await countSaasUsers(c.env.DB).catch(() => 0);
-    const openSignup = registrationAllowedForRequest(c.env, c.req.url, userCount);
+    const publicHost = isPublicSaasRequest(c.env, c.req.url);
+    const openSignup = publicHost
+      ? true
+      : registrationAllowedForRequest(c.env, c.req.url, await countSaasUsers(c.env.DB).catch(() => 0));
     const googleEnabled = googleOAuthConfigured(c.env);
     const emailSendingAvailable = Boolean(c.env.EMAIL);
     const actor = await verifyAccessIdentity(c.env, c.req.raw);
@@ -148,14 +170,15 @@ export const saasRoute = new Hono<AppEnv>()
   })
 
   .post("/api/saas/auth/register", async (c) => {
-    const userCount = await countSaasUsers(c.env.DB);
+    await enforceAuthRateLimit(c, `auth:reg:ip:${clientIpFromHeaders(c.req.raw.headers)}`, 10);
+    const userCount = isPublicSaasRequest(c.env, c.req.url) ? 1 : await countSaasUsers(c.env.DB);
     const allowed = registrationAllowedForRequest(c.env, c.req.url, userCount);
     if (!allowed) {
       throw forbidden(
         "Public self-registration is disabled on this host. Enable SAAS_PUBLIC_SIGNUP=true or register on mail.tung.codes.",
       );
     }
-    const body = await readJson(c, SaasRegisterInputSchema);
+    const body = await readJson(c, SaasRegisterInputSchema, AUTH_JSON_CAP);
     const { user, workspace } = await registerSaasAccount(c.env.DB, {
       email: body.email,
       password: body.password,
@@ -205,7 +228,9 @@ export const saasRoute = new Hono<AppEnv>()
   })
 
   .post("/api/saas/auth/login", async (c) => {
-    const body = await readJson(c, SaasLoginInputSchema);
+    await enforceAuthRateLimit(c, `auth:login:ip:${clientIpFromHeaders(c.req.raw.headers)}`, 15);
+    const body = await readJson(c, SaasLoginInputSchema, AUTH_JSON_CAP);
+    await enforceAuthRateLimit(c, `auth:login:em:${body.email.trim().toLowerCase()}`, 10);
     const { user, workspace } = await authenticateSaasUser(c.env.DB, body);
     const session = await createSaasSession(c.env.DB, {
       userId: user.id,
@@ -231,7 +256,8 @@ export const saasRoute = new Hono<AppEnv>()
 
   /** Public: verify a 24h email verification token dispatched via Cloudflare Email Sending. */
   .post("/api/saas/auth/verify-email", async (c) => {
-    const body = await readJson(c, SaasVerifyEmailInputSchema);
+    await enforceAuthRateLimit(c, `auth:verify:ip:${clientIpFromHeaders(c.req.raw.headers)}`, 15);
+    const body = await readJson(c, SaasVerifyEmailInputSchema, AUTH_JSON_CAP);
     const userId = await consumeAuthToken(c.env.DB, body.token, "verify_email");
     if (!userId) {
       throw badRequest("Verification link is invalid or has expired.");
@@ -263,7 +289,8 @@ export const saasRoute = new Hono<AppEnv>()
 
   /** Public: request a 30-minute single-use password reset link via Cloudflare Email Sending (anti-enumeration). */
   .post("/api/saas/auth/forgot-password", async (c) => {
-    const body = await readJson(c, SaasForgotPasswordInputSchema);
+    await enforceAuthRateLimit(c, `auth:forgot:ip:${clientIpFromHeaders(c.req.raw.headers)}`, 6);
+    const body = await readJson(c, SaasForgotPasswordInputSchema, AUTH_JSON_CAP);
     const user = await findSaasUserByEmail(c.env.DB, body.email);
     if (user && user.status === "ACTIVE") {
       const tok = await createAuthToken(c.env.DB, user.id, "password_reset", 30, false);
@@ -284,7 +311,8 @@ export const saasRoute = new Hono<AppEnv>()
 
   /** Public: consume a password reset token, update PBKDF2 password hash, and revoke all prior sessions. */
   .post("/api/saas/auth/reset-password", async (c) => {
-    const body = await readJson(c, SaasResetPasswordInputSchema);
+    await enforceAuthRateLimit(c, `auth:reset:ip:${clientIpFromHeaders(c.req.raw.headers)}`, 10);
+    const body = await readJson(c, SaasResetPasswordInputSchema, AUTH_JSON_CAP);
     const userId = await consumeAuthToken(c.env.DB, body.token, "password_reset");
     if (!userId) {
       throw badRequest("Password reset link is invalid or has expired.");
@@ -325,7 +353,10 @@ export const saasRoute = new Hono<AppEnv>()
       headers.append("Set-Cookie", buildSessionCookie(c.req.url, outcome.sessionToken, 14 * 86_400));
       return new Response(null, { status: 302, headers });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Google sign-in failed";
+      log.warn("google_oauth_callback_failed", {
+        errorCode: err instanceof AppError ? err.code : "OAUTH_FAILED",
+      });
+      const msg = err instanceof AppError ? err.message : "Google sign-in failed. Please try again.";
       const failUrl = `${origin}/#/login?authError=${encodeURIComponent(msg)}`;
       return new Response(null, {
         status: 302,
@@ -341,13 +372,19 @@ export const saasRoute = new Hono<AppEnv>()
 
   .post("/api/saas/workspace/members", async (c) => {
     const { ws } = await requireAdminWorkspace(c);
-    const body = await readJson(c, WorkspaceInviteMemberSchema);
+    const body = await readJson(c, WorkspaceInviteMemberSchema, AUTH_JSON_CAP);
+    if (body.role === "owner" && ws.role !== "owner") {
+      throw forbidden("Only a workspace owner can assign the owner role.");
+    }
     const member = await addWorkspaceMember(c.env.DB, ws.id, body);
     log.info("saas_member_added", { workspaceId: ws.id, memberUserId: member.userId, role: member.role });
     return c.json(member, 201);
   })
 
-  .get("/api/saas/cloudflare/guide", (c) => c.json(buildCloudflareTokenGuide()))
+  .get("/api/saas/cloudflare/guide", (c) => {
+    c.header("Cache-Control", "public, max-age=3600");
+    return c.json(buildCloudflareTokenGuide());
+  })
 
   .get("/api/saas/cloudflare/status", async (c) => {
     const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
@@ -465,7 +502,8 @@ export const saasRoute = new Hono<AppEnv>()
 
   .post("/api/saas/mailbox/test-email", async (c) => {
     const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
-    const raw = (await c.req.json().catch(() => ({}))) as { to?: string };
-    const out = await sendByocMailboxTestEmail(c.env, ws.id, raw?.to);
+    await enforceAuthRateLimit(c, `byoc:test:${ws.id}`, 5, 300);
+    const body = await readJson(c, TestEmailBodySchema, 8 * 1024);
+    const out = await sendByocMailboxTestEmail(c.env, ws.id, body.to);
     return c.json(out);
   });

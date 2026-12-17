@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -18,12 +19,15 @@ import { fileURLToPath } from "node:url";
  */
 
 const args = process.argv.slice(2);
-if (args.some((a) => a !== "--local" && !a.startsWith("--output="))) {
-  console.error("Usage: node scripts/ops/d1-offline-backup.mjs --output=<file.sql> [--local]");
+if (args.some((a) => a !== "--local" && !a.startsWith("--output=") && !a.startsWith("--manifest="))) {
+  console.error(
+    "Usage: node scripts/ops/d1-offline-backup.mjs --output=<file.sql> [--manifest=<file.manifest.json>] [--local]",
+  );
   process.exit(2);
 }
 const local = args.includes("--local");
 const output = args.find((a) => a.startsWith("--output="))?.slice(9);
+const manifestOutput = args.find((a) => a.startsWith("--manifest="))?.slice(11);
 if (!output) {
   console.error("d1-offline-backup: --output=<file.sql> is required");
   process.exit(2);
@@ -35,7 +39,7 @@ const config = local ? "wrangler.dev.jsonc" : "wrangler.jsonc";
 /** One D1 query through wrangler, parsed from its --json envelope. */
 // GitHub runners have npx but no pnpm; the owner's machine has the repo's pinned pnpm.
 const [runner, runnerArgs] = process.env.CI
-  ? ["npx", ["--yes", "wrangler@4.136.0"]]
+  ? ["npx", ["--yes", "wrangler@4.160.0"]]
   : ["pnpm", ["exec", "wrangler"]];
 function query(sql) {
   const res = spawnSync(
@@ -183,7 +187,12 @@ for (const name of tables) {
 for (const row of schema.filter((r) => r.type === "table" && /^CREATE VIRTUAL/i.test(r.sql ?? ""))) {
   if (row.sql) parts.push(`${row.sql};`);
 }
-for (const row of objects) {
+const indexesAndViews = objects.filter((r) => r.type === "index" || r.type === "view");
+// Emit triggers AFTER all INSERTs and FTS backfill so resurrection-guard triggers
+// (e.g. `prevent_deleted_message_resurrection`) do not abort restoring existing rows
+// when `deletion_jobs` precedes `messages` alphabetically.
+const triggers = objects.filter((r) => r.type === "trigger");
+for (const row of indexesAndViews) {
   parts.push(`${row.sql};`);
 }
 const counts = [];
@@ -210,9 +219,30 @@ if (virtualTables.includes("messages_fts")) {
     "DELETE FROM app_settings WHERE key = 'ftsBodyBackfill';",
   );
 }
+for (const row of triggers) {
+  parts.push(`${row.sql};`);
+}
 parts.push("PRAGMA foreign_keys=ON;", "");
-writeFileSync(output, parts.join("\n"), "utf-8");
+const dumpText = parts.join("\n");
+writeFileSync(output, dumpText, "utf-8");
 
-console.log(`d1-offline-backup: wrote ${output}`);
+const sha256 = createHash("sha256").update(dumpText, "utf-8").digest("hex");
+const bytes = Buffer.byteLength(dumpText, "utf-8");
+if (manifestOutput) {
+  const manifest = {
+    version: 1,
+    generatedAt: new Date().toISOString(),
+    mode: local ? "local" : "remote",
+    sha256,
+    bytes,
+    totalRows: counts.reduce((sum, [, n]) => sum + n, 0),
+    tables: Object.fromEntries(counts),
+    virtualTables,
+  };
+  writeFileSync(manifestOutput, `${JSON.stringify(manifest, null, 2)}\n`, "utf-8");
+  console.log(`d1-offline-backup: wrote manifest ${manifestOutput}`);
+}
+
+console.log(`d1-offline-backup: wrote ${output} (${bytes} bytes, sha256=${sha256.slice(0, 16)}...)`);
 for (const [table, n] of counts) console.log(`  ${String(n).padStart(7)}  ${table}`);
 console.log(`  virtual: ${virtualTables.join(", ") || "none"} (rebuilt on restore)`);

@@ -29,6 +29,7 @@ import { drainDeletionJobs } from "./db/deletions";
 import { purgeExpiredTrash } from "./db/messages";
 import { wakeDueSnoozedMessages } from "./db/snooze";
 import { sweepExpiredStagedAttachments } from "./db/staged-attachments";
+import { evaluateOpsGuardrails, sweepExpiredAuthArtifacts } from "./db/ops";
 import { resolveAutoTriageAiConfig } from "./db/ai";
 import { analyzeAndPersistMessageDecision } from "./ai/triage";
 import { MailTimerWorkflow } from "./workflows/mail-timer";
@@ -203,6 +204,24 @@ export default {
       if (expiredStaged > 0) log.info("staged_attachments_swept", { expiredStaged });
     } catch (err) {
       log.warn("staged_attachments_sweep_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
+    try {
+      const cleaned = await sweepExpiredAuthArtifacts(env.DB);
+      if (cleaned.sessions + cleaned.authTokens + cleaned.oauthStates + cleaned.rateLimits > 0) {
+        log.info("auth_artifacts_swept", cleaned);
+      }
+    } catch (err) {
+      log.warn("auth_artifacts_sweep_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
+    try {
+      const guard = await evaluateOpsGuardrails(env);
+      if (guard.alertsTriggered.length > 0) {
+        log.warn("ops_guardrails_triggered", { alerts: guard.alertsTriggered });
+      }
+    } catch (err) {
+      log.warn("ops_guardrails_failed", { error: err instanceof Error ? err.message : "error" });
     }
 
     // Plan C1: until the whole archive carries a searchable body, spend a slice of each

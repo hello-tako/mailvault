@@ -59,11 +59,14 @@ export function handleError(err: Error, c: Context): Response {
   }
   const isProd = (c.env?.ENVIRONMENT ?? "production").toLowerCase() !== "development";
   const message = isProd ? "Internal server error" : err.message || "Internal server error";
+  const requestId = typeof c.get === "function" ? (c.get("requestId") as string | undefined) : undefined;
+  if (requestId) c.header("X-Request-Id", requestId);
   if (isProd) {
     // The response stays generic; the reason goes to the server log. Without this the only
     // record of a production 500 was its status code, which is how a D1 "DB overloaded"
     // rejection stayed invisible while every screen reported an internal error.
     log.error("unhandled_error", {
+      requestId,
       path: c.req.path,
       method: c.req.method,
       errorName: err.name,

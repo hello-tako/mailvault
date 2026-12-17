@@ -10,7 +10,7 @@ const CHECKS = [
     name: "SaaS Public Health (mail.tung.codes)",
     url: "https://mail.tung.codes/api/health",
     expectStatus: 200,
-    assertJson: (j) => j && j.ok === true && j.checks?.d1 === "ok",
+    assertJson: (j) => j && j.ok === true && j.checks?.d1 === "ok" && j.checks?.r2 === "ok",
   },
   {
     name: "SaaS Public Session & Google OAuth Flag (mail.tung.codes)",
@@ -70,7 +70,7 @@ async function runHealthChecks() {
   let failures = 0;
   for (const check of CHECKS) {
     try {
-      const res = await fetch(check.url, { redirect: "manual" });
+      const res = await fetch(check.url, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
       const allowed = Array.isArray(check.expectStatus)
         ? check.expectStatus
         : [check.expectStatus];

@@ -3,9 +3,9 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { CreateJmapTokenInputSchema } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
-import { verifyAccessIdentity } from "../auth";
+import { isDataPlaneOwner, verifyAccessIdentity } from "../auth";
 import { ensureWorkspaceForActor } from "../db/saas";
-import { badRequest, notFound, unauthorized } from "../lib/errors";
+import { AppError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors";
 import { log } from "../lib/logging";
 import {
   authenticateJmapBearer,
@@ -39,6 +39,9 @@ async function resolveJmapPrincipal(
   }
   const actor = await verifyAccessIdentity(c.env, c.req.raw);
   if (!actor) throw unauthorized("Valid MailVault session or JMAP Bearer token is required.");
+  if (!isDataPlaneOwner(c.env, actor)) {
+    throw forbidden("JMAP access is restricted to verified data-plane owners.");
+  }
   const ws = await ensureWorkspaceForActor(c.env.DB, actor);
   return {
     accountId: ws.id,
@@ -61,13 +64,23 @@ export const jmapRoute = new Hono<AppEnv>()
 
   .post("/api/jmap", async (c) => {
     const { accountId, scopes } = await resolveJmapPrincipal(c);
+    const MAX_JMAP_BYTES = 10 * 1024 * 1024;
+    const declared = Number(c.req.header("content-length") ?? "0");
+    if (Number.isFinite(declared) && declared > MAX_JMAP_BYTES) {
+      throw new AppError(413, "PAYLOAD_TOO_LARGE", "JMAP payload exceeds 10 MiB limit.");
+    }
     let body: JmapRequestBody;
     try {
-      body = (await c.req.json()) as JmapRequestBody;
-    } catch {
+      const rawText = await c.req.text();
+      if (new TextEncoder().encode(rawText).byteLength > MAX_JMAP_BYTES) {
+        throw new AppError(413, "PAYLOAD_TOO_LARGE", "JMAP payload exceeds 10 MiB limit.");
+      }
+      body = JSON.parse(rawText) as JmapRequestBody;
+    } catch (err) {
+      if (err instanceof AppError) throw err;
       throw badRequest("Malformed JMAP JSON payload.");
     }
-    if (!Array.isArray(body.methodCalls)) {
+    if (!body || typeof body !== "object" || !Array.isArray(body.methodCalls)) {
       throw badRequest("JMAP request must contain a methodCalls array.");
     }
     return c.json(await executeJmapRequest(c.env, accountId, body, scopes));
