@@ -36,6 +36,13 @@ export interface SetupSnapshot {
     unavailableReason: string | null;
   };
   spf: { count: number; records: string[] };
+  queueSubscription?: {
+    subscribed: boolean;
+    subscriptionId: string | null;
+    domain: string;
+    queueId: string | null;
+    error?: string | null;
+  };
 }
 
 export type SetupAction =
@@ -66,7 +73,7 @@ export function buildSetupNext(s: SetupSnapshot): SetupAction[] {
   }
   if (!s.sending.enabled) next.push("enable-sending");
   else if (!s.domain.sendingVia) next.push("choose-sending-via");
-  if (s.sending.enabled) next.push("queue-subscription");
+  if (s.sending.enabled && !s.queueSubscription?.subscribed) next.push("queue-subscription");
   if (s.spf.count >= 2 && !needsReceiving) next.push("spf-merge");
   return next;
 }

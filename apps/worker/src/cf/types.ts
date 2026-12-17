@@ -88,6 +88,20 @@ export interface CfSendingDomain {
   modified?: string;
 }
 
+export interface CfQueueSummary {
+  queue_id: string;
+  queue_name: string;
+}
+
+export interface CfEventSubscription {
+  id: string;
+  name?: string;
+  enabled?: boolean;
+  source?: { type?: string; zone_id?: string; domain?: string };
+  destination?: { type?: string; queue_id?: string };
+  events?: string[];
+}
+
 export interface CfError {
   code: number | string;
   message: string;

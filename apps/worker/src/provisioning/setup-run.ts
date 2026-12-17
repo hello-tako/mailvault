@@ -64,8 +64,9 @@ export async function tokenReport(
   };
   return Promise.all([
     probe("zone.read", "Zone → Zone → Read (or the zone in the token's Zone Resources)", () =>
-      client.listDnsRecords(zoneId, "MX"),
+      client.getZone ? client.getZone(zoneId) : client.listDnsRecords(zoneId, "MX"),
     ),
+    probe("zoneSettings.read", "Zone → Zone Settings → Edit", () => client.getEmailRoutingStatus(zoneId)),
     probe("dns.read", "Zone → DNS → Read", () => client.listDnsRecords(zoneId, "TXT")),
     probe("emailRouting.read", "Zone → Email Routing Rules → Edit", () => client.getCatchAll(zoneId)),
     probe("emailSending.read", "Account → Email Sending → Edit", () => client.listSendingDomains(zoneId)),

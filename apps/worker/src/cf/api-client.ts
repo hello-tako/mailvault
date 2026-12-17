@@ -4,6 +4,8 @@ import type {
   CfEmailRoutingDnsRecord,
   CfEmailRoutingSettings,
   CfEnvelope,
+  CfEventSubscription,
+  CfQueueSummary,
   CfSendingDomain,
   CfSendingIssue,
   CfSendingPreview,
@@ -15,6 +17,14 @@ const CF_API_BASE = "https://api.cloudflare.com/client/v4";
 const ZONES_PER_PAGE = 50; // Cloudflare GET /zones enforces max per_page = 50
 const DNS_PER_PAGE = 100;
 const DEFAULT_TIMEOUT_MS = 20_000;
+const DEFAULT_DELIVERY_EVENTS = [
+  "message.delivered",
+  "message.deferred",
+  "message.bounced",
+  "message.failed",
+  "message.rejected",
+  "message.complained",
+];
 
 export type CfErrorKind =
   | "unset_token"
@@ -71,6 +81,13 @@ export interface CloudflareClient {
   listSendingDomains(zoneId: string): Promise<CfSendingDomain[]>;
   /** Creates the sending row and publishes its own DNS. Never touches the receiving records. */
   enableSending(zoneId: string, name: string): Promise<CfSendingDomain>;
+  getZone?(zoneId: string): Promise<CfZone>;
+  listQueues?(accountId: string): Promise<CfQueueSummary[]>;
+  listEventSubscriptions?(accountId: string): Promise<CfEventSubscription[]>;
+  createEventSubscription?(
+    accountId: string,
+    input: { name: string; zoneId: string; domain: string; queueId: string; events?: string[] },
+  ): Promise<CfEventSubscription>;
 }
 
 type Query = Record<string, string | number | undefined>;
@@ -267,6 +284,42 @@ export function createCloudflareClient(options: CloudflareClientOptions): Cloudf
       return requestResult<CfSendingDomain>("POST", `/zones/${zoneId}/email/sending/subdomains`, {
         body: { name },
       });
+    },
+
+    getZone: (zoneId) => requestResult<CfZone>("GET", `/zones/${encodeURIComponent(zoneId)}`),
+
+    async listQueues(accountId): Promise<CfQueueSummary[]> {
+      return (
+        (await requestResult<CfQueueSummary[] | null>(
+          "GET",
+          `/accounts/${encodeURIComponent(accountId)}/queues`,
+        )) ?? []
+      );
+    },
+
+    async listEventSubscriptions(accountId): Promise<CfEventSubscription[]> {
+      return (
+        (await requestResult<CfEventSubscription[] | null>(
+          "GET",
+          `/accounts/${encodeURIComponent(accountId)}/event_subscriptions/subscriptions`,
+        )) ?? []
+      );
+    },
+
+    async createEventSubscription(accountId, input): Promise<CfEventSubscription> {
+      return requestResult<CfEventSubscription>(
+        "POST",
+        `/accounts/${encodeURIComponent(accountId)}/event_subscriptions/subscriptions`,
+        {
+          body: {
+            name: input.name,
+            enabled: true,
+            source: { type: "email.sending", zone_id: input.zoneId, domain: input.domain },
+            destination: { type: "queues.queue", queue_id: input.queueId },
+            events: input.events ?? DEFAULT_DELIVERY_EVENTS,
+          },
+        },
+      );
     },
   };
 }

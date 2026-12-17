@@ -383,7 +383,7 @@ export function planInfraChanges(desired, actual, opts = {}) {
       "vectorize_index",
       vec.name,
       present ? "unchanged" : "create",
-      present ? "Exists" : `Create Vectorize index (binding ${vec.binding}, 768-dim cosine)`,
+      present ? "Exists" : `Create Vectorize index (binding ${vec.binding}, 1024-dim cosine)`,
     );
   }
 
@@ -840,7 +840,7 @@ export async function executeInfra({
     } else if (action.kind === "vectorize_index" && action.op === "create") {
       await cf("POST", `/accounts/${acc}/vectorize/v2/indexes`, {
         name: action.name,
-        config: { dimensions: 768, metric: "cosine" },
+        config: { dimensions: 1024, metric: "cosine" },
       });
       applied.push(action);
     } else if (action.kind === "custom_domain" && action.detail?.zoneId) {

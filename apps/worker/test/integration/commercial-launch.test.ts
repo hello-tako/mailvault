@@ -508,6 +508,7 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       const ok = (result: unknown, extra?: Record<string, unknown>) =>
         Response.json({ success: true, errors: [], messages: [], result, ...extra });
 
+      if (url.includes("/tokens/verify")) return ok({ status: "active" });
       if (url.includes("/accounts?per_page=")) return ok([{ id: custAccId, name: "Brand CF" }]);
       if (url.includes("/zones?")) {
         return ok(
@@ -543,6 +544,10 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       if (url.includes("/email/sending") && method === "GET") return ok([]);
       if (url.includes("/email/sending") && method === "POST") {
         return ok({ name: "send.brand.example", enabled: true, tag: "t-send" });
+      }
+      if (url.includes("/workers/subdomain") && method === "GET") return ok({ subdomain: "brand-cf" });
+      if (url.includes("/workers/scripts/") && url.endsWith("/subdomain") && method === "POST") {
+        return ok({ enabled: true });
       }
       if (url.includes("/workers/scripts/") && method === "PUT") {
         workerUploadedAt = ++callSeq;
@@ -658,6 +663,7 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       const fail = (status: number, message: string) =>
         Response.json({ success: false, errors: [{ message }], messages: [], result: null }, { status });
 
+      if (url.includes("/tokens/verify")) return ok({ status: "active" });
       if (url.includes("/accounts?per_page=")) return ok([{ id: freeAccId, name: "Indie Free CF" }]);
       if (url.includes("/zones?")) {
         return ok(
@@ -713,6 +719,10 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       }
       if (url.includes("/email/routing/enable") && method === "POST") return ok({ enabled: true });
       if (url.includes("/email/routing") && method === "GET") return ok({ enabled: false, status: "unconfigured" });
+      if (url.includes("/workers/subdomain") && method === "GET") return ok({ subdomain: "indie-cf" });
+      if (url.includes("/workers/scripts/") && url.endsWith("/subdomain") && method === "POST") {
+        return ok({ enabled: true });
+      }
       if (url.includes("/workers/scripts/") && method === "PUT") {
         const fd = init?.body as FormData;
         const metaPart = fd?.get("metadata") as Blob | null;

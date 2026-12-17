@@ -166,7 +166,7 @@ export async function provisionDomain(
       PreflightClassification.ReadyToProvision,
       PreflightClassification.AlreadyConfigured,
     ]).has(pf.classification);
-    const livePath = hasLivePath ? await verifyDeliveryPath(client, zoneId, workerName) : null;
+    const livePath = hasLivePath ? await verifyDeliveryPath(client, zoneId, workerName, domain.name) : null;
     const liveMxConflict = (livePath?.mx.foreign.length ?? 0) > 0;
     const liveCatchAllConflict = livePath?.foreignCatchAll ?? false;
     const classification = livePath
@@ -262,8 +262,8 @@ export async function provisionDomain(
       // token is refused (the outage's exact shape: it could delete DNS but not enable
       // routing), the take-over aborts having touched nothing. The old order deleted the
       // provider's MX first and left the domain with no inbound path at all.
-      const mxBefore = await client.listDnsRecords(zoneId, "MX");
-      if (assessMx(mxBefore).cloudflareRouting === 0) {
+      const mxBefore = await client.listDnsRecords(zoneId, "MX", domain.name);
+      if (assessMx(mxBefore, domain.name).cloudflareRouting === 0) {
         try {
           await client.enableEmailRouting(zoneId);
         } catch (err) {

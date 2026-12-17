@@ -225,11 +225,20 @@ export async function completeGoogleOAuth(
     dest = row.return_to;
   } else if (workspace.mode === "BYOC") {
     const byoc = await env.DB
-      .prepare(`SELECT d1_database_id FROM byoc_connections WHERE workspace_id = ?1 LIMIT 1`)
+      .prepare(
+        `SELECT 1 AS ready
+           FROM byoc_connections
+          WHERE workspace_id = ?1
+            AND status = 'CONNECTED'
+            AND storage_mode = 'MANAGED'
+            AND worker_name IS NOT NULL
+            AND d1_database_id IS NOT NULL
+          LIMIT 1`,
+      )
       .bind(workspace.id)
-      .first<{ d1_database_id: string | null }>()
+      .first<{ ready: number }>()
       .catch(() => null);
-    dest = byoc?.d1_database_id ? "/inbox" : "/onboarding";
+    dest = byoc ? "/inbox" : "/onboarding";
   }
 
   log.info("saas_google_oauth_authenticated", { userId: user.id, workspaceId: workspace.id });

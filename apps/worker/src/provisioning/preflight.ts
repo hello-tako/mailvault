@@ -59,17 +59,18 @@ export async function verifyDeliveryPath(
   if (routingRes.ok) {
     routing = routingRes.value.enabled === true || /ready/i.test(routingRes.value.status ?? "");
   } else if (isDenied(routingRes.err)) {
-    // Re-measured after widening the token's Zone Resources: `POST .../enable` then
-    // works, but this settings read still 403s — no API-token permission covers it.
-    // Fall back to the observable truth in DNS: Cloudflare only publishes
-    // route*.mx.cloudflare.net records once Email Routing is on for the zone.
+    // `GET /zones/{id}/email/routing` requires `Zone → Zone Settings → Edit` on the API
+    // token. When that permission is missing, fall back to the observable truth in DNS:
+    // Cloudflare only publishes route*.mx.cloudflare.net records once Email Routing is
+    // on for the zone.
     log.warn("verify_routing_settings_unreadable", { zoneId, fallback: "mx" });
     routing = mx.cloudflareRouting > 0;
   } else {
     throw routingRes.err;
   }
   const ca = catchAll?.actions?.[0];
-  const catchAllOurs = !!ca && ca.type === "worker" && ca.value?.[0] === workerName;
+  const catchAllOurs =
+    catchAll?.enabled !== false && !!ca && ca.type === "worker" && ca.value?.[0] === workerName;
   const foreignCatchAll = !!catchAll && catchAll.enabled !== false && !!ca && !catchAllOurs && ca.type !== "drop";
   return {
     routing,
@@ -99,22 +100,28 @@ function classifyError(err: unknown): PreflightResult | null {
 }
 
 /**
- * Read-only preflight (section 7). Performs NO mutation. Returns a classification
- * plus the evidence needed to render conflict UI (existing MX / foreign catch-all).
+ * Read-only preflight plus the underlying delivery-path snapshot when the zone passed
+ * cheap gates and was readable — lets callers avoid a duplicate `verifyDeliveryPath` call.
  */
-export async function preflightZone(
+export async function preflightZoneWithPath(
   client: CloudflareClient,
   zone: PreflightZoneInput,
   workerName: string,
-): Promise<PreflightResult> {
+): Promise<{ preflight: PreflightResult; path: DeliveryPath | null }> {
   const base = { zoneId: zone.zoneId, name: zone.name, domainId: null as string | null, checkedAt: nowIso() };
 
   // Cheap, DNS-independent gates first.
   if (zone.status !== "active") {
-    return { ...base, classification: PreflightClassification.ZoneInactive, safeToProvision: false, conflict: null };
+    return {
+      preflight: { ...base, classification: PreflightClassification.ZoneInactive, safeToProvision: false, conflict: null },
+      path: null,
+    };
   }
   if (zone.type !== "full") {
-    return { ...base, classification: PreflightClassification.UnsupportedZone, safeToProvision: false, conflict: null };
+    return {
+      preflight: { ...base, classification: PreflightClassification.UnsupportedZone, safeToProvision: false, conflict: null },
+      path: null,
+    };
   }
 
   let path: DeliveryPath;
@@ -134,7 +141,7 @@ export async function preflightZone(
       });
     }
     const mapped = classifyError(err);
-    if (mapped) return { ...mapped, zoneId: zone.zoneId, name: zone.name };
+    if (mapped) return { preflight: { ...mapped, zoneId: zone.zoneId, name: zone.name }, path: null };
     throw err;
   }
   const assessed = path.mx;
@@ -145,7 +152,10 @@ export async function preflightZone(
       message: `Existing MX detected (${assessed.providers.join(", ") || "unrecognized provider"}).`,
       mxRecords: assessed.foreign.map((f) => ({ exchange: f.exchange, priority: f.priority })),
     };
-    return { ...base, classification: PreflightClassification.MxConflict, safeToProvision: false, conflict };
+    return {
+      preflight: { ...base, classification: PreflightClassification.MxConflict, safeToProvision: false, conflict },
+      path,
+    };
   }
 
   if (path.foreignCatchAll) {
@@ -154,12 +164,33 @@ export async function preflightZone(
       message: `Catch-all already routes to ${path.catchAllType === "worker" ? "a different Worker" : "another destination"}.`,
       catchAll: { actionType: path.catchAllType ?? undefined, destination: path.catchAllValue ?? undefined },
     };
-    return { ...base, classification: PreflightClassification.CatchAllConflict, safeToProvision: false, conflict };
+    return {
+      preflight: { ...base, classification: PreflightClassification.CatchAllConflict, safeToProvision: false, conflict },
+      path,
+    };
   }
 
   if (path.routing && path.catchAllOurs) {
-    return { ...base, classification: PreflightClassification.AlreadyConfigured, safeToProvision: false, conflict: null };
+    return {
+      preflight: { ...base, classification: PreflightClassification.AlreadyConfigured, safeToProvision: false, conflict: null },
+      path,
+    };
   }
 
-  return { ...base, classification: PreflightClassification.ReadyToProvision, safeToProvision: true, conflict: null };
+  return {
+    preflight: { ...base, classification: PreflightClassification.ReadyToProvision, safeToProvision: true, conflict: null },
+    path,
+  };
+}
+
+/**
+ * Read-only preflight (section 7). Performs NO mutation. Returns a classification
+ * plus the evidence needed to render conflict UI (existing MX / foreign catch-all).
+ */
+export async function preflightZone(
+  client: CloudflareClient,
+  zone: PreflightZoneInput,
+  workerName: string,
+): Promise<PreflightResult> {
+  return (await preflightZoneWithPath(client, zone, workerName)).preflight;
 }

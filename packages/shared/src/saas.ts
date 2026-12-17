@@ -137,13 +137,132 @@ export const ByocExpressSetupInputSchema = z.object({
   allowCustomDomainTakeover: z.boolean().default(false),
   sendTestEmail: z.boolean().default(true),
   enableSending: z.boolean().default(true),
+  /** When true, creates a PENDING/RUNNING deployment and returns immediately for step-by-step execution via POST /deployments/:id/step. */
+  resumable: z.boolean().default(false),
+  /** Rotate OWNER_ACCESS_KEY instead of reusing the stored key on retry. */
+  rotateAccessKey: z.boolean().default(false),
 });
 export type ByocExpressSetupInput = z.infer<typeof ByocExpressSetupInputSchema>;
+
+export const ByocPreflightInputSchema = z.object({
+  apiToken: z.string().trim().min(20).max(512).optional(),
+  accountId: CfHexIdSchema.optional(),
+  zoneId: CfHexIdSchema,
+  workerName: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9-]{1,61}$/)
+    .default("mail-vault"),
+  customHostname: z.string().trim().toLowerCase().max(253).optional(),
+});
+export type ByocPreflightInput = z.infer<typeof ByocPreflightInputSchema>;
+
+export const ByocCreateZoneInputSchema = z.object({
+  apiToken: z.string().trim().min(20).max(512).optional(),
+  accountId: CfHexIdSchema.optional(),
+  name: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/, "Enter a valid domain name"),
+});
+export type ByocCreateZoneInput = z.infer<typeof ByocCreateZoneInputSchema>;
+
+export const ByocStepInputSchema = z.object({
+  apiToken: z.string().trim().min(20).max(512).optional(),
+  allowTakeover: z.boolean().optional(),
+  allowCustomDomainTakeover: z.boolean().optional(),
+  retryStepId: z.string().trim().min(1).max(64).optional(),
+});
+export type ByocStepInput = z.infer<typeof ByocStepInputSchema>;
+
+export const ByocRoutingAddressInputSchema = z.object({
+  apiToken: z.string().trim().min(20).max(512).optional(),
+  accountId: CfHexIdSchema.optional(),
+  email: z.string().trim().toLowerCase().email().max(320),
+});
+export type ByocRoutingAddressInput = z.infer<typeof ByocRoutingAddressInputSchema>;
+
+export interface ByocTokenGuide {
+  dashboardUrl: string;
+  templates: {
+    user: { free: string; full: string };
+    account: { free: string; full: string };
+  };
+  oauthAvailable?: boolean;
+  accountPermissions: string[];
+  zonePermissions: string[];
+  notes: string[];
+}
+
+export interface ByocPreflightResult {
+  zoneId: string;
+  domain: string;
+  zoneStatus: string;
+  zoneType: string;
+  eligible: boolean;
+  eligibilityReason: string | null;
+  classification: string;
+  routingEnabled: boolean;
+  catchAllOurs: boolean;
+  foreignCatchAll: boolean;
+  catchAllSummary: string | null;
+  foreignMx: Array<{ id?: string; name: string; content: string; priority?: number | null }>;
+  cloudflareMxCount: number;
+  spfRecords: string[];
+  hasDmarc: boolean;
+  customHostname: string;
+  customDomainConflicts: Array<{ id: string; type: string; name: string; content: string }>;
+  recipientMode: "verified_only" | "arbitrary" | "unknown";
+  sendingQuotaDaily: number | null;
+  sendingDmarcIssues: string[];
+}
+
+export interface ByocCreateZoneResult {
+  id: string;
+  name: string;
+  status: string;
+  nameServers: string[];
+}
+
+export interface ByocDeploymentView {
+  id: string;
+  cfAccountId: string;
+  status: "RUNNING" | "SUCCEEDED" | "PARTIAL" | "FAILED";
+  currentStep: string | null;
+  totalSteps: number;
+  steps: ByocProvisionStep[];
+  resources: Record<string, unknown>;
+  errorMessage?: string | null;
+  createdAt: string;
+  updatedAt?: string | null;
+  completedAt: string | null;
+}
+
+export interface ByocProvisioningEventView {
+  id: string;
+  deploymentId: string | null;
+  cfZoneId: string | null;
+  domainName: string | null;
+  eventType: string;
+  detail: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ByocProbeResult {
+  probeId: string;
+  to: string;
+  sent: boolean;
+  arrived: boolean;
+  messageId?: string | null;
+  receivedAt?: string | null;
+  detail?: string | null;
+}
 
 export interface ByocExpressSetupResult {
   deploymentId: string;
   accountId: string;
-  status: "SUCCEEDED" | "PARTIAL" | "FAILED";
+  status: "RUNNING" | "SUCCEEDED" | "PARTIAL" | "FAILED";
   durationMs: number;
   domain: string | null;
   primaryAlias: string | null;
@@ -315,6 +434,10 @@ export interface ByocConnectionSummary {
   recipientMode?: string | null;
   sendingQuotaDaily?: number | null;
   r2Ready?: boolean;
+  tokenVerified?: boolean;
+  tokenType?: "user" | "account" | "unknown";
+  missingRequired?: string[];
+  saved?: boolean;
   capabilities: ByocCapabilityCheck[];
   accounts?: ByocAccountSummary[];
   zones: ByocDiscoveredZoneSummary[];

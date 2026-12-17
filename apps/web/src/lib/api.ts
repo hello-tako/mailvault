@@ -13,13 +13,24 @@ import type {
   ByocConnectInput,
   ByocConnectionSummary,
   ByocCreateAliasInput,
+  ByocCreateZoneInput,
+  ByocCreateZoneResult,
+  ByocDeploymentView,
+  ByocDomainSummary,
   ByocExpressSetupInput,
   ByocExpressSetupResult,
   ByocMailboxAlias,
   ByocMailboxMessage,
   ByocPatchMessageInput,
+  ByocPreflightInput,
+  ByocPreflightResult,
+  ByocProbeResult,
   ByocProvisionInput,
   ByocProvisionStep,
+  ByocProvisioningEventView,
+  ByocRoutingAddressInput,
+  ByocStepInput,
+  ByocTokenGuide,
   CalendarRsvpInput,
   CalendarRsvpRecord,
   ComposeInput,
@@ -280,6 +291,15 @@ export const api = {
   /** The Mail Setup wizard's one-read diagnosis (W1): read-only, ordered next steps. */
   domainSetup: (zoneId: string) =>
     request<Record<string, unknown>>(`/domains/${encodeURIComponent(zoneId)}/setup`),
+  createDomainEventSubscription: (zoneId: string) =>
+    request<{ subscribed: boolean; subscriptionId: string | null; domain: string; queueId: string | null; alreadyExisted?: boolean }>(
+      `/domains/${encodeURIComponent(zoneId)}/event-subscription`,
+      mutation({}),
+    ),
+  domainProvisioningEvents: (zoneId: string, limit = 30) =>
+    request<{ items: Array<{ id: string; step: string; status: string; detail: Record<string, unknown> | null; createdAt: string }> }>(
+      `/domains/${encodeURIComponent(zoneId)}/events${qs({ limit })}`,
+    ),
 
   /** Opt-in: Sync may itself enable mail on newly discovered zones preflight clears. */
   getAutoProvision: () => request<{ enabled: boolean }>("/domains/auto-provision"),
@@ -739,18 +759,33 @@ export const api = {
       `/saas/workspace/members/${encodeURIComponent(userId)}`,
       mutation(undefined, "DELETE"),
     ),
-  cloudflareGuide: () =>
-    request<{
-      dashboardUrl: string;
-      accountPermissions: string[];
-      zonePermissions: string[];
-      notes: string[];
-    }>("/saas/cloudflare/guide"),
+  cloudflareGuide: (lang?: string) =>
+    request<ByocTokenGuide>(`/saas/cloudflare/guide${qs({ lang })}`),
+  cloudflareOAuthStartUrl: (returnTo = "/onboarding") =>
+    `/api/saas/cloudflare/oauth/start${qs({ next: returnTo })}`,
   cloudflareStatus: () => request<ByocConnectionSummary>("/saas/cloudflare/status"),
   cloudflareConnect: (input: ByocConnectInput) =>
     request<ByocConnectionSummary>("/saas/cloudflare/connect", mutation(input)),
   cloudflareDisconnect: () =>
     request<{ removed: boolean }>("/saas/cloudflare/connect", mutation(undefined, "DELETE")),
+  cloudflarePreflight: (input: ByocPreflightInput) =>
+    request<ByocPreflightResult>("/saas/cloudflare/preflight", mutation(input)),
+  cloudflareCreateZone: (input: ByocCreateZoneInput) =>
+    request<ByocCreateZoneResult>("/saas/cloudflare/zones", mutation(input)),
+  cloudflareCheckZoneActivation: (zoneId: string, input: { apiToken?: string } = {}) =>
+    request<{ id: string; status: string; checked: boolean; message?: string }>(
+      `/saas/cloudflare/zones/${encodeURIComponent(zoneId)}/check`,
+      mutation(input),
+    ),
+  cloudflareAddRoutingAddress: (input: ByocRoutingAddressInput) =>
+    request<{ email: string; verified: boolean; created: boolean }>(
+      "/saas/cloudflare/routing-addresses",
+      mutation(input),
+    ),
+  cloudflareDomains: () =>
+    request<{ items: ByocDomainSummary[] }>("/saas/cloudflare/domains"),
+  cloudflareEvents: (limit = 30) =>
+    request<{ items: ByocProvisioningEventView[] }>(`/saas/cloudflare/events${qs({ limit })}`),
   cloudflareProvision: (input: ByocProvisionInput) =>
     request<{
       deploymentId: string;
@@ -761,6 +796,17 @@ export const api = {
     }>("/saas/cloudflare/provision", mutation(input)),
   cloudflareExpressSetup: (input: Partial<ByocExpressSetupInput>) =>
     request<ByocExpressSetupResult>("/saas/cloudflare/express-setup", mutation(input)),
+  cloudflareGetDeployment: (deploymentId: string) =>
+    request<ByocDeploymentView>(`/saas/cloudflare/deployments/${encodeURIComponent(deploymentId)}`),
+  cloudflareRunDeploymentStep: (deploymentId: string, input: ByocStepInput = {}) =>
+    request<ByocDeploymentView & { done: boolean; result?: ByocExpressSetupResult }>(
+      `/saas/cloudflare/deployments/${encodeURIComponent(deploymentId)}/step`,
+      mutation(input),
+    ),
+  cloudflareSendProbe: (to?: string) =>
+    request<ByocProbeResult>("/saas/cloudflare/probe", mutation(to ? { to } : {})),
+  cloudflareCheckProbe: (probeId: string) =>
+    request<ByocProbeResult>(`/saas/cloudflare/probe/${encodeURIComponent(probeId)}`),
   // Live Sovereign BYOC Mailbox (queries customer's own Cloudflare D1 directly)
   byocListMessages: (opts: { folder?: string; q?: string; limit?: number } = {}) =>
     request<{

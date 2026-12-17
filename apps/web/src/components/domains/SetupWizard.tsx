@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
-import { api } from "../../lib/api";
-import { ApiClientError } from "../../lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, ApiClientError } from "../../lib/api";
 import { withStepUp } from "../../lib/passkeys";
 import { copyText } from "../../lib/clipboard";
+import { fullTime } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { Modal } from "../ui";
-import { PreflightClassification } from "@mailvault/shared/constants";
+import { MailStatus, PreflightClassification } from "@mailvault/shared/constants";
 
 /**
  * The Mail Setup wizard (plan W2, docs/DOMAIN-SETUP-WIZARD-2026-10-25.md): one screen that
@@ -29,8 +29,26 @@ interface SetupResponse {
   dnsPublic: { resolvable: boolean | null };
   sending: { enabled: boolean; records: Array<Record<string, unknown>>; dmarcConflict: boolean };
   spf: { count: number; records: string[] };
+  queueSubscription?: {
+    subscribed: boolean;
+    subscriptionId: string | null;
+    domain: string;
+    queueId: string | null;
+    error?: string | null;
+  };
   next: string[];
 }
+
+interface ProvisioningEventItem {
+  id: string;
+  step: string;
+  status: string;
+  detail: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+const PROBE_INTERVAL_MS = 2500;
+const PROBE_MAX_POLLS = 24;
 
 const CLASS_KEY: Partial<Record<PreflightClassification, string>> = {
   [PreflightClassification.ReadyToProvision]: "cls.readyToProvision",
@@ -79,49 +97,167 @@ export function SetupWizard({
   const [data, setData] = useState<SetupResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [subBusy, setSubBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [takeover, setTakeover] = useState(false);
+  const [showTakeoverOption, setShowTakeoverOption] = useState(false);
   // W6: the one-button run and the alias local part it seeds.
   const [primaryLocal, setPrimaryLocal] = useState("hello");
   const [runResult, setRunResult] = useState<Array<{ id: string; status: string; detail: string }> | null>(null);
-  // W4: one probe at a time — send, then poll; the worker cleans the alias up on arrival.
-  const [probe, setProbe] = useState<{ arrived: boolean; aliasId: string; messageId?: string } | null>(null);
-  const [pollCount, setPollCount] = useState(0);
+  // W4: one probe at a time — send, then poll every 2.5s up to 60s; the worker cleans up on arrival.
+  const [probe, setProbe] = useState<{
+    arrived: boolean;
+    aliasId: string;
+    messageId?: string;
+    startedAt: number;
+  } | null>(null);
+  const [probeElapsed, setProbeElapsed] = useState(0);
+  const [probeBusy, setProbeBusy] = useState(false);
+  const [events, setEvents] = useState<ProvisioningEventItem[] | null>(null);
+  const [eventsBusy, setEventsBusy] = useState(false);
+  const [eventsError, setEventsError] = useState<string | null>(null);
+
+  const pollTimerRef = useRef<number | null>(null);
+  const pollInFlightRef = useRef(false);
+  const pollCountRef = useRef(0);
+  const probeRunIdRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const loadedZoneRef = useRef<string | null>(null);
+
+  const stopProbePolling = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    probeRunIdRef.current += 1;
+    pollInFlightRef.current = false;
+    setProbeBusy(false);
+  }, []);
+
+  const checkProbeOnce = useCallback(
+    async (aliasId: string, startedAt: number, runId: number) => {
+      if (pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
+      try {
+        const r = await api.setupProbeStatus(zoneId, aliasId);
+        if (probeRunIdRef.current !== runId) return;
+        setProbeElapsed(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
+        if (r.arrived) {
+          stopProbePolling();
+          setProbe({ arrived: true, aliasId, messageId: r.messageId, startedAt });
+          setNotice(t("wiz.probeArrived"));
+          onChanged();
+        }
+      } catch {
+        if (probeRunIdRef.current === runId) {
+          setProbeElapsed(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
+        }
+      } finally {
+        pollInFlightRef.current = false;
+      }
+    },
+    [zoneId, onChanged, stopProbePolling],
+  );
 
   const pollProbe = useCallback(
-    (aliasId?: string) => {
+    (aliasId?: string, startedAtOverride?: number) => {
       const id = aliasId ?? probe?.aliasId;
       if (!id) return;
-      setBusy(true);
-      void api
-        .setupProbeStatus(zoneId, id)
-        .then((r) => {
-          setPollCount((n) => n + 3);
-          if (r.arrived) {
-            setProbe({ arrived: true, aliasId: id, messageId: r.messageId });
-            setNotice(t("wiz.probeArrived"));
-            onChanged();
-          }
-        })
-        .catch(() => undefined)
-        .finally(() => setBusy(false));
+      const startedAt = startedAtOverride ?? probe?.startedAt ?? Date.now();
+      stopProbePolling();
+      const runId = probeRunIdRef.current;
+      pollCountRef.current = 0;
+      setProbeBusy(true);
+      setProbeElapsed(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
+      const tick = () => {
+        if (probeRunIdRef.current !== runId) return;
+        pollCountRef.current += 1;
+        if (pollCountRef.current > PROBE_MAX_POLLS) {
+          stopProbePolling();
+          setProbeElapsed(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
+          return;
+        }
+        setProbeElapsed(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
+        void checkProbeOnce(id, startedAt, runId);
+      };
+      pollTimerRef.current = window.setInterval(tick, PROBE_INTERVAL_MS);
+      tick();
     },
-    [probe?.aliasId, zoneId, onChanged],
+    [probe?.aliasId, probe?.startedAt, checkProbeOnce, stopProbePolling],
   );
 
   const load = useCallback(() => {
-    setData(null);
+    const seq = ++loadSeqRef.current;
+    const zoneChanged = loadedZoneRef.current !== null && loadedZoneRef.current !== zoneId;
+    loadedZoneRef.current = zoneId;
+    if (zoneChanged) {
+      setData(null);
+      setRunResult(null);
+      setTakeover(false);
+      setShowTakeoverOption(false);
+      setCopied(false);
+      setProbe(null);
+      setProbeElapsed(0);
+      setEvents(null);
+      setEventsError(null);
+      stopProbePolling();
+    }
     setError(null);
     void api
       .domainSetup(zoneId)
-      .then((r) => setData(r as unknown as SetupResponse))
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      .then((r) => {
+        if (loadSeqRef.current === seq) setData(r as unknown as SetupResponse);
+      })
+      .catch((e) => {
+        if (loadSeqRef.current === seq) setError(e instanceof Error ? e.message : String(e));
+      });
+  }, [zoneId, stopProbePolling]);
+
+  useEffect(() => {
+    load();
+    return () => {
+      loadSeqRef.current += 1;
+    };
+  }, [load]);
+
+  useEffect(() => stopProbePolling, [stopProbePolling]);
+
+  const loadEvents = useCallback(async () => {
+    setEventsBusy(true);
+    setEventsError(null);
+    try {
+      const res = await api.domainProvisioningEvents(zoneId);
+      setEvents(res.items);
+    } catch (e) {
+      setEventsError(e instanceof ApiClientError ? e.message : String(e));
+    } finally {
+      setEventsBusy(false);
+    }
   }, [zoneId]);
 
-  useEffect(load, [load]);
+  async function enableEventSubscription() {
+    setSubBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.createDomainEventSubscription(zoneId);
+      setCopied(false);
+      setNotice(
+        `${t("wiz.queueTitle")}: ${res.domain}${res.subscriptionId ? ` (${res.subscriptionId})` : ""} — ${t("common.saved")}`,
+      );
+      onChanged();
+      load();
+    } catch (e) {
+      setError(e instanceof ApiClientError ? e.message : String(e));
+    } finally {
+      setSubBusy(false);
+    }
+  }
 
   async function enableReceiving() {
     setBusy(true);
+    setError(null);
     setNotice(null);
     try {
       const result = await withStepUp(() =>
@@ -132,17 +268,23 @@ export function SetupWizard({
       );
       const outcome = result.results[0];
       if (outcome?.ok) {
+        setTakeover(false);
+        setShowTakeoverOption(false);
         setNotice(t("wiz.receivingDone"));
         onChanged();
         load();
       } else {
-        setError(outcome?.error ?? t("dom.eProvision"));
+        const msg = outcome?.error ?? t("dom.eProvision");
+        setError(msg);
+        if (outcome?.status === MailStatus.Conflict || /MX|catch-all|conflict/i.test(msg)) {
+          setShowTakeoverOption(true);
+        }
       }
     } catch (e) {
       const msg = e instanceof ApiClientError ? e.message : String(e);
       setError(msg);
-      // The honest escalation: conflicts need the owner's explicit takeover tick.
-      if (/MX|catch-all|conflict/i.test(msg)) setTakeover(true);
+      // Reveal the takeover checkbox without checking it — the owner must opt in explicitly.
+      if (/MX|catch-all|conflict/i.test(msg)) setShowTakeoverOption(true);
     } finally {
       setBusy(false);
     }
@@ -151,6 +293,14 @@ export function SetupWizard({
   const next = data?.next ?? [];
   const receivingOk = !!data && data.receiving.classification === PreflightClassification.AlreadyConfigured;
   const dnsProbeKnown = data?.dnsPublic.resolvable !== null && data?.dnsPublic.resolvable !== undefined;
+  const canShowTakeover =
+    showTakeoverOption ||
+    data?.receiving.classification === PreflightClassification.MxConflict ||
+    data?.receiving.classification === PreflightClassification.CatchAllConflict;
+  const queueTarget = data ? data.domain.sendingVia ?? data.domain.name : "";
+  const queueCmd = data
+    ? `CF_API_TOKEN=<token> CF_ACCOUNT_ID=<account-id> ./scripts/ops/queues-subscription.sh ${zoneId} ${queueTarget}`
+    : "";
 
   return (
     <Modal title={t("wiz.title", { name: data?.domain.name ?? "" })} onClose={onClose}>
@@ -242,7 +392,7 @@ export function SetupWizard({
           >
             {next.includes("enable-receiving") ? (
               <span className="row wrap" style={{ gap: 8 }}>
-                {takeover ? (
+                {canShowTakeover ? (
                   <label className="check small">
                     <input type="checkbox" checked={takeover} onChange={(e) => setTakeover(e.target.checked)} />
                     {t("wiz.takeoverTick")}
@@ -273,18 +423,45 @@ export function SetupWizard({
             <StepCard
               tone="warn"
               title={t("wiz.queueTitle")}
-              detail={t("wiz.queueDetail")}
+              detail={
+                <>
+                  <div>{t("wiz.queueDetail")}</div>
+                  {data.queueSubscription?.error ? (
+                    <div style={{ marginTop: 4 }}>{data.queueSubscription.error}</div>
+                  ) : null}
+                  <details className="fold" style={{ marginTop: 8 }}>
+                    <summary>{t("byoc.advancedManual")}</summary>
+                    <div className="fold-body">
+                      <code className="mono" style={{ display: "block", wordBreak: "break-all" }}>
+                        {queueCmd}
+                      </code>
+                      <button
+                        type="button"
+                        className="ghost small"
+                        style={{ marginTop: 6 }}
+                        onClick={() => {
+                          void copyText(queueCmd).then((ok) => {
+                            if (ok) {
+                              setCopied(true);
+                              setNotice(t("wiz.queueCopied"));
+                            }
+                          });
+                        }}
+                      >
+                        {t(copied ? "common.copied" : "wiz.queueCopy")}
+                      </button>
+                    </div>
+                  </details>
+                </>
+              }
             >
               <button
                 type="button"
-                className="ghost small"
-                onClick={() => {
-                  void copyText(
-                    `./scripts/ops/queues-subscription.sh ${zoneId} ${data.domain.name}`,
-                  ).then(() => setNotice(t("wiz.queueCopied")));
-                }}
+                className="primary small"
+                disabled={busy || subBusy}
+                onClick={() => void enableEventSubscription()}
               >
-                {t("wiz.queueCopy")}
+                {t(subBusy ? "dom.enabling" : "aliases.enable")}
               </button>
             </StepCard>
           ) : null}
@@ -299,6 +476,7 @@ export function SetupWizard({
                   disabled={busy}
                   onClick={() => {
                     setBusy(true);
+                    setError(null);
                     setNotice(null);
                     void withStepUp(() => api.mergeSpf(zoneId))
                       .then((r) => {
@@ -326,10 +504,20 @@ export function SetupWizard({
             }>
               {probe && !probe.arrived ? (
                 <span className="row" style={{ gap: 8 }}>
-                  <span className="faint">{pollCount > 0 ? `${pollCount}s` : ""}</span>
-                  <button type="button" className="small" disabled={busy} onClick={() => void pollProbe()}>
-                    {t("wiz.dnsRetry")}
+                  <span className="faint">{probeElapsed > 0 ? `${probeElapsed}s` : ""}</span>
+                  <button
+                    type="button"
+                    className="small"
+                    disabled={probeBusy}
+                    onClick={() => pollProbe(probe.aliasId, probe.startedAt)}
+                  >
+                    {t(probeBusy ? "common.working" : "wiz.dnsRetry")}
                   </button>
+                  {probeBusy ? (
+                    <button type="button" className="ghost small" onClick={stopProbePolling}>
+                      {t("common.cancel")}
+                    </button>
+                  ) : null}
                 </span>
               ) : !probe ? (
                 <button
@@ -339,12 +527,15 @@ export function SetupWizard({
                   onClick={() => {
                     setBusy(true);
                     setError(null);
+                    setNotice(null);
+                    stopProbePolling();
                     void api
                       .sendSetupProbe(zoneId)
                       .then((r) => {
-                        setProbe({ arrived: false, aliasId: r.aliasId });
+                        const startedAt = Date.now();
+                        setProbe({ arrived: false, aliasId: r.aliasId, startedAt });
                         setNotice(t("wiz.probeSent", { address: r.probeAddress }));
-                        void pollProbe(r.aliasId);
+                        pollProbe(r.aliasId, startedAt);
                       })
                       .catch((e) => setError(e instanceof ApiClientError ? e.message : String(e)))
                       .finally(() => setBusy(false));
@@ -363,6 +554,54 @@ export function SetupWizard({
               </button>
             </StepCard>
           ) : null}
+
+          <details
+            className="fold"
+            style={{ marginTop: 10 }}
+            onToggle={(e) => {
+              if (e.currentTarget.open && events === null && !eventsBusy) {
+                void loadEvents();
+              }
+            }}
+          >
+            <summary>Provisioning events</summary>
+            <div className="fold-body">
+              <div className="row spread wrap" style={{ gap: 8 }}>
+                <span className="faint">{data.domain.name}</span>
+                <button
+                  type="button"
+                  className="ghost small"
+                  disabled={eventsBusy}
+                  onClick={() => void loadEvents()}
+                >
+                  {t(eventsBusy ? "common.loading" : "common.refresh")}
+                </button>
+              </div>
+              {eventsError ? <div className="banner error" style={{ marginTop: 8 }}>{eventsError}</div> : null}
+              {eventsBusy && events === null ? (
+                <div className="faint" style={{ marginTop: 8 }}>{t("common.loading")}</div>
+              ) : events && events.length === 0 ? (
+                <div className="faint" style={{ marginTop: 8 }}>{t("dom.noSteps")}</div>
+              ) : events && events.length > 0 ? (
+                <ol className="help-list" style={{ marginTop: 8 }}>
+                  {events.map((ev) => (
+                    <li key={ev.id}>
+                      <kbd>{ev.step}</kbd>
+                      <span>
+                        {ev.status ? `${ev.status} ` : ""}
+                        <span className="faint">{fullTime(ev.createdAt) || ev.createdAt}</span>
+                        {ev.detail ? (
+                          <div className="mono faint" style={{ marginTop: 2, wordBreak: "break-word" }}>
+                            {JSON.stringify(ev.detail)}
+                          </div>
+                        ) : null}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              ) : null}
+            </div>
+          </details>
         </>
       ) : null}
     </Modal>

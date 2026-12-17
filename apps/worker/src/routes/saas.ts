@@ -4,9 +4,14 @@ import { z } from "zod";
 import {
   ByocConnectInputSchema,
   ByocCreateAliasInputSchema,
+  ByocCreateZoneInputSchema,
   ByocExpressSetupInputSchema,
   ByocPatchMessageInputSchema,
+  ByocPreflightInputSchema,
   ByocProvisionInputSchema,
+  ByocRoutingAddressInputSchema,
+  ByocStepInputSchema,
+  CfHexIdSchema,
   SaasChangePasswordInputSchema,
   SaasForgotPasswordInputSchema,
   SaasLoginInputSchema,
@@ -68,13 +73,28 @@ import {
 } from "../saas/entitlements";
 import {
   buildCloudflareTokenGuide,
+  checkByocProbe,
+  checkCustomerZoneActivation,
   connectCustomerCloudflare,
+  createCustomerZone,
+  createVerifiedRoutingAddress,
   disconnectByoc,
   expressSetupCustomerByoc,
   getByocConnectionSummary,
+  getByocDeployment,
   listByocDeployments,
+  listByocDomains,
+  listByocProvisioningEvents,
+  preflightCustomerZone,
   provisionCustomerByocStack,
+  runByocDeploymentStep,
+  sendByocProbe,
 } from "../saas/byoc";
+import {
+  clearCloudflareOAuthStateCookie,
+  completeCloudflareOAuth,
+  startCloudflareOAuth,
+} from "../saas/cf-oauth";
 import {
   createByocAlias,
   deleteByocMessage,
@@ -113,6 +133,45 @@ const AUTH_JSON_CAP = 64 * 1024;
 const TestEmailBodySchema = z.object({
   to: z.string().trim().email().max(320).optional(),
 });
+const ZoneCheckBodySchema = z.object({
+  apiToken: z.string().trim().min(20).max(512).optional(),
+});
+const SlugIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9_-]{8,128}$/, "Invalid identifier");
+const ProbeIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9_-]{8,64}$/, "Invalid probe identifier");
+
+async function readOptionalJson<T extends z.ZodTypeAny>(
+  c: Context<AppEnv>,
+  schema: T,
+  maxBytes = AUTH_JSON_CAP,
+): Promise<z.output<T>> {
+  const declaredLen = Number(c.req.header("content-length") ?? "0");
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    throw new AppError(413, "PAYLOAD_TOO_LARGE", "Request body exceeds maximum size");
+  }
+  const text = await c.req.text();
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    throw new AppError(413, "PAYLOAD_TOO_LARGE", "Request body exceeds maximum size");
+  }
+  let raw: unknown = {};
+  if (text.trim().length > 0) {
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw badRequest("Request body must be valid JSON");
+    }
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    throw badRequest("Validation failed", z.flattenError(parsed.error).fieldErrors);
+  }
+  return parsed.data as z.output<T>;
+}
 
 async function enforceAuthRateLimit(
   c: Context<AppEnv>,
@@ -569,7 +628,49 @@ export const saasRoute = new Hono<AppEnv>()
 
   .get("/api/saas/cloudflare/guide", (c) => {
     c.header("Cache-Control", "private, max-age=3600");
-    return c.json(buildCloudflareTokenGuide());
+    return c.json(
+      buildCloudflareTokenGuide({
+        lang: c.req.query("lang"),
+        oauthAvailable: cloudflareOAuthConfigured(c.env),
+      }),
+    );
+  })
+
+  .get("/api/saas/cloudflare/oauth/start", async (c) => {
+    const { ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `byoc:oauth:${ws.id}`, 15, 60);
+    const { authorizeUrl, stateCookie } = await startCloudflareOAuth(c.env, c.req.url, ws.id, {
+      returnTo: c.req.query("next"),
+    });
+    const headers = new Headers({ Location: authorizeUrl, "Cache-Control": "no-store" });
+    headers.append("Set-Cookie", stateCookie);
+    return new Response(null, { status: 302, headers });
+  })
+
+  .get("/api/saas/cloudflare/oauth/callback", async (c) => {
+    await enforceAuthRateLimit(c, `byoc:oauthcb:ip:${clientIpFromHeaders(c.req.raw.headers)}`, 20, 60);
+    const origin = resolveAllowedAppOrigin(c.env, c.req.url);
+    try {
+      const actor = await verifyAccessIdentity(c.env, c.req.raw).catch(() => null);
+      const outcome = await completeCloudflareOAuth(c.env, c.req.raw, {
+        isDataPlaneOwner: actor ? isDataPlaneOwner(c.env, actor) : false,
+      });
+      log.info("byoc_cloudflare_oauth_connected", {
+        workspaceId: outcome.workspaceId,
+        cfAccountId: outcome.accountId,
+        zones: outcome.zonesCount,
+      });
+      const headers = new Headers({ Location: outcome.redirectUrl, "Cache-Control": "no-store" });
+      headers.append("Set-Cookie", outcome.clearStateCookie);
+      return new Response(null, { status: 302, headers });
+    } catch (err) {
+      const errorCode = err instanceof AppError ? String(err.code) : "OAUTH_FAILED";
+      log.warn("byoc_cloudflare_oauth_callback_failed", { errorCode });
+      const failUrl = `${origin}/#/onboarding?cfError=${encodeURIComponent(errorCode)}`;
+      const headers = new Headers({ Location: failUrl, "Cache-Control": "no-store" });
+      headers.append("Set-Cookie", clearCloudflareOAuthStateCookie(c.req.url));
+      return new Response(null, { status: 302, headers });
+    }
   })
 
   .get("/api/saas/cloudflare/status", async (c) => {
@@ -699,6 +800,126 @@ export const saasRoute = new Hono<AppEnv>()
   .get("/api/saas/cloudflare/deployments", async (c) => {
     const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
     return c.json({ items: await listByocDeployments(c.env.DB, ws.id) });
+  })
+
+  .get("/api/saas/cloudflare/deployments/:id", async (c) => {
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const parsedId = SlugIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid deployment ID.");
+    return c.json(await getByocDeployment(c.env.DB, ws.id, parsedId.data));
+  })
+
+  .post("/api/saas/cloudflare/deployments/:id/step", async (c) => {
+    const { ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `byoc:step:${ws.id}`, 40, 300);
+    const parsedId = SlugIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid deployment ID.");
+    const body = await readOptionalJson(c, ByocStepInputSchema, AUTH_JSON_CAP);
+    return c.json(await runByocDeploymentStep(c.env, ws.id, parsedId.data, body));
+  })
+
+  .post("/api/saas/cloudflare/preflight", async (c) => {
+    const { actor, ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `byoc:preflight:${ws.id}`, 20, 60);
+    const body = await readJson(c, ByocPreflightInputSchema, AUTH_JSON_CAP);
+    return c.json(
+      await preflightCustomerZone(c.env, ws.id, {
+        ...body,
+        isDataPlaneOwner: isDataPlaneOwner(c.env, actor),
+      }),
+    );
+  })
+
+  .post("/api/saas/cloudflare/zones", async (c) => {
+    const { actor, ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `byoc:zone:${ws.id}`, 10, 300);
+    const body = await readJson(c, ByocCreateZoneInputSchema, AUTH_JSON_CAP);
+    const eff = await getEffectiveWorkspaceEntitlements(c.env, ws.id, actor);
+    if (!eff.isSelfHostedExempt) {
+      const currentDomains = await countWorkspaceByocDomains(c.env.DB, ws.id);
+      if (currentDomains >= eff.entitlements.domainsLimit) {
+        throw planLimitError(
+          `Domain limit reached (${currentDomains}/${eff.entitlements.domainsLimit}) for your ${eff.effectivePlan} plan.`,
+          {
+            feature: "domainsLimit",
+            currentPlan: eff.effectivePlan,
+            requiredPlan: requiredPlanFor((e) => e.domainsLimit > currentDomains),
+            limit: eff.entitlements.domainsLimit,
+            current: currentDomains,
+          },
+        );
+      }
+    }
+    const created = await createCustomerZone(c.env, ws.id, {
+      ...body,
+      isDataPlaneOwner: isDataPlaneOwner(c.env, actor),
+    });
+    log.info("byoc_cloudflare_zone_created", {
+      workspaceId: ws.id,
+      cfZoneId: created.id,
+      domain: created.name,
+    });
+    return c.json(created, 201);
+  })
+
+  .post("/api/saas/cloudflare/zones/:id/check", async (c) => {
+    const { actor, ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `byoc:zchk:${ws.id}`, 15, 60);
+    const parsedId = CfHexIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Expected a 32-character hexadecimal Cloudflare zone ID.");
+    const body = await readOptionalJson(c, ZoneCheckBodySchema, AUTH_JSON_CAP);
+    return c.json(
+      await checkCustomerZoneActivation(c.env, ws.id, parsedId.data, {
+        apiToken: body.apiToken,
+        isDataPlaneOwner: isDataPlaneOwner(c.env, actor),
+      }),
+    );
+  })
+
+  .post("/api/saas/cloudflare/routing-addresses", async (c) => {
+    const { actor, ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `byoc:raddr:${ws.id}`, 10, 300);
+    const body = await readJson(c, ByocRoutingAddressInputSchema, AUTH_JSON_CAP);
+    return c.json(
+      await createVerifiedRoutingAddress(c.env, ws.id, {
+        ...body,
+        isDataPlaneOwner: isDataPlaneOwner(c.env, actor),
+      }),
+    );
+  })
+
+  .get("/api/saas/cloudflare/domains", async (c) => {
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    return c.json({ items: await listByocDomains(c.env.DB, ws.id) });
+  })
+
+  .get("/api/saas/cloudflare/events", async (c) => {
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const limitRaw = Number(c.req.query("limit") || 30);
+    const limit = Number.isFinite(limitRaw) ? limitRaw : 30;
+    return c.json({ items: await listByocProvisioningEvents(c.env.DB, ws.id, limit) });
+  })
+
+  .post("/api/saas/cloudflare/probe", async (c) => {
+    const { actor, ws } = await requireAdminWorkspace(c);
+    if (!isDataPlaneOwner(c.env, actor) && !actor.emailVerified) {
+      throw forbidden("Verify your email address before sending a probe email.");
+    }
+    await enforceAuthRateLimit(c, `byoc:probe:${ws.id}`, 6, 300);
+    await assertDailyQuota(c.env, ws.id, actor, "test_emails", 1);
+    const body = await readOptionalJson(c, TestEmailBodySchema, 8 * 1024);
+    const out = await sendByocProbe(c.env, ws.id, body.to);
+    if (out.sent) {
+      await incrementDailyUsage(c.env.DB, ws.id, "test_emails", 1);
+    }
+    return c.json(out);
+  })
+
+  .get("/api/saas/cloudflare/probe/:id", async (c) => {
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const parsedId = ProbeIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid probe ID.");
+    return c.json(await checkByocProbe(c.env, ws.id, parsedId.data));
   })
 
   // --- Sovereign BYOC Live Mailbox API (queries customer's own Cloudflare D1 directly) ---

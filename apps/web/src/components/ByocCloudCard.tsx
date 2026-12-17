@@ -1,18 +1,55 @@
 import { useEffect, useState } from "react";
 import type {
+  ByocConnectionSummary,
   ByocExpressSetupResult,
   ByocProvisionStep,
   ByocStorageMode,
 } from "@mailvault/shared";
 import { api, ApiClientError } from "../lib/api";
-import { t } from "../lib/i18n";
+import { t, useLang } from "../lib/i18n";
 import { useAsync } from "../lib/useAsync";
 import { IconCheckCircle, IconCloud, IconEye, IconEyeOff, IconSparkles } from "./Icons";
-import { ConfirmDialog, ErrorBanner, Loading } from "./ui";
+import { ConfirmDialog, CopyButton, ErrorBanner, Loading } from "./ui";
 
-type Banner = { tone: "ok" | "error"; text: string } | null;
+type Banner = { tone: "ok" | "warn" | "error"; text: string } | null;
+
+const REQUIRED_CAPS = new Set(["account", "zones", "d1", "workers", "dns", "email_routing"]);
+
+function isSafeHttpUrl(raw: string | null | undefined): raw is string {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function normalizeCustomDomainUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const candidate = trimmed.includes("://") ? trimmed : `https://${trimmed}`;
+  return isSafeHttpUrl(candidate) ? candidate : null;
+}
+
+function getMissingRequired(summary: ByocConnectionSummary | null | undefined): string[] {
+  if (!summary) return [];
+  const out = new Set<string>();
+  for (const item of summary.missingRequired ?? []) {
+    const clean = item.trim();
+    if (clean) out.add(clean);
+  }
+  for (const cap of summary.capabilities ?? []) {
+    const req = cap.required ?? REQUIRED_CAPS.has(cap.capability);
+    if (req && !cap.ok) out.add(cap.permission || cap.capability);
+  }
+  return Array.from(out);
+}
 
 export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
+  const activeLang = useLang();
+  const tr = (enText: string, viText: string) => (activeLang === "vi" ? viText : enText);
   const {
     data: session,
     loading: sessionLoading,
@@ -27,9 +64,11 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
     data: guide,
     loading: guideLoading,
     error: guideError,
-  } = useAsync(() => api.cloudflareGuide(), []);
+  } = useAsync(() => api.cloudflareGuide(activeLang), [activeLang]);
 
   const [showGuide, setShowGuide] = useState(false);
+  const [tokenScope, setTokenScope] = useState<"user" | "account">("user");
+  const [tokenPreset, setTokenPreset] = useState<"free" | "full">("full");
   const [apiToken, setApiToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [accountId, setAccountId] = useState("");
@@ -42,10 +81,21 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
   const [expressResult, setExpressResult] = useState<ByocExpressSetupResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
+  const [connectMissing, setConnectMissing] = useState<string[]>([]);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
 
   const byoc = session?.byoc ?? null;
+  const sessionMissing = getMissingRequired(byoc);
+  const missingRequired = connectMissing.length > 0 ? connectMissing : sessionMissing;
+  const isConnectionBroken = Boolean(byoc?.saved === false || missingRequired.length > 0);
+  const oauthEnabled = Boolean(session?.cloudflareOAuthEnabled || guide?.oauthAvailable);
+  const templateCandidate = guide?.templates?.[tokenScope]?.[tokenPreset];
+  const templateUrl = isSafeHttpUrl(templateCandidate)
+    ? templateCandidate
+    : isSafeHttpUrl(guide?.dashboardUrl)
+      ? guide.dashboardUrl
+      : null;
 
   useEffect(() => {
     if (!zoneId && byoc?.zones?.length) {
@@ -71,13 +121,14 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         attachCustomDomain: true,
         sendTestEmail: true,
       });
-      if (storageMode === "MANAGED") {
+      const actualMode = res.storageMode ?? storageMode;
+      if (actualMode === "MANAGED") {
         setApiToken("");
       }
       setExpressResult(res);
       setSteps(res.steps);
       setBanner({
-        tone: res.status === "FAILED" ? "error" : "ok",
+        tone: res.status === "FAILED" ? "error" : res.status === "PARTIAL" ? "warn" : "ok",
         text: t("byoc.expressDone", {
           status: res.status,
           sec: Math.max(1, Math.round(res.durationMs / 1000)),
@@ -98,13 +149,32 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
     if (!apiToken.trim()) return;
     setBusy(true);
     setBanner(null);
+    setConnectMissing([]);
     try {
       const summary = await api.cloudflareConnect({
         apiToken: apiToken.trim(),
         accountId: accountId.trim() || undefined,
         storageMode,
       });
-      if (storageMode === "MANAGED") {
+      const missing = getMissingRequired(summary);
+      if (summary.saved === false || missing.length > 0) {
+        setConnectMissing(missing);
+        setBanner({
+          tone: "error",
+          text:
+            missing.length > 0
+              ? t("onboard.missingReqPerm", { perms: missing.join(", ") })
+              : tr(
+                  "Cloudflare token was not saved because required permissions could not be verified.",
+                  "Cloudflare token chưa được lưu vì không xác minh được quyền bắt buộc.",
+                ),
+        });
+        reloadSession();
+        return;
+      }
+      const actualMode = summary.storageMode ?? storageMode;
+      setStorageMode(actualMode);
+      if (actualMode === "MANAGED") {
         setApiToken("");
       }
       if (summary.zones[0]?.id) {
@@ -134,6 +204,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
       await api.cloudflareDisconnect();
       setSteps(null);
       setExpressResult(null);
+      setConnectMissing([]);
       setConfirmDisconnect(false);
       setDisconnectError(null);
       setBanner({ tone: "ok", text: t("byoc.disconnectedOk") });
@@ -175,7 +246,9 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
     }
   }
 
-  const canRunExpress = apiToken.trim().length >= 20 || Boolean(byoc?.connected && byoc.hasStoredToken);
+      const canRunExpress =
+        apiToken.trim().length >= 20 ||
+        Boolean(byoc?.connected && byoc.hasStoredToken && !isConnectionBroken);
 
   return (
     <div className="card mt">
@@ -186,12 +259,14 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         </div>
         {sessionLoading && !session ? (
           <span className="pill neutral">{t("common.loading")}</span>
-        ) : byoc?.connected ? (
+        ) : byoc?.connected && !isConnectionBroken ? (
           <span className="pill ready">
             {t("byoc.connectedTo", {
               account: byoc.cfAccountName || byoc.cfAccountId || "Cloudflare",
             })}
           </span>
+        ) : byoc?.connected && isConnectionBroken ? (
+          <span className="pill error">{tr("Missing permissions", "Thiếu quyền")}</span>
         ) : sessionError && !session ? (
           <span className="pill error">{t("status.error")}</span>
         ) : (
@@ -210,9 +285,20 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         </div>
       ) : null}
 
-      {expressResult?.mailboxUrl ? (
-        <div className="banner ok" style={{ marginBottom: 14 }}>
-          <div className="row spread wrap" style={{ gap: 10 }}>
+      {isConnectionBroken && (!banner || banner.tone !== "error") ? (
+        <div className="banner error" role="alert" style={{ marginBottom: 12 }}>
+          {missingRequired.length > 0
+            ? t("onboard.missingReqPerm", { perms: missingRequired.join(", ") })
+            : tr(
+                "Cloudflare token is missing required permissions and could not be saved.",
+                "Cloudflare token thiếu quyền bắt buộc và chưa thể lưu.",
+              )}
+        </div>
+      ) : null}
+
+      {expressResult?.mailboxUrl || expressResult?.workersDevUrl ? (
+        <div className={`banner ${expressResult.status === "PARTIAL" ? "warn" : "ok"}`} style={{ marginBottom: 14 }}>
+          <div className="row spread wrap" style={{ gap: 10, width: "100%" }}>
             <div className="stack" style={{ gap: 2 }}>
               <b className="row" style={{ gap: 6 }}>
                 <IconCheckCircle size={16} />
@@ -223,44 +309,152 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
               <span className="faint" style={{ fontSize: 13 }}>
                 Worker + D1 + R2 + MX/DKIM live in {Math.max(1, Math.round(expressResult.durationMs / 1000))}s
               </span>
+              {expressResult.workersDevUrl ? (
+                <span className="row wrap" style={{ gap: 6, fontSize: 12.5 }}>
+                  <span className="muted">{tr("Fallback:", "Dự phòng:")}</span>
+                  <code className="addr">{expressResult.workersDevUrl}</code>
+                  <CopyButton text={expressResult.workersDevUrl} small />
+                </span>
+              ) : null}
             </div>
-            <a
-              href={expressResult.mailboxUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="button primary small"
-            >
-              {t("byoc.openSovereignBtn")} ↗
-            </a>
+            {isSafeHttpUrl(expressResult.mailboxUrl ?? expressResult.workersDevUrl) ? (
+              <a
+                href={(expressResult.mailboxUrl ?? expressResult.workersDevUrl)!}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="button primary small"
+              >
+                {t("byoc.openSovereignBtn")} ↗
+              </a>
+            ) : null}
           </div>
         </div>
       ) : null}
 
-      <div style={{ marginBottom: 12 }}>
-        <button
-          type="button"
-          className="ghost small"
-          aria-expanded={showGuide}
-          onClick={() => setShowGuide((v) => !v)}
-        >
-          {showGuide ? "▾" : "▸"} {t("byoc.guideToggle")}
-        </button>
+      {byoc?.connected && (byoc.customDomain || byoc.workersDevUrl) ? (
+        <div className="card-subtle stack" style={{ gap: 6, marginBottom: 12, fontSize: 13 }}>
+          {normalizeCustomDomainUrl(byoc.customDomain) ? (
+            <div className="row spread wrap" style={{ gap: 8 }}>
+              <span className="row wrap" style={{ gap: 6 }}>
+                <span className="muted">{tr("Custom domain:", "Tên miền riêng:")}</span>
+                <a
+                  href={normalizeCustomDomainUrl(byoc.customDomain)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="addr"
+                >
+                  {byoc.customDomain} ↗
+                </a>
+              </span>
+              <CopyButton text={normalizeCustomDomainUrl(byoc.customDomain)!} small />
+            </div>
+          ) : null}
+          {isSafeHttpUrl(byoc.workersDevUrl) ? (
+            <div className="row spread wrap" style={{ gap: 8 }}>
+              <span className="row wrap" style={{ gap: 6 }}>
+                <span className="muted">{tr("Fallback (workers.dev):", "Dự phòng (workers.dev):")}</span>
+                <a
+                  href={byoc.workersDevUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="addr"
+                >
+                  {byoc.workersDevUrl} ↗
+                </a>
+              </span>
+              <CopyButton text={byoc.workersDevUrl} small />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="stack" style={{ gap: 8, marginBottom: 12 }}>
+        <div className="row wrap" style={{ gap: 8 }}>
+          {oauthEnabled ? (
+            <a href={api.cloudflareOAuthStartUrl("/console/byoc")} className="btn primary small">
+              <IconCloud size={15} />
+              <span>{tr("Connect with Cloudflare", "Kết nối với Cloudflare")}</span>
+            </a>
+          ) : null}
+          {templateUrl ? (
+            <a
+              href={templateUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn tonal small"
+            >
+              {tr("Open pre-filled token template", "Mở mẫu token điền sẵn")} ↗
+            </a>
+          ) : null}
+          <button
+            type="button"
+            className="ghost small"
+            aria-expanded={showGuide}
+            onClick={() => setShowGuide((v) => !v)}
+          >
+            {showGuide ? "▾" : "▸"} {t("byoc.guideToggle")}
+          </button>
+        </div>
+        {guide ? (
+          <div className="row wrap" style={{ gap: 8 }}>
+            <div className="seg" role="group" aria-label={tr("Token scope", "Phạm vi token")}>
+              <button
+                type="button"
+                className={tokenScope === "user" ? "active" : ""}
+                aria-pressed={tokenScope === "user"}
+                onClick={() => setTokenScope("user")}
+              >
+                {tr("User Token", "Token người dùng")}
+              </button>
+              <button
+                type="button"
+                className={tokenScope === "account" ? "active" : ""}
+                aria-pressed={tokenScope === "account"}
+                onClick={() => setTokenScope("account")}
+              >
+                {tr("Account Token", "Token tài khoản")}
+              </button>
+            </div>
+            <div className="seg" role="group" aria-label={tr("Permission preset", "Gói quyền")}>
+              <button
+                type="button"
+                className={tokenPreset === "free" ? "active" : ""}
+                aria-pressed={tokenPreset === "free"}
+                onClick={() => setTokenPreset("free")}
+              >
+                {tr("Free (Minimal)", "Miễn phí (Tối thiểu)")}
+              </button>
+              <button
+                type="button"
+                className={tokenPreset === "full" ? "active" : ""}
+                aria-pressed={tokenPreset === "full"}
+                onClick={() => setTokenPreset("full")}
+              >
+                {tr("Full (with R2 & Sending)", "Đầy đủ (R2 & Gửi mail)")}
+              </button>
+            </div>
+          </div>
+        ) : guideLoading ? (
+          <Loading />
+        ) : guideError ? (
+          <ErrorBanner message={guideError} />
+        ) : null}
         {showGuide ? (
           guideLoading && !guide ? (
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 4 }}>
               <Loading />
             </div>
           ) : guideError ? (
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 4 }}>
               <ErrorBanner message={guideError} />
             </div>
           ) : guide ? (
             <div
               className="banner"
-              style={{ marginTop: 8, flexDirection: "column", alignItems: "stretch", gap: 6 }}
+              style={{ marginTop: 4, flexDirection: "column", alignItems: "stretch", gap: 6 }}
             >
               <div>
-                <a href={guide.dashboardUrl} target="_blank" rel="noreferrer">
+                <a href={templateUrl ?? guide.dashboardUrl} target="_blank" rel="noopener noreferrer">
                   {t("byoc.openCfDash")} ↗
                 </a>
               </div>
@@ -337,6 +531,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
             <button
               type="button"
               className={storageMode === "MANAGED" ? "active" : ""}
+              aria-pressed={storageMode === "MANAGED"}
               onClick={() => setStorageMode("MANAGED")}
             >
               {t("byoc.modeManaged")}
@@ -344,6 +539,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
             <button
               type="button"
               className={storageMode === "EPHEMERAL" ? "active" : ""}
+              aria-pressed={storageMode === "EPHEMERAL"}
               onClick={() => setStorageMode("EPHEMERAL")}
             >
               {t("byoc.modeEphemeral")}
@@ -463,8 +659,8 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
 
       {banner ? (
         <div
-          className={`banner ${banner.tone === "ok" ? "ok" : "error"}`}
-          role={banner.tone === "error" ? "alert" : "status"}
+          className={`banner ${banner.tone}`}
+          role={banner.tone === "ok" ? "status" : "alert"}
           style={{ marginTop: 12 }}
         >
           {banner.text}

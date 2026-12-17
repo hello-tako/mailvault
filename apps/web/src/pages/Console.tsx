@@ -1,10 +1,16 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { SAAS_PLAN_CATALOG, SAAS_PLAN_ORDER } from "@mailvault/shared/constants";
-import type { BillingInvoice, PlanEntitlements, SaasSessionView, WorkspaceRole } from "@mailvault/shared";
+import type {
+  BillingInvoice,
+  ByocProvisioningEventView,
+  PlanEntitlements,
+  SaasSessionView,
+  WorkspaceRole,
+} from "@mailvault/shared";
 import { api, ApiClientError, type CheckoutProvider } from "../lib/api";
 import { formatVnd, relativeTime } from "../lib/format";
 import { copyText } from "../lib/clipboard";
-import { t } from "../lib/i18n";
+import { lang, t } from "../lib/i18n";
 import { registerPasskey, removePasskey } from "../lib/passkeys";
 import { Link, useRoute } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
@@ -25,7 +31,7 @@ import {
   IconSparkles,
   IconUsers,
 } from "../components/Icons";
-import { ConfirmDialog, ErrorBanner, Loading, SkeletonCards } from "../components/ui";
+import { ConfirmDialog, CopyButton, ErrorBanner, Loading, SkeletonCards } from "../components/ui";
 
 const Domains = lazy(() => import("./Domains").then((m) => ({ default: m.Domains })));
 const Aliases = lazy(() => import("./Aliases").then((m) => ({ default: m.Aliases })));
@@ -240,14 +246,73 @@ function ConsoleOverview({
 }
 
 function ConsoleByoc({
+  session,
   isOperator,
   onSessionRefresh,
 }: {
+  session: SaasSessionView | null;
   isOperator: boolean;
   onSessionRefresh?: () => void;
 }) {
+  const isVi = lang() === "vi";
+  const tr = (enText: string, viText: string) => (isVi ? viText : enText);
+  const domains = useAsync(() => api.cloudflareDomains(), []);
   const deployments = useAsync(() => api.cloudflareDeployments(), []);
   const fleet = useAsync(() => api.fleetStatus(), []);
+  const [events, setEvents] = useState<ByocProvisioningEventView[]>([]);
+  const [eventsLoaded, setEventsLoaded] = useState(false);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventsError, setEventsError] = useState<string | null>(null);
+  const eventsMountedRef = useRef(true);
+  useEffect(() => {
+    eventsMountedRef.current = true;
+    return () => {
+      eventsMountedRef.current = false;
+    };
+  }, []);
+
+  async function loadEvents() {
+    setEventsLoading(true);
+    setEventsError(null);
+    try {
+      const res = await api.cloudflareEvents(25);
+      if (!eventsMountedRef.current) return;
+      setEvents(res.items ?? []);
+      setEventsLoaded(true);
+    } catch (e) {
+      if (!eventsMountedRef.current) return;
+      setEventsError(e instanceof ApiClientError ? e.message : t("common.error"));
+    } finally {
+      if (eventsMountedRef.current) setEventsLoading(false);
+    }
+  }
+
+  function statusPillTone(raw: string | null | undefined): string {
+    const val = (raw ?? "").trim().toLowerCase();
+    if (val === "active" || val === "ready" || val === "enabled" || val === "verified" || val === "succeeded" || val === "ok") {
+      return "ready";
+    }
+    if (val === "failed" || val === "error" || val === "deleted") return "error";
+    if (val === "conflict" || val === "blocked" || val === "pending" || val === "partial" || val === "provisioning") {
+      return "conflict";
+    }
+    return "neutral";
+  }
+
+  function toSafeHttpsUrl(raw: string | null | undefined): string | null {
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const candidate = trimmed.includes("://") ? trimmed : `https://${trimmed}`;
+    try {
+      const u = new URL(candidate);
+      return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  const byocConnected = Boolean(session?.byoc?.connected);
   const [workerName, setWorkerName] = useState("mail-vault");
   const [customDomain, setCustomDomain] = useState("");
   const [releaseVer, setReleaseVer] = useState("2.2.0");
@@ -276,6 +341,8 @@ function ConsoleByoc({
         setWarn(t("cloud.customDomainWarning", { err: res.customDomainError }));
       }
       fleet.reload();
+      domains.reload();
+      if (eventsLoaded) void loadEvents();
       onSessionRefresh?.();
     } catch (e) {
       setErr(e instanceof ApiClientError ? e.message : t("common.error"));
@@ -372,11 +439,115 @@ function ConsoleByoc({
 
       <ByocCloudCard
         onChanged={() => {
+          domains.reload();
           deployments.reload();
           fleet.reload();
+          if (eventsLoaded) void loadEvents();
           onSessionRefresh?.();
         }}
       />
+
+      {byocConnected || domains.loading || domains.error || (domains.data?.items?.length ?? 0) > 0 ? (
+        <div className="card stack" style={{ gap: 12 }}>
+          <div className="row spread wrap" style={{ gap: 8 }}>
+            <h2 style={{ fontSize: 17, margin: 0 }}>
+              {tr("Connected Domains", "Tên miền đã kết nối")}
+            </h2>
+            {byocConnected ? (
+              <Link to="/onboarding" className="btn primary small">
+                {tr("+ Add domain", "+ Thêm tên miền")}
+              </Link>
+            ) : null}
+          </div>
+
+          {domains.loading && !domains.data ? (
+            <Loading />
+          ) : domains.error ? (
+            <div className="row spread wrap" style={{ gap: 8 }}>
+              <ErrorBanner message={domains.error} />
+              <button type="button" className="small ghost" onClick={() => domains.reload()}>
+                {t("common.retry")}
+              </button>
+            </div>
+          ) : (domains.data?.items?.length ?? 0) === 0 ? (
+            <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+              {tr(
+                "No BYOC domains provisioned yet. Add a domain to deploy mail routing and DNS records.",
+                "Chưa có tên miền BYOC nào được cấp phát. Hãy thêm tên miền để triển khai định tuyến mail và DNS.",
+              )}
+            </p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t("console.colDomain")}</th>
+                    <th>{tr("Primary alias", "Địa chỉ chính")}</th>
+                    <th>{tr("Mail", "Nhận mail")}</th>
+                    <th>{tr("Sending", "Gửi mail")}</th>
+                    <th>{tr("Endpoint", "Điểm truy cập")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {domains.data!.items.map((dom) => {
+                    const customUrl = toSafeHttpsUrl(dom.customDomain);
+                    const fallbackUrl = toSafeHttpsUrl(dom.workersDevUrl);
+                    return (
+                      <tr key={dom.id}>
+                        <td>
+                          <div className="row wrap" style={{ gap: 6 }}>
+                            <b>{dom.name}</b>
+                            <span className={`pill ${statusPillTone(dom.zoneStatus)}`}>
+                              {dom.zoneStatus}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="addr">{dom.primaryAlias ?? "-"}</td>
+                        <td>
+                          <span className={`pill ${statusPillTone(dom.mailStatus)}`}>
+                            {dom.mailStatus}
+                          </span>
+                        </td>
+                        <td>
+                          <span className={`pill ${statusPillTone(dom.sendingStatus)}`}>
+                            {dom.sendingStatus}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="stack" style={{ gap: 3 }}>
+                            {customUrl ? (
+                              <a
+                                href={customUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="addr"
+                              >
+                                {dom.customDomain} ↗
+                              </a>
+                            ) : null}
+                            {fallbackUrl ? (
+                              <a
+                                href={fallbackUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="addr faint"
+                                style={{ fontSize: 12 }}
+                              >
+                                {dom.workersDevUrl} ↗
+                              </a>
+                            ) : null}
+                            {!customUrl && !fallbackUrl ? <span className="faint">-</span> : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : null}
 
       <div className="card stack">
         <div className="row spread wrap">
@@ -439,6 +610,86 @@ function ConsoleByoc({
           </div>
         </div>
       ) : null}
+
+      <details
+        className="fold"
+        onToggle={(e) => {
+          const open = (e.currentTarget as HTMLDetailsElement).open;
+          if (open && !eventsLoaded && !eventsLoading) {
+            void loadEvents();
+          }
+        }}
+      >
+        <summary>
+          <span>{tr("Provisioning Events", "Lịch sử cấp phát")}</span>
+          {eventsLoaded ? <span className="fold-n">{events.length}</span> : null}
+        </summary>
+        <div className="fold-body stack" style={{ gap: 10 }}>
+          <div className="row spread wrap" style={{ gap: 8 }}>
+            <span className="muted" style={{ fontSize: 12.5 }}>
+              {tr(
+                "Inspect MX record backups and recent Cloudflare provisioning actions.",
+                "Xem bản sao lưu bản ghi MX và các thao tác cấp phát Cloudflare gần đây.",
+              )}
+            </span>
+            <button
+              type="button"
+              className="ghost small"
+              disabled={eventsLoading}
+              onClick={() => void loadEvents()}
+            >
+              {eventsLoading ? t("common.working") : t("common.refresh")}
+            </button>
+          </div>
+          {eventsLoading && !eventsLoaded ? (
+            <Loading />
+          ) : eventsError ? (
+            <ErrorBanner message={eventsError} />
+          ) : events.length === 0 ? (
+            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+              {tr("No provisioning events recorded yet.", "Chưa có sự kiện cấp phát nào.")}
+            </p>
+          ) : (
+            <ul className="record-list" style={{ margin: 0 }}>
+              {events.map((ev) => {
+                const detailText = JSON.stringify(ev.detail ?? {}, null, 2);
+                const hasDetail = detailText !== "{}";
+                return (
+                  <li key={ev.id} className="stack" style={{ gap: 6 }}>
+                    <div className="row spread wrap" style={{ gap: 8 }}>
+                      <div className="row wrap" style={{ gap: 6 }}>
+                        <span className="pill neutral">{ev.eventType}</span>
+                        {ev.domainName ? <b>{ev.domainName}</b> : null}
+                      </div>
+                      <div className="row wrap" style={{ gap: 6 }}>
+                        <span className="faint" style={{ fontSize: 12 }}>
+                          {relativeTime(ev.createdAt)}
+                        </span>
+                        {hasDetail ? <CopyButton text={detailText} small /> : null}
+                      </div>
+                    </div>
+                    {hasDetail ? (
+                      <pre
+                        style={{
+                          margin: 0,
+                          fontSize: 11.5,
+                          whiteSpace: "pre-wrap",
+                          wordBreak: "break-word",
+                          color: "var(--muted)",
+                          maxHeight: 180,
+                          overflow: "auto",
+                        }}
+                      >
+                        {detailText}
+                      </pre>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </details>
 
       {isOperator ? (
         <details className="fold">
@@ -1721,7 +1972,7 @@ export function Console({
           {section === "overview" ? (
             <ConsoleOverview session={session} controlPlaneOnly={controlPlaneOnly} />
           ) : section === "byoc" ? (
-            <ConsoleByoc isOperator={isOperator} onSessionRefresh={onSessionRefresh} />
+            <ConsoleByoc session={session} isOperator={isOperator} onSessionRefresh={onSessionRefresh} />
           ) : section === "billing" ? (
             <ConsoleBilling session={session} onSessionRefresh={onSessionRefresh} />
           ) : section === "team" ? (

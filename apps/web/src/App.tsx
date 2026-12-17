@@ -90,6 +90,16 @@ function resolveConsoleSection(path: string, query: URLSearchParams): ConsoleSec
   return null;
 }
 
+function isByocManagedReady(session: SaasSessionView | null | undefined): boolean {
+  const byoc = session?.byoc;
+  return Boolean(
+    byoc?.connected &&
+      byoc.storageMode === "MANAGED" &&
+      byoc.workerName &&
+      byoc.d1DatabaseId,
+  );
+}
+
 function GmailWorkspaceShell({
   session,
   onSignedOut,
@@ -97,7 +107,7 @@ function GmailWorkspaceShell({
 }: {
   session: SaasSessionView | null;
   onSignedOut: () => void;
-  onSessionRefresh: () => void;
+  onSessionRefresh: () => void | Promise<unknown>;
 }) {
   const { path, query } = useRoute();
   const { openCompose } = useComposeDock();
@@ -903,24 +913,31 @@ export function App() {
     if (path !== "/login" && path !== "/register") return;
     const plan = query.get("plan");
     const next = query.get("next");
+    const defaultDest = session.controlPlaneOnly
+      ? isByocManagedReady(session)
+        ? "/inbox"
+        : "/onboarding"
+      : "/inbox";
     const dest = plan
       ? `/console/billing?plan=${encodeURIComponent(plan)}`
       : next && next.startsWith("/") && !next.startsWith("//")
         ? next
-        : "/inbox";
+        : defaultDest;
     navigate(dest, true);
-  }, [sessionChecked, session?.authenticated, path, query]);
+  }, [sessionChecked, session, path, query]);
 
   const handleAuthenticated = useCallback(
     (targetPath?: string) => {
       void inspectSession().then((fresh) => {
+        const isDefaultConsole = Boolean(fresh?.controlPlaneOnly && targetPath === "/console");
         const dest =
-          targetPath ??
-          (fresh?.controlPlaneOnly
-            ? fresh.byoc?.d1DatabaseId
-              ? "/inbox"
-              : "/onboarding"
-            : "/inbox");
+          targetPath && !isDefaultConsole
+            ? targetPath
+            : fresh?.controlPlaneOnly
+              ? isByocManagedReady(fresh)
+                ? "/inbox"
+                : "/onboarding"
+              : "/inbox";
         if (typeof window !== "undefined" && (window.location.search || window.location.pathname !== "/")) {
           window.history.replaceState({}, "", `/#${dest}`);
           window.dispatchEvent(new HashChangeEvent("hashchange"));
