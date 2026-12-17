@@ -21,19 +21,10 @@ export function InboxToolbar({
   view: View;
   onView: (v: View) => void;
   counters: MessageCounters | null;
-  q: string;
-  onQ: (v: string) => void;
-  search: string;
-  onSearch: (v: string) => void;
-  mailboxes: Array<{ domainId: string; name: string; mailStatus: string }>;
-  domainId?: string;
-  aliasId?: string;
   grouped: boolean;
   onGrouped: (next: boolean) => void;
   onRefresh: () => void;
   onMarkAllRead: () => void;
-  mailboxPicker: boolean;
-  hideFolderTabs?: boolean;
   labelsSlot?: ReactNode;
 }) {
   const unread = counters?.inbox?.unread ?? 0;

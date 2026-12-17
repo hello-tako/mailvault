@@ -22,6 +22,7 @@ export const BulkMessageAction = {
   Untrash: "untrash",
   Spam: "spam",
   NotSpam: "not_spam",
+  Unsnooze: "unsnooze",
   Delete: "delete",
 } as const;
 export type BulkMessageAction = (typeof BulkMessageAction)[keyof typeof BulkMessageAction];

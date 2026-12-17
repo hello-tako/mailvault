@@ -7,20 +7,31 @@ import type {
 import { api, ApiClientError } from "../lib/api";
 import { t } from "../lib/i18n";
 import { useAsync } from "../lib/useAsync";
-import { IconCheckCircle, IconCloud, IconSparkles } from "./Icons";
+import { IconCheckCircle, IconCloud, IconEye, IconEyeOff, IconSparkles } from "./Icons";
+import { ConfirmDialog, ErrorBanner, Loading } from "./ui";
 
 type Banner = { tone: "ok" | "error"; text: string } | null;
 
 export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
-  const { data: session, reload: reloadLocalSession } = useAsync(() => api.saasSession(), []);
+  const {
+    data: session,
+    loading: sessionLoading,
+    error: sessionError,
+    reload: reloadLocalSession,
+  } = useAsync(() => api.saasSession(), []);
   const reloadSession = () => {
     reloadLocalSession();
     onChanged?.();
   };
-  const { data: guide } = useAsync(() => api.cloudflareGuide(), []);
+  const {
+    data: guide,
+    loading: guideLoading,
+    error: guideError,
+  } = useAsync(() => api.cloudflareGuide(), []);
 
   const [showGuide, setShowGuide] = useState(false);
   const [apiToken, setApiToken] = useState("");
+  const [showToken, setShowToken] = useState(false);
   const [accountId, setAccountId] = useState("");
   const [storageMode, setStorageMode] = useState<ByocStorageMode>("MANAGED");
   const [zoneId, setZoneId] = useState("");
@@ -31,6 +42,8 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
   const [expressResult, setExpressResult] = useState<ByocExpressSetupResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [disconnectError, setDisconnectError] = useState<string | null>(null);
 
   const byoc = session?.byoc ?? null;
 
@@ -113,19 +126,20 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
   }
 
   async function handleDisconnect() {
+    if (busy) return;
     setBusy(true);
+    setDisconnectError(null);
     setBanner(null);
     try {
       await api.cloudflareDisconnect();
       setSteps(null);
       setExpressResult(null);
+      setConfirmDisconnect(false);
+      setDisconnectError(null);
       setBanner({ tone: "ok", text: t("byoc.disconnectedOk") });
       reloadSession();
     } catch (err) {
-      setBanner({
-        tone: "error",
-        text: err instanceof ApiClientError ? err.message : t("common.error"),
-      });
+      setDisconnectError(err instanceof ApiClientError ? err.message : t("common.error"));
     } finally {
       setBusy(false);
     }
@@ -170,12 +184,16 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
           <IconCloud size={20} style={{ color: "var(--accent)" }} />
           <h2 style={{ margin: 0 }}>{t("byoc.expressTitle")}</h2>
         </div>
-        {byoc?.connected ? (
+        {sessionLoading && !session ? (
+          <span className="pill neutral">{t("common.loading")}</span>
+        ) : byoc?.connected ? (
           <span className="pill ready">
             {t("byoc.connectedTo", {
               account: byoc.cfAccountName || byoc.cfAccountId || "Cloudflare",
             })}
           </span>
+        ) : sessionError && !session ? (
+          <span className="pill error">{t("status.error")}</span>
         ) : (
           <span className="pill neutral">{t("byoc.notConnected")}</span>
         )}
@@ -184,6 +202,13 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
       <p className="muted" style={{ marginTop: 6 }}>
         {t("byoc.expressIntro")}
       </p>
+
+      {sessionLoading && !session ? <Loading /> : null}
+      {sessionError ? (
+        <div style={{ marginBottom: 12 }}>
+          <ErrorBanner message={sessionError} />
+        </div>
+      ) : null}
 
       {expressResult?.mailboxUrl ? (
         <div className="banner ok" style={{ marginBottom: 14 }}>
@@ -215,41 +240,65 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         <button
           type="button"
           className="ghost small"
+          aria-expanded={showGuide}
           onClick={() => setShowGuide((v) => !v)}
         >
           {showGuide ? "▾" : "▸"} {t("byoc.guideToggle")}
         </button>
-        {showGuide && guide ? (
-          <div className="banner" style={{ marginTop: 8 }}>
-            <div style={{ marginBottom: 6 }}>
-              <a href={guide.dashboardUrl} target="_blank" rel="noreferrer">
-                {t("byoc.openCfDash")} ↗
-              </a>
+        {showGuide ? (
+          guideLoading && !guide ? (
+            <div style={{ marginTop: 8 }}>
+              <Loading />
             </div>
-            <div style={{ fontSize: 13 }}>
-              <b>{t("byoc.accountPerms")}:</b> {guide.accountPermissions.join(" / ")}
+          ) : guideError ? (
+            <div style={{ marginTop: 8 }}>
+              <ErrorBanner message={guideError} />
             </div>
-            <div style={{ fontSize: 13, marginTop: 4 }}>
-              <b>{t("byoc.zonePerms")}:</b> {guide.zonePermissions.join(" / ")}
+          ) : guide ? (
+            <div
+              className="banner"
+              style={{ marginTop: 8, flexDirection: "column", alignItems: "stretch", gap: 6 }}
+            >
+              <div>
+                <a href={guide.dashboardUrl} target="_blank" rel="noreferrer">
+                  {t("byoc.openCfDash")} ↗
+                </a>
+              </div>
+              <div style={{ fontSize: 13 }}>
+                <b>{t("byoc.accountPerms")}:</b> {guide.accountPermissions.join(" / ")}
+              </div>
+              <div style={{ fontSize: 13 }}>
+                <b>{t("byoc.zonePerms")}:</b> {guide.zonePermissions.join(" / ")}
+              </div>
             </div>
-          </div>
+          ) : null
         ) : null}
       </div>
 
       <div className="stack" style={{ gap: 10 }}>
         <div className="row wrap" style={{ gap: 8 }}>
-          <input
-            type="password"
-            aria-label={t("byoc.tokenLabel")}
-            placeholder={
-              byoc?.tokenHint
-                ? `${t("byoc.tokenLabel")} (${byoc.tokenHint})`
-                : t("byoc.tokenLabel")
-            }
-            value={apiToken}
-            onChange={(e) => setApiToken(e.target.value)}
-            style={{ minWidth: 260, flex: "1 1 280px" }}
-          />
+          <div className="pw-wrap" style={{ minWidth: 260, flex: "1 1 280px" }}>
+            <input
+              type={showToken ? "text" : "password"}
+              autoComplete="off"
+              aria-label={t("byoc.tokenLabel")}
+              placeholder={
+                byoc?.tokenHint
+                  ? `${t("byoc.tokenLabel")} (${byoc.tokenHint})`
+                  : t("byoc.tokenLabel")
+              }
+              value={apiToken}
+              onChange={(e) => setApiToken(e.target.value)}
+            />
+            <button
+              type="button"
+              className="pw-toggle"
+              aria-label={showToken ? t("auth.hidePassword") : t("auth.showPassword")}
+              onClick={() => setShowToken((v) => !v)}
+            >
+              {showToken ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+            </button>
+          </div>
           {byoc?.zones?.length ? (
             <select
               aria-label={t("byoc.zoneLabel")}
@@ -305,7 +354,10 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
               type="button"
               className="ghost small"
               disabled={busy}
-              onClick={() => void handleDisconnect()}
+              onClick={() => {
+                setDisconnectError(null);
+                setConfirmDisconnect(true);
+              }}
             >
               {t("byoc.disconnectBtn")}
             </button>
@@ -412,10 +464,36 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
       {banner ? (
         <div
           className={`banner ${banner.tone === "ok" ? "ok" : "error"}`}
+          role={banner.tone === "error" ? "alert" : "status"}
           style={{ marginTop: 12 }}
         >
           {banner.text}
         </div>
+      ) : null}
+
+      {confirmDisconnect ? (
+        <ConfirmDialog
+          title={`${t("byoc.disconnectBtn")} Cloudflare?`}
+          confirmLabel={t("byoc.disconnectBtn")}
+          description={
+            <>
+              <div>
+                Remove the stored Cloudflare API connection from this workspace? Your Cloudflare
+                account resources (D1, R2, Worker, and DNS) will not be deleted.
+              </div>
+              {disconnectError ? (
+                <div style={{ marginTop: 10 }}>
+                  <ErrorBanner message={disconnectError} />
+                </div>
+              ) : null}
+            </>
+          }
+          onConfirm={() => void handleDisconnect()}
+          onClose={() => {
+            setConfirmDisconnect(false);
+            setDisconnectError(null);
+          }}
+        />
       ) : null}
     </div>
   );

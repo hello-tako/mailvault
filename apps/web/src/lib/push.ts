@@ -72,7 +72,12 @@ export async function disablePush(): Promise<{ ok: boolean; message: string }> {
   const subscription = await registration?.pushManager.getSubscription();
   if (!subscription) return { ok: false, message: t("push.notSubscribed") };
   const endpoint = subscription.endpoint;
-  await subscription.unsubscribe().catch(() => undefined);
-  await api.pushUnsubscribe(endpoint).catch(() => undefined);
+  const [browserOk, serverOk] = await Promise.all([
+    subscription.unsubscribe().then((v) => Boolean(v), () => false),
+    api.pushUnsubscribe(endpoint).then(() => true, () => false),
+  ]);
+  if (!browserOk && !serverOk) {
+    return { ok: false, message: t("common.error") };
+  }
   return { ok: true, message: t("push.unsubscribed") };
 }

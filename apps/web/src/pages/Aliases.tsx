@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, ApiClientError, ALIASES_EXPORT_HREF } from "../lib/api";
 import { LocalPartMode, MailStatus, localPartProblem, normalizeLocalPartInput } from "@mailvault/shared/constants";
 import type { Alias, CreateAliasInput, Domain, ImportAliasesInput, UpdateAliasInput } from "@mailvault/shared";
@@ -7,7 +7,7 @@ import { withStepUp } from "../lib/passkeys";
 import { useAsync } from "../lib/useAsync";
 import { relativeTime } from "../lib/format";
 import { localPartPhrases, t } from "../lib/i18n";
-import { ConfirmDialog, CopyButton, EmptyState, ErrorBanner, Menu, Modal, Row, SkeletonList, useOpenRow } from "../components/ui";
+import { ConfirmDialog, CopyButton, EmptyState, ErrorBanner, Loading, Menu, Modal, Row, SkeletonList, useOpenRow } from "../components/ui";
 import { AddressReuseCard, RulesCard } from "../components/RulesCard";
 
 function describeError(e: unknown): string {
@@ -20,8 +20,9 @@ function describeError(e: unknown): string {
 }
 
 function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreated: (a: Alias) => void }) {
-  const { data: domains } = useAsync(() => api.listDomains(), []);
+  const { data: domains, loading: domainsLoading, error: domainsError } = useAsync(() => api.listDomains(), []);
   const ready = useMemo(() => (domains?.items ?? []).filter((d) => d.mailStatus === MailStatus.Ready), [domains]);
+  const fieldId = useId();
 
   const [domainId, setDomainId] = useState("");
   const [mode, setMode] = useState<LocalPartMode>(LocalPartMode.ServiceRandom);
@@ -65,7 +66,11 @@ function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreat
 
   return (
     <Modal title={t("aliases.createTitle")} onClose={onClose}>
-      {ready.length === 0 ? (
+      {domainsLoading && !domains ? (
+        <Loading />
+      ) : domainsError && !domains ? (
+        <ErrorBanner message={domainsError} />
+      ) : ready.length === 0 ? (
         <>
           <div className="muted" style={{ marginBottom: 14 }}>
             {t("aliases.noReadyDomain")}
@@ -75,11 +80,11 @@ function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreat
           </button>
         </>
       ) : (
-        <form onSubmit={submit}>
+        <form onSubmit={submit} className="stack">
           {err && <ErrorBanner message={err} />}
           <div className="field">
-            <label>{t("aliases.domain")}</label>
-            <select value={domainId} onChange={(e) => setDomainId(e.target.value)}>
+            <label htmlFor={`${fieldId}-domain`}>{t("aliases.domain")}</label>
+            <select id={`${fieldId}-domain`} value={domainId} onChange={(e) => setDomainId(e.target.value)}>
               {ready.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
@@ -88,47 +93,47 @@ function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreat
             </select>
           </div>
           <div className="field">
-            <label>{t("aliases.label")}</label>
-            <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t("aliases.labelExample")} maxLength={120} />
+            <label htmlFor={`${fieldId}-label`}>{t("aliases.label")}</label>
+            <input id={`${fieldId}-label`} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t("aliases.labelExample")} maxLength={120} />
           </div>
           <div className="field">
-            <label>{t("aliases.type")}</label>
-            <div className="tabs">
-              <button type="button" className={mode === LocalPartMode.ServiceRandom ? "active" : ""} onClick={() => setMode(LocalPartMode.ServiceRandom)}>
+            <label id={`${fieldId}-type`}>{t("aliases.type")}</label>
+            <div className="tabs" role="tablist" aria-labelledby={`${fieldId}-type`}>
+              <button type="button" role="tab" aria-selected={mode === LocalPartMode.ServiceRandom} className={mode === LocalPartMode.ServiceRandom ? "active" : ""} onClick={() => setMode(LocalPartMode.ServiceRandom)}>
                 {t("aliases.typeService")}
               </button>
-              <button type="button" className={mode === LocalPartMode.Random ? "active" : ""} onClick={() => setMode(LocalPartMode.Random)}>
+              <button type="button" role="tab" aria-selected={mode === LocalPartMode.Random} className={mode === LocalPartMode.Random ? "active" : ""} onClick={() => setMode(LocalPartMode.Random)}>
                 {t("aliases.typeRandom")}
               </button>
-              <button type="button" className={mode === LocalPartMode.Custom ? "active" : ""} onClick={() => setMode(LocalPartMode.Custom)}>
+              <button type="button" role="tab" aria-selected={mode === LocalPartMode.Custom} className={mode === LocalPartMode.Custom ? "active" : ""} onClick={() => setMode(LocalPartMode.Custom)}>
                 {t("aliases.typeCustom")}
               </button>
             </div>
           </div>
           {mode === LocalPartMode.ServiceRandom && (
             <div className="field">
-              <label>{t("aliases.serviceName")}</label>
-              <input value={service} onChange={(e) => setService(e.target.value)} placeholder="github" />
+              <label htmlFor={`${fieldId}-service`}>{t("aliases.serviceName")}</label>
+              <input id={`${fieldId}-service`} value={service} onChange={(e) => setService(e.target.value)} placeholder="github" />
               {domain && <Preview local={service ? `${service.replace(/[^a-zA-Z0-9._-]+/g, "-").toLowerCase()}-…` : "service-…"} domain={domain.name} />}
             </div>
           )}
           {mode === LocalPartMode.Random && domain && <Preview local="x7k29p" domain={domain.name} />}
           {mode === LocalPartMode.Custom && (
             <div className="field">
-              <label htmlFor="alias-local-part">{t("aliases.customName")}</label>
+              <label htmlFor={`${fieldId}-local-part`}>{t("aliases.customName")}</label>
               <input
-                id="alias-local-part"
+                id={`${fieldId}-local-part`}
                 value={localPart}
                 onChange={(e) => setLocalPart(e.target.value)}
                 placeholder="github03"
                 maxLength={64}
                 aria-invalid={!!problem}
-                aria-describedby={problem ? "alias-local-part-problem" : undefined}
+                aria-describedby={problem ? `${fieldId}-local-part-problem` : undefined}
               />
               {/* The reason appears while typing, not after a failed submit, and the preview
                   shows the address the server will actually store (`Tung` → `tung`). */}
               {problem && (
-                <div className="field-problem" id="alias-local-part-problem" role="alert">
+                <div className="field-problem" id={`${fieldId}-local-part-problem`} role="alert">
                   {problem}
                 </div>
               )}
@@ -159,60 +164,110 @@ function Preview({ local, domain }: { local: string; domain: string }) {
 
 export function Aliases({ openNew }: { openNew: boolean }) {
   const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
   const [view, setView] = useState<"active" | "archived" | "all">("active");
-  const { data, error, loading, reload } = useAsync(() => api.listAliases(q || undefined, view), [q, view]);
+  const { data, error, loading, reload } = useAsync(
+    () => api.listAliases(debouncedQ || undefined, view),
+    [debouncedQ, view],
+  );
   const [showNew, setShowNew] = useState(openNew);
   const [deleting, setDeleting] = useState<Alias | null>(null);
   const [purge, setPurge] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const folded = useOpenRow();
   const importFile = useRef<HTMLInputElement>(null);
+  const purgeId = useId();
 
   useEffect(() => {
-    if (openNew) setShowNew(true);
+    const timer = setTimeout(() => setDebouncedQ(q.trim()), 220);
+    return () => clearTimeout(timer);
+  }, [q]);
+
+  useEffect(() => {
+    if (openNew) {
+      setShowNew(true);
+      navigate("/aliases", true);
+    }
   }, [openNew]);
+
+  function openDelete(a: Alias) {
+    setDeleting(a);
+    setPurge(false);
+    setDeleteError(null);
+  }
+
+  function closeDelete() {
+    setDeleting(null);
+    setPurge(false);
+    setDeleteError(null);
+  }
 
   /** Accepts what Export writes (`{aliases: [...]}`) or a bare array of the same rows. */
   async function importFromFile(file: File) {
+    setNotice(null);
     try {
       const parsed = JSON.parse(await file.text()) as { aliases?: unknown } | unknown[];
       const rows = Array.isArray(parsed) ? parsed : parsed.aliases;
       if (!Array.isArray(rows) || rows.length === 0) throw new Error(t("aliases.importEmpty"));
       const result = await api.importAliases({ aliases: rows as ImportAliasesInput["aliases"] });
-      setNotice(t("aliases.importReport", { created: result.created, skipped: result.skipped, invalid: result.invalid.length }));
+      setNotice({
+        tone: "ok",
+        text: t("aliases.importReport", { created: result.created, skipped: result.skipped, invalid: result.invalid.length }),
+      });
       reload();
     } catch (e) {
-      setNotice(e instanceof ApiClientError || e instanceof Error ? e.message : t("common.updateFail"));
+      setNotice({
+        tone: "error",
+        text: e instanceof ApiClientError || e instanceof Error ? e.message : t("common.updateFail"),
+      });
     }
   }
 
   async function toggleStatus(a: Alias) {
-    if (a.status === "ACTIVE") await api.disableAlias(a.id);
-    else await api.enableAlias(a.id);
-    folded.close();
-    reload();
+    setNotice(null);
+    try {
+      if (a.status === "ACTIVE") await api.disableAlias(a.id);
+      else await api.enableAlias(a.id);
+      folded.close();
+      reload();
+    } catch (e) {
+      setNotice({
+        tone: "error",
+        text: e instanceof ApiClientError ? e.message : t("common.updateFail"),
+      });
+    }
   }
 
   async function patch(a: Alias, changes: UpdateAliasInput) {
+    setNotice(null);
     try {
       await api.updateAlias(a.id, changes);
       folded.close();
       reload();
     } catch (e) {
-      setNotice(e instanceof ApiClientError ? e.message : t("common.updateFail"));
+      setNotice({
+        tone: "error",
+        text: e instanceof ApiClientError ? e.message : t("common.updateFail"),
+      });
     }
   }
 
   async function confirmDelete() {
-    if (!deleting) return;
+    if (!deleting || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
     try {
       await withStepUp(() => api.deleteAlias(deleting.id, purge));
-      setDeleting(null);
-      setNotice(purge ? t("aliases.deletedPurged") : t("aliases.deleted"));
-      setPurge(false);
+      const wasPurge = purge;
+      closeDelete();
+      setNotice({ tone: "ok", text: wasPurge ? t("aliases.deletedPurged") : t("aliases.deleted") });
       reload();
     } catch (e) {
-      setNotice(e instanceof ApiClientError ? e.message : t("common.deleteFail"));
+      setDeleteError(e instanceof ApiClientError ? e.message : t("common.deleteFail"));
+    } finally {
+      setDeleteBusy(false);
     }
   }
 
@@ -232,6 +287,7 @@ export function Aliases({ openNew }: { openNew: boolean }) {
             ref={importFile}
             type="file"
             accept="application/json,.json"
+            aria-label={t("aliases.import")}
             hidden
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -245,11 +301,25 @@ export function Aliases({ openNew }: { openNew: boolean }) {
         </div>
       </div>
 
-      {notice && <div className="banner ok">{notice}</div>}
+      {notice && (
+        <div
+          className={`banner ${notice.tone}`}
+          role={notice.tone === "error" ? "alert" : "status"}
+        >
+          {notice.text}
+        </div>
+      )}
       {error && <ErrorBanner message={error} />}
 
       <div className="toolbar">
-        <input className="search" placeholder={t("aliases.search")} value={q} onChange={(e) => setQ(e.target.value)} />
+        <input
+          className="search"
+          type="search"
+          aria-label={t("aliases.search")}
+          placeholder={t("aliases.search")}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
         <div className="tabs" role="tablist">
           {(["active", "archived", "all"] as const).map((v) => (
             <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? "active" : ""} onClick={() => setView(v)}>
@@ -261,7 +331,7 @@ export function Aliases({ openNew }: { openNew: boolean }) {
 
       {loading && !data && <SkeletonList rows={4} />}
       {data && data.items.length === 0 && (
-        <Empty q={q} onCreate={() => setShowNew(true)} />
+        <Empty q={debouncedQ} onCreate={() => setShowNew(true)} />
       )}
 
       {data && data.items.length > 0 && (
@@ -303,16 +373,16 @@ export function Aliases({ openNew }: { openNew: boolean }) {
                   <button type="button" className="small" onClick={() => navigate(`/inbox?alias=${a.id}`)}>
                     {t("aliases.mailHere")}
                   </button>
-                  <button type="button" className="small" onClick={() => toggleStatus(a)}>
+                  <button type="button" className="small" onClick={() => void toggleStatus(a)}>
                     {t(a.status === "ACTIVE" ? "aliases.disable" : "aliases.enable")}
                   </button>
                   <Menu
                     small
                     items={[
                       { label: t("aliases.openDetails"), onSelect: () => navigate(`/aliases/${a.id}`) },
-                      { label: t(a.pinned ? "aliases.unpin" : "aliases.pin"), onSelect: () => patch(a, { pinned: !a.pinned }) },
-                      { label: t(a.archived ? "aliases.unarchive" : "aliases.archive"), onSelect: () => patch(a, { archived: !a.archived }) },
-                      { label: t("common.delete"), danger: true, onSelect: () => setDeleting(a) },
+                      { label: t(a.pinned ? "aliases.unpin" : "aliases.pin"), onSelect: () => void patch(a, { pinned: !a.pinned }) },
+                      { label: t(a.archived ? "aliases.unarchive" : "aliases.archive"), onSelect: () => void patch(a, { archived: !a.archived }) },
+                      { label: t("common.delete"), danger: true, onSelect: () => openDelete(a) },
                     ]}
                   />
                 </>
@@ -336,8 +406,9 @@ export function Aliases({ openNew }: { openNew: boolean }) {
               <div style={{ marginBottom: 10 }}>
                 {t("aliases.deleteBody", { address: deleting.address })}
               </div>
-              <label className="row" style={{ cursor: "pointer" }}>
+              <label htmlFor={purgeId} className="row" style={{ cursor: "pointer" }}>
                 <input
+                  id={purgeId}
                   type="checkbox"
                   style={{ width: "auto" }}
                   checked={purge}
@@ -350,10 +421,15 @@ export function Aliases({ openNew }: { openNew: boolean }) {
                   {t("aliases.purgeWarning", { n: deleting.messageCount ?? 0 })}
                 </div>
               )}
+              {deleteError && (
+                <div style={{ marginTop: 10 }}>
+                  <ErrorBanner message={deleteError} />
+                </div>
+              )}
             </>
           }
-          onConfirm={confirmDelete}
-          onClose={() => setDeleting(null)}
+          onConfirm={() => void confirmDelete()}
+          onClose={closeDelete}
         />
       )}
     </div>

@@ -9,9 +9,17 @@ const KEY = "mailvault-insights";
  * thread view and the language — a way of reading, not a fact about the mail.
  */
 export function insightsOpen(): boolean {
-  return localStorage.getItem(KEY) === "1";
+  try {
+    return localStorage.getItem(KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 
 export function setInsightsOpen(open: boolean) {
-  localStorage.setItem(KEY, open ? "1" : "0");
+  try {
+    localStorage.setItem(KEY, open ? "1" : "0");
+  } catch {
+    /* private mode */
+  }
 }

@@ -7,6 +7,7 @@ import { THEME_CHOICES, setTheme, themeName, useTheme, type ThemeChoice } from "
 import { insightsOpen, setInsightsOpen } from "../lib/insights";
 import { Link } from "../lib/router";
 import { IconAuto, IconMoon, IconSun } from "../components/Icons";
+import { ErrorBanner } from "../components/ui";
 
 type Status = { tone: "ok" | "error"; text: string } | null;
 
@@ -96,6 +97,7 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
                       /* ignore storage errors */
                     }
                     setDensity(d);
+                    window.dispatchEvent(new CustomEvent("mailvault:density-changed"));
                   }}
                 >
                   {t(d === "cozy" ? "set.densityCozy" : "set.densityCompact")}
@@ -141,13 +143,25 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
 function NotificationsCard() {
   const [state, setState] = useState<PushState | null>(null);
   const [server, setServer] = useState<{ enabled: boolean; subscriptions: number } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
 
   const refresh = useCallback(async () => {
-    const [local, remote] = await Promise.all([pushState(), api.pushStatus().catch(() => null)]);
-    setState(local);
-    setServer(remote);
+    setLoading(true);
+    setLoadError(null);
+    const [localRes, remoteRes] = await Promise.allSettled([pushState(), api.pushStatus()]);
+    if (localRes.status === "fulfilled") setState(localRes.value);
+    else setState(null);
+    if (remoteRes.status === "fulfilled") setServer(remoteRes.value);
+    else setServer(null);
+    if (localRes.status === "rejected") {
+      setLoadError(errText(localRes.reason));
+    } else if (remoteRes.status === "rejected") {
+      setLoadError(errText(remoteRes.reason));
+    }
+    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -170,6 +184,23 @@ function NotificationsCard() {
 
   const subscribed = !!state?.subscribed;
   const configured = server?.enabled ?? false;
+  const unsupported = state?.support === "unsupported";
+  const insecure = state?.support === "insecure";
+  const denied = state?.permission === "denied";
+  const disabledReason =
+    loading && !state && !server
+      ? t("common.loading")
+      : loadError
+        ? loadError
+        : unsupported
+          ? t("push.unsupported")
+          : insecure
+            ? t("push.insecure")
+            : denied
+              ? t("push.declined")
+              : !configured
+                ? t("push.notConfigured")
+                : null;
 
   return (
     <div className="card">
@@ -185,10 +216,10 @@ function NotificationsCard() {
             <button
               type="button"
               className="primary small"
-              disabled={busy || !configured}
+              disabled={busy || Boolean(disabledReason)}
               onClick={() => void run(enablePush)}
             >
-              {t("set.turnOn")}
+              {busy ? t("common.working") : t("set.turnOn")}
             </button>
           ) : (
             <>
@@ -221,8 +252,25 @@ function NotificationsCard() {
         </div>
       </div>
 
+      {!subscribed && disabledReason && !loadError ? (
+        <p className="field-hint" style={{ margin: "10px 0 0" }}>
+          {disabledReason}
+        </p>
+      ) : null}
+
+      {loadError ? (
+        <div className="mt">
+          <ErrorBanner message={loadError} />
+        </div>
+      ) : null}
+
       {status ? (
-        <div className={`banner ${status.tone === "ok" ? "ok" : "error"} mt`}>{status.text}</div>
+        <div
+          className={`banner ${status.tone === "ok" ? "ok" : "error"} mt`}
+          role={status.tone === "error" ? "alert" : "status"}
+        >
+          {status.text}
+        </div>
       ) : null}
     </div>
   );

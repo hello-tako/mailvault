@@ -1,6 +1,8 @@
+import type { Label } from "@mailvault/shared";
 import { t } from "../../lib/i18n";
 import { BulkMessageAction } from "@mailvault/shared/constants";
 import type { View } from "../../lib/mailviews";
+import { Menu } from "../ui";
 
 /**
  * The list's head row: the master checkbox, and the actions a selection can take.
@@ -21,6 +23,8 @@ export function BulkBar({
   onToggleAll,
   onAction,
   onDelete,
+  labels,
+  onApplyLabel,
 }: {
   count: number;
   allSelected: boolean;
@@ -30,6 +34,8 @@ export function BulkBar({
   onToggleAll: () => void;
   onAction: (action: BulkMessageAction) => void;
   onDelete: () => void;
+  labels?: Label[];
+  onApplyLabel?: (labelId: string) => void;
 }) {
   const empty = count === 0;
   const actions: { action: BulkMessageAction; label: string; danger?: boolean }[] =
@@ -48,7 +54,12 @@ export function BulkBar({
         : [
             { action: BulkMessageAction.Read, label: "bulk.read" },
             { action: BulkMessageAction.Unread, label: "bulk.unread" },
-            { action: BulkMessageAction.Star, label: "bulk.star" },
+            view === "starred"
+              ? { action: BulkMessageAction.Unstar, label: "msg.unstar" }
+              : { action: BulkMessageAction.Star, label: "bulk.star" },
+            ...(view === "snoozed"
+              ? [{ action: BulkMessageAction.Unsnooze, label: "snooze.cancel" }]
+              : []),
             // The same control means the opposite thing in the Filed view, and says so.
             view === "archived"
               ? { action: BulkMessageAction.Unarchive, label: "bulk.unarchive" }
@@ -87,6 +98,19 @@ export function BulkBar({
               {t(label)}
             </button>
           ))}
+          {labels && labels.length > 0 && onApplyLabel ? (
+            <Menu
+              small
+              label={t("inbox.labelsBtn")}
+              ariaLabel={t("labels.manage")}
+              items={labels.map((lbl) => ({
+                id: `bulk-label-${lbl.id}`,
+                label: lbl.name,
+                disabled: busy,
+                onSelect: () => onApplyLabel(lbl.id),
+              }))}
+            />
+          ) : null}
         </div>
       )}
     </div>

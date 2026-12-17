@@ -22,26 +22,28 @@ export function DeliveryReport({
   const failed = !!status && sendPill(status) === "error";
   return (
     <div className={`banner mt ${failed ? "error" : ""}`}>
-      <span className="muted">{t(`send.status.${status ?? "QUEUED"}`)}</span>
-      {error ? <div className="faint detail">{error}</div> : null}
-      {recipients.length > 0 ? (
-        <>
-          <div className="faint">{t("msg.deliveryPerAddress")}</div>
-          <ul className="recip-status">
-            {recipients.map((r) => (
-              <li key={r.address}>
-                <span className="addr">{r.address}</span>
-                {r.list !== "to" ? <span className="faint">{r.list}</span> : null}
-                <span className={`pill ${sendPill(r.status)}`}>{t(`send.status.${r.status}`)}</span>
-                {r.smtpCode ? <span className="faint mono">{r.smtpCode}</span> : null}
-                {r.detail ? <span className="faint detail">{r.detail}</span> : null}
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : (
-        <div className="faint detail">{t("msg.noDeliveryYet")}</div>
-      )}
+      <div className="stack" style={{ gap: 6, width: "100%" }}>
+        <span className="muted">{t(`send.status.${status ?? "QUEUED"}`)}</span>
+        {error ? <div className="faint detail">{error}</div> : null}
+        {recipients.length > 0 ? (
+          <>
+            <div className="faint">{t("msg.deliveryPerAddress")}</div>
+            <ul className="recip-status">
+              {recipients.map((r) => (
+                <li key={r.address}>
+                  <span className="addr">{r.address}</span>
+                  {r.list !== "to" ? <span className="faint">{r.list}</span> : null}
+                  <span className={`pill ${sendPill(r.status)}`}>{t(`send.status.${r.status}`)}</span>
+                  {r.smtpCode ? <span className="faint mono">{r.smtpCode}</span> : null}
+                  {r.detail ? <span className="faint detail">{r.detail}</span> : null}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <div className="faint detail">{t("msg.noDeliveryYet")}</div>
+        )}
+      </div>
     </div>
   );
 }

@@ -134,12 +134,14 @@ export function Domains() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmProvision, setConfirmProvision] = useState(false);
+  const [provisionError, setProvisionError] = useState<string | null>(null);
   const [setupZone, setSetupZone] = useState<string | null>(null);
   const [takeover, setTakeover] = useState(false);
   const [mxTakeover, setMxTakeover] = useState(false);
   const [removing, setRemoving] = useState<Domain | null>(null);
   const [sendingFor, setSendingFor] = useState<Domain | null>(null);
   const [retryTakeover, setRetryTakeover] = useState<Domain | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const folded = useOpenRow();
 
   const allZones = useMemo(() => domains.map((d) => d.cloudflareZoneId), [domains]);
@@ -317,6 +319,7 @@ export function Domains() {
   async function runProvision() {
     if (selectedZones.length === 0) return;
     setBusy(true);
+    setProvisionError(null);
     setActionError(null);
     try {
       const r = await withStepUp(() =>
@@ -333,10 +336,11 @@ export function Domains() {
       const ok = r.results.filter((o) => o.ok).length;
       setNotice(t("dom.enabledMail", { ok, total: r.results.length }));
       setConfirmProvision(false);
+      setProvisionError(null);
       setSelected(new Set());
       reload();
     } catch (e) {
-      setActionError(e instanceof ApiClientError ? e.message : t("dom.eProvision"));
+      setProvisionError(e instanceof ApiClientError ? e.message : t("dom.eProvision"));
     } finally {
       setBusy(false);
     }
@@ -344,15 +348,19 @@ export function Domains() {
 
   async function runRetry(d: Domain, withTakeover: boolean) {
     setBusy(true);
+    if (withTakeover) setRetryError(null);
     setActionError(null);
     try {
       const o = await api.retryDomain(d.cloudflareZoneId, withTakeover);
       setOutcomes((prev) => ({ ...prev, [o.zoneId]: o }));
       setExpanded((prev) => new Set(prev).add(o.zoneId));
       setRetryTakeover(null);
+      setRetryError(null);
       reload();
     } catch (e) {
-      setActionError(e instanceof ApiClientError ? e.message : t("dom.eRetry"));
+      const msg = e instanceof ApiClientError ? e.message : t("dom.eRetry");
+      if (withTakeover) setRetryError(msg);
+      else setActionError(msg);
     } finally {
       setBusy(false);
     }
@@ -384,7 +392,11 @@ export function Domains() {
   const run = query.get("run");
   const fired = useRef<string | null>(null);
   useEffect(() => {
-    if (!run || fired.current === run) return;
+    if (!run) {
+      fired.current = null;
+      return;
+    }
+    if (fired.current === run) return;
     fired.current = run;
     navigate("/domains", true);
     if (run === "sync") void runSync();
@@ -593,6 +605,7 @@ export function Domains() {
                               className="small"
                               value={d.authPolicy}
                               disabled={busy}
+                              aria-label={t("dom.authPolicyTitle")}
                               title={t("dom.authPolicyTitle")}
                               onChange={(e) =>
                                 void changeAuthPolicy(d, e.target.value as AuthPolicy)
@@ -614,9 +627,10 @@ export function Domains() {
                                     label: t("dom.retry"),
                                     disabled: busy,
                                     onSelect: () => {
-                                      if (d.conflictType === ConflictType.CatchAll)
+                                      if (d.conflictType === ConflictType.CatchAll) {
+                                        setRetryError(null);
                                         setRetryTakeover(d);
-                                      else void runRetry(d, false);
+                                      } else void runRetry(d, false);
                                     },
                                   },
                                 ]
@@ -673,6 +687,7 @@ export function Domains() {
                   onClick={() => {
                     setTakeover(false);
                     setMxTakeover(false);
+                    setProvisionError(null);
                     setConfirmProvision(true);
                   }}
                   disabled={busy}
@@ -686,7 +701,13 @@ export function Domains() {
       )}
 
       {confirmProvision && (
-        <Modal title={t("dom.enableTitle")} onClose={() => setConfirmProvision(false)}>
+        <Modal
+          title={t("dom.enableTitle")}
+          onClose={() => {
+            setConfirmProvision(false);
+            setProvisionError(null);
+          }}
+        >
           <p className="muted" style={{ marginTop: 0 }}>
             {t("dom.enableBody", { n: selectedZones.length })}
           </p>
@@ -760,12 +781,26 @@ export function Domains() {
             </>
           )}
 
+          {provisionError && (
+            <div style={{ marginBottom: 12 }}>
+              <ErrorBanner message={provisionError} />
+            </div>
+          )}
+
           <div className="row-end">
-            <button type="button" onClick={() => setConfirmProvision(false)}>{t("common.cancel")}</button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmProvision(false);
+                setProvisionError(null);
+              }}
+            >
+              {t("common.cancel")}
+            </button>
             <button
               type="button"
               className="primary"
-              onClick={runProvision}
+              onClick={() => void runProvision()}
               disabled={
                 busy || (needsTakeover && !takeover) || (mxTargets.length > 0 && !mxTakeover)
               }
@@ -777,19 +812,38 @@ export function Domains() {
       )}
 
       {retryTakeover && (
-        <Modal title={t("dom.retryTitle")} onClose={() => setRetryTakeover(null)}>
+        <Modal
+          title={t("dom.retryTitle")}
+          onClose={() => {
+            setRetryTakeover(null);
+            setRetryError(null);
+          }}
+        >
           <p className="muted" style={{ marginTop: 0 }}>
             <span className="addr">{retryTakeover.name}</span> {t("dom.retryBodyA")}
           </p>
           <div className="banner error" style={{ marginBottom: 12 }}>
             {t("dom.retryWarn")}
           </div>
+          {retryError && (
+            <div style={{ marginBottom: 12 }}>
+              <ErrorBanner message={retryError} />
+            </div>
+          )}
           <div className="row-end">
-            <button type="button" onClick={() => setRetryTakeover(null)}>{t("common.cancel")}</button>
+            <button
+              type="button"
+              onClick={() => {
+                setRetryTakeover(null);
+                setRetryError(null);
+              }}
+            >
+              {t("common.cancel")}
+            </button>
             <button
               type="button"
               className="danger"
-              onClick={() => runRetry(retryTakeover, true)}
+              onClick={() => void runRetry(retryTakeover, true)}
               disabled={busy}
             >
               {t("dom.retryConfirm")}
@@ -822,7 +876,6 @@ export function Domains() {
             setNotice(message);
             reload();
           }}
-          onError={setActionError}
         />
       )}
 
@@ -863,14 +916,12 @@ function SendingDialog({
   onClose,
   onDone,
   onChanged,
-  onError,
 }: {
   domain: Domain;
   onClose: () => void;
   onDone: (message: string) => void;
   /** The chosen sending name landed; re-read the list without closing this dialog. */
   onChanged: () => void;
-  onError: (message: string) => void;
 }) {
   // The dialog's own copy, because `domain` is a snapshot: after a choice lands the list
   // refetches but this prop does not, and a stale name here would preview the wrong identity.
@@ -886,6 +937,7 @@ function SendingDialog({
   );
   const [confirmDmarc, setConfirmDmarc] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const blocked = !!preview?.dmarcConflict && !confirmDmarc;
   // The zone's other sending names, which is how a domain reaches an identity that is already
@@ -897,18 +949,20 @@ function SendingDialog({
   /** Point this domain's mail at one of its zone's sending names. Writes no DNS. */
   async function chooseVia(chosen: string) {
     setBusy(true);
+    setActionError(null);
     try {
       await api.setSendingVia(domain.cloudflareZoneId, chosen || null);
       setVia(chosen || null);
       onChanged();
     } catch (err) {
-      onError(err instanceof Error ? err.message : t("dom.sendingViaFailed"));
+      setActionError(err instanceof Error ? err.message : t("dom.sendingViaFailed"));
     }
     setBusy(false);
   }
 
   async function enable() {
     setBusy(true);
+    setActionError(null);
     try {
       // The route decides that a DMARC takeover needs the passkey; the page only reacts to
       // the 403 and replays the call, so a gate added later cannot be missed here.
@@ -921,7 +975,7 @@ function SendingDialog({
         }),
       );
     } catch (err) {
-      onError(err instanceof Error ? err.message : t("dom.sendingNeedsPermission"));
+      setActionError(err instanceof Error ? err.message : t("dom.sendingNeedsPermission"));
       setBusy(false);
     }
   }
@@ -959,8 +1013,8 @@ function SendingDialog({
             <>
               <p className="muted">{t("dom.enableSendingBody", { domain: preview.domainName })}</p>
               <ul className="record-list mono">
-                {preview.records.map((r) => (
-                  <li key={`${r.type}:${r.name}`}>
+                {preview.records.map((r, i) => (
+                  <li key={`${r.type}:${r.name}:${r.content}:${i}`}>
                     <strong>{r.type}</strong> {r.name} → {r.content.slice(0, 90)}
                     {r.content.length > 90 ? "…" : ""}
                   </li>
@@ -985,6 +1039,11 @@ function SendingDialog({
                 </>
               ) : null}
             </>
+          )}
+          {actionError && (
+            <div style={{ marginTop: 12 }}>
+              <ErrorBanner message={actionError} />
+            </div>
           )}
           <div className="row-end">
             <button type="button" onClick={onClose}>{t("common.cancel")}</button>

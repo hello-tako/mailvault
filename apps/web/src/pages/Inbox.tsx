@@ -1,20 +1,20 @@
 import { withStepUp } from "../lib/passkeys";
-import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../lib/api";
-import { useComposeDock } from "../lib/composeDock";
+import { useComposeDock, useSharedOutbox } from "../lib/composeDock";
 import { localMailCache } from "../lib/localCache";
 import { navigate, useRoute } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
-import { useOutbox } from "../lib/useOutbox";
+import type { Outbox } from "../lib/useOutbox";
 import { useSelection } from "../lib/useSelection";
 import { VIEWS, queryFor, type View } from "../lib/mailviews";
-import { selectableMailboxes } from "../lib/mailboxes";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { MQ_BELOW_DESKTOP, MQ_SPLIT_PANE } from "../lib/breakpoints";
 import { NEW_MAIL_EVENT } from "../lib/live";
 import { t, lang } from "../lib/i18n";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading, SkeletonList } from "../components/ui";
-import { IconChevronDown, IconCompose, IconTag } from "../components/Icons";
+import { IconChevronDown, IconCompose, IconTag, IconTrash } from "../components/Icons";
 import { MsgItem } from "../components/MessageRow";
 import { BulkBar } from "../components/mail/BulkBar";
 import { InboxToolbar } from "../components/mail/InboxToolbar";
@@ -43,10 +43,24 @@ const MessageDetail = lazy(() => import("./MessageDetail").then((m) => ({ defaul
 const Composer = lazy(() => import("../components/Composer").then((m) => ({ default: m.Composer })));
 
 const PAGE = 50;
+const EMPTY_OUTBOX: Outbox = { capabilities: null, aliases: [], reload: () => undefined };
 
 function parseViewParam(raw: string | null): View {
   if (raw && (VIEWS as string[]).includes(raw)) return raw as View;
   return "all";
+}
+
+function parseCategoryParam(raw: string | null): InboxCategoryTab | null {
+  if (raw && JEV_CATEGORIES.some((c) => c.key === raw)) return raw as InboxCategoryTab;
+  return null;
+}
+
+function readDensity(): "cozy" | "compact" {
+  try {
+    return localStorage.getItem("mailvault-density") === "compact" ? "compact" : "cozy";
+  } catch {
+    return "cozy";
+  }
 }
 
 function daySeparator(prevIso: string | undefined, iso: string): React.ReactNode {
@@ -75,16 +89,24 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
   const { query: route } = useRoute();
   const routeView = parseViewParam(route.get("view"));
   const routeQuery = route.get("q") ?? "";
+  const routeCategory = routeView === "all" ? parseCategoryParam(route.get("cat")) : null;
+  const routeLabel = route.get("label") || null;
 
-  const [q, setQ] = useState(routeQuery);
   const [search, setSearch] = useState(routeQuery);
   const [view, setView] = useState<View>(routeView);
-  const [category, setCategory] = useState<InboxCategoryTab | null>(null);
-  const [labelId, setLabelId] = useState<string | null>(null);
+  const [category, setCategory] = useState<InboxCategoryTab | null>(routeCategory);
+  const [labelId, setLabelId] = useState<string | null>(routeLabel);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [addingLabel, setAddingLabel] = useState(false);
   const [newLabelName, setNewLabelName] = useState("");
   const [newLabelColor, setNewLabelColor] = useState(LABEL_COLORS[0]!);
+  const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
+  const [editLabelName, setEditLabelName] = useState("");
+  const [editLabelColor, setEditLabelColor] = useState(LABEL_COLORS[0]!);
+  const [labelBusy, setLabelBusy] = useState(false);
+  const [deletingLabel, setDeletingLabel] = useState<{ id: string; name: string } | null>(null);
+  const [labelPopStyle, setLabelPopStyle] = useState<CSSProperties | null>(null);
+  const [density, setDensity] = useState<"cozy" | "compact">(readDensity);
   const [undoTrashIds, setUndoTrashIds] = useState<string[] | null>(null);
   const [undoToastNotice, setUndoToastNotice] = useState<string | null>(null);
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
@@ -98,57 +120,90 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const labelPopoverRef = useRef<HTMLDivElement | null>(null);
+  const labelTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const labelPopPanelRef = useRef<HTMLDivElement | null>(null);
 
   const wide = useMediaQuery(MQ_SPLIT_PANE);
   const belowDesktop = useMediaQuery(MQ_BELOW_DESKTOP);
   const openId = wide ? route.get("open") : null;
 
-  // Keep local folder view & top-bar search synchronized with URL parameters.
+  // Keep local folder view, category, label & top-bar search synchronized with URL parameters.
   useEffect(() => {
     setView(routeView);
-    if (routeView !== "all") setCategory(null);
-  }, [routeView]);
+    setCategory(routeCategory);
+  }, [routeView, routeCategory]);
 
   useEffect(() => {
-    setQ(routeQuery);
+    setLabelId(routeLabel);
+  }, [routeLabel]);
+
+  useEffect(() => {
     setSearch(routeQuery);
   }, [routeQuery]);
 
-  // Close the Labels popover on outside click or Escape.
+  // Reflect density changes toggled in Settings or another tab immediately.
   useEffect(() => {
-    if (!labelsOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!labelPopoverRef.current?.contains(e.target as Node)) {
-        setLabelsOpen(false);
-        setAddingLabel(false);
-      }
+    const sync = () => setDensity(readDensity());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === "mailvault-density") sync();
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setLabelsOpen(false);
-        setAddingLabel(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKey);
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("mailvault:density-changed", sync);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("mailvault:density-changed", sync);
     };
-  }, [labelsOpen]);
+  }, []);
+
+  const updateInboxParams = useCallback(
+    (mutate: (sp: URLSearchParams) => void) => {
+      const sp = new URLSearchParams(route.toString());
+      mutate(sp);
+      const qs = sp.toString();
+      navigate(`/inbox${qs ? `?${qs}` : ""}`);
+    },
+    [route],
+  );
 
   const selectView = useCallback(
     (next: View) => {
       setView(next);
       if (next !== "all") setCategory(null);
-      const sp = new URLSearchParams(route.toString());
-      sp.delete("open");
-      if (next === "all") sp.delete("view");
-      else sp.set("view", next);
-      const qs = sp.toString();
-      navigate(`/inbox${qs ? `?${qs}` : ""}`);
+      updateInboxParams((sp) => {
+        sp.delete("open");
+        if (next === "all") {
+          sp.delete("view");
+        } else {
+          sp.set("view", next);
+          sp.delete("cat");
+        }
+      });
     },
-    [route],
+    [updateInboxParams],
+  );
+
+  const selectCategory = useCallback(
+    (next: InboxCategoryTab | null) => {
+      setCategory(next);
+      updateInboxParams((sp) => {
+        sp.delete("open");
+        if (next) sp.set("cat", next);
+        else sp.delete("cat");
+      });
+    },
+    [updateInboxParams],
+  );
+
+  const selectLabel = useCallback(
+    (next: string | null) => {
+      setLabelId(next);
+      updateInboxParams((sp) => {
+        sp.delete("open");
+        if (next) sp.set("label", next);
+        else sp.delete("label");
+      });
+    },
+    [updateInboxParams],
   );
 
   const cursorMode = !search && !grouped;
@@ -189,21 +244,77 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
     if (op && typeof op.catch === "function") op.catch(() => undefined);
   }, [counters]);
 
-  const outbox = useOutbox();
-  const domains = useAsync(() => (wide ? Promise.resolve(null) : api.listDomains()), [wide]);
+  const outbox = useSharedOutbox() ?? EMPTY_OUTBOX;
 
-  const mailboxes = useMemo(
-    () =>
-      selectableMailboxes(
-        (domains.data?.items ?? []).map((d) => ({
-          domainId: d.id,
-          name: d.name,
-          mailStatus: d.mailStatus,
-        })),
-        domainId,
-      ),
-    [domains.data, domainId],
-  );
+  // Position the portaled Labels popover inside the viewport and close on outside click or Escape.
+  useLayoutEffect(() => {
+    if (!labelsOpen) {
+      setLabelPopStyle(null);
+      return;
+    }
+    const place = () => {
+      const trigger = labelTriggerRef.current;
+      const pop = labelPopPanelRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const pad = 8;
+      const popWidth = Math.min(pop?.offsetWidth || 260, vw - pad * 2);
+      const desiredHeight = Math.min(pop?.scrollHeight || pop?.offsetHeight || 280, vh - pad * 2);
+      const spaceBelow = vh - rect.bottom - pad - 6;
+      const spaceAbove = rect.top - pad - 6;
+      const openUp = spaceBelow < desiredHeight && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(140, Math.min(460, openUp ? spaceAbove : spaceBelow, vh - pad * 2));
+      const renderedHeight = Math.min(desiredHeight, maxHeight);
+      const left = Math.max(pad, Math.min(rect.right - popWidth, vw - popWidth - pad));
+      const top = openUp
+        ? Math.max(pad, rect.top - renderedHeight - 6)
+        : Math.max(pad, Math.min(rect.bottom + 6, vh - renderedHeight - pad));
+      setLabelPopStyle({
+        position: "fixed",
+        top,
+        left,
+        right: "auto",
+        bottom: "auto",
+        zIndex: 1200,
+        maxHeight,
+        overflowY: "auto",
+      });
+    };
+    place();
+    const close = () => {
+      setLabelsOpen(false);
+      setAddingLabel(false);
+      setEditingLabelId(null);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        !labelPopoverRef.current?.contains(target) &&
+        !labelPopPanelRef.current?.contains(target)
+      ) {
+        close();
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+        labelTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [labelsOpen, addingLabel, editingLabelId, labelsData?.items.length]);
 
   useEffect(() => {
     setOffset(0);
@@ -264,20 +375,20 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
 
   useEffect(() => {
     if (!data) return;
-    void localMailCache.cacheMessages(data.items);
+    void localMailCache.cacheMessages(data.items).catch(() => undefined);
     const ids = new Set(data.items.map((m) => m.id));
     const wasArmed = armed.current;
     const previous = known.current;
     armed.current = false;
     known.current = ids;
-    reloadCounters();
+    syncCounters();
     if (!wasArmed || !previous) return;
     const arrived = [...ids].filter((id) => !previous.has(id));
     if (arrived.length === 0) return;
     setFresh(new Set(arrived));
     const timer = setTimeout(() => setFresh(new Set()), 1700);
     return () => clearTimeout(timer);
-  }, [data, reloadCounters]);
+  }, [data, syncCounters]);
 
   const runBulk = useCallback(
     async (action: BulkMessageAction) => {
@@ -332,6 +443,26 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
     [selection, busy, reload, syncCounters],
   );
 
+  const applyBulkLabel = useCallback(
+    async (targetLabelId: string) => {
+      if (selection.count === 0 || busy) return;
+      setBusy(true);
+      setBulkError(null);
+      try {
+        await api.bulkModifyLabel([...selection.ids], targetLabelId, "add");
+        selection.clear();
+        reload();
+        reloadLabels();
+        syncCounters();
+      } catch (e) {
+        setBulkError(e instanceof Error ? e.message : t("bulk.failed"));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [selection, busy, reload, reloadLabels, syncCounters],
+  );
+
   const toggleStar = useCallback(
     async (m: MessageSummary) => {
       setBulkError(null);
@@ -368,13 +499,36 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
 
   const markRead = useCallback(
     async (id: string, isRead: boolean, advance: boolean) => {
-      setFlagOverrides((prev) => ({ ...prev, [id]: { ...prev[id], isRead } }));
-      await api.setMessageRead(id, isRead).catch(() => undefined);
-      reloadCounters();
-      const idx = items.findIndex((m) => m.id === id);
-      if (advance && isRead && items.length > 1) step(idx, 1);
+      setBulkError(null);
+      let prevOverride: { isRead?: boolean; starred?: boolean } | undefined;
+      setFlagOverrides((prev) => {
+        prevOverride = prev[id];
+        return { ...prev, [id]: { ...prev[id], isRead } };
+      });
+      try {
+        await api.setMessageRead(id, isRead);
+        syncCounters();
+        const idx = items.findIndex((m) => m.id === id);
+        if (advance && isRead && items.length > 1) step(idx, 1);
+      } catch (e) {
+        setFlagOverrides((prev) => {
+          const next = { ...prev };
+          if (prevOverride) next[id] = prevOverride;
+          else delete next[id];
+          return next;
+        });
+        setBulkError(e instanceof Error ? e.message : t("common.updateFail"));
+      }
     },
-    [items, reloadCounters, step],
+    [items, syncCounters, step],
+  );
+
+  const handleMarkedRead = useCallback(
+    (msgId: string) => {
+      setFlagOverrides((prev) => ({ ...prev, [msgId]: { ...prev[msgId], isRead: true } }));
+      syncCounters();
+    },
+    [syncCounters],
   );
 
   useEffect(() => {
@@ -409,28 +563,20 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
   }, [wide, openCompose, reload, outbox, syncCounters]);
 
   useEffect(() => {
-    if (!wide) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       if (document.querySelector(".palette, .modal")) return;
-      if (e.key === "Escape" && selection.count > 0) {
-        e.preventDefault();
-        selection.clear();
-        return;
-      }
       const el = document.activeElement;
       if (
         el instanceof HTMLInputElement ||
         el instanceof HTMLTextAreaElement ||
-        el instanceof HTMLSelectElement
+        el instanceof HTMLSelectElement ||
+        (el instanceof HTMLElement && (el.isContentEditable || Boolean(el.closest(".compose-win"))))
       )
         return;
-      if (items.length === 0) return;
-      const idx = items.findIndex((m) => m.id === openId);
-      const key = e.key.toLowerCase();
-      if (key === "j" || key === "k") {
+      if (e.key === "Escape" && selection.count > 0) {
         e.preventDefault();
-        step(idx, key === "j" ? 1 : -1);
+        selection.clear();
         return;
       }
       if (e.key === "Escape" && openId) {
@@ -438,9 +584,17 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
         openMessage(null);
         return;
       }
+      const key = e.key.toLowerCase();
       if (key === "c") {
         e.preventDefault();
         launchCompose();
+        return;
+      }
+      if (items.length === 0) return;
+      const idx = items.findIndex((m) => m.id === openId);
+      if (key === "j" || key === "k") {
+        e.preventDefault();
+        step(idx, key === "j" ? 1 : -1);
         return;
       }
       if ((key === "x" || key === "s") && openId) {
@@ -460,11 +614,15 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [wide, items, openId, step, openMessage, markRead, selection, toggleStar, launchCompose]);
+  }, [items, openId, step, openMessage, markRead, selection, toggleStar, launchCompose]);
 
   useEffect(() => {
     if (!openId) return;
-    document.querySelector(`[data-msg-id="${openId}"]`)?.scrollIntoView({ block: "nearest" });
+    const escaped =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(openId)
+        : openId.replace(/["\\]/g, "\\$&");
+    document.querySelector(`[data-msg-id="${escaped}"]`)?.scrollIntoView({ block: "nearest" });
   }, [openId]);
 
   const total = data?.total ?? 0;
@@ -478,12 +636,21 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
   const labelsControl = (
     <div className="label-popover-wrap" ref={labelPopoverRef}>
       <button
+        ref={labelTriggerRef}
         type="button"
         className={`small label-trigger${activeLabel ? " is-active" : ""}`}
         aria-expanded={labelsOpen}
         aria-haspopup="dialog"
         style={activeLabel ? labelChipStyle(activeLabel.color) : undefined}
-        onClick={() => setLabelsOpen((o) => !o)}
+        onClick={() => {
+          setLabelsOpen((o) => {
+            if (o) {
+              setAddingLabel(false);
+              setEditingLabelId(null);
+            }
+            return !o;
+          });
+        }}
       >
         {activeLabel ? (
           <span className="label-dot" aria-hidden="true" style={{ background: activeLabel.color }} />
@@ -494,99 +661,223 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
         <IconChevronDown size={13} />
       </button>
 
-      {labelsOpen ? (
-        <div className="label-pop" role="dialog" aria-label={t("labels.title")}>
-          <button
-            type="button"
-            className={`label-pop-item${labelId === null ? " active" : ""}`}
-            onClick={() => {
-              setLabelId(null);
-              setLabelsOpen(false);
-            }}
-          >
-            <span>{t("labels.all")}</span>
-          </button>
-
-          {(labelsData?.items ?? []).map((lbl) => (
-            <button
-              key={lbl.id}
-              type="button"
-              className={`label-pop-item${labelId === lbl.id ? " active" : ""}`}
-              style={labelId === lbl.id ? labelChipStyle(lbl.color) : undefined}
-              onClick={() => {
-                setLabelId(labelId === lbl.id ? null : lbl.id);
-                setLabelsOpen(false);
+      {labelsOpen && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              ref={labelPopPanelRef}
+              className="label-pop"
+              role="dialog"
+              aria-label={t("labels.title")}
+              style={{
+                ...(labelPopStyle ?? {
+                  position: "fixed",
+                  top: 0,
+                  left: 0,
+                  right: "auto",
+                  bottom: "auto",
+                  zIndex: 1200,
+                }),
+                visibility: labelPopStyle ? "visible" : "hidden",
               }}
             >
-              <span className="label-dot" aria-hidden="true" style={{ background: lbl.color }} />
-              <span className="label-pop-name">{lbl.name}</span>
-              {(lbl.messageCount ?? 0) > 0 ? (
-                <span className="faint" style={{ fontSize: 11, marginLeft: "auto" }}>
-                  {lbl.messageCount}
-                </span>
-              ) : null}
-            </button>
-          ))}
-
-          <div className="label-pop-foot">
-            {addingLabel ? (
-              <div className="stack" style={{ gap: 6 }}>
-                <input
-                  type="text"
-                  value={newLabelName}
-                  onChange={(e) => setNewLabelName(e.target.value)}
-                  placeholder={t("labels.namePlaceholder")}
-                  maxLength={48}
-                  style={{ minHeight: 34, padding: "5px 8px", fontSize: 13 }}
-                />
-                <div className="row spread" style={{ gap: 6 }}>
-                  <div className="row" style={{ gap: 4 }}>
-                    {LABEL_COLORS.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        aria-label={c}
-                        className={`color-swatch${newLabelColor === c ? " active" : ""}`}
-                        style={{ background: c }}
-                        onClick={() => setNewLabelColor(c)}
-                      />
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    className="small primary"
-                    disabled={!newLabelName.trim()}
-                    onClick={() => {
-                      const name = newLabelName.trim();
-                      if (!name) return;
-                      void api
-                        .createLabel({ name, color: newLabelColor })
-                        .then(() => {
-                          setNewLabelName("");
-                          setAddingLabel(false);
-                          reloadLabels();
-                        })
-                        .catch((err: unknown) =>
-                          setBulkError(err instanceof Error ? err.message : t("common.saveFail")),
-                        );
-                    }}
-                  >
-                    {t("labels.create")}
-                  </button>
-                </div>
-              </div>
-            ) : (
               <button
                 type="button"
-                className="ghost small block"
-                onClick={() => setAddingLabel(true)}
+                className={`label-pop-item${labelId === null ? " active" : ""}`}
+                onClick={() => {
+                  selectLabel(null);
+                  setLabelsOpen(false);
+                  setEditingLabelId(null);
+                }}
               >
-                {t("labels.new")}
+                <span>{t("labels.all")}</span>
               </button>
-            )}
-          </div>
-        </div>
-      ) : null}
+
+              {(labelsData?.items ?? []).map((lbl) =>
+                editingLabelId === lbl.id ? (
+                  <div key={lbl.id} className="stack" style={{ gap: 6, padding: "4px 2px" }}>
+                    <input
+                      type="text"
+                      value={editLabelName}
+                      onChange={(e) => setEditLabelName(e.target.value)}
+                      placeholder={t("labels.namePlaceholder")}
+                      maxLength={48}
+                      style={{ minHeight: 34, padding: "5px 8px", fontSize: 13 }}
+                    />
+                    <div className="row" style={{ gap: 4 }}>
+                      {LABEL_COLORS.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          aria-label={c}
+                          className={`color-swatch${editLabelColor === c ? " active" : ""}`}
+                          style={{ background: c }}
+                          onClick={() => setEditLabelColor(c)}
+                        />
+                      ))}
+                    </div>
+                    <div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
+                      <button
+                        type="button"
+                        className="ghost small"
+                        disabled={labelBusy}
+                        onClick={() => setEditingLabelId(null)}
+                      >
+                        {t("common.cancel")}
+                      </button>
+                      <button
+                        type="button"
+                        className="small primary"
+                        disabled={labelBusy || !editLabelName.trim()}
+                        onClick={() => {
+                          const name = editLabelName.trim();
+                          if (!name || labelBusy) return;
+                          setLabelBusy(true);
+                          setBulkError(null);
+                          void api
+                            .updateLabel(lbl.id, { name, color: editLabelColor })
+                            .then(() => {
+                              setEditingLabelId(null);
+                              reloadLabels();
+                              reload();
+                            })
+                            .catch((err: unknown) =>
+                              setBulkError(err instanceof Error ? err.message : t("common.saveFail")),
+                            )
+                            .finally(() => setLabelBusy(false));
+                        }}
+                      >
+                        {t("common.save")}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div key={lbl.id} className="row" style={{ gap: 2 }}>
+                    <button
+                      type="button"
+                      className={`label-pop-item${labelId === lbl.id ? " active" : ""}`}
+                      style={{
+                        width: "auto",
+                        flex: 1,
+                        minWidth: 0,
+                        ...(labelId === lbl.id ? labelChipStyle(lbl.color) : {}),
+                      }}
+                      onClick={() => {
+                        selectLabel(labelId === lbl.id ? null : lbl.id);
+                        setLabelsOpen(false);
+                        setEditingLabelId(null);
+                      }}
+                    >
+                      <span className="label-dot" aria-hidden="true" style={{ background: lbl.color }} />
+                      <span className="label-pop-name">{lbl.name}</span>
+                      {(lbl.messageCount ?? 0) > 0 ? (
+                        <span className="faint" style={{ fontSize: 11, marginLeft: "auto" }}>
+                          {lbl.messageCount}
+                        </span>
+                      ) : null}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost small"
+                      style={{ padding: "0 6px", minHeight: 30, flexShrink: 0 }}
+                      aria-label={`${t("labels.manage")}: ${lbl.name}`}
+                      title={lbl.name}
+                      disabled={labelBusy}
+                      onClick={() => {
+                        setAddingLabel(false);
+                        setEditingLabelId(lbl.id);
+                        setEditLabelName(lbl.name);
+                        setEditLabelColor(lbl.color);
+                      }}
+                    >
+                      <IconCompose size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost small"
+                      style={{ padding: "0 6px", minHeight: 30, flexShrink: 0 }}
+                      aria-label={`${t("common.delete")}: ${lbl.name}`}
+                      title={t("common.delete")}
+                      disabled={labelBusy}
+                      onClick={() => {
+                        setLabelsOpen(false);
+                        setAddingLabel(false);
+                        setEditingLabelId(null);
+                        setDeletingLabel({ id: lbl.id, name: lbl.name });
+                      }}
+                    >
+                      <IconTrash size={13} />
+                    </button>
+                  </div>
+                ),
+              )}
+
+              <div className="label-pop-foot">
+                {addingLabel ? (
+                  <div className="stack" style={{ gap: 6 }}>
+                    <input
+                      type="text"
+                      value={newLabelName}
+                      onChange={(e) => setNewLabelName(e.target.value)}
+                      placeholder={t("labels.namePlaceholder")}
+                      maxLength={48}
+                      style={{ minHeight: 34, padding: "5px 8px", fontSize: 13 }}
+                    />
+                    <div className="row spread" style={{ gap: 6 }}>
+                      <div className="row" style={{ gap: 4 }}>
+                        {LABEL_COLORS.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            aria-label={c}
+                            className={`color-swatch${newLabelColor === c ? " active" : ""}`}
+                            style={{ background: c }}
+                            onClick={() => setNewLabelColor(c)}
+                          />
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="small primary"
+                        disabled={labelBusy || !newLabelName.trim()}
+                        onClick={() => {
+                          const name = newLabelName.trim();
+                          if (!name || labelBusy) return;
+                          setLabelBusy(true);
+                          setBulkError(null);
+                          void api
+                            .createLabel({ name, color: newLabelColor })
+                            .then(() => {
+                              setNewLabelName("");
+                              setAddingLabel(false);
+                              reloadLabels();
+                            })
+                            .catch((err: unknown) =>
+                              setBulkError(err instanceof Error ? err.message : t("common.saveFail")),
+                            )
+                            .finally(() => setLabelBusy(false));
+                        }}
+                      >
+                        {t("labels.create")}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="ghost small block"
+                    onClick={() => {
+                      setEditingLabelId(null);
+                      setAddingLabel(true);
+                    }}
+                  >
+                    {t("labels.new")}
+                  </button>
+                )}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 
@@ -594,7 +885,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
     <>
       {loading && !data && <SkeletonList rows={6} />}
 
-      {data && data.items.length === 0 && (
+      {data && items.length === 0 && (
         <EmptyState
           art={scope ? "search" : "mailbox"}
           title={t(scope ? "inbox.noMatch" : "inbox.empty")}
@@ -605,7 +896,6 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
                 type="button"
                 className="small"
                 onClick={() => {
-                  setQ("");
                   setSearch("");
                   setCategory(null);
                   setLabelId(null);
@@ -623,22 +913,24 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
         />
       )}
 
-      {data && data.items.length > 0 && (
+      {data && items.length > 0 && (
         <>
           <div>
-            {selection.count > 0 ? (
+            {selection.count > 0 || !belowDesktop ? (
               <BulkBar
                 count={selection.count}
                 allSelected={selection.allSelected}
                 someSelected={selection.count > 0}
                 busy={busy}
                 view={view}
+                labels={labelsData?.items}
+                onApplyLabel={(targetLabelId) => void applyBulkLabel(targetLabelId)}
                 onToggleAll={selection.toggleAll}
                 onAction={(action) => void runBulk(action)}
                 onDelete={() => setConfirmDelete(true)}
               />
             ) : null}
-            <ul className={`msg-list ${localStorage.getItem("mailvault-density") === "compact" ? "compact" : ""}`}>
+            <ul className={`msg-list${density === "compact" ? " compact" : ""}`}>
               {items.map((m, i) => (
                 <Fragment key={m.id}>
                   {daySeparator(items[i - 1]?.receivedAt, m.receivedAt)}
@@ -647,17 +939,39 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
                     m={m}
                     swipe={!wide}
                     onSwipeArchive={() => {
-                      void api.bulkMessages([m.id], BulkMessageAction.Archive).then(() => {
-                        reload();
-                        reloadCounters();
-                      });
-                    }}
-                    onSwipeRead={() => {
+                      setBulkError(null);
                       void api
-                        .bulkMessages([m.id], m.isRead ? BulkMessageAction.Unread : BulkMessageAction.Read)
+                        .bulkMessages([m.id], BulkMessageAction.Archive)
                         .then(() => {
                           reload();
-                          reloadCounters();
+                          syncCounters();
+                        })
+                        .catch((e: unknown) => {
+                          setBulkError(e instanceof Error ? e.message : t("bulk.failed"));
+                        });
+                    }}
+                    onSwipeRead={() => {
+                      setBulkError(null);
+                      const nextRead = !m.isRead;
+                      let prevOverride: { isRead?: boolean; starred?: boolean } | undefined;
+                      setFlagOverrides((prev) => {
+                        prevOverride = prev[m.id];
+                        return { ...prev, [m.id]: { ...prev[m.id], isRead: nextRead } };
+                      });
+                      void api
+                        .bulkMessages([m.id], nextRead ? BulkMessageAction.Read : BulkMessageAction.Unread)
+                        .then(() => {
+                          reload();
+                          syncCounters();
+                        })
+                        .catch((e: unknown) => {
+                          setFlagOverrides((prev) => {
+                            const next = { ...prev };
+                            if (prevOverride) next[m.id] = prevOverride;
+                            else delete next[m.id];
+                            return next;
+                          });
+                          setBulkError(e instanceof Error ? e.message : t("bulk.failed"));
                         });
                     }}
                     scoped={scoped}
@@ -727,6 +1041,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
               selectView("sent");
               reload();
               outbox.reload();
+              syncCounters();
               if (wide) openMessage(outcome.id);
             }}
           />
@@ -751,7 +1066,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
                   .then(() => {
                     setUndoToastNotice(t("trash.restoredToast"));
                     reload();
-                    reloadCounters();
+                    syncCounters();
                   })
                   .catch((e: unknown) =>
                     setBulkError(e instanceof Error ? e.message : t("bulk.failed")),
@@ -784,13 +1099,6 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
         view={view}
         onView={selectView}
         counters={counters}
-        q={q}
-        onQ={setQ}
-        search={search}
-        onSearch={setSearch}
-        mailboxes={mailboxes}
-        domainId={domainId}
-        aliasId={aliasId}
         grouped={grouped}
         onGrouped={(next) => {
           setGrouped(next);
@@ -801,20 +1109,22 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
           reloadLabels();
         }}
         onMarkAllRead={() => {
+          setBulkError(null);
           void api
             .markAllRead({
               filter: "unread",
               domainId,
               aliasId,
-              q: (search || q).trim() || undefined,
+              q: search.trim() || undefined,
             })
             .then(() => {
               reload();
-              reloadCounters();
+              syncCounters();
+            })
+            .catch((e: unknown) => {
+              setBulkError(e instanceof Error ? e.message : t("common.updateFail"));
             });
         }}
-        mailboxPicker={!wide}
-        hideFolderTabs={wide}
         labelsSlot={labelsControl}
       />
 
@@ -826,7 +1136,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
             role="tab"
             aria-selected={category === null}
             className={`cat-tab${category === null ? " active" : ""}`}
-            onClick={() => setCategory(null)}
+            onClick={() => selectCategory(null)}
           >
             <span>{t("inbox.all")}</span>
           </button>
@@ -839,7 +1149,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
                 role="tab"
                 aria-selected={category === cat.key}
                 className={`cat-tab${category === cat.key ? " active" : ""}`}
-                onClick={() => setCategory(cat.key)}
+                onClick={() => selectCategory(cat.key)}
               >
                 <span>{t(cat.label)}</span>
                 {cUnread > 0 ? <span className="pill accent" style={{ marginLeft: 6 }}>{cUnread}</span> : null}
@@ -865,7 +1175,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
         </div>
       ) : null}
 
-      <ScheduledStrip refreshKey={scheduledNonce} />
+      <ScheduledStrip refreshKey={scheduledNonce} onError={setBulkError} />
 
       {wide && openId ? (
         <div className="inbox-split has-open" ref={splitRef}>
@@ -878,15 +1188,16 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
                 onClose={() => openMessage(null)}
                 onOpenMessage={openMessage}
                 onRead={(id) => void markRead(id, true, true)}
+                onMarkedRead={handleMarkedRead}
                 onDeleted={() => {
                   reload();
-                  reloadCounters();
+                  syncCounters();
                 }}
                 onTrashed={(trashedId) => {
                   setUndoTrashIds([trashedId]);
                   setUndoToastNotice(null);
                   reload();
-                  reloadCounters();
+                  syncCounters();
                 }}
               />
             </Suspense>
@@ -901,12 +1212,39 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
           type="button"
           className="mobile-compose-fab"
           onClick={launchCompose}
-          disabled={outbox.aliases.length === 0}
           title={outbox.aliases.length === 0 ? t("composer.noAliases") : t("inbox.compose")}
         >
           <IconCompose size={18} />
           <span>{t("inbox.compose")}</span>
         </button>
+      ) : null}
+
+      {deletingLabel ? (
+        <ConfirmDialog
+          title={`${t("common.delete")}: ${deletingLabel.name}`}
+          confirmLabel={t("common.delete")}
+          description={deletingLabel.name}
+          onConfirm={() => {
+            if (labelBusy) return;
+            const target = deletingLabel;
+            setLabelBusy(true);
+            setBulkError(null);
+            void api
+              .deleteLabel(target.id)
+              .then(() => {
+                setDeletingLabel(null);
+                if (labelId === target.id) selectLabel(null);
+                reloadLabels();
+                reload();
+              })
+              .catch((e: unknown) => {
+                setDeletingLabel(null);
+                setBulkError(e instanceof Error ? e.message : t("common.deleteFail"));
+              })
+              .finally(() => setLabelBusy(false));
+          }}
+          onClose={() => setDeletingLabel(null)}
+        />
       ) : null}
 
       {confirmDelete && selection.count > 0 && (
@@ -930,7 +1268,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
               .then(() => {
                 setConfirmEmptyTrash(false);
                 reload();
-                reloadCounters();
+                syncCounters();
               })
               .catch((e: unknown) =>
                 setBulkError(e instanceof Error ? e.message : t("common.deleteFail")),
@@ -944,8 +1282,21 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
   );
 }
 
-function ScheduledStrip({ refreshKey = 0 }: { refreshKey?: number }) {
+function ScheduledStrip({
+  refreshKey = 0,
+  onError,
+}: {
+  refreshKey?: number;
+  onError?: (msg: string | null) => void;
+}) {
   const { data, reload } = useAsync(() => api.scheduledList(), [refreshKey]);
+
+  useEffect(() => {
+    const onChanged = () => reload();
+    window.addEventListener("mailvault:scheduled-changed", onChanged);
+    return () => window.removeEventListener("mailvault:scheduled-changed", onChanged);
+  }, [reload]);
+
   if (!data || data.items.length === 0) return null;
   return (
     <div className="banner" style={{ marginTop: 10 }}>
@@ -957,7 +1308,13 @@ function ScheduledStrip({ refreshKey = 0 }: { refreshKey?: number }) {
             type="button"
             className="ghost small"
             onClick={() => {
-              void api.cancelScheduled(item.id).then(reload);
+              onError?.(null);
+              void api
+                .cancelScheduled(item.id)
+                .then(reload)
+                .catch((e: unknown) => {
+                  onError?.(e instanceof Error ? e.message : t("common.updateFail"));
+                });
             }}
           >
             {t("inbox.scheduledCancel", { subject: item.subject || item.to || "" })}

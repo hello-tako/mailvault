@@ -38,7 +38,7 @@ import {
 } from "../db/messages";
 import { dismissNudge, listFollowUpNudges } from "../db/nudges";
 import { getRsvpForMessage } from "../db/calendar";
-import { snoozeMessage, unsnoozeMessage } from "../db/snooze";
+import { snoozeMessage, unsnoozeMessage, unsnoozeMessages } from "../db/snooze";
 import { bumpMessagesSync } from "../db/sync";
 import { AppError, notFound } from "../lib/errors";
 import { log } from "../lib/logging";
@@ -96,6 +96,7 @@ type BulkFlagAction = Exclude<
   | typeof BulkMessageAction.Untrash
   | typeof BulkMessageAction.Spam
   | typeof BulkMessageAction.NotSpam
+  | typeof BulkMessageAction.Unsnooze
 >;
 
 const FLAG_ACTIONS: Record<BulkFlagAction, [FlagColumn, 0 | 1]> = {
@@ -231,6 +232,11 @@ export const messagesRoute = new Hono<AppEnv>()
       const isSpam = action === BulkMessageAction.Spam;
       const affected = await setMessagesSpam(c.env.DB, ids, isSpam);
       log.info("messages_bulk_spam", { actor: actorOf(c).email, isSpam, count: affected });
+      return c.json({ action, affected, r2ObjectsRemoved: 0 } satisfies BulkMessageResult);
+    }
+    if (action === BulkMessageAction.Unsnooze) {
+      const affected = await unsnoozeMessages(c.env.DB, ids);
+      log.info("messages_bulk_unsnooze", { actor: actorOf(c).email, count: affected });
       return c.json({ action, affected, r2ObjectsRemoved: 0 } satisfies BulkMessageResult);
     }
     const [column, value] = FLAG_ACTIONS[action];

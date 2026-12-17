@@ -117,10 +117,17 @@ export function AuthPortal({
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
+  const [emailSent, setEmailSent] = useState(true);
+  const [resendBusy, setResendBusy] = useState(false);
+  const [resendFeedback, setResendFeedback] = useState<{
+    tone: "ok" | "warn" | "error";
+    text: string;
+  } | null>(null);
   const [forgotSentTo, setForgotSentTo] = useState<string | null>(null);
   const [resetDone, setResetDone] = useState(false);
 
@@ -169,8 +176,13 @@ export function AuthPortal({
   function switchMode(next: AuthMode) {
     setMode(next);
     setError(null);
+    setRegisteredEmail(null);
+    setEmailSent(true);
+    setResendFeedback(null);
     setForgotSentTo(null);
     setResetDone(false);
+    setShowPassword(false);
+    setShowConfirmPassword(false);
     const suffix = authQuerySuffix();
     if (next === "login") navigate(`/login${suffix}`);
     else if (next === "register") navigate(`/register${suffix}`);
@@ -201,16 +213,48 @@ export function AuthPortal({
     setError(null);
     try {
       const cleanEmail = email.trim();
-      await api.saasRegister({
+      const res = await api.saasRegister({
         email: cleanEmail,
         password,
         workspaceName: workspaceName.trim() || undefined,
       });
+      setEmailSent((res as { verificationEmailSent?: boolean }).verificationEmailSent !== false);
+      setResendFeedback(null);
       setRegisteredEmail(cleanEmail);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : t("common.error"));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleResendVerification() {
+    if (resendBusy) return;
+    setResendBusy(true);
+    setResendFeedback(null);
+    try {
+      const res = await api.saasResendVerification();
+      if (res.alreadyVerified) {
+        setEmailSent(true);
+        setResendFeedback({ tone: "ok", text: t("auth.resendVerifyAlready") });
+      } else if (res.cooldown) {
+        setResendFeedback({ tone: "warn", text: t("auth.resendVerifyCooldown") });
+      } else if (res.sent) {
+        setEmailSent(true);
+        setResendFeedback({ tone: "ok", text: t("auth.resendVerifySent") });
+      } else {
+        setResendFeedback({
+          tone: "error",
+          text: "Could not send the verification email yet. Please try again shortly.",
+        });
+      }
+    } catch (err) {
+      setResendFeedback({
+        tone: "error",
+        text: err instanceof ApiClientError ? err.message : t("common.error"),
+      });
+    } finally {
+      setResendBusy(false);
     }
   }
 
@@ -394,22 +438,32 @@ export function AuthPortal({
             ) : verifyState === "ok" ? (
               <>
                 <div className="banner ok">{t("auth.verifySuccess")}</div>
-                <button
-                  type="button"
-                  className="primary block"
-                  onClick={() => {
-                    const chosenPlan = consumePlanIntent();
-                    onAuthenticated(
-                      chosenPlan ? `/console/billing?plan=${chosenPlan}` : nextIntent || "/onboarding",
-                    );
-                  }}
-                >
-                  {t("auth.continueToSetup")}
-                </button>
+                {session?.authenticated ? (
+                  <button
+                    type="button"
+                    className="primary block"
+                    onClick={() => {
+                      const chosenPlan = consumePlanIntent();
+                      onAuthenticated(
+                        chosenPlan ? `/console/billing?plan=${chosenPlan}` : nextIntent || "/onboarding",
+                      );
+                    }}
+                  >
+                    {t("auth.continueToSetup")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary block"
+                    onClick={() => switchMode("login")}
+                  >
+                    {t("auth.backToLogin")}
+                  </button>
+                )}
               </>
             ) : (
               <>
-                <div className="banner error">{verifyError ?? t("auth.verifyFailed")}</div>
+                <div className="banner error" role="alert">{verifyError ?? t("auth.verifyFailed")}</div>
                 <button
                   type="button"
                   className="primary block"
@@ -432,44 +486,101 @@ export function AuthPortal({
             <form onSubmit={(e) => void handleReset(e)} className="stack">
               <div className="field">
                 <label htmlFor="auth-new-pw">{t("auth.newPassword")}</label>
-                <input
-                  id="auth-new-pw"
-                  type="password"
-                  required
-                  minLength={8}
-                  autoComplete="new-password"
-                  placeholder="••••••••"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                />
+                <div className="pw-wrap">
+                  <input
+                    id="auth-new-pw"
+                    type={showPassword ? "text" : "password"}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    placeholder="••••••••"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="pw-toggle"
+                    aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
+                    onClick={() => setShowPassword((v) => !v)}
+                  >
+                    {showPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                  </button>
+                </div>
               </div>
               <div className="field">
                 <label htmlFor="auth-confirm-pw">{t("auth.confirmPassword")}</label>
-                <input
-                  id="auth-confirm-pw"
-                  type="password"
-                  required
-                  minLength={8}
-                  autoComplete="new-password"
-                  placeholder="••••••••"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                />
+                <div className="pw-wrap">
+                  <input
+                    id="auth-confirm-pw"
+                    type={showConfirmPassword ? "text" : "password"}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    placeholder="••••••••"
+                    value={confirmPassword}
+                    aria-invalid={Boolean(confirmPassword && newPassword !== confirmPassword) || undefined}
+                    aria-describedby={
+                      confirmPassword && newPassword !== confirmPassword
+                        ? "auth-confirm-pw-err"
+                        : undefined
+                    }
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="pw-toggle"
+                    aria-label={showConfirmPassword ? t("auth.hidePassword") : t("auth.showPassword")}
+                    onClick={() => setShowConfirmPassword((v) => !v)}
+                  >
+                    {showConfirmPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                  </button>
+                </div>
+                {confirmPassword && newPassword !== confirmPassword ? (
+                  <div className="field-problem" id="auth-confirm-pw-err" role="alert">
+                    {t("auth.passwordMismatch")}
+                  </div>
+                ) : null}
               </div>
-              {error ? <div className="banner error">{error}</div> : null}
-              <button type="submit" className="primary block" disabled={busy || newPassword.length < 8}>
+              {error ? <div className="banner error" role="alert">{error}</div> : null}
+              <button
+                type="submit"
+                className="primary block"
+                disabled={
+                  busy ||
+                  newPassword.length < 8 ||
+                  !confirmPassword ||
+                  newPassword !== confirmPassword
+                }
+              >
                 {busy ? t("common.working") : t("auth.resetSubmit")}
               </button>
             </form>
           )
         ) : registeredEmail ? (
           <div className="stack">
-            <div className="banner ok">
-              <span className="row" style={{ gap: 8 }}>
-                <IconCheckCircle size={18} />
-                <span>{t("auth.registerSuccessBody", { email: registeredEmail })}</span>
-              </span>
-            </div>
+            {emailSent ? (
+              <div className="banner ok">
+                <span className="row" style={{ gap: 8 }}>
+                  <IconCheckCircle size={18} />
+                  <span>{t("auth.registerSuccessBody", { email: registeredEmail })}</span>
+                </span>
+              </div>
+            ) : (
+              <div className="banner warn" role="alert">
+                <span>
+                  {t("auth.registerSuccessTitle")}. We could not send the verification email to{" "}
+                  {registeredEmail} yet. Click “{t("auth.resendVerifyBtn")}” below to try again.
+                </span>
+              </div>
+            )}
+            {resendFeedback ? (
+              <div
+                className={`banner ${resendFeedback.tone}`}
+                role={resendFeedback.tone === "ok" ? "status" : "alert"}
+              >
+                {resendFeedback.text}
+              </div>
+            ) : null}
             <button
               type="button"
               className="primary block"
@@ -481,6 +592,17 @@ export function AuthPortal({
               }}
             >
               {t("auth.continueToSetup")}
+            </button>
+            <button
+              type="button"
+              className="block"
+              disabled={resendBusy}
+              onClick={() => void handleResendVerification()}
+            >
+              {resendBusy ? t("common.working") : t("auth.resendVerifyBtn")}
+            </button>
+            <button type="button" className="ghost small" onClick={() => switchMode("login")}>
+              {t("auth.backToLogin")}
             </button>
           </div>
         ) : mode === "forgot" ? (
@@ -505,7 +627,7 @@ export function AuthPortal({
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </div>
-              {error ? <div className="banner error">{error}</div> : null}
+              {error ? <div className="banner error" role="alert">{error}</div> : null}
               <button type="submit" className="primary block" disabled={busy || !email.trim()}>
                 {busy ? t("common.working") : t("auth.forgotSubmit")}
               </button>

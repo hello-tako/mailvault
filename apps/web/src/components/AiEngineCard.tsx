@@ -3,6 +3,8 @@ import type { AiGenerationMode } from "@mailvault/shared";
 import { api, ApiClientError } from "../lib/api";
 import { t } from "../lib/i18n";
 import { useAsync } from "../lib/useAsync";
+import { IconEye, IconEyeOff } from "./Icons";
+import { ErrorBanner, Loading } from "./ui";
 
 type Banner = { tone: "ok" | "error"; text: string } | null;
 
@@ -13,16 +15,18 @@ type ProbeReport = {
 };
 
 export function AiEngineCard() {
-  const { data, reload } = useAsync(() => api.aiStatus(), []);
+  const { data, loading, error, reload } = useAsync(() => api.aiStatus(), []);
   const [generationMode, setGenerationMode] = useState<AiGenerationMode>("parallel");
   const [fptBaseUrl, setFptBaseUrl] = useState("https://token-api.fpt.ai/v1");
   const [fptModel, setFptModel] = useState("DeepSeek-V4.1-Flash-1214");
   const [fptApiKey, setFptApiKey] = useState("");
+  const [showFptKey, setShowFptKey] = useState(false);
   const [decisionEnabled, setDecisionEnabled] = useState(true);
   const [autoTriageInbound, setAutoTriageInbound] = useState(true);
   const [typesafeBaseUrl, setTypesafeBaseUrl] = useState("https://api.typesafe.ai/v1/systemone");
   const [typesafeModel, setTypesafeModel] = useState("jev-latest");
   const [typesafeApiKey, setTypesafeApiKey] = useState("");
+  const [showTypesafeKey, setShowTypesafeKey] = useState(false);
   const [probe, setProbe] = useState<ProbeReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
@@ -67,6 +71,26 @@ export function AiEngineCard() {
     }
   }
 
+  async function clearKey(which: "fpt" | "typesafe") {
+    if (busy) return;
+    setBusy(true);
+    setBanner(null);
+    try {
+      await api.updateAiConfig(which === "fpt" ? { fptApiKey: "" } : { typesafeApiKey: "" });
+      if (which === "fpt") setFptApiKey("");
+      else setTypesafeApiKey("");
+      setBanner({ tone: "ok", text: t("ai.savedOk") });
+      reload();
+    } catch (err) {
+      setBanner({
+        tone: "error",
+        text: err instanceof ApiClientError ? err.message : t("common.error"),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function testEngines() {
     setBusy(true);
     setBanner(null);
@@ -89,6 +113,25 @@ export function AiEngineCard() {
       <p className="muted" style={{ marginTop: 0 }}>
         {t("ai.cardIntro")}
       </p>
+
+      {loading && !data ? (
+        <Loading />
+      ) : error && !data ? (
+        <div className="stack" style={{ gap: 10 }}>
+          <ErrorBanner message={error} />
+          <div>
+            <button type="button" className="small" onClick={reload}>
+              {t("common.retry")}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {error ? (
+            <div style={{ marginBottom: 12 }}>
+              <ErrorBanner message={error} />
+            </div>
+          ) : null}
 
       <div className="row wrap" style={{ gap: 8, marginBottom: 12 }}>
         <span className={`pill ${data?.workersAiAvailable ? "ready" : "neutral"}`}>
@@ -143,18 +186,41 @@ export function AiEngineCard() {
             <option value="gemma-4-26B-A4B-it">Gemma 4 26B A4B (Fast Vietnam VLM)</option>
             <option value="Qwen3.8-27B">Qwen 3.8 27B (Vietnam 262K Context)</option>
           </datalist>
-          <input
-            type="password"
-            aria-label={t("ai.fptKeyLabel")}
-            placeholder={
-              data?.fptKeyHint
-                ? `${t("ai.fptKeyLabel")} (${data.fptKeyHint})`
-                : t("ai.fptKeyLabel")
-            }
-            value={fptApiKey}
-            onChange={(e) => setFptApiKey(e.target.value)}
-            style={{ flex: 1, minWidth: 190 }}
-          />
+          <div className="row" style={{ flex: 1, minWidth: 220, gap: 6 }}>
+            <div className="pw-wrap" style={{ flex: 1 }}>
+              <input
+                type={showFptKey ? "text" : "password"}
+                autoComplete="off"
+                aria-label={t("ai.fptKeyLabel")}
+                placeholder={
+                  data?.fptKeyHint
+                    ? `${t("ai.fptKeyLabel")} (${data.fptKeyHint})`
+                    : t("ai.fptKeyLabel")
+                }
+                value={fptApiKey}
+                onChange={(e) => setFptApiKey(e.target.value)}
+              />
+              <button
+                type="button"
+                className="pw-toggle"
+                aria-label={showFptKey ? t("auth.hidePassword") : t("auth.showPassword")}
+                onClick={() => setShowFptKey((v) => !v)}
+              >
+                {showFptKey ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+              </button>
+            </div>
+            {data?.fptConfigured ? (
+              <button
+                type="button"
+                className="ghost small"
+                disabled={busy}
+                aria-label={`Clear ${t("ai.fptKeyLabel")}`}
+                onClick={() => void clearKey("fpt")}
+              >
+                Clear
+              </button>
+            ) : null}
+          </div>
         </div>
 
         <div style={{ marginTop: 8, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
@@ -195,18 +261,41 @@ export function AiEngineCard() {
               onChange={(e) => setTypesafeModel(e.target.value)}
               style={{ minWidth: 140 }}
             />
-            <input
-              type="password"
-              aria-label={t("ai.jevKeyLabel")}
-              placeholder={
-                data?.typesafeKeyHint
-                  ? `${t("ai.jevKeyLabel")} (${data.typesafeKeyHint})`
-                  : t("ai.jevKeyLabel")
-              }
-              value={typesafeApiKey}
-              onChange={(e) => setTypesafeApiKey(e.target.value)}
-              style={{ flex: 1, minWidth: 190 }}
-            />
+            <div className="row" style={{ flex: 1, minWidth: 220, gap: 6 }}>
+              <div className="pw-wrap" style={{ flex: 1 }}>
+                <input
+                  type={showTypesafeKey ? "text" : "password"}
+                  autoComplete="off"
+                  aria-label={t("ai.jevKeyLabel")}
+                  placeholder={
+                    data?.typesafeKeyHint
+                      ? `${t("ai.jevKeyLabel")} (${data.typesafeKeyHint})`
+                      : t("ai.jevKeyLabel")
+                  }
+                  value={typesafeApiKey}
+                  onChange={(e) => setTypesafeApiKey(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="pw-toggle"
+                  aria-label={showTypesafeKey ? t("auth.hidePassword") : t("auth.showPassword")}
+                  onClick={() => setShowTypesafeKey((v) => !v)}
+                >
+                  {showTypesafeKey ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                </button>
+              </div>
+              {data?.typesafeConfigured ? (
+                <button
+                  type="button"
+                  className="ghost small"
+                  disabled={busy}
+                  aria-label={`Clear ${t("ai.jevKeyLabel")}`}
+                  onClick={() => void clearKey("typesafe")}
+                >
+                  Clear
+                </button>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>
@@ -236,6 +325,7 @@ export function AiEngineCard() {
       {banner ? (
         <div
           className={`banner ${banner.tone === "ok" ? "ok" : "error"}`}
+          role={banner.tone === "error" ? "alert" : "status"}
           style={{ marginTop: 12 }}
         >
           {banner.text}
@@ -250,6 +340,8 @@ export function AiEngineCard() {
           {t("ai.testBtn")}
         </button>
       </div>
+        </>
+      )}
     </div>
   );
 }

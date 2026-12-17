@@ -26,13 +26,8 @@ export function MessageHtml({
   fontSize?: number;
   allowRemoteImages?: boolean;
 }) {
-  const { choice } = useTheme();
-  const dark =
-    choice === "graphite" ||
-    (choice === "system" &&
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      !window.matchMedia("(prefers-color-scheme: light)").matches);
+  const { theme } = useTheme();
+  const dark = theme === "graphite";
 
   const doc = useMemo(() => {
     const csp = [

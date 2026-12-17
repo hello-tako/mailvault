@@ -674,6 +674,7 @@ export const api = {
       user: { id: string; email: string; displayName: string | null };
       workspace: { id: string; slug: string; name: string };
       expiresAt: string;
+      verificationEmailSent?: boolean;
     }>("/saas/auth/register", mutation(input)),
   saasLogin: (input: SaasLoginInput) =>
     request<{

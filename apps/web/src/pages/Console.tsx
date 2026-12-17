@@ -16,6 +16,8 @@ import {
   IconAlias,
   IconCloud,
   IconCreditCard,
+  IconEye,
+  IconEyeOff,
   IconGauge,
   IconGlobe,
   IconShieldCheck,
@@ -83,56 +85,104 @@ function ConsoleOverview({
         </Link>
       </div>
 
-      {billing.loading && fleet.loading ? (
+      {billing.error ? <ErrorBanner message={billing.error} /> : null}
+      {fleet.error ? <ErrorBanner message={fleet.error} /> : null}
+
+      {billing.loading && fleet.loading && !billing.data && !fleet.data ? (
         <SkeletonCards count={4} />
       ) : (
       <div className="kpi-grid">
         <div className="kpi-card">
           <span className="faint" style={{ fontSize: 12.5 }}>{t("console.kpiPlan")}</span>
-          <span className="kpi-value">
-            {billing.data?.effectivePlan ?? billing.data?.plan ?? session?.workspace?.plan ?? "FREE"}
-          </span>
-          <span className="pill ready" style={{ width: "fit-content" }}>
-            {billing.data?.isSelfHostedExempt
-              ? t("billing.selfHostedBadge")
-              : (billing.data?.status ?? "ACTIVE")}
-          </span>
+          {billing.loading && !billing.data ? (
+            <Loading />
+          ) : billing.error && !billing.data ? (
+            <>
+              <span className="kpi-value">{t("common.dash")}</span>
+              <span className="pill error" style={{ width: "fit-content" }}>
+                {t("status.error")}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="kpi-value">
+                {billing.data?.effectivePlan ?? billing.data?.plan ?? t("common.dash")}
+              </span>
+              {billing.data ? (
+                <span className="pill ready" style={{ width: "fit-content" }}>
+                  {billing.data.isSelfHostedExempt
+                    ? t("billing.selfHostedBadge")
+                    : billing.data.status}
+                </span>
+              ) : null}
+            </>
+          )}
         </div>
         <div className="kpi-card">
           <span className="faint" style={{ fontSize: 12.5 }}>{t("console.kpiByoc")}</span>
-          <span className="kpi-value" style={{ fontSize: 20 }}>
-            {byoc?.connected ? t("console.connected") : t("console.notReady")}
-          </span>
-          <span className="faint" style={{ fontSize: 12.5 }}>
-            {byoc?.zones?.length
-              ? t(byoc.zones.length === 1 ? "console.zonesCount" : "console.zonesCountPlural", {
-                  n: byoc.zones.length,
-                })
-              : t("console.connectHint")}
-          </span>
+          {!session ? (
+            <span className="kpi-value" style={{ fontSize: 20 }}>{t("common.dash")}</span>
+          ) : (
+            <>
+              <span className="kpi-value" style={{ fontSize: 20 }}>
+                {byoc?.connected ? t("console.connected") : t("console.notReady")}
+              </span>
+              <span className="faint" style={{ fontSize: 12.5 }}>
+                {byoc?.zones?.length
+                  ? t(byoc.zones.length === 1 ? "console.zonesCount" : "console.zonesCountPlural", {
+                      n: byoc.zones.length,
+                    })
+                  : t("console.connectHint")}
+              </span>
+            </>
+          )}
         </div>
         <div className="kpi-card">
           <span className="faint" style={{ fontSize: 12.5 }}>{t("console.kpiNode")}</span>
-          <span className="kpi-value" style={{ fontSize: 20 }}>
-            {fleet.data?.node?.currentVersion ? `v${fleet.data.node.currentVersion}` : "—"}
-          </span>
-          <span className="faint" style={{ fontSize: 12.5 }}>
-            {fleet.data?.node?.customDomain ?? t("console.noNodeYet")}
-          </span>
+          {fleet.loading && !fleet.data ? (
+            <Loading />
+          ) : fleet.error && !fleet.data ? (
+            <>
+              <span className="kpi-value" style={{ fontSize: 20 }}>{t("common.dash")}</span>
+              <span className="faint" style={{ fontSize: 12.5 }}>{t("status.error")}</span>
+            </>
+          ) : (
+            <>
+              <span className="kpi-value" style={{ fontSize: 20 }}>
+                {fleet.data?.node?.currentVersion ? `v${fleet.data.node.currentVersion}` : t("common.dash")}
+              </span>
+              <span className="faint" style={{ fontSize: 12.5 }}>
+                {fleet.data?.node?.customDomain ?? t("console.noNodeYet")}
+              </span>
+            </>
+          )}
         </div>
         <div className="kpi-card">
           <span className="faint" style={{ fontSize: 12.5 }}>{t("console.kpiQuota")}</span>
-          <span className="kpi-value" style={{ fontSize: 20 }}>
-            {t("console.perDay", { n: billing.data?.entitlements.sendsPerDayLimit ?? 50 })}
-          </span>
-          <span className="faint" style={{ fontSize: 12.5 }}>
-            {t(
-              (billing.data?.entitlements.domainsLimit ?? 1) === 1
-                ? "console.domainsCount"
-                : "console.domainsCountPlural",
-              { n: billing.data?.entitlements.domainsLimit ?? 1 },
-            )}
-          </span>
+          {billing.loading && !billing.data ? (
+            <Loading />
+          ) : billing.error && !billing.data ? (
+            <>
+              <span className="kpi-value" style={{ fontSize: 20 }}>{t("common.dash")}</span>
+              <span className="faint" style={{ fontSize: 12.5 }}>{t("status.error")}</span>
+            </>
+          ) : billing.data ? (
+            <>
+              <span className="kpi-value" style={{ fontSize: 20 }}>
+                {t("console.perDay", { n: billing.data.entitlements.sendsPerDayLimit })}
+              </span>
+              <span className="faint" style={{ fontSize: 12.5 }}>
+                {t(
+                  billing.data.entitlements.domainsLimit === 1
+                    ? "console.domainsCount"
+                    : "console.domainsCountPlural",
+                  { n: billing.data.entitlements.domainsLimit },
+                )}
+              </span>
+            </>
+          ) : (
+            <span className="kpi-value" style={{ fontSize: 20 }}>{t("common.dash")}</span>
+          )}
         </div>
       </div>
       )}
@@ -339,12 +389,14 @@ function ConsoleByoc({
         </div>
         <div className="row wrap" style={{ gap: 8 }}>
           <input
+            aria-label="Worker name"
             value={workerName}
             onChange={(e) => setWorkerName(e.target.value)}
             placeholder="mail-vault"
             style={{ flex: "1 1 160px", maxWidth: 220 }}
           />
           <input
+            aria-label="Custom domain"
             value={customDomain}
             onChange={(e) => setCustomDomain(e.target.value)}
             placeholder="mail.yourdomain.com"
@@ -395,12 +447,14 @@ function ConsoleByoc({
             <form className="stack" style={{ gap: 10 }} onSubmit={(e) => void publishRelease(e)}>
               <div className="row wrap" style={{ gap: 8 }}>
                 <input
+                  aria-label={t("cloud.releaseVer")}
                   value={releaseVer}
                   onChange={(e) => setReleaseVer(e.target.value)}
                   placeholder={t("cloud.releaseVer")}
                   style={{ maxWidth: 160 }}
                 />
                 <input
+                  aria-label={t("cloud.releaseNotes")}
                   value={releaseNotes}
                   onChange={(e) => setReleaseNotes(e.target.value)}
                   placeholder={t("cloud.releaseNotes")}
@@ -430,6 +484,7 @@ function ConsoleByoc({
             {(fleet.data?.releases?.length ?? 0) > 0 ? (
               <div className="row wrap" style={{ gap: 8 }}>
                 <select
+                  aria-label={t("cloud.releaseVer")}
                   value={rolloutVer || fleet.data!.releases[0]!.version}
                   onChange={(e) => setRolloutVer(e.target.value)}
                   style={{ width: "auto", minWidth: 160 }}
@@ -1064,6 +1119,7 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
             <input
               type="email"
               required
+              aria-label={t("cloud.inviteEmail")}
               placeholder={t("cloud.inviteEmail")}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -1071,6 +1127,7 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
             />
             <input
               type="text"
+              aria-label={t("cloud.inviteName")}
               placeholder={t("cloud.inviteName")}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -1091,7 +1148,12 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
           </form>
         ) : null}
 
-        {(members.data?.items?.length ?? 0) === 0 ? (
+        {members.error && members.data ? <ErrorBanner message={members.error} /> : null}
+        {members.loading && !members.data ? (
+          <Loading />
+        ) : members.error && !members.data ? (
+          <ErrorBanner message={members.error} />
+        ) : (members.data?.items?.length ?? 0) === 0 ? (
           <p className="muted" style={{ margin: 0 }}>{t("cloud.noMembers")}</p>
         ) : (
           <div className="table-wrap">
@@ -1211,9 +1273,11 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
 }
 
 function PasskeysCard() {
-  const { data, loading, reload } = useAsync(() => api.securityStatus(), []);
+  const { data, error, loading, reload } = useAsync(() => api.securityStatus(), []);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [removingKey, setRemovingKey] = useState<{ id: string; label: string } | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const supported = typeof window !== "undefined" && "PublicKeyCredential" in window;
 
   async function add() {
@@ -1233,18 +1297,21 @@ function PasskeysCard() {
     }
   }
 
-  async function drop(id: string) {
+  async function drop() {
+    if (!removingKey || busy) return;
     setBusy(true);
+    setRemoveError(null);
     setStatus(null);
     try {
-      await removePasskey(id);
+      await removePasskey(removingKey.id);
+      setRemovingKey(null);
+      setRemoveError(null);
       setStatus({ tone: "ok", text: t("set.passRemoved") });
       reload();
     } catch (e) {
-      setStatus({
-        tone: "error",
-        text: e instanceof ApiClientError ? e.message : e instanceof Error ? e.message : t("set.requestFailed"),
-      });
+      setRemoveError(
+        e instanceof ApiClientError ? e.message : e instanceof Error ? e.message : t("set.requestFailed"),
+      );
     } finally {
       setBusy(false);
     }
@@ -1258,9 +1325,10 @@ function PasskeysCard() {
       </div>
 
       {loading && !data ? (
-        <p className="faint" style={{ margin: 0 }}>{t("common.loading")}</p>
+        <Loading />
       ) : (
         <>
+          {error ? <ErrorBanner message={error} /> : null}
           {data && data.passkeys.length > 0 ? (
             <ul className="msg-list">
               {data.passkeys.map((p) => (
@@ -1278,19 +1346,32 @@ function PasskeysCard() {
                         {p.transports?.length ? <span>{p.transports.join(", ")}</span> : null}
                       </div>
                     </div>
-                    <button type="button" className="ghost small" disabled={busy} onClick={() => void drop(p.id)}>
+                    <button
+                      type="button"
+                      className="ghost small"
+                      disabled={busy}
+                      onClick={() => {
+                        setRemoveError(null);
+                        setRemovingKey({ id: p.id, label: p.deviceLabel || t("set.passWord") });
+                      }}
+                    >
                       {t("common.remove")}
                     </button>
                   </div>
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : !error ? (
             <div className="banner">{t("set.passNone")}</div>
-          )}
+          ) : null}
 
           {status ? (
-            <div className={`banner ${status.tone === "ok" ? "ok" : "error"}`}>{status.text}</div>
+            <div
+              className={`banner ${status.tone === "ok" ? "ok" : "error"}`}
+              role={status.tone === "error" ? "alert" : "status"}
+            >
+              {status.text}
+            </div>
           ) : null}
 
           <div className="row wrap">
@@ -1309,6 +1390,31 @@ function PasskeysCard() {
           ) : null}
         </>
       )}
+
+      {removingKey ? (
+        <ConfirmDialog
+          title={`${t("common.remove")} ${t("set.passWord").toLowerCase()}?`}
+          confirmLabel={t("common.remove")}
+          description={
+            <>
+              <div>
+                {t("common.remove")} <strong>{removingKey.label}</strong>? You will no longer be
+                able to use this passkey to authorize sensitive actions.
+              </div>
+              {removeError ? (
+                <div style={{ marginTop: 10 }}>
+                  <ErrorBanner message={removeError} />
+                </div>
+              ) : null}
+            </>
+          }
+          onConfirm={() => void drop()}
+          onClose={() => {
+            setRemovingKey(null);
+            setRemoveError(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -1330,13 +1436,23 @@ function ConsoleSecurity({
   );
   const [curPw, setCurPw] = useState("");
   const [newPw, setNewPw] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [showCurPw, setShowCurPw] = useState(false);
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
+  const pwMismatch = Boolean(confirmPw) && newPw !== confirmPw;
+
   async function handleChangePw(e: React.FormEvent) {
     e.preventDefault();
     if (newPw.length < 8) return;
+    if (newPw !== confirmPw) {
+      setErr(t("auth.passwordMismatch"));
+      return;
+    }
     setBusy(true);
     setErr(null);
     setNotice(null);
@@ -1347,6 +1463,7 @@ function ConsoleSecurity({
       });
       setCurPw("");
       setNewPw("");
+      setConfirmPw("");
       setNotice(t("console.passwordUpdated"));
       onSessionRefresh?.();
       sessionsReq.reload();
@@ -1395,30 +1512,91 @@ function ConsoleSecurity({
           <form className="row wrap" style={{ gap: 10, alignItems: "flex-end" }} onSubmit={(e) => void handleChangePw(e)}>
             <div className="field" style={{ flex: "1 1 200px" }}>
               <label htmlFor="sec-cur-pw">{t("console.currentPw")}</label>
-              <input
-                id="sec-cur-pw"
-                type="password"
-                required={hasPassword}
-                placeholder={t("console.currentPwHint")}
-                value={curPw}
-                onChange={(e) => setCurPw(e.target.value)}
-              />
+              <div className="pw-wrap">
+                <input
+                  id="sec-cur-pw"
+                  type={showCurPw ? "text" : "password"}
+                  required={hasPassword}
+                  autoComplete="current-password"
+                  placeholder={t("console.currentPwHint")}
+                  value={curPw}
+                  onChange={(e) => setCurPw(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="pw-toggle"
+                  aria-label={showCurPw ? t("auth.hidePassword") : t("auth.showPassword")}
+                  onClick={() => setShowCurPw((v) => !v)}
+                >
+                  {showCurPw ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                </button>
+              </div>
             </div>
             <div className="field" style={{ flex: "1 1 200px" }}>
               <label htmlFor="sec-new-pw">{t("auth.newPassword")}</label>
-              <input
-                id="sec-new-pw"
-                type="password"
-                required
-                minLength={8}
-                placeholder="••••••••"
-                value={newPw}
-                onChange={(e) => setNewPw(e.target.value)}
-              />
+              <div className="pw-wrap">
+                <input
+                  id="sec-new-pw"
+                  type={showNewPw ? "text" : "password"}
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  placeholder="••••••••"
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="pw-toggle"
+                  aria-label={showNewPw ? t("auth.hidePassword") : t("auth.showPassword")}
+                  onClick={() => setShowNewPw((v) => !v)}
+                >
+                  {showNewPw ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                </button>
+              </div>
             </div>
-            <button type="submit" className="primary small" disabled={busy || newPw.length < 8}>
+            <div className="field" style={{ flex: "1 1 200px" }}>
+              <label htmlFor="sec-confirm-pw">{t("auth.confirmPassword")}</label>
+              <div className="pw-wrap">
+                <input
+                  id="sec-confirm-pw"
+                  type={showConfirmPw ? "text" : "password"}
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  placeholder="••••••••"
+                  value={confirmPw}
+                  aria-invalid={pwMismatch || undefined}
+                  aria-describedby={pwMismatch ? "sec-confirm-pw-err" : undefined}
+                  onChange={(e) => setConfirmPw(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="pw-toggle"
+                  aria-label={showConfirmPw ? t("auth.hidePassword") : t("auth.showPassword")}
+                  onClick={() => setShowConfirmPw((v) => !v)}
+                >
+                  {showConfirmPw ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                </button>
+              </div>
+            </div>
+            <button
+              type="submit"
+              className="primary small"
+              disabled={busy || newPw.length < 8 || !confirmPw || pwMismatch}
+            >
               {busy ? t("common.working") : t("console.updatePwBtn")}
             </button>
+            {pwMismatch ? (
+              <div
+                className="field-problem"
+                id="sec-confirm-pw-err"
+                role="alert"
+                style={{ flexBasis: "100%", marginTop: 0 }}
+              >
+                {t("auth.passwordMismatch")}
+              </div>
+            ) : null}
           </form>
         </div>
       ) : null}
