@@ -55,16 +55,25 @@ async function assertMessageVisible(db: D1Database, messageId: string): Promise<
 export async function getMessageCollaboration(
   db: D1Database,
   messageId: string,
+  workspaceId?: string | null,
 ): Promise<{ assignment: MessageAssignment | null; notes: MessageInternalNote[] }> {
   await assertMessageVisible(db, messageId);
+  const wsId = workspaceId ?? null;
   const [assignRow, notesRes] = await Promise.all([
     db
-      .prepare(`SELECT * FROM message_assignments WHERE message_id = ?1`)
-      .bind(messageId)
+      .prepare(
+        `SELECT * FROM message_assignments
+          WHERE message_id = ?1 AND (?2 IS NULL OR workspace_id IS NULL OR workspace_id = ?2)`,
+      )
+      .bind(messageId, wsId)
       .first<AssignmentRow>(),
     db
-      .prepare(`SELECT * FROM message_internal_notes WHERE message_id = ?1 ORDER BY created_at ASC LIMIT 100`)
-      .bind(messageId)
+      .prepare(
+        `SELECT * FROM message_internal_notes
+          WHERE message_id = ?1 AND (?2 IS NULL OR workspace_id IS NULL OR workspace_id = ?2)
+          ORDER BY created_at ASC LIMIT 100`,
+      )
+      .bind(messageId, wsId)
       .all<NoteRow>(),
   ]);
   return {
@@ -163,12 +172,16 @@ export async function deleteInternalNote(
   return Number(res.meta.changes ?? 0) > 0;
 }
 
-export async function getSharedInboxSummary(db: D1Database): Promise<{
+export async function getSharedInboxSummary(
+  db: D1Database,
+  workspaceId?: string | null,
+): Promise<{
   open: number;
   pending: number;
   resolved: number;
   byAssignee: Array<{ assigneeEmail: string; open: number; pending: number; resolved: number }>;
 }> {
+  const wsId = workspaceId ?? null;
   const { results } = await db
     .prepare(
       `SELECT COALESCE(a.assignee_email, 'unassigned') AS assignee_email,
@@ -177,8 +190,10 @@ export async function getSharedInboxSummary(db: D1Database): Promise<{
          FROM message_assignments a
          JOIN messages m ON m.id = a.message_id
         WHERE ${visibleMessageSql("m")} AND m.trashed_at IS NULL
+          AND (?1 IS NULL OR a.workspace_id IS NULL OR a.workspace_id = ?1)
         GROUP BY assignee_email, a.status`,
     )
+    .bind(wsId)
     .all<{ assignee_email: string; status: SharedTicketStatus; c: number }>();
 
   let open = 0;

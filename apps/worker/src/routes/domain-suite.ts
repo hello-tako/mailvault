@@ -67,7 +67,7 @@ export const domainSuiteRoute = new Hono<AppEnv>()
   })
 
   .post("/api/dmarc/reports/import", async (c) => {
-    const input = await readJson(c, ImportDmarcXmlInputSchema);
+    const input = await readJson(c, ImportDmarcXmlInputSchema, 5 * 1024 * 1024);
     const report = await importDmarcAggregateReport(c.env.DB, input);
     log.info("dmarc_report_imported", {
       actor: actorOf(c).email,

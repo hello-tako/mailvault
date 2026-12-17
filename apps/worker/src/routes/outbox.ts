@@ -71,7 +71,7 @@ export const outboxRoute = new Hono<AppEnv>()
         ? eff.entitlements.sendsPerDayLimit
         : Math.max(maxSendsPerDay(c.env), eff.entitlements.sendsPerDayLimit)
       : eff.entitlements.sendsPerDayLimit;
-    const input = await readJson(c, ComposeInputSchema);
+    const input = await readJson(c, ComposeInputSchema, 25 * 1024 * 1024);
     const result = await sendOutbound(
       {
         idempotencyKey: sendIdempotencyKey(c.req.header("Idempotency-Key")),
@@ -165,7 +165,7 @@ export const outboxRoute = new Hono<AppEnv>()
         throw rateLimited("Scheduled send rate limit exceeded.", rl.retryAfterSeconds);
       }
     }
-    const body = await readJson(c, ScheduleBodySchema);
+    const body = await readJson(c, ScheduleBodySchema, 25 * 1024 * 1024);
     let effectiveDelay = body.delaySeconds ?? 0;
     if (body.sendAt) {
       const targetMs = Date.parse(body.sendAt);

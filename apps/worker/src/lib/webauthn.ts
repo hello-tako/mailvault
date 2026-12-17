@@ -11,7 +11,7 @@ import {
 import type { Env } from "../env";
 import { appOrigin } from "../env";
 import type { StoredPasskey } from "../db/security";
-import { base64UrlToBytes, bytesToBase64Url } from "./util";
+import { base64UrlToBytes, bytesToBase64Url, randomToken } from "./util";
 import { log } from "./logging";
 
 /** A challenge is worth about as much as the user's patience with the prompt. */
@@ -60,14 +60,34 @@ export function rpFor(env: Env, requestUrl?: string): Rp | null {
 
 export type Verified<T> = ({ ok: true } & T) | { ok: false; reason: string };
 
-export function registrationOptions(rp: Rp, userName: string, exclude: StoredPasskey[]): Promise<PublicKeyCredentialCreationOptionsJSON> {
-  const rawBytes = new TextEncoder().encode(userName.trim().toLowerCase() || "owner");
-  const stableUserId = new Uint8Array(rawBytes.byteLength);
-  stableUserId.set(rawBytes);
+function toWebAuthnUserId(opaqueId: string): Uint8Array<ArrayBuffer> {
+  const trimmed = opaqueId.trim();
+  if (/^[A-Za-z0-9_-]{1,86}$/.test(trimmed)) {
+    try {
+      const decoded = base64UrlToBytes(trimmed);
+      if (decoded.byteLength >= 1 && decoded.byteLength <= 64) return decoded;
+    } catch {
+      /* fall through to UTF-8 bytes */
+    }
+  }
+  const encoded = new TextEncoder().encode(trimmed || randomToken(32));
+  const out = new Uint8Array(Math.min(encoded.byteLength, 64));
+  out.set(encoded.subarray(0, out.byteLength));
+  return out;
+}
+
+export function registrationOptions(
+  rp: Rp,
+  userName: string,
+  exclude: StoredPasskey[],
+  opaqueUserId?: string,
+): Promise<PublicKeyCredentialCreationOptionsJSON> {
+  // WebAuthn user.id must be an opaque byte sequence without PII such as the raw email.
+  const userID = toWebAuthnUserId(opaqueUserId || randomToken(32));
   return generateRegistrationOptions({
     rpName: rp.rpName,
     rpID: rp.rpID,
-    userID: stableUserId,
+    userID,
     userName,
     userDisplayName: userName,
     // `required` is the point of this feature: the unlock must be the owner's fingerprint,
@@ -126,6 +146,14 @@ export async function verifyAssertion(
   expectedChallenge: string,
   passkey: StoredPasskey,
 ): Promise<Verified<{ newCounter: number }>> {
+  if (passkey.rpId && passkey.rpId.toLowerCase() !== rp.rpID.toLowerCase()) {
+    log.warn("passkey_rpid_mismatch", {
+      passkeyId: passkey.id,
+      expectedRpId: rp.rpID,
+      storedRpId: passkey.rpId,
+    });
+    return { ok: false, reason: "This passkey belongs to a different hostname" };
+  }
   try {
     const result = await verifyAuthenticationResponse({
       response,

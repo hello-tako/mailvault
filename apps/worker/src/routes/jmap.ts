@@ -3,7 +3,8 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { CreateJmapTokenInputSchema } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
-import { isDataPlaneOwner, verifyAccessIdentity } from "../auth";
+import { isDataPlaneOwner, verifyAccessIdentity, type Actor } from "../auth";
+import { allowedEmails, devAuthBypassEnabled } from "../env";
 import { ensureWorkspaceForActor } from "../db/saas";
 import { AppError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors";
 import { log } from "../lib/logging";
@@ -29,6 +30,21 @@ async function resolveJmapPrincipal(
     // Fail closed immediately on an invalid/revoked JMAP Bearer token: NEVER fall back to
     // browser cookies, because app.ts exempted JMAP Bearer requests from CSRF checks.
     if (!bearer) throw unauthorized("Invalid or revoked JMAP Bearer token.");
+    const allow = allowedEmails(c.env);
+    const ownerActor: Actor =
+      devAuthBypassEnabled(c.env) &&
+      allow.length === 0 &&
+      bearer.ownerEmail.toLowerCase() === "dev@localhost"
+        ? { email: bearer.ownerEmail, sub: bearer.ownerEmail, authMode: "dev-bypass" }
+        : {
+            email: bearer.ownerEmail,
+            sub: bearer.ownerEmail,
+            authMode: "saas-session",
+            emailVerified: true,
+          };
+    if (!isDataPlaneOwner(c.env, ownerActor)) {
+      throw forbidden("JMAP access is restricted to verified data-plane owners.");
+    }
     const scopes = new Set(
       bearer.scopes
         .split(",")
@@ -60,6 +76,24 @@ export const jmapRoute = new Hono<AppEnv>()
   .get("/api/jmap/session", async (c) => {
     const { accountId, username } = await resolveJmapPrincipal(c);
     return c.json(await buildJmapSession(c.env, new URL(c.req.url).origin, accountId, username));
+  })
+
+  .all("/api/jmap/blob/*", async (c) => {
+    await resolveJmapPrincipal(c);
+    throw new AppError(
+      501,
+      "NOT_IMPLEMENTED",
+      "JMAP blob download is not exposed at this path; use downloadUrl from the JMAP session.",
+    );
+  })
+
+  .all("/api/jmap/upload/*", async (c) => {
+    await resolveJmapPrincipal(c);
+    throw new AppError(
+      501,
+      "NOT_IMPLEMENTED",
+      "JMAP blob upload is not exposed at this path; use uploadUrl from the JMAP session.",
+    );
   })
 
   .post("/api/jmap", async (c) => {

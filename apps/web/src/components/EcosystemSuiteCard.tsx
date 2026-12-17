@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { MtaStsMode } from "@mailvault/shared";
 import { api, ApiClientError } from "../lib/api";
 import { useAsync } from "../lib/useAsync";
-import { t } from "../lib/i18n";
+import { lang, t } from "../lib/i18n";
 import { generateE2eKeyPair } from "../lib/pgp";
 import { ConfirmDialog, CopyButton, ErrorBanner, Loading } from "./ui";
 
@@ -11,11 +11,11 @@ type RemoveTarget =
   | { kind: "pgp"; id: string; label: string };
 
 function downloadPublicKey(fingerprint: string, armored: string) {
-  const blob = new Blob([armored], { type: "application/pgp-keys;charset=utf-8" });
+  const blob = new Blob([armored], { type: "text/plain;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `mailvault-pgp-${fingerprint.slice(0, 16).toLowerCase()}.asc`;
+  a.download = `mailvault-e2e-${fingerprint.slice(0, 16).toLowerCase()}.asc`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -138,14 +138,18 @@ export function EcosystemSuiteCard() {
     try {
       const pair = await generateE2eKeyPair(pgpPassphrase);
       await api.savePgpKey({
-        label: "Browser WebCrypto E2E",
+        label: "MailVault E2E (RSA-OAEP-2048)",
         fingerprint: pair.fingerprint,
         armoredPublicKey: pair.armoredPublicKey,
         encryptedPrivateKey: pair.encryptedPrivateKey,
         isPrimary: true,
       });
       setPgpPassphrase("");
-      setNotice(t("eco.pgpGenerated"));
+      setNotice(
+        lang() === "vi"
+          ? "Đã tạo và lưu cặp khóa MailVault E2E (RSA-OAEP-2048)."
+          : "MailVault E2E (RSA-OAEP-2048) keypair generated and saved.",
+      );
       pgpKeys.reload();
     } catch (e) {
       setErr(e instanceof Error ? e.message : t("common.error"));
@@ -158,9 +162,14 @@ export function EcosystemSuiteCard() {
     ? `MAILVAULT_URL=${window.location.origin} MAILVAULT_JMAP_TOKEN=${freshToken} node scripts/bridge/mailvault-bridge.mjs`
     : "";
 
+  const isVi = lang() === "vi";
   return (
     <div className="card mt stack" style={{ gap: 16 }}>
-      <h2 style={{ margin: 0 }}>{t("eco.cardTitle")}</h2>
+      <h2 style={{ margin: 0 }}>
+        {isVi
+          ? "Hệ sinh thái Mở: JMAP, Uy tín Tên miền & MailVault E2E"
+          : "Open Ecosystem: JMAP, Domain Suite & MailVault E2E"}
+      </h2>
       {notice ? <div className="banner ok" role="status">{notice}</div> : null}
       {err ? <ErrorBanner message={err} /> : null}
 
@@ -312,9 +321,14 @@ export function EcosystemSuiteCard() {
         ) : null}
       </div>
 
-      {/* OpenPGP End-to-End Keyring */}
+      {/* MailVault E2E Keyring */}
       <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }} className="stack">
-        <b>{t("eco.pgpTitle")}</b>
+        <b>MailVault E2E (RSA-OAEP-2048)</b>
+        <div className="muted" style={{ fontSize: 13 }}>
+          {isVi
+            ? "Sử dụng phong bì WebCrypto riêng của MailVault trên trình duyệt (RSA-OAEP-2048 + AES-256-GCM, khóa riêng được bảo vệ bằng PBKDF2). Không tương thích chuẩn OpenPGP (RFC 4880) với GPG, Thunderbird hay ProtonMail."
+            : "Uses MailVault's browser WebCrypto envelope (RSA-OAEP-2048 + AES-256-GCM, with PBKDF2-encrypted private key backup). Not RFC 4880 OpenPGP interoperable with GPG, Thunderbird, or ProtonMail."}
+        </div>
         <div className="row wrap" style={{ gap: 8 }}>
           <input
             className="search"
@@ -364,7 +378,11 @@ export function EcosystemSuiteCard() {
       {removeTarget ? (
         <ConfirmDialog
           title={
-            removeTarget.kind === "jmap" ? "Revoke JMAP token?" : "Delete PGP key?"
+            removeTarget.kind === "jmap"
+              ? "Revoke JMAP token?"
+              : isVi
+                ? "Xóa khóa MailVault E2E?"
+                : "Delete MailVault E2E key?"
           }
           confirmLabel={
             removeTarget.kind === "jmap" ? t("console.sessionRevoke") : t("common.remove")

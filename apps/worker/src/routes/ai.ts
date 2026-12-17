@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { z } from "zod";
+import { z, type ZodTypeAny, type output } from "zod";
 import {
   AuthVerdict,
   SmartReplyRequestSchema,
@@ -25,11 +25,41 @@ import {
 import { getMessageDetail, getMessageRow, listThread } from "../db/messages";
 import { ensureWorkspaceForActor } from "../db/saas";
 import { isDevelopment } from "../env";
-import { AppError, forbidden, notFound } from "../lib/errors";
+import { AppError, badRequest, forbidden, notFound, rateLimited } from "../lib/errors";
 import { log } from "../lib/logging";
+import { checkRateLimit, rateLimitHeaders } from "../lib/rate-limit";
 import { actorOf, readJson } from "./_helpers";
 
 const IdParam = z.object({ id: z.string().min(1) });
+const MAX_AI_ACTION_BODY_BYTES = 64 * 1024;
+
+async function readOptionalJson<T extends ZodTypeAny>(
+  c: Context<AppEnv>,
+  schema: T,
+  maxBytes = MAX_AI_ACTION_BODY_BYTES,
+): Promise<output<T>> {
+  const declaredLen = Number(c.req.header("content-length") ?? "0");
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    throw new AppError(413, "PAYLOAD_TOO_LARGE", "Request body exceeds maximum size");
+  }
+  const rawText = await c.req.text();
+  if (new TextEncoder().encode(rawText).byteLength > maxBytes) {
+    throw new AppError(413, "PAYLOAD_TOO_LARGE", "Request body exceeds maximum size");
+  }
+  let raw: unknown = {};
+  if (rawText.trim()) {
+    try {
+      raw = JSON.parse(rawText);
+    } catch {
+      throw badRequest("Request body must be valid JSON");
+    }
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    throw badRequest("Validation failed", z.flattenError(parsed.error).fieldErrors);
+  }
+  return parsed.data as output<T>;
+}
 
 async function requireAdminWorkspace(c: Context<AppEnv>) {
   const actor = actorOf(c);
@@ -53,7 +83,9 @@ export const aiRoute = new Hono<AppEnv>()
   .on(["PUT", "POST"], "/api/ai/config", async (c) => {
     const { actor, ws } = await requireAdminWorkspace(c);
     const body = await readJson(c, UpdateAiConfigSchema);
-    const status = await updateWorkspaceAiConfig(c.env, ws.id, body);
+    const status = await updateWorkspaceAiConfig(c.env, ws.id, body, {
+      allowHostFallback: isDataPlaneOwner(c.env, actor),
+    });
     log.info("workspace_ai_config_updated", {
       workspaceId: ws.id,
       actor: actor.email,
@@ -66,6 +98,18 @@ export const aiRoute = new Hono<AppEnv>()
 
   .post("/api/ai/test", async (c) => {
     const { actor, ws } = await requireAdminWorkspace(c);
+    const rl = await checkRateLimit(c.env.DB, {
+      key: "ai:test:" + ws.id,
+      limit: 10,
+      windowSeconds: 60,
+    });
+    for (const [k, v] of Object.entries(rateLimitHeaders(rl))) c.header(k, v);
+    if (!rl.allowed) {
+      throw rateLimited(
+        "AI connectivity test rate limit exceeded. Wait a moment before retrying.",
+        rl.retryAfterSeconds,
+      );
+    }
     const cfg = await resolveWorkspaceAiConfig(c.env, ws.id, {
       allowHostFallback: isDataPlaneOwner(c.env, actor),
     });
@@ -78,13 +122,13 @@ export const aiRoute = new Hono<AppEnv>()
       detail: string;
     }> => {
       const t0 = Date.now();
-      if (!c.env.AI) {
+      if (!cfg.workersAiAvailable || !c.env.AI) {
         return {
           ok: false,
           configured: false,
           model: WORKERS_AI_CHAT_MODEL,
           latencyMs: 0,
-          detail: "Workers AI binding is not attached.",
+          detail: "Workers AI binding is not available for this workspace.",
         };
       }
       try {
@@ -93,6 +137,8 @@ export const aiRoute = new Hono<AppEnv>()
             { role: "system", content: "Reply with the single word OK." },
             { role: "user", content: "ping" },
           ],
+          max_tokens: 32,
+          temperature: 0,
         })) as { response?: string };
         const text = (res?.response ?? "").trim();
         return {
@@ -223,19 +269,24 @@ export const aiRoute = new Hono<AppEnv>()
   /** Run System-1 (TypeSafe AI Jev / calibrated fallback) decision evaluation and persist on the message. */
   .post("/api/messages/:id/analyze", async (c) => {
     const { id } = IdParam.parse({ id: c.req.param("id") });
-    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
-    const { decision } = await analyzeAndPersistMessageDecision(c.env, id, ws.id);
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    const { decision } = await analyzeAndPersistMessageDecision(c.env, id, ws.id, undefined, {
+      allowHostFallback: isDataPlaneOwner(c.env, actor),
+    });
     return c.json({ messageId: id, decision });
   })
 
   /** Summarize a single message or full conversation thread via parallel FPT AI Factory + Workers AI. */
   .post("/api/messages/:id/summarize", async (c) => {
     const { id } = IdParam.parse({ id: c.req.param("id") });
-    const rawText = await c.req.text();
-    const body = SummarizeRequestSchema.parse(rawText.trim() ? JSON.parse(rawText) : {});
+    const body = await readOptionalJson(c, SummarizeRequestSchema);
 
-    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
-    const cfg = await resolveWorkspaceAiConfig(c.env, ws.id);
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    const cfg = await resolveWorkspaceAiConfig(c.env, ws.id, {
+      allowHostFallback: isDataPlaneOwner(c.env, actor),
+    });
     const detail = await getMessageDetail(c.env.DB, id);
     if (!detail) throw notFound("Message not found");
 
@@ -286,11 +337,13 @@ export const aiRoute = new Hono<AppEnv>()
   /** Draft 3 contextual Smart Replies (`concise`, `professional`, `friendly`) via parallel FPT AI Factory + Workers AI. */
   .post("/api/messages/:id/smart-reply", async (c) => {
     const { id } = IdParam.parse({ id: c.req.param("id") });
-    const rawText = await c.req.text();
-    const body = SmartReplyRequestSchema.parse(rawText.trim() ? JSON.parse(rawText) : {});
+    const body = await readOptionalJson(c, SmartReplyRequestSchema);
 
-    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
-    const cfg = await resolveWorkspaceAiConfig(c.env, ws.id);
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    const cfg = await resolveWorkspaceAiConfig(c.env, ws.id, {
+      allowHostFallback: isDataPlaneOwner(c.env, actor),
+    });
     const detail = await getMessageDetail(c.env.DB, id);
     if (!detail) throw notFound("Message not found");
 

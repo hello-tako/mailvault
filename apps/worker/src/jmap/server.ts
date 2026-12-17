@@ -185,7 +185,7 @@ export async function buildJmapSession(
         maxSizeMailboxName: 64,
         maxSizeAttachmentsPerEmail: 25 * 1024 * 1024,
         emailQuerySortOptions: ["receivedAt", "size"],
-        mayCreateTopLevelMailbox: true,
+        mayCreateTopLevelMailbox: false,
       },
       [JMAP_SUBMISSION]: {
         maxDelayedSend: 365 * 86_400,
@@ -235,6 +235,10 @@ function parseAddressHeader(raw: string | null | undefined): Array<{ name: strin
   return out;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 /**
  * RFC 8620 / RFC 8621 JMAP Method Dispatcher supporting:
  * `Mailbox/get`, `Email/query`, `Email/get`, `Email/changes`, `Email/set`, `EmailSubmission/set`.
@@ -250,8 +254,38 @@ export async function executeJmapRequest(
     .catch(() => ({ s: 0 }));
   const state = String(head?.s ?? 0);
   const responses: Array<[string, Record<string, unknown>, string]> = [];
+  const calls = Array.isArray(body.methodCalls) ? body.methodCalls.slice(0, 16) : [];
 
-  for (const [method, args, callId] of (body.methodCalls ?? []).slice(0, 16)) {
+  for (const rawCall of calls) {
+    if (!Array.isArray(rawCall) || rawCall.length !== 3) {
+      const fallbackId = Array.isArray(rawCall) && typeof rawCall[2] === "string" ? rawCall[2] : "";
+      responses.push([
+        "error",
+        { type: "invalidArguments", description: "Each methodCall must be a [method, args, callId] tuple." },
+        fallbackId,
+      ]);
+      continue;
+    }
+    const [rawMethod, rawArgs, rawCallId] = rawCall as [unknown, unknown, unknown];
+    const callId = typeof rawCallId === "string" ? rawCallId : "";
+    if (typeof rawMethod !== "string" || !rawMethod || typeof rawCallId !== "string" || !isPlainObject(rawArgs)) {
+      responses.push([
+        "error",
+        { type: "invalidArguments", description: "methodCall must contain a method name, object arguments, and string callId." },
+        callId,
+      ]);
+      continue;
+    }
+    const method = rawMethod;
+    const args = rawArgs;
+    if (args.accountId !== undefined && typeof args.accountId !== "string") {
+      responses.push([
+        "error",
+        { type: "invalidArguments", description: "accountId must be a string." },
+        callId,
+      ]);
+      continue;
+    }
     const reqAccount = typeof args.accountId === "string" ? args.accountId : accountId;
     if (reqAccount !== accountId) {
       responses.push(["error", { type: "accountNotFound", description: "Account mismatch" }, callId]);
@@ -274,6 +308,10 @@ export async function executeJmapRequest(
     }
 
     if (method === "Mailbox/get") {
+      if (args.ids !== undefined && args.ids !== null && !Array.isArray(args.ids)) {
+        responses.push(["error", { type: "invalidArguments", description: "ids must be an array or null." }, callId]);
+        continue;
+      }
       const [counters, labels] = await Promise.all([
         messageCounters(env.DB),
         listLabels(env.DB),
@@ -303,7 +341,11 @@ export async function executeJmapRequest(
     }
 
     if (method === "Email/query") {
-      const filter = (args.filter ?? {}) as Record<string, unknown>;
+      if (args.filter !== undefined && args.filter !== null && !isPlainObject(args.filter)) {
+        responses.push(["error", { type: "invalidArguments", description: "filter must be an object." }, callId]);
+        continue;
+      }
+      const filter = isPlainObject(args.filter) ? args.filter : {};
       const inMailbox = typeof filter.inMailbox === "string" ? filter.inMailbox : undefined;
       const position = Math.max(Number(args.position ?? 0) || 0, 0);
       const limit = Math.min(Math.max(Number(args.limit ?? 50) || 50, 1), 200);
@@ -356,7 +398,7 @@ export async function executeJmapRequest(
         {
           accountId: reqAccount,
           queryState: state,
-          canCalculateChanges: true,
+          canCalculateChanges: false,
           position,
           total,
           ids: items.map((m) => m.id),
@@ -367,6 +409,10 @@ export async function executeJmapRequest(
     }
 
     if (method === "Email/get") {
+      if (args.ids !== undefined && args.ids !== null && !Array.isArray(args.ids)) {
+        responses.push(["error", { type: "invalidArguments", description: "ids must be an array or null." }, callId]);
+        continue;
+      }
       const ids = Array.isArray(args.ids) ? args.ids.map(String).slice(0, 100) : [];
       const fetchText = Boolean(args.fetchTextBodyValues ?? args.fetchAllBodyValues);
       const fetchHtml = Boolean(args.fetchHTMLBodyValues ?? args.fetchAllBodyValues);
@@ -440,6 +486,10 @@ export async function executeJmapRequest(
     }
 
     if (method === "Email/changes") {
+      if (args.sinceState !== undefined && typeof args.sinceState !== "string" && typeof args.sinceState !== "number") {
+        responses.push(["error", { type: "invalidArguments", description: "sinceState must be a string." }, callId]);
+        continue;
+      }
       const sinceSeq = Math.max(Number(args.sinceState ?? 0) || 0, 0);
       const maxChanges = Math.min(Math.max(Number(args.maxChanges ?? 100) || 100, 1), 200);
       const delta = await getDeltaSync(env.DB, sinceSeq, maxChanges);
@@ -460,12 +510,25 @@ export async function executeJmapRequest(
     }
 
     if (method === "Email/set") {
-      const updateMap = (args.update ?? {}) as Record<string, Record<string, unknown>>;
+      if (args.update !== undefined && args.update !== null && !isPlainObject(args.update)) {
+        responses.push(["error", { type: "invalidArguments", description: "update must be an object." }, callId]);
+        continue;
+      }
+      if (args.destroy !== undefined && args.destroy !== null && !Array.isArray(args.destroy)) {
+        responses.push(["error", { type: "invalidArguments", description: "destroy must be an array or null." }, callId]);
+        continue;
+      }
+      const updateMap = isPlainObject(args.update) ? args.update : {};
       const destroyIds = Array.isArray(args.destroy) ? args.destroy.map(String) : [];
       const updated: Record<string, null> = {};
+      const notUpdated: Record<string, { type: string; description: string }> = {};
       const destroyed: string[] = [];
 
       for (const [id, patch] of Object.entries(updateMap)) {
+        if (!isPlainObject(patch)) {
+          notUpdated[id] = { type: "invalidProperties", description: "Update patch must be an object." };
+          continue;
+        }
         if (patch["keywords/$seen"] === true) await setFlag(env.DB, [id], "is_read", 1);
         if (patch["keywords/$seen"] === false) await setFlag(env.DB, [id], "is_read", 0);
         if (patch["keywords/$flagged"] === true) await setFlag(env.DB, [id], "starred", 1);
@@ -504,6 +567,7 @@ export async function executeJmapRequest(
           oldState: state,
           newState: String(nextHead?.s ?? state),
           updated,
+          ...(Object.keys(notUpdated).length > 0 ? { notUpdated } : {}),
           destroyed,
           ...(Object.keys(notDestroyed).length > 0 ? { notDestroyed } : {}),
         },
@@ -513,23 +577,23 @@ export async function executeJmapRequest(
     }
 
     if (method === "EmailSubmission/set") {
-      const createMap = (args.create ?? {}) as Record<
-        string,
-        {
-          from?: string;
-          to?: string[];
-          cc?: string[];
-          bcc?: string[];
-          subject?: string;
-          text?: string;
-          html?: string;
-        }
-      >;
+      if (args.create !== undefined && args.create !== null && !isPlainObject(args.create)) {
+        responses.push(["error", { type: "invalidArguments", description: "create must be an object." }, callId]);
+        continue;
+      }
+      const createMap = isPlainObject(args.create) ? args.create : {};
       const created: Record<string, { id: string; sendAt: string }> = {};
       const notCreated: Record<string, { type: string; description: string }> = {};
 
       for (const [clientId, item] of Object.entries(createMap)) {
-        if (!item.from || !Array.isArray(item.to) || item.to.length === 0) {
+        if (
+          !isPlainObject(item) ||
+          typeof item.from !== "string" ||
+          !item.from ||
+          !Array.isArray(item.to) ||
+          item.to.length === 0 ||
+          !item.to.every((x): x is string => typeof x === "string")
+        ) {
           notCreated[clientId] = { type: "invalidProperties", description: "from and to[] are required" };
           continue;
         }
@@ -538,11 +602,11 @@ export async function executeJmapRequest(
             idempotencyKey: `jmap-${clientId}-${Date.now()}`,
             fromAddress: item.from,
             to: item.to,
-            cc: item.cc,
-            bcc: item.bcc,
-            subject: item.subject ?? "",
-            text: item.text ?? "",
-            html: item.html,
+            cc: Array.isArray(item.cc) ? item.cc.filter((x): x is string => typeof x === "string") : undefined,
+            bcc: Array.isArray(item.bcc) ? item.bcc.filter((x): x is string => typeof x === "string") : undefined,
+            subject: typeof item.subject === "string" ? item.subject : "",
+            text: typeof item.text === "string" ? item.text : "",
+            html: typeof item.html === "string" ? item.html : undefined,
           },
           env,
           env.DB,

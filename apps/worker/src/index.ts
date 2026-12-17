@@ -258,7 +258,17 @@ export default {
 
     try {
       const cleaned = await sweepExpiredAuthArtifacts(env.DB);
-      if (cleaned.sessions + cleaned.authTokens + cleaned.oauthStates + cleaned.rateLimits > 0) {
+      if (
+        cleaned.sessions +
+          cleaned.authTokens +
+          cleaned.oauthStates +
+          cleaned.rateLimits +
+          cleaned.stepUpGrants +
+          cleaned.syncLog +
+          cleaned.billingWebhookEvents +
+          cleaned.inboundStaging >
+        0
+      ) {
         log.info("auth_artifacts_swept", cleaned);
       }
     } catch (err) {

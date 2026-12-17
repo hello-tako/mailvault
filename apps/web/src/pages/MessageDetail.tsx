@@ -8,7 +8,12 @@ import type { Outbox } from "../lib/useOutbox";
 import { formatBytes, fullTime, senderName } from "../lib/format";
 import { htmlHasContent } from "../lib/bodies";
 import { insightsOpen } from "../lib/insights";
-import { decryptArmoredMessage, hasArmoredPgpMessage } from "../lib/pgp";
+import {
+  E2eDecryptError,
+  decryptArmoredMessage,
+  extractArmoredKeyId,
+  hasArmoredPgpMessage,
+} from "../lib/pgp";
 import { t, lang } from "../lib/i18n";
 import { MessageHtml } from "../components/MessageHtml";
 import { TextBody } from "../components/TextBody";
@@ -186,6 +191,7 @@ export function MessageDetail({
   const [noteDraft, setNoteDraft] = useState("");
   const [pgpPass, setPgpPass] = useState("");
   const [pgpDecrypted, setPgpDecrypted] = useState<string | null>(null);
+  const [pgpDecrypting, setPgpDecrypting] = useState(false);
   const markedRef = useRef<string | null>(null);
 
   const { data, error, loading, reload } = useAsync(() => api.getMessage(id, remoteImages), [id, remoteImages]);
@@ -266,6 +272,7 @@ export function MessageDetail({
     setNoteDraft("");
     setPgpPass("");
     setPgpDecrypted(null);
+    setPgpDecrypting(false);
   }, [id]);
   useEffect(() => {
     if (!data || data.isRead || markedRef.current === data.id) return;
@@ -651,20 +658,63 @@ export function MessageDetail({
   }
 
   async function decryptPgpBody() {
-    if (!data?.textBody || !pgpPass) return;
+    if (!data?.textBody || !pgpPass || pgpDecrypting) return;
+    const isVi = lang() === "vi";
     setNotice(null);
+    setPgpDecrypting(true);
     try {
       const { items } = await api.listPgpKeys();
-      const primary = items.find((k) => k.encryptedPrivateKey);
-      if (!primary?.encryptedPrivateKey) {
-        setNotice({ tone: "error", text: t("eco.pgpDecryptFail") });
+      const withBackup = items.filter((k) => Boolean(k.encryptedPrivateKey));
+      if (withBackup.length === 0) {
+        setNotice({
+          tone: "error",
+          text: isVi
+            ? "Chưa có bản sao lưu khóa riêng MailVault E2E nào trong kho khóa của bạn."
+            : "No encrypted MailVault E2E private key is stored in your keyring.",
+        });
         return;
       }
-      const plain = await decryptArmoredMessage(primary.encryptedPrivateKey, pgpPass, data.textBody);
+      const kid = extractArmoredKeyId(data.textBody);
+      const selected =
+        (kid ? withBackup.find((k) => k.fingerprint.toUpperCase() === kid.toUpperCase()) : undefined) ??
+        withBackup.find((k) => k.isPrimary) ??
+        withBackup[0];
+      if (!selected?.encryptedPrivateKey) {
+        setNotice({
+          tone: "error",
+          text: isVi
+            ? "Không tìm thấy khóa riêng MailVault E2E phù hợp."
+            : "No matching MailVault E2E private key was found.",
+        });
+        return;
+      }
+      const plain = await decryptArmoredMessage(selected.encryptedPrivateKey, pgpPass, data.textBody);
       setPgpDecrypted(plain);
       setPgpPass("");
-    } catch {
-      setNotice({ tone: "error", text: t("eco.pgpDecryptFail") });
+    } catch (e) {
+      let text = t("eco.pgpDecryptFail");
+      if (e instanceof E2eDecryptError) {
+        if (e.code === "EXTERNAL_OPENPGP") {
+          text = isVi
+            ? "Thư này dùng chuẩn OpenPGP bên ngoài (RFC 4880, như GPG/Thunderbird/ProtonMail) nên MailVault E2E không thể giải mã."
+            : "This message uses external RFC 4880 OpenPGP (e.g. GPG, Thunderbird, or ProtonMail) and cannot be decrypted by MailVault E2E.";
+        } else if (e.code === "WRONG_PASSPHRASE") {
+          text = isVi
+            ? "Sai mật khẩu mở khóa khóa riêng MailVault E2E."
+            : "Incorrect passphrase for your MailVault E2E private key.";
+        } else if (e.code === "WRONG_KEY") {
+          text = isVi
+            ? "Thư này được mã hóa cho một khóa MailVault E2E khác không khớp với khóa trong kho của bạn."
+            : "This message was encrypted for a different MailVault E2E key.";
+        } else {
+          text = isVi
+            ? "Khối dữ liệu mã hóa không hợp lệ hoặc đã bị hỏng."
+            : "The encrypted message block is invalid or corrupted.";
+        }
+      }
+      setNotice({ tone: "error", text });
+    } finally {
+      setPgpDecrypting(false);
     }
   }
 
@@ -1400,11 +1450,18 @@ export function MessageDetail({
 
           {!hidingSecrets && hasArmoredPgpMessage(data.textBody) ? (
             <div className="banner mt stack" style={{ gap: 8 }}>
-              <b>🔒 {t("eco.pgpEncryptedBanner")}</b>
-              {pgpDecrypted ? (
+              <b>
+                🔒{" "}
+                {lang() === "vi"
+                  ? "Thư này chứa nội dung mã hóa MailVault E2E (RSA-OAEP-2048)."
+                  : "This message contains a MailVault E2E encrypted payload."}
+              </b>
+              {pgpDecrypted !== null ? (
                 <div>
                   <div className="faint" style={{ fontSize: 12, marginBottom: 4 }}>
-                    {t("eco.pgpDecryptedTitle")}
+                    {lang() === "vi"
+                      ? "Nội dung MailVault E2E đã giải mã (chỉ trong RAM trình duyệt)"
+                      : "Decrypted MailVault E2E content (local RAM only)"}
                   </div>
                   <div style={{ whiteSpace: "pre-wrap" }}>{pgpDecrypted}</div>
                 </div>
@@ -1415,16 +1472,21 @@ export function MessageDetail({
                     type="password"
                     placeholder={t("eco.pgpPassHint")}
                     value={pgpPass}
+                    disabled={pgpDecrypting}
                     onChange={(e) => setPgpPass(e.target.value)}
                     style={{ maxWidth: 240 }}
                   />
                   <button
                     type="button"
                     className="small primary"
-                    disabled={!pgpPass}
+                    disabled={!pgpPass || pgpDecrypting}
                     onClick={() => void decryptPgpBody()}
                   >
-                    {t("eco.pgpDecryptBtn")}
+                    {pgpDecrypting
+                      ? lang() === "vi"
+                        ? "Đang giải mã..."
+                        : "Decrypting..."
+                      : t("eco.pgpDecryptBtn")}
                   </button>
                 </div>
               )}

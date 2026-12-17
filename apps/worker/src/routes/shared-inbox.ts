@@ -24,7 +24,7 @@ export const sharedInboxRoute = new Hono<AppEnv>()
     const actor = actorOf(c);
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
     await assertFeatureEntitlement(c.env, ws.id, actor, "sharedInbox");
-    return c.json(await getSharedInboxSummary(c.env.DB));
+    return c.json(await getSharedInboxSummary(c.env.DB, ws.id));
   })
 
   .get("/api/messages/:id/collaboration", async (c) => {
@@ -32,7 +32,7 @@ export const sharedInboxRoute = new Hono<AppEnv>()
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
     await assertFeatureEntitlement(c.env, ws.id, actor, "sharedInbox");
     const { id } = IdParam.parse({ id: c.req.param("id") });
-    return c.json(await getMessageCollaboration(c.env.DB, id));
+    return c.json(await getMessageCollaboration(c.env.DB, id, ws.id));
   })
 
   .put("/api/messages/:id/assignment", async (c) => {

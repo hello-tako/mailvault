@@ -39,47 +39,55 @@ export async function recordSyncEvent(
   return seq;
 }
 
-/**
- * Recompute one denormalized `threads` row from its visible messages and record a monotonic
- * `sync_log` event so Delta Sync clients stay consistent in < 15ms.
- */
-export async function refreshDenormalizedThread(
-  db: D1Database,
-  threadRootId: string,
-): Promise<void> {
-  if (!threadRootId) return;
-  const { results } = await db
-    .prepare(
-      `SELECT id, subject, preview, header_from, envelope_from, header_to, received_at,
-              is_read, starred, has_attachments, ai_category, trashed_at, is_spam
-         FROM messages m
-        WHERE (m.thread_root_id = ?1 OR m.id = ?1) AND ${visibleMessageSql()}
-        ORDER BY m.received_at ASC, m.id ASC`,
-    )
-    .bind(threadRootId)
-    .all<{
-      id: string;
-      subject: string | null;
-      preview: string | null;
-      header_from: string | null;
-      envelope_from: string | null;
-      header_to: string | null;
-      received_at: string;
-      is_read: number;
-      starred: number;
-      has_attachments: number;
-      ai_category: string | null;
-      trashed_at: string | null;
-      is_spam: number;
-    }>();
+const SYNC_ID_CHUNK = 80;
+const SYNC_BATCH_CHUNK = 50;
 
-  const rows = results ?? [];
-  if (rows.length === 0) {
-    await db.prepare(`DELETE FROM threads WHERE id = ?1`).bind(threadRootId).run();
-    await recordSyncEvent(db, "thread", threadRootId, "delete");
-    return;
-  }
+interface ThreadMessageRow {
+  id: string;
+  subject: string | null;
+  preview: string | null;
+  header_from: string | null;
+  envelope_from: string | null;
+  header_to: string | null;
+  received_at: string;
+  is_read: number;
+  starred: number;
+  has_attachments: number;
+  ai_category: string | null;
+  trashed_at: string | null;
+  is_spam: number;
+}
 
+interface ThreadAggregate {
+  subject: string | null;
+  snippet: string | null;
+  participantsJson: string;
+  messageCount: number;
+  unreadCount: number;
+  hasAttachments: number;
+  starred: number;
+  aiCategory: string | null;
+  lastMessageAt: string;
+}
+
+const UPSERT_THREAD_SQL = `INSERT INTO threads (
+  id, subject, snippet, participants_json, message_count, unread_count,
+  has_attachments, starred, ai_category, last_message_at, mod_seq, updated_at
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+ON CONFLICT(id) DO UPDATE SET
+  subject = excluded.subject,
+  snippet = excluded.snippet,
+  participants_json = excluded.participants_json,
+  message_count = excluded.message_count,
+  unread_count = excluded.unread_count,
+  has_attachments = excluded.has_attachments,
+  starred = excluded.starred,
+  ai_category = excluded.ai_category,
+  last_message_at = excluded.last_message_at,
+  mod_seq = excluded.mod_seq,
+  updated_at = excluded.updated_at`;
+
+function computeThreadAggregate(rows: ThreadMessageRow[]): ThreadAggregate {
   const activeRows = rows.filter((r) => !r.trashed_at && r.is_spam === 0);
   const basis = activeRows.length > 0 ? activeRows : rows;
   const newest = basis[basis.length - 1]!;
@@ -104,42 +112,113 @@ export async function refreshDenormalizedThread(
     }
   }
 
-  const now = nowIso();
-  const seq = await recordSyncEvent(db, "thread", threadRootId, "upsert");
-  await db
-    .prepare(
-      `INSERT INTO threads (
-         id, subject, snippet, participants_json, message_count, unread_count,
-         has_attachments, starred, ai_category, last_message_at, mod_seq, updated_at
-       ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-       ON CONFLICT(id) DO UPDATE SET
-         subject = excluded.subject,
-         snippet = excluded.snippet,
-         participants_json = excluded.participants_json,
-         message_count = excluded.message_count,
-         unread_count = excluded.unread_count,
-         has_attachments = excluded.has_attachments,
-         starred = excluded.starred,
-         ai_category = excluded.ai_category,
-         last_message_at = excluded.last_message_at,
-         mod_seq = excluded.mod_seq,
-         updated_at = excluded.updated_at`,
-    )
+  return {
+    subject,
+    snippet,
+    participantsJson: JSON.stringify([...participantSet]),
+    messageCount: basis.length,
+    unreadCount,
+    hasAttachments,
+    starred,
+    aiCategory,
+    lastMessageAt: newest.received_at,
+  };
+}
+
+function bindThreadUpsert(
+  db: D1Database,
+  threadRootId: string,
+  agg: ThreadAggregate,
+  seq: number,
+  now: string,
+): D1PreparedStatement {
+  return db
+    .prepare(UPSERT_THREAD_SQL)
     .bind(
       threadRootId,
-      subject,
-      snippet,
-      JSON.stringify([...participantSet]),
-      basis.length,
-      unreadCount,
-      hasAttachments,
-      starred,
-      aiCategory,
-      newest.received_at,
+      agg.subject,
+      agg.snippet,
+      agg.participantsJson,
+      agg.messageCount,
+      agg.unreadCount,
+      agg.hasAttachments,
+      agg.starred,
+      agg.aiCategory,
+      agg.lastMessageAt,
       seq,
       now,
+    );
+}
+
+async function runBatched<T = unknown>(
+  db: D1Database,
+  statements: D1PreparedStatement[],
+): Promise<Array<D1Result<T>>> {
+  const results: Array<D1Result<T>> = [];
+  for (let start = 0; start < statements.length; start += SYNC_BATCH_CHUNK) {
+    const chunk = statements.slice(start, start + SYNC_BATCH_CHUNK);
+    const chunkResults = await db.batch<T>(chunk);
+    results.push(...chunkResults);
+  }
+  return results;
+}
+
+function buildSyncLogInsertStmts(
+  db: D1Database,
+  entityType: "message" | "thread",
+  entityIds: string[],
+  changeType: "upsert" | "delete",
+  changedAt: string,
+): D1PreparedStatement[] {
+  const stmts: D1PreparedStatement[] = [];
+  // 3 shared params + up to 50 entity IDs = 53 bound parameters per statement (D1 limit: 100).
+  for (let start = 0; start < entityIds.length; start += SYNC_BATCH_CHUNK) {
+    const slice = entityIds.slice(start, start + SYNC_BATCH_CHUNK);
+    const tuples = slice.map((_, i) => `(?1, ?${i + 4}, ?2, ?3)`).join(", ");
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO sync_log (entity_type, entity_id, change_type, changed_at)
+           VALUES ${tuples}
+           RETURNING entity_id, seq`,
+        )
+        .bind(entityType, changeType, changedAt, ...slice),
+    );
+  }
+  return stmts;
+}
+
+/**
+ * Recompute one denormalized `threads` row from its visible messages and record a monotonic
+ * `sync_log` event so Delta Sync clients stay consistent in < 15ms.
+ */
+export async function refreshDenormalizedThread(
+  db: D1Database,
+  threadRootId: string,
+): Promise<void> {
+  if (!threadRootId) return;
+  const { results } = await db
+    .prepare(
+      `SELECT id, subject, preview, header_from, envelope_from, header_to, received_at,
+              is_read, starred, has_attachments, ai_category, trashed_at, is_spam
+         FROM messages m
+        WHERE (m.thread_root_id = ?1 OR m.id = ?1) AND ${visibleMessageSql()}
+        ORDER BY m.received_at ASC, m.id ASC`,
     )
-    .run();
+    .bind(threadRootId)
+    .all<ThreadMessageRow>();
+
+  const rows = results ?? [];
+  if (rows.length === 0) {
+    await db.prepare(`DELETE FROM threads WHERE id = ?1`).bind(threadRootId).run();
+    await recordSyncEvent(db, "thread", threadRootId, "delete");
+    return;
+  }
+
+  const agg = computeThreadAggregate(rows);
+  const now = nowIso();
+  const seq = await recordSyncEvent(db, "thread", threadRootId, "upsert");
+  await bindThreadUpsert(db, threadRootId, agg, seq, now).run();
 }
 
 export async function bumpMessagesSync(
@@ -150,22 +229,120 @@ export async function bumpMessagesSync(
   const unique = [...new Set(messageIds.filter(Boolean))];
   if (unique.length === 0) return;
 
-  const threadRoots = new Set<string>();
-  for (let start = 0; start < unique.length; start += 80) {
-    const slice = unique.slice(start, start + 80);
+  const now = nowIso();
+  const rootSelectStmts: D1PreparedStatement[] = [];
+  for (let start = 0; start < unique.length; start += SYNC_ID_CHUNK) {
+    const slice = unique.slice(start, start + SYNC_ID_CHUNK);
     const slots = slice.map((_, i) => `?${i + 1}`).join(", ");
-    const { results } = await db
-      .prepare(`SELECT id, COALESCE(thread_root_id, id) AS root FROM messages WHERE id IN (${slots})`)
-      .bind(...slice)
-      .all<{ id: string; root: string }>();
-    for (const r of results ?? []) threadRoots.add(r.root);
+    rootSelectStmts.push(
+      db
+        .prepare(`SELECT id, COALESCE(thread_root_id, id) AS root FROM messages WHERE id IN (${slots})`)
+        .bind(...slice),
+    );
+  }
+  const threadRoots = new Set<string>();
+  const rootResults = await runBatched<{ id: string; root: string }>(db, rootSelectStmts);
+  for (const res of rootResults) {
+    for (const r of res.results ?? []) threadRoots.add(r.root);
   }
 
-  for (const id of unique) {
-    await recordSyncEvent(db, "message", id, changeType);
+  const msgLogStmts = buildSyncLogInsertStmts(db, "message", unique, changeType, now);
+  const msgLogResults = await runBatched<{ entity_id: string; seq: number }>(db, msgLogStmts);
+
+  if (changeType === "upsert") {
+    const updateMsgStmts: D1PreparedStatement[] = [];
+    for (const res of msgLogResults) {
+      for (const row of res.results ?? []) {
+        const seq = Number(row.seq ?? 0);
+        if (seq > 0) {
+          updateMsgStmts.push(
+            db.prepare(`UPDATE messages SET mod_seq = ?2 WHERE id = ?1`).bind(row.entity_id, seq),
+          );
+        }
+      }
+    }
+    if (updateMsgStmts.length > 0) {
+      await runBatched(db, updateMsgStmts);
+    }
   }
-  for (const rootId of threadRoots) {
-    await refreshDenormalizedThread(db, rootId);
+
+  const roots = [...threadRoots];
+  if (roots.length === 0) return;
+
+  const threadMsgSelectStmts: D1PreparedStatement[] = [];
+  const visibleSql = visibleMessageSql();
+  for (let start = 0; start < roots.length; start += SYNC_BATCH_CHUNK) {
+    const slice = roots.slice(start, start + SYNC_BATCH_CHUNK);
+    const slots = slice.map((_, i) => `?${i + 1}`).join(", ");
+    threadMsgSelectStmts.push(
+      db
+        .prepare(
+          `SELECT COALESCE(m.thread_root_id, m.id) AS root_id,
+                  m.id, m.subject, m.preview, m.header_from, m.envelope_from, m.header_to,
+                  m.received_at, m.is_read, m.starred, m.has_attachments, m.ai_category,
+                  m.trashed_at, m.is_spam
+             FROM messages m
+            WHERE (m.thread_root_id IN (${slots}) OR (m.thread_root_id IS NULL AND m.id IN (${slots})))
+              AND ${visibleSql}
+            ORDER BY m.received_at ASC, m.id ASC`,
+        )
+        .bind(...slice),
+    );
+  }
+  const rowsByRoot = new Map<string, ThreadMessageRow[]>();
+  const threadMsgResults = await runBatched<ThreadMessageRow & { root_id: string }>(
+    db,
+    threadMsgSelectStmts,
+  );
+  for (const res of threadMsgResults) {
+    for (const row of res.results ?? []) {
+      const list = rowsByRoot.get(row.root_id);
+      if (list) list.push(row);
+      else rowsByRoot.set(row.root_id, [row]);
+    }
+  }
+
+  const upsertThreads: Array<{ rootId: string; agg: ThreadAggregate }> = [];
+  const deleteRoots: string[] = [];
+  for (const rootId of roots) {
+    const rows = rowsByRoot.get(rootId);
+    if (!rows || rows.length === 0) {
+      deleteRoots.push(rootId);
+    } else {
+      upsertThreads.push({ rootId, agg: computeThreadAggregate(rows) });
+    }
+  }
+
+  const threadLogStmts = [
+    ...buildSyncLogInsertStmts(
+      db,
+      "thread",
+      upsertThreads.map((t) => t.rootId),
+      "upsert",
+      now,
+    ),
+    ...buildSyncLogInsertStmts(db, "thread", deleteRoots, "delete", now),
+  ];
+  const threadSeqByRoot = new Map<string, number>();
+  const threadLogResults = await runBatched<{ entity_id: string; seq: number }>(db, threadLogStmts);
+  for (const res of threadLogResults) {
+    for (const row of res.results ?? []) {
+      threadSeqByRoot.set(row.entity_id, Number(row.seq ?? 0));
+    }
+  }
+
+  const threadWriteStmts: D1PreparedStatement[] = upsertThreads.map(({ rootId, agg }) =>
+    bindThreadUpsert(db, rootId, agg, threadSeqByRoot.get(rootId) ?? 0, now),
+  );
+  for (let start = 0; start < deleteRoots.length; start += SYNC_ID_CHUNK) {
+    const slice = deleteRoots.slice(start, start + SYNC_ID_CHUNK);
+    const slots = slice.map((_, i) => `?${i + 1}`).join(", ");
+    threadWriteStmts.push(
+      db.prepare(`DELETE FROM threads WHERE id IN (${slots})`).bind(...slice),
+    );
+  }
+  if (threadWriteStmts.length > 0) {
+    await runBatched(db, threadWriteStmts);
   }
 }
 

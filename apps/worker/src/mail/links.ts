@@ -126,6 +126,61 @@ function asUrl(candidate: string): string | null {
   }
 }
 
+function isDangerousScheme(value: string): boolean {
+  let compact = "";
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code > 0x20 && code !== 0x7f) compact += value[i];
+  }
+  return /^(?:javascript|data|vbscript):/i.test(compact);
+}
+
+/** Decode URL-encoded redirect/query targets up to `maxPasses` times, rejecting dangerous schemes. */
+function inspectEncodedTarget(
+  raw: string,
+  maxPasses = 2,
+): { url: string | null; dangerous: boolean } {
+  let current = raw;
+  for (let pass = 0; pass <= maxPasses; pass += 1) {
+    if (isDangerousScheme(current)) return { url: null, dangerous: true };
+    const direct = asUrl(current);
+    if (direct) return { url: direct, dangerous: false };
+    if (pass === maxPasses) break;
+    const next = safeDecode(current);
+    if (next === null || next === current) break;
+    current = next;
+  }
+  return { url: null, dangerous: false };
+}
+
+function inspectDestination(url: string): { destination: string | null; dangerous: boolean } {
+  const cl = /^https?:\/\/[^/]+\/CL\d+\/(.*)$/i.exec(url)?.[1];
+  if (cl) {
+    // Every slash inside the encoded target is `%2F`, so the first literal `/` is where the
+    // wrapper's own tracking tail (`/1/01010…`) begins.
+    const checked = inspectEncodedTarget(cl.split("/")[0] ?? "", 2);
+    if (checked.dangerous) return { destination: null, dangerous: true };
+    if (checked.url) return { destination: checked.url, dangerous: false };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { destination: null, dangerous: false };
+  }
+  for (const key of DESTINATION_PARAMS) {
+    for (const raw of parsed.searchParams.getAll(key)) {
+      const checked = inspectEncodedTarget(raw, 2);
+      if (checked.dangerous) return { destination: null, dangerous: true };
+      if (checked.url && hostOf(checked.url) !== hostOf(url)) {
+        return { destination: checked.url, dangerous: false };
+      }
+    }
+  }
+  return { destination: null, dangerous: false };
+}
+
 /**
  * Recover the address a click-through wrapper is standing in front of.
  *
@@ -134,32 +189,7 @@ function asUrl(candidate: string): string | null {
  * wrapper's own tracking tail. Param style: `?url=https%3A%2F%2F…`.
  */
 export function unwrapDestination(url: string): string | null {
-  const cl = /^https?:\/\/[^/]+\/CL\d+\/(.*)$/i.exec(url)?.[1];
-  if (cl) {
-    // Every slash inside the encoded target is `%2F`, so the first literal `/` is where the
-    // wrapper's own tracking tail (`/1/01010…`) begins.
-    const decoded = safeDecode(cl.split("/")[0] ?? "");
-    if (decoded) {
-      const direct = asUrl(decoded);
-      if (direct) return direct;
-    }
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return null;
-  }
-  for (const key of DESTINATION_PARAMS) {
-    for (const raw of parsed.searchParams.getAll(key)) {
-      const decoded = safeDecode(raw);
-      if (!decoded) continue;
-      const candidate = asUrl(decoded);
-      if (candidate && hostOf(candidate) !== hostOf(url)) return candidate;
-    }
-  }
-  return null;
+  return inspectDestination(url).destination;
 }
 
 function labelFromContext(anchorText: string | undefined, url: string): string {
@@ -219,9 +249,11 @@ export function extractLinks(text: string, html?: string | null): VerificationLi
 
   const add = (rawUrl: string, anchorText?: string, context?: string) => {
     const url = trimUrl(decodeEntities(rawUrl.trim()));
+    if (!/^https?:\/\//i.test(url) || isDangerousScheme(url)) return;
     const hostname = hostOf(url);
     if (!hostname) return; // not a parseable http(s) URL
-    const destination = unwrapDestination(url);
+    const { destination, dangerous } = inspectDestination(url);
+    if (dangerous) return;
     const ctx = `${anchorText ?? ""} ${context ?? ""}`.slice(0, 200);
     const link: VerificationLink = {
       url,
@@ -250,7 +282,9 @@ export function extractLinks(text: string, html?: string | null): VerificationLi
   if (html) {
     for (const m of html.matchAll(ANCHOR_RE)) {
       const href = m[1] ?? m[2] ?? m[3];
-      if (!href || !/^https?:\/\//i.test(href)) continue; // skip mailto:/#
+      if (!href) continue;
+      const decodedHref = decodeEntities(href.trim());
+      if (!/^https?:\/\//i.test(decodedHref) || isDangerousScheme(decodedHref)) continue; // skip mailto:/#/javascript:/data:
       add(href, m[4]?.replace(/\s+/g, " "));
     }
   }

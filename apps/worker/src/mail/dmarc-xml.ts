@@ -1,7 +1,8 @@
 import type { DmarcRecordEntry } from "@mailvault/shared";
 import { badRequest } from "../lib/errors";
 
-const MAX_DMARC_UNCOMPRESSED_BYTES = 5 * 1024 * 1024;
+const MAX_DMARC_INPUT_BYTES = 2 * 1024 * 1024;
+const MAX_DMARC_RECORDS = 10_000;
 
 export interface ParsedDmarcAggregateReport {
   domain: string;
@@ -45,7 +46,8 @@ function toIsoEpoch(raw: string | null): string {
  * XXE-safe RFC 7489 DMARC Aggregate XML parser (pure string parsing, zero DOM/DTD evaluation).
  */
 export function parseDmarcAggregateXml(rawXml: string): ParsedDmarcAggregateReport | null {
-  if (!rawXml || !/<feedback[\s>]/i.test(rawXml)) return null;
+  if (!rawXml || new TextEncoder().encode(rawXml).byteLength > MAX_DMARC_INPUT_BYTES) return null;
+  if (!/<feedback[\s>]/i.test(rawXml)) return null;
   // Strip any DOCTYPE / ENTITY declarations defensively
   const xml = rawXml.replace(/<!DOCTYPE[\s\S]*?>/gi, "");
 
@@ -92,7 +94,7 @@ export function parseDmarcAggregateXml(rawXml: string): ParsedDmarcAggregateRepo
     else failCount += count;
 
     records.push({ sourceIp, count, disposition, dkim, spf, headerFrom });
-    if (records.length >= 250) break;
+    if (records.length >= MAX_DMARC_RECORDS) break;
   }
 
   return {
@@ -110,7 +112,7 @@ export function parseDmarcAggregateXml(rawXml: string): ParsedDmarcAggregateRepo
   };
 }
 
-/** Decompress a base64-encoded `.xml.gz` DMARC aggregate report with a hard 5 MiB output ceiling. */
+/** Decompress a base64-encoded `.xml.gz` DMARC aggregate report with a hard 2 MiB output ceiling. */
 export async function gunzipBase64ToText(gzipBase64: string): Promise<string> {
   let binary: string;
   try {
@@ -132,14 +134,14 @@ export async function gunzipBase64ToText(gzipBase64: string): Promise<string> {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > MAX_DMARC_UNCOMPRESSED_BYTES) {
+      if (total > MAX_DMARC_INPUT_BYTES) {
         await reader.cancel().catch(() => undefined);
-        throw badRequest("Decompressed DMARC XML exceeds the 5 MiB limit.");
+        throw badRequest("Decompressed DMARC XML exceeds the 2 MiB limit.");
       }
       chunks.push(value);
     }
   } catch (err) {
-    if (err instanceof Error && err.message.includes("5 MiB")) throw err;
+    if (err instanceof Error && err.message.includes("2 MiB")) throw err;
     throw badRequest("Corrupt or unsupported gzip DMARC report.");
   } finally {
     reader.releaseLock();

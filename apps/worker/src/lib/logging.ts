@@ -67,21 +67,108 @@ const REDACTED_KEYS = new Set([
   "authcode",
 ]);
 
-function sanitize(value: unknown): unknown {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
+const EMAIL_KEYS = new Set([
+  "actor",
+  "email",
+  "address",
+  "assignee",
+  "from",
+  "to",
+  "recipient",
+  "sender",
+  "owneremail",
+  "owner_email",
+  "replyto",
+  "reply_to",
+  "inviteremail",
+  "useremail",
+  "authoremail",
+]);
+
+const IP_KEYS = new Set([
+  "ip",
+  "ip_hint",
+  "iphint",
+  "cf-connecting-ip",
+  "clientip",
+  "remoteip",
+  "x-forwarded-for",
+]);
+
+const ERROR_KEYS = new Set(["error", "err", "reason", "message"]);
+
+const MAX_LOG_DEPTH = 8;
+
+function sanitize(value: unknown, seen: WeakSet<object> = new WeakSet(), depth = 0): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === "bigint") return value.toString();
+  if (typeof value !== "object") return value;
+  if (value instanceof Error) return { name: value.name, message: safeErrorMessage(value) };
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
+  if (seen.has(value)) return "[circular]";
+  if (depth > MAX_LOG_DEPTH) return "[max-depth]";
+
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => sanitize(item, seen, depth + 1));
+    }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = REDACTED_KEYS.has(k.toLowerCase()) ? "[redacted]" : sanitize(v);
+      const lower = k.toLowerCase();
+      if (REDACTED_KEYS.has(lower)) {
+        out[k] = "[redacted]";
+      } else if (IP_KEYS.has(lower)) {
+        out[k] = v === null || v === undefined ? v : "[redacted-ip]";
+      } else if (EMAIL_KEYS.has(lower)) {
+        if (typeof v === "string") {
+          out[k] = v.includes("@") ? redactEmailForLog(v) : v;
+        } else if (Array.isArray(v)) {
+          if (seen.has(v)) out[k] = "[circular]";
+          else if (depth + 1 > MAX_LOG_DEPTH) out[k] = "[max-depth]";
+          else {
+            seen.add(v);
+            try {
+              out[k] = v.map((item) =>
+                typeof item === "string"
+                  ? item.includes("@")
+                    ? redactEmailForLog(item)
+                    : item
+                  : sanitize(item, seen, depth + 2),
+              );
+            } finally {
+              seen.delete(v);
+            }
+          }
+        } else {
+          out[k] = sanitize(v, seen, depth + 1);
+        }
+      } else if (ERROR_KEYS.has(lower) && typeof v === "string") {
+        out[k] = safeErrorMessage(v);
+      } else {
+        out[k] = sanitize(v, seen, depth + 1);
+      }
     }
     return out;
+  } finally {
+    seen.delete(value);
   }
-  if (Array.isArray(value)) return value.map(sanitize);
-  return value;
 }
 
 function emit(level: LogLevel, event: string, fields: Record<string, unknown> = {}): void {
-  const line = { level, event, time: new Date().toISOString(), ...(sanitize(fields) as Record<string, unknown>) };
-  const payload = JSON.stringify(line);
+  const time = new Date().toISOString();
+  let payload: string;
+  try {
+    const sanitized = sanitize(fields, new WeakSet<object>(), 0);
+    const extra =
+      sanitized && typeof sanitized === "object" && !Array.isArray(sanitized)
+        ? (sanitized as Record<string, unknown>)
+        : {};
+    const line = { level, event, time, ...extra };
+    payload = JSON.stringify(line);
+  } catch {
+    payload = JSON.stringify({ level, event, time, error: "log_serialization_failed" });
+  }
   // Workers has no levelled logger; console maps to Logpush observability.
   if (level === "error") console.error(payload);
   else if (level === "warn") console.warn(payload);

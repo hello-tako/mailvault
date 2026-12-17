@@ -56,7 +56,7 @@ export const fleetRoute = new Hono<AppEnv>()
   .post("/api/fleet/releases", async (c) => {
     requirePlatformOperator(c);
     await requireOwnerOrAdmin(c);
-    const input = await readJson(c, PublishFleetReleaseInputSchema);
+    const input = await readJson(c, PublishFleetReleaseInputSchema, 6 * 1024 * 1024);
     const release = await publishFleetRelease(c.env, input);
     return c.json(release, 201);
   })

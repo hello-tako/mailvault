@@ -107,11 +107,14 @@ export function assessEmailAuthAlignment(input: {
   const checks: AlignmentCheck[] = [];
   let score = 0;
 
-  // 1. MX (20 pts)
+  // 1. MX (20 pts) — deduplicate by lowercased target host so duplicates never inflate count
   const mxRecords = records.filter((r) => r.type === "MX" && r.name === domain);
-  const cfMx = mxRecords.filter((r) => CLOUDFLARE_MX.has(r.content));
-  const otherMx = mxRecords.filter((r) => !CLOUDFLARE_MX.has(r.content));
-  if (cfMx.length === 3 && otherMx.length === 0) {
+  const cfMxRaw = mxRecords.filter((r) => CLOUDFLARE_MX.has(r.content));
+  const cfMx = [...new Map(cfMxRaw.map((r) => [r.content.toLowerCase(), r])).values()];
+  const otherMxRaw = mxRecords.filter((r) => !CLOUDFLARE_MX.has(r.content));
+  const otherMx = [...new Map(otherMxRaw.map((r) => [r.content.toLowerCase(), r])).values()];
+  const distinctCfCount = new Set(cfMx.map((r) => r.content.toLowerCase())).size;
+  if (distinctCfCount === 3 && otherMx.length === 0) {
     score += 20;
     checks.push({
       id: "mx",
@@ -120,23 +123,23 @@ export function assessEmailAuthAlignment(input: {
       summary: "All 3 Cloudflare Email Routing MX records are present with no conflicts.",
       records: cfMx.map((r) => `${r.priority ?? ""} ${r.content}`.trim()),
     });
-  } else if (otherMx.length > 0 && cfMx.length > 0) {
+  } else if (otherMx.length > 0 && distinctCfCount > 0) {
     score += 5;
     checks.push({
       id: "mx",
       label: "MX (Email Routing)",
       status: "warn",
       summary: "Mixed Cloudflare and third-party MX records detected; mail delivery may split.",
-      records: mxRecords.map((r) => `${r.priority ?? ""} ${r.content}`.trim()),
+      records: [...cfMx, ...otherMx].map((r) => `${r.priority ?? ""} ${r.content}`.trim()),
       recommendation: "Keep only one MX provider on the apex domain to avoid unpredictable routing.",
     });
-  } else if (cfMx.length > 0) {
+  } else if (distinctCfCount > 0) {
     score += 12;
     checks.push({
       id: "mx",
       label: "MX (Email Routing)",
       status: "warn",
-      summary: `Only ${cfMx.length}/3 Cloudflare MX records configured.`,
+      summary: `Only ${distinctCfCount}/3 Cloudflare MX records configured.`,
       records: cfMx.map((r) => `${r.priority ?? ""} ${r.content}`.trim()),
       recommendation: "Ensure route1, route2, and route3.mx.cloudflare.net are all configured for redundancy.",
     });
@@ -204,21 +207,39 @@ export function assessEmailAuthAlignment(input: {
       recommendation: "Add `include:_spf.mx.cloudflare.net` if sending from the apex domain via Cloudflare.",
     });
   } else {
-    const strictAll = /[ ~-]all\s*$/i.test(primarySpf) && !/\+all\s*$/i.test(primarySpf);
-    score += strictAll ? 20 : 12;
+    const strictAll = /\s[~-]all\s*$/i.test(primarySpf);
+    const permissiveAll = /\s(?:\+)?all\s*$/i.test(primarySpf);
+    const neutralAll = /\s\?all\s*$/i.test(primarySpf);
+    score += strictAll ? 20 : permissiveAll ? 6 : 12;
     checks.push({
       id: "spf",
       label: "SPF (Apex)",
       status: strictAll ? "pass" : "warn",
       summary: strictAll
         ? `Valid single SPF record (${spfLookups}/10 DNS lookups).`
-        : `SPF uses a permissive qualifier (+all or missing all).`,
+        : permissiveAll
+          ? "SPF uses a permissive qualifier (+all or bare all), allowing any server to send."
+          : neutralAll
+            ? "SPF uses a neutral qualifier (?all) instead of enforcing softfail/fail."
+            : "SPF is missing a trailing ~all or -all qualifier.",
       records: [primarySpf],
       ...(strictAll ? {} : { recommendation: "End the SPF record with `~all` (softfail) or `-all` (fail)." }),
     });
   }
 
-  // 3. DKIM (25 pts)
+  // 3. DKIM (25 pts) — CNAME selectors pass; TXT selectors must carry v=DKIM1 or p= with non-empty p=
+  const classifyDkimRecord = (r: { type: string; content: string }): "valid" | "revoked" | "invalid" => {
+    if (r.type === "CNAME") return r.content.length > 0 ? "valid" : "invalid";
+    const tags = parseDmarcTags(r.content);
+    const v = tags.get("v");
+    const hasP = tags.has("p");
+    if (!hasP && (!v || v.toUpperCase() !== "DKIM1")) return "invalid";
+    if (v !== undefined && v.toUpperCase() !== "DKIM1") return "invalid";
+    const pVal = (tags.get("p") ?? "").replace(/\s+/g, "");
+    if (!hasP) return "invalid";
+    return pVal.length > 0 ? "valid" : "revoked";
+  };
+
   const dkimSuffix = `._domainkey.${sendingIdentity}`;
   const dkimRecords = records.filter(
     (r) =>
@@ -226,23 +247,46 @@ export function assessEmailAuthAlignment(input: {
       (r.name.endsWith(dkimSuffix) || r.name.endsWith(`._domainkey.${domain}`)),
   );
   const matchingDkim = dkimRecords.filter((r) => r.name.endsWith(dkimSuffix));
-  if (matchingDkim.length > 0) {
+  const validMatchingDkim = matchingDkim.filter((r) => classifyDkimRecord(r) === "valid");
+  const revokedMatchingDkim = matchingDkim.filter((r) => classifyDkimRecord(r) === "revoked");
+  const invalidMatchingDkim = matchingDkim.filter((r) => classifyDkimRecord(r) === "invalid");
+  const validApexDkim = dkimRecords.filter((r) => classifyDkimRecord(r) === "valid");
+
+  if (validMatchingDkim.length > 0) {
     score += 25;
     checks.push({
       id: "dkim",
       label: `DKIM (${sendingIdentity})`,
       status: "pass",
-      summary: `Found ${matchingDkim.length} DKIM selector record(s) under ${sendingIdentity}.`,
-      records: matchingDkim.map((r) => `${r.type} ${r.name} -> ${r.content.slice(0, 80)}`),
+      summary: `Found ${validMatchingDkim.length} active DKIM selector record(s) under ${sendingIdentity}.`,
+      records: validMatchingDkim.map((r) => `${r.type} ${r.name} -> ${r.content.slice(0, 80)}`),
     });
-  } else if (dkimRecords.length > 0) {
+  } else if (revokedMatchingDkim.length > 0) {
+    checks.push({
+      id: "dkim",
+      label: `DKIM (${sendingIdentity})`,
+      status: "fail",
+      summary: `DKIM selector record(s) under ${sendingIdentity} are revoked (empty p= tag) with no active key.`,
+      records: revokedMatchingDkim.map((r) => `${r.type} ${r.name} -> ${r.content.slice(0, 80)}`),
+      recommendation: `Publish an active DKIM selector with a non-empty public key (p=...) for ${sendingIdentity}.`,
+    });
+  } else if (invalidMatchingDkim.length > 0) {
+    checks.push({
+      id: "dkim",
+      label: `DKIM (${sendingIdentity})`,
+      status: "fail",
+      summary: `DKIM TXT record(s) under ${sendingIdentity} are malformed (missing v=DKIM1 or p= public key).`,
+      records: invalidMatchingDkim.map((r) => `${r.type} ${r.name} -> ${r.content.slice(0, 80)}`),
+      recommendation: `Fix or re-publish valid DKIM TXT records containing v=DKIM1 and a non-empty p= key for ${sendingIdentity}.`,
+    });
+  } else if (validApexDkim.length > 0) {
     score += 12;
     checks.push({
       id: "dkim",
       label: `DKIM (${sendingIdentity})`,
       status: "warn",
       summary: `DKIM exists on ${domain} but not specifically on sending identity ${sendingIdentity}.`,
-      records: dkimRecords.map((r) => `${r.type} ${r.name}`),
+      records: validApexDkim.map((r) => `${r.type} ${r.name}`),
       recommendation: `Onboard ${sendingIdentity} in Cloudflare Email Sending so aligned DKIM keys are published.`,
     });
   } else {
@@ -250,7 +294,7 @@ export function assessEmailAuthAlignment(input: {
       id: "dkim",
       label: `DKIM (${sendingIdentity})`,
       status: "fail",
-      summary: `No DKIM selector records found for ${sendingIdentity}.`,
+      summary: `No valid DKIM selector records found for ${sendingIdentity}.`,
       recommendation: `Enable Cloudflare Email Sending for ${sendingIdentity} to publish DKIM CNAME/TXT records.`,
     });
   }
@@ -283,18 +327,24 @@ export function assessEmailAuthAlignment(input: {
     const tags = parseDmarcTags(raw);
     dmarcPolicy = (tags.get("p") ?? "").toLowerCase() || null;
     const hasRua = Boolean(tags.get("rua"));
-    const pct = Number.parseInt(tags.get("pct") ?? "100", 10);
+    const rawPct = Number.parseInt(tags.get("pct") ?? "100", 10);
+    const pct = Number.isFinite(rawPct) ? Math.min(100, Math.max(0, rawPct)) : 100;
     if (dmarcPolicy === "reject" || dmarcPolicy === "quarantine") {
-      score += hasRua ? 25 : 21;
+      const monitoringBase = 12;
+      const enforcementBonus = (hasRua ? 25 : 21) - monitoringBase;
+      score += Math.round(monitoringBase + (enforcementBonus * pct) / 100);
+      const recs: string[] = [];
+      if (!hasRua) recs.push(`Add \`rua=mailto:dmarc@${domain}\` to receive aggregate DMARC reports.`);
+      if (pct < 100) {
+        recs.push(`Raise DMARC \`pct=${pct}\` to \`pct=100\` once monitoring confirms legitimate mail passes.`);
+      }
       checks.push({
         id: "dmarc",
         label: "DMARC",
         status: hasRua && pct === 100 ? "pass" : "warn",
-        summary: `Enforcing policy p=${dmarcPolicy} (pct=${Number.isFinite(pct) ? pct : 100}${hasRua ? ", rua configured" : ", no rua"}).`,
+        summary: `Enforcing policy p=${dmarcPolicy} (pct=${pct}${hasRua ? ", rua configured" : ", no rua"}).`,
         records: [raw],
-        ...(hasRua
-          ? {}
-          : { recommendation: `Add \`rua=mailto:dmarc@${domain}\` to receive aggregate DMARC reports.` }),
+        ...(recs.length > 0 ? { recommendation: recs.join(" ") } : {}),
       });
     } else {
       score += 12;

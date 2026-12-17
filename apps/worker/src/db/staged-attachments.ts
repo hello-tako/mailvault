@@ -5,6 +5,7 @@ import { newId, nowIso, sha256Hex } from "../lib/util";
 import { deleteKeys } from "../storage/r2";
 
 const STAGED_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const D1_ID_CHUNK = 80;
 
 export interface StagedAttachmentRow {
   id: string;
@@ -70,7 +71,10 @@ export async function stageBinaryAttachment(
     cidToken?: string | null;
   },
 ): Promise<StagedAttachmentSummary> {
-  const maxBytes = input.maxBytes ?? SEND_LIMITS.maxStageAttachmentBytes;
+  const maxBytes =
+    input.maxBytes !== undefined && Number.isFinite(input.maxBytes) && input.maxBytes > 0
+      ? Math.min(Math.floor(input.maxBytes), SEND_LIMITS.maxStageAttachmentBytes)
+      : SEND_LIMITS.maxStageAttachmentBytes;
   const trimmedName = input.filename.trim().slice(0, 240) || "attachment.bin";
   const safeFilename = sanitizeFilename(trimmedName);
   const mime =
@@ -190,18 +194,20 @@ export async function deleteStagedAttachment(
   bucket: R2Bucket,
   id: string,
 ): Promise<boolean> {
-  const row = await db
-    .prepare(`SELECT r2_key, claimed_message_id FROM staged_attachments WHERE id = ?1`)
+  // Delete the D1 row first (atomically guarded on unclaimed status) before removing the R2
+  // blob so a concurrent claim can never point at a deleted object.
+  const deleted = await db
+    .prepare(
+      `DELETE FROM staged_attachments
+        WHERE id = ?1 AND claimed_message_id IS NULL
+        RETURNING r2_key`,
+    )
     .bind(id)
-    .first<{ r2_key: string; claimed_message_id: string | null }>();
-  if (!row || row.claimed_message_id) return false;
+    .first<{ r2_key: string }>();
+  if (!deleted) return false;
 
-  await deleteKeys(bucket, [row.r2_key]);
-  const res = await db
-    .prepare(`DELETE FROM staged_attachments WHERE id = ?1 AND claimed_message_id IS NULL`)
-    .bind(id)
-    .run();
-  return Number(res.meta.changes ?? 0) > 0;
+  await deleteKeys(bucket, [deleted.r2_key]);
+  return true;
 }
 
 export async function sweepExpiredStagedAttachments(
@@ -212,24 +218,36 @@ export async function sweepExpiredStagedAttachments(
   const now = nowIso();
   const { results } = await db
     .prepare(
-      `SELECT id, r2_key FROM staged_attachments
+      `SELECT id FROM staged_attachments
         WHERE expires_at <= ?1
         ORDER BY expires_at ASC LIMIT ?2`,
     )
     .bind(now, limit)
-    .all<{ id: string; r2_key: string }>();
+    .all<{ id: string }>();
 
-  const rows = results ?? [];
-  if (rows.length === 0) return 0;
+  const ids = (results ?? []).map((r) => r.id);
+  if (ids.length === 0) return 0;
 
-  await deleteKeys(
-    bucket,
-    rows.map((r) => r.r2_key),
-  );
-  const placeholders = rows.map((_, i) => `?${i + 1}`).join(", ");
-  const del = await db
-    .prepare(`DELETE FROM staged_attachments WHERE id IN (${placeholders})`)
-    .bind(...rows.map((r) => r.id))
-    .run();
-  return Number(del.meta.changes ?? 0);
+  // Delete D1 metadata rows first (re-checking expires_at in case a scheduled send extended it),
+  // then purge only the R2 keys whose D1 rows were actually removed.
+  const r2KeysToDelete: string[] = [];
+  for (let start = 0; start < ids.length; start += D1_ID_CHUNK) {
+    const slice = ids.slice(start, start + D1_ID_CHUNK);
+    const placeholders = slice.map((_, i) => `?${i + 2}`).join(", ");
+    const del = await db
+      .prepare(
+        `DELETE FROM staged_attachments
+          WHERE expires_at <= ?1 AND id IN (${placeholders})
+          RETURNING r2_key`,
+      )
+      .bind(now, ...slice)
+      .all<{ r2_key: string }>();
+    for (const r of del.results ?? []) {
+      r2KeysToDelete.push(r.r2_key);
+    }
+  }
+  if (r2KeysToDelete.length === 0) return 0;
+
+  await deleteKeys(bucket, r2KeysToDelete);
+  return r2KeysToDelete.length;
 }

@@ -683,7 +683,7 @@ in a way worth recording, because the failure mode is genuinely misleading:
 A zone can be edited from the dashboard at any time (by you, a teammate, or another tool),
 and then mail simply stops arriving. Two things guard against discovering that by accident:
 
-- **Hourly, automatically** (`triggers.crons` → `7 * * * *`): every domain marked `READY`
+- **Hourly, automatically** (cron `triggers.crons` → `*/5 * * * *`, with drift watchdog and heavy housekeeping throttled once per hour): every domain marked `READY`
   is re-read — are Cloudflare's routing MX still in DNS, and does the catch-all still point
   at this Worker?
 - **On demand:** Domains → **Verify delivery**, which runs the same sweep and reports

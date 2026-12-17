@@ -149,16 +149,22 @@ export async function cancelScheduledSend(
  * Uses an in-row claim token inside `error` while `state = 'WAITING'` to respect the schema's
  * `state IN ('WAITING', 'SENT', 'CANCELLED', 'FAILED')` CHECK constraint without migrations.
  */
-export async function processScheduledSend(env: Env, id: string): Promise<"sent" | "skipped" | "failed"> {
+export async function processScheduledSend(
+  env: Env,
+  id: string,
+  opts: { requireDue?: boolean } = {},
+): Promise<"sent" | "skipped" | "failed"> {
   const db = env.DB;
   const claimNow = nowIso();
   const claimToken = `__CLAIM__:${newId()}`;
   const staleCutoff = new Date(Date.now() - 5 * 60_000).toISOString();
+  const dueClause = opts.requireDue ? "AND send_at <= ?3" : "";
   const row = await db
     .prepare(
       `UPDATE scheduled_sends
           SET error = ?2, updated_at = ?3
         WHERE id = ?1 AND state = 'WAITING'
+          ${dueClause}
           AND (error IS NULL OR (error LIKE '__CLAIM__:%' AND updated_at <= ?4))
        RETURNING id, kind, payload_json, state`,
     )
@@ -298,7 +304,7 @@ export async function sweepOverdueScheduledSends(env: Env, limit = 20): Promise<
   let processed = 0;
   for (const row of results ?? []) {
     try {
-      const outcome = await processScheduledSend(env, row.id);
+      const outcome = await processScheduledSend(env, row.id, { requireDue: true });
       if (outcome !== "skipped") processed += 1;
     } catch (err) {
       log.warn("scheduled_sweep_item_retry", {

@@ -105,8 +105,8 @@ export async function resolveWorkspaceAiConfig(
 
   return {
     workspaceId,
-    generationMode: row?.generation_mode ?? "parallel",
-    workersAiAvailable: Boolean(env.AI),
+    generationMode: row?.generation_mode ?? "fpt-primary",
+    workersAiAvailable: canUseHostKeys && Boolean(env.AI),
     fptBaseUrl,
     fptModel: row?.fpt_model?.trim() || env.FPT_AI_MODEL?.trim() || DEFAULT_FPT_MODEL,
     fptApiKey,
@@ -142,6 +142,7 @@ export async function updateWorkspaceAiConfig(
   env: Env,
   workspaceId: string,
   input: UpdateAiConfigInput,
+  opts: { allowHostFallback?: boolean } = {},
 ): Promise<AiConfigStatus> {
   const existing = await env.DB
     .prepare(`SELECT * FROM workspace_ai_configs WHERE workspace_id = ?1 LIMIT 1`)
@@ -175,7 +176,7 @@ export async function updateWorkspaceAiConfig(
   }
 
   const generationMode: AiGenerationMode =
-    input.generationMode ?? existing?.generation_mode ?? "parallel";
+    input.generationMode ?? existing?.generation_mode ?? "fpt-primary";
   const fptBaseUrl =
     input.fptBaseUrl?.trim() ||
     existing?.fpt_base_url ||
@@ -248,7 +249,7 @@ export async function updateWorkspaceAiConfig(
     )
     .run();
 
-  return toAiConfigStatus(await resolveWorkspaceAiConfig(env, workspaceId));
+  return toAiConfigStatus(await resolveWorkspaceAiConfig(env, workspaceId, opts));
 }
 
 /**
@@ -260,24 +261,36 @@ export async function resolveAutoTriageAiConfig(
   env: Env,
 ): Promise<ResolvedAiRuntimeConfig | null> {
   // On multi-tenant public instances (either SAAS_PUBLIC_SIGNUP or SAAS_PUBLIC_HOSTS),
-  // never let an external tenant's workspace_ai_configs override the host inbound triage
-  // endpoint; restrict background triage strictly to server env secrets.
-  if (!isMultiTenantPublic(env)) {
-    const row = await env.DB
-      .prepare(
-        `SELECT * FROM workspace_ai_configs
-          WHERE decision_enabled = 1 AND auto_triage_inbound = 1
-          ORDER BY updated_at DESC LIMIT 1`,
-      )
-      .first<WorkspaceAiConfigRow>()
-      .catch(() => null);
+  // never let an external BYOC tenant's workspace_ai_configs override or disable host inbound
+  // triage; only inspect SELF_HOSTED workspace configs. Do NOT filter out disabled toggles so
+  // an explicit UI toggle (decision_enabled = 0 or auto_triage_inbound = 0) stops triage
+  // instead of silently falling through to env.TYPESAFE_API_KEY.
+  const row = isMultiTenantPublic(env)
+    ? await env.DB
+        .prepare(
+          `SELECT c.* FROM workspace_ai_configs c
+             JOIN workspaces w ON w.id = c.workspace_id
+            WHERE w.mode = 'SELF_HOSTED'
+            ORDER BY c.updated_at DESC LIMIT 1`,
+        )
+        .first<WorkspaceAiConfigRow>()
+        .catch(() => null)
+    : await env.DB
+        .prepare(
+          `SELECT * FROM workspace_ai_configs
+            ORDER BY updated_at DESC LIMIT 1`,
+        )
+        .first<WorkspaceAiConfigRow>()
+        .catch(() => null);
 
-    if (row) {
-      const resolved = await resolveWorkspaceAiConfig(env, row.workspace_id);
-      if (resolved.decisionEnabled && resolved.autoTriageInbound && resolved.typesafeApiKey) {
-        return resolved;
-      }
-    }
+  if (row) {
+    if (row.decision_enabled === 0 || row.auto_triage_inbound === 0) return null;
+    const resolved = await resolveWorkspaceAiConfig(env, row.workspace_id, {
+      allowHostFallback: true,
+    });
+    return resolved.decisionEnabled && resolved.autoTriageInbound && resolved.typesafeApiKey
+      ? resolved
+      : null;
   }
 
   const envKey = env.TYPESAFE_API_KEY?.trim();
@@ -285,7 +298,7 @@ export async function resolveAutoTriageAiConfig(
 
   return {
     workspaceId: "default",
-    generationMode: "parallel",
+    generationMode: "fpt-primary",
     workersAiAvailable: Boolean(env.AI),
     fptBaseUrl: env.FPT_AI_BASE_URL?.trim() || DEFAULT_FPT_BASE_URL,
     fptModel: env.FPT_AI_MODEL?.trim() || DEFAULT_FPT_MODEL,

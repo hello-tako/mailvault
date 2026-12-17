@@ -875,14 +875,16 @@ export async function setMessagesSpam(
   for (let start = 0; start < ids.length; start += D1_ID_CHUNK) {
     const slice = ids.slice(start, start + D1_ID_CHUNK);
     const placeholders = slice.map((_, i) => `?${i + 1}`).join(", ");
+    const flagIdx = slice.length + 1;
     const res = await db
       .prepare(
         `UPDATE messages
-            SET is_spam = ?${slice.length + 1},
+            SET is_spam = ?${flagIdx},
                 trashed_at = NULL,
-                snoozed_until = CASE WHEN ?${slice.length + 1} = 1 THEN NULL ELSE snoozed_until END
+                snoozed_until = CASE WHEN ?${flagIdx} = 1 THEN NULL ELSE snoozed_until END,
+                ai_category = CASE WHEN ?${flagIdx} = 0 AND ai_category = 'spam' THEN 'primary' ELSE ai_category END
           WHERE id IN (${placeholders}) AND ${visibleMessageSql("messages")}
-            AND (is_spam <> ?${slice.length + 1} OR trashed_at IS NOT NULL)`,
+            AND (is_spam <> ?${flagIdx} OR trashed_at IS NOT NULL OR (?${flagIdx} = 0 AND ai_category = 'spam'))`,
       )
       .bind(...slice, flag)
       .run();
@@ -915,22 +917,28 @@ export async function purgeExpiredTrash(db: D1Database, olderThanDays = 30, limi
 }
 
 /** Phase 3: Empty all messages currently in Trash via durable deletion jobs (requires passkey step-up). */
-export async function emptyTrashMessages(db: D1Database, limit = 200): Promise<number> {
+export async function emptyTrashMessages(
+  db: D1Database,
+  limit = 200,
+): Promise<{ queued: number; hasMore: boolean }> {
+  const safeLimit = Math.max(1, Math.min(Math.floor(limit), 500));
   const { results } = await db
     .prepare(
       `SELECT id FROM messages m
         WHERE ${visibleMessageSql()} AND m.trashed_at IS NOT NULL
         ORDER BY m.trashed_at ASC LIMIT ?1`,
     )
-    .bind(limit)
+    .bind(safeLimit + 1)
     .all<{ id: string }>();
-  const ids = (results ?? []).map((r) => r.id);
-  if (ids.length === 0) return 0;
+  const allIds = (results ?? []).map((r) => r.id);
+  const hasMore = allIds.length > safeLimit;
+  const ids = hasMore ? allIds.slice(0, safeLimit) : allIds;
+  if (ids.length === 0) return { queued: 0, hasMore: false };
   const accepted = await requestMessagesDeletion(db, ids);
   if (accepted > 0) {
     await bumpMessagesSync(db, ids, "delete").catch(() => undefined);
   }
-  return accepted;
+  return { queued: accepted, hasMore };
 }
 
 /** Flags for several messages at once, chunked beneath D1's 100-bound-parameter ceiling. */
@@ -1106,6 +1114,28 @@ export async function deleteMessage(db: D1Database, id: string): Promise<string[
     db.prepare(`DELETE FROM messages_fts WHERE message_id = ?1`).bind(id),
   ]);
   return changes(res as { meta?: unknown }) === 0 ? [] : keys;
+}
+
+/** Batch lookup R2 storage keys & sizes for a set of attachment IDs (avoids N+1 queries). */
+export async function getAttachmentStorageMap(
+  db: D1Database,
+  ids: string[],
+): Promise<Map<string, { r2Key: string; size: number }>> {
+  const unique = [...new Set(ids.filter(Boolean))];
+  const map = new Map<string, { r2Key: string; size: number }>();
+  if (unique.length === 0) return map;
+  for (let start = 0; start < unique.length; start += D1_ID_CHUNK) {
+    const slice = unique.slice(start, start + D1_ID_CHUNK);
+    const placeholders = slice.map((_, i) => `?${i + 1}`).join(", ");
+    const { results } = await db
+      .prepare(`SELECT id, r2_key, size FROM attachments WHERE id IN (${placeholders})`)
+      .bind(...slice)
+      .all<{ id: string; r2_key: string; size: number }>();
+    for (const r of results ?? []) {
+      map.set(r.id, { r2Key: r.r2_key, size: Number(r.size) });
+    }
+  }
+  return map;
 }
 
 export async function findAttachment(

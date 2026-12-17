@@ -26,10 +26,10 @@
     }
   },
 
-  // Drift check only. This cron reads Cloudflare and updates MailVault's own rows; it
-  // never deletes mail, never mutates a zone, and never runs on deploy.
+  // Every 5 minutes: overdue scheduled sends, snooze wakes, and billing expiry.
+  // Heavier hourly housekeeping (drift watchdog, FTS backfill, pruning, guardrails) runs when UTC minute < 5.
   "triggers": {
-    "crons": ["7 * * * *"]
+    "crons": ["*/5 * * * *"]
   },
 
   "vars": {

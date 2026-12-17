@@ -79,7 +79,6 @@ export const RESERVED_LOCAL_PARTS = [
   "daemon",
   "noreply",
   "no-reply",
-  "support",
   "security",
 ];
 

@@ -14,6 +14,7 @@ import {
   type BulkMessageResult,
 } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
+import { isDataPlaneOwner } from "../auth";
 import {
   deletionJobCounts,
   failedDeletionJobs,
@@ -24,6 +25,7 @@ import {
 import {
   emptyTrashMessages,
   findAttachment,
+  getAttachmentStorageMap,
   getMessageDetail,
   getMessageRow,
   listMessages,
@@ -49,9 +51,15 @@ import {
   sendReply,
 } from "../mail/send";
 import { embedCidImages } from "../mail/inline-images";
-import { sanitizeBimiSvg } from "../mail/bimi";
+import { decodeBimiSvgBytes, sanitizeBimiSvg } from "../mail/bimi";
 import { assertSafePublicHttpsTarget, executeOneClickUnsubscribe } from "../mail/unsubscribe";
-import { readInvite, readVCard, type CalendarInvite, type VCard } from "../mail/calendars";
+import {
+  extractInlineInvite,
+  readInvite,
+  readVCard,
+  type CalendarInvite,
+  type VCard,
+} from "../mail/calendars";
 import { sanitizeFilename } from "../lib/filename";
 import { getObject } from "../storage/r2";
 import { searchMessageIds, semanticEnabled } from "../lib/semantic";
@@ -188,9 +196,9 @@ export const messagesRoute = new Hono<AppEnv>()
       c.req.header(STEP_UP_HEADER),
       "message.empty-trash",
     );
-    const removed = await emptyTrashMessages(c.env.DB);
-    log.info("messages_trash_emptied", { actor: actorOf(c).email, count: removed });
-    return c.json({ removed });
+    const { queued, hasMore } = await emptyTrashMessages(c.env.DB);
+    log.info("messages_trash_emptied", { actor: actorOf(c).email, count: queued, hasMore });
+    return c.json({ removed: queued, queued, hasMore });
   })
 
   /**
@@ -266,14 +274,30 @@ export const messagesRoute = new Hono<AppEnv>()
     let htmlBody = parsed?.html
       ? await sanitizeEmailHtmlAsync(parsed.html, { allowRemoteImages: allowRemote, keepCidImages: true })
       : null;
-    if (htmlBody?.includes("cid:")) {
-      htmlBody = await embedCidImages(htmlBody, detail.attachments, c.env.MAIL_BUCKET, async (attachmentId) => {
-        const row = await c.env.DB
-          .prepare(`SELECT r2_key AS k FROM attachments WHERE id = ?1`)
-          .bind(attachmentId)
-          .first<{ k: string }>();
-        return row?.k ?? null;
-      });
+    const hasCid = Boolean(htmlBody?.includes("cid:"));
+    const neededAttachmentIds = hasCid
+      ? detail.attachments.map((att) => att.id)
+      : detail.attachments
+          .filter(
+            (att) =>
+              att.contentType.startsWith("text/calendar") ||
+              /\.ics$/i.test(att.filename) ||
+              att.contentType.startsWith("text/vcard") ||
+              /\.vcf$/i.test(att.filename),
+          )
+          .map((att) => att.id);
+    const attachmentStorage =
+      neededAttachmentIds.length > 0
+        ? await getAttachmentStorageMap(c.env.DB, neededAttachmentIds)
+        : new Map<string, { r2Key: string; size: number }>();
+
+    if (hasCid && htmlBody) {
+      htmlBody = await embedCidImages(
+        htmlBody,
+        detail.attachments,
+        c.env.MAIL_BUCKET,
+        async (attachmentId) => attachmentStorage.get(attachmentId)?.r2Key ?? null,
+      );
     }
 
     // Attachments a mailbox can read by itself (C9): an invite and a contact card, parsed
@@ -282,15 +306,20 @@ export const messagesRoute = new Hono<AppEnv>()
     let vcard: VCard | null = null;
     for (const att of detail.attachments) {
       if (calendar && vcard) break;
-      const row = await c.env.DB
-        .prepare(`SELECT r2_key, size FROM attachments WHERE id = ?1`)
-        .bind(att.id)
-        .first<{ r2_key: string; size: number }>();
-      if (!row) continue;
       const isIcs = (att.contentType.startsWith("text/calendar") || /\.ics$/i.test(att.filename)) && !calendar;
       const isVcf = (att.contentType.startsWith("text/vcard") || /\.vcf$/i.test(att.filename)) && !vcard;
-      if (isIcs) calendar = await readInvite(c.env.MAIL_BUCKET, row.r2_key, Number(row.size));
-      else if (isVcf) vcard = await readVCard(c.env.MAIL_BUCKET, row.r2_key, Number(row.size));
+      if (!isIcs && !isVcf) continue;
+      const row = attachmentStorage.get(att.id);
+      if (!row) continue;
+      if (isIcs) calendar = await readInvite(c.env.MAIL_BUCKET, row.r2Key, row.size);
+      else if (isVcf) vcard = await readVCard(c.env.MAIL_BUCKET, row.r2Key, row.size);
+    }
+    if (!calendar && (parsed?.text || parsed?.html)) {
+      const inlineInvite = await extractInlineInvite({ text: parsed.text, html: parsed.html });
+      if (inlineInvite) {
+        const { dtStartRaw: _s, dtEndRaw: _e, ...pub } = inlineInvite;
+        calendar = pub;
+      }
     }
     if (calendar) {
       const rsvp = await getRsvpForMessage(c.env.DB, id).catch(() => null);
@@ -312,9 +341,12 @@ export const messagesRoute = new Hono<AppEnv>()
   .post("/api/messages/:id/translate", async (c) => {
     const { id } = IdParam.parse({ id: c.req.param("id") });
     const { to } = await readJson(c, TranslateBodySchema);
-    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
-    const aiCfg = await resolveWorkspaceAiConfig(c.env, ws.id);
-    if (!c.env.AI && !aiCfg.fptApiKey) {
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    const aiCfg = await resolveWorkspaceAiConfig(c.env, ws.id, {
+      allowHostFallback: isDataPlaneOwner(c.env, actor),
+    });
+    if (!aiCfg.workersAiAvailable && !aiCfg.fptApiKey) {
       throw new AppError(503, "AI_UNAVAILABLE", "This server has no Workers AI or FPT AI Factory binding configured.");
     }
     const detail = await getMessageDetail(c.env.DB, id);
@@ -368,7 +400,7 @@ export const messagesRoute = new Hono<AppEnv>()
     if (Number.isFinite(declaredLen) && declaredLen > maxBimiBytes) {
       throw new AppError(502, "BIMI_TOO_LARGE", "Upstream BIMI SVG exceeds 64 KiB limit.");
     }
-    let rawSvg = "";
+    let rawBytes: Uint8Array;
     if (upstream.body) {
       const reader = upstream.body.getReader();
       const chunks: Uint8Array[] = [];
@@ -387,19 +419,22 @@ export const messagesRoute = new Hono<AppEnv>()
       } finally {
         reader.releaseLock();
       }
-      const buf = new Uint8Array(total);
+      rawBytes = new Uint8Array(total);
       let off = 0;
       for (const ch of chunks) {
-        buf.set(ch, off);
+        rawBytes.set(ch, off);
         off += ch.byteLength;
       }
-      rawSvg = new TextDecoder("utf-8").decode(buf);
     } else {
-      rawSvg = await upstream.text();
-      if (new TextEncoder().encode(rawSvg).byteLength > maxBimiBytes) {
+      rawBytes = new Uint8Array(await upstream.arrayBuffer());
+      if (rawBytes.byteLength > maxBimiBytes) {
         throw new AppError(502, "BIMI_TOO_LARGE", "Upstream BIMI SVG exceeds 64 KiB limit.");
       }
     }
+    const rawSvg = await decodeBimiSvgBytes(rawBytes, {
+      pathname: target.pathname,
+      contentEncoding: upstream.headers.get("content-encoding"),
+    });
     const safeSvg = sanitizeBimiSvg(rawSvg);
     if (!safeSvg) {
       throw new AppError(502, "BIMI_INVALID_SVG", "Upstream BIMI file is not a valid safe SVG.");
@@ -493,7 +528,7 @@ export const messagesRoute = new Hono<AppEnv>()
    */
   .post("/api/messages/:id/reply", async (c) => {
     const { id } = IdParam.parse({ id: c.req.param("id") });
-    const input = await readJson(c, ReplyInputSchema);
+    const input = await readJson(c, ReplyInputSchema, 25 * 1024 * 1024);
     const result = await sendReply(
       id,
       { ...input, idempotencyKey: sendIdempotencyKey(c.req.header("Idempotency-Key")) },
@@ -513,7 +548,7 @@ export const messagesRoute = new Hono<AppEnv>()
    * attached as the untouched .eml. Recipients are the owner's choice, as in any compose. */
   .post("/api/messages/:id/forward", async (c) => {
     const { id } = IdParam.parse({ id: c.req.param("id") });
-    const input = await readJson(c, ForwardInputSchema);
+    const input = await readJson(c, ForwardInputSchema, 25 * 1024 * 1024);
     const result = await forwardMessage(
       id,
       { ...input, idempotencyKey: sendIdempotencyKey(c.req.header("Idempotency-Key")) },
