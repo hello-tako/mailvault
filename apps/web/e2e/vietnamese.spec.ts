@@ -11,8 +11,8 @@ import { SEEDED_UNREAD } from "./fixtures";
  */
 
 const SCREENS: Array<[string, string]> = [
-  ["dashboard", "/#/"],
   ["inbox", "/#/inbox"],
+  ["console", "/#/console"],
   ["aliases", "/#/aliases"],
   ["domains", "/#/domains"],
   ["settings", "/#/settings"],
@@ -45,13 +45,20 @@ test("phone: the screens speak Vietnamese and still fit @mobile", async ({ page 
   await useLanguage(page, "vi");
 
   await page.goto("/#/");
-  await expect(page.getByRole("heading", { level: 1, name: "Tổng quan", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Hộp thư", exact: true })).toBeVisible();
+  await expect(page.locator(".mobile-bottom-nav").getByRole("link", { name: "Hộp thư", exact: true })).toBeVisible();
+  await expect(page.locator(".inbox-bar")).toBeVisible();
+
+  await page.goto("/#/console");
+  await expect(page.getByRole("heading", { level: 1, name: "Tổng quan Workspace", exact: true })).toBeVisible();
 
   for (const [name, path] of SCREENS) {
     await page.goto(path);
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    const text = await page.locator(".page").innerText();
+    const root = page.locator(".gmail-sheet, .page").first();
+    await expect(root).toBeVisible();
+    if (name !== "inbox") {
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    }
+    const text = await root.innerText();
     expect(LEAKED_KEY.test(text), `${name}: a dictionary key was printed instead of a string`).toBe(false);
     await fitsViewport(page, `vi ${name}`);
     await page.screenshot({ path: `e2e-screens/vi-${name}.png` });
@@ -82,7 +89,7 @@ test("phone: a message view keeps its Vietnamese chrome @mobile", async ({ page 
   await expect(page.getByRole("link", { name: "← Hộp thư" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "Nội dung", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Khác" }).click();
-  await expect(page.getByRole("menuitem", { name: "Xoá", exact: true })).toBeVisible();
+  await expect(page.getByRole("menu").getByRole("menuitem", { name: "Xoá", exact: true })).toBeVisible();
   await fitsViewport(page, "vi message");
 });
 
@@ -96,7 +103,7 @@ test("phone: switching back to English works and is remembered @mobile", async (
   await expect(page.getByRole("heading", { level: 1, name: "Cài đặt", exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "English", exact: true }).click();
-  await expect(page.getByRole("link", { name: "Inbox", exact: true })).toBeVisible();
+  await expect(page.locator(".mobile-bottom-nav").getByRole("link", { name: "Mail", exact: true })).toBeVisible();
 
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Settings", exact: true })).toBeVisible();

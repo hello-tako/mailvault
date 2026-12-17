@@ -39,7 +39,7 @@ test("desktop: real WebAuthn gates deletion and last-passkey removal", async ({
       automaticPresenceSimulation: true,
     },
   });
-  await page.goto("/#/settings");
+  await page.goto("/#/console/security");
   await page.getByRole("button", { name: "Register a passkey" }).click();
   await expect(page.getByText("Passkey registered.", { exact: false })).toBeVisible();
   const security = await page.request.get("/api/security/status");
@@ -79,8 +79,11 @@ test("desktop: real WebAuthn gates deletion and last-passkey removal", async ({
   );
   // The redesign folds the destructive actions into the pane's More menu; the security
   // contract under test is the step-up gating, not where the button sits.
-  await page.locator(".mail-pane").getByRole("button", { name: "More" }).click();
-  await page.locator(".mail-pane").getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.locator(".inbox-pane-reader")).toBeVisible();
+  await page.locator(".inbox-pane-reader").getByRole("button", { name: "More" }).click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await menu.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Delete message" })
     .getByRole("button", { name: "Delete permanently" })
@@ -94,12 +97,12 @@ test("desktop: real WebAuthn gates deletion and last-passkey removal", async ({
     await page.evaluate(() => Object.keys(localStorage).some((key) => /grant|stepup/i.test(key))),
   ).toBe(false);
 
-  await page.goto("/#/settings");
+  await page.goto("/#/console/security");
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByText("Passkey removed.", { exact: true })).toBeVisible();
   await expect(
     page.getByText("sign-in alone cannot authorize them.", { exact: false }),
   ).toBeVisible();
   expect((await (await page.request.get("/api/security/status")).json()).passkeys).toHaveLength(0);
-  await page.screenshot({ path: "../../.hoplite/artifacts/passkey-step-up.png", fullPage: true });
+  await page.screenshot({ path: "test-results/passkey-step-up.png", fullPage: true });
 });

@@ -40,15 +40,17 @@ test("creating, pausing and removing a rule, and nothing can delete mail", async
   await expect(row.getByText("paused")).toBeVisible();
 
   await row.getByRole("button", { name: "More" }).click();
-  await row.getByRole("menuitem", { name: "Delete rule" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete rule" }).click();
   await expect(row).toHaveCount(0);
 });
 
 test("the inbox offers the filed view beside all and unread", async ({ page }) => {
   await page.goto("/#/inbox");
-  await expect(page.getByRole("button", { name: "Filed" })).toBeEnabled();
-  await page.getByRole("button", { name: "Filed" }).click();
-  await expect(page.getByRole("button", { name: "Filed" })).toHaveClass(/active/);
+  const filed = page.locator(".rail-nav").getByRole("link", { name: /^Filed/ });
+  await expect(filed).toBeVisible();
+  await filed.click();
+  await expect(filed).toHaveClass(/active/);
+  await expect(page).toHaveURL(/view=archived/);
   // Nothing is filed in the fixture, so the honest answer is an empty list, not a lie.
   await expect(page.locator(".msg")).toHaveCount(0);
 });

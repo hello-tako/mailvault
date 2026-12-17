@@ -163,6 +163,10 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
   const { data, error, loading, reload } = useAsync(() => api.listMessages(query), [query], { live: true });
   const { data: counters, reload: reloadCounters } = useAsync(() => api.messageCounters(domainId), [domainId]);
   const { data: labelsData, reload: reloadLabels } = useAsync(() => api.listLabels(), []);
+  const syncCounters = useCallback(() => {
+    reloadCounters();
+    window.dispatchEvent(new Event("mailvault:counters-changed"));
+  }, [reloadCounters]);
 
   useEffect(() => {
     if (!counters) return;
@@ -292,7 +296,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
           : api.bulkMessages(selectedIds, action));
         selection.clear();
         setConfirmDelete(false);
-        reloadCounters();
+        syncCounters();
         if (action === BulkMessageAction.Trash) {
           setUndoTrashIds(selectedIds);
           setUndoToastNotice(null);
@@ -315,7 +319,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
         setBusy(false);
       }
     },
-    [selection, busy, reload, reloadCounters],
+    [selection, busy, reload, syncCounters],
   );
 
   const toggleStar = useCallback(
@@ -325,7 +329,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
       setFlagOverrides((prev) => ({ ...prev, [m.id]: { ...prev[m.id], starred } }));
       try {
         await api.bulkMessages([m.id], starred ? BulkMessageAction.Star : BulkMessageAction.Unstar);
-        reloadCounters();
+        syncCounters();
       } catch (e) {
         setFlagOverrides((prev) => {
           const { [m.id]: _dropped, ...rest } = prev;
@@ -334,7 +338,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
         setBulkError(e instanceof Error ? e.message : t("bulk.failed"));
       }
     },
-    [reloadCounters],
+    [syncCounters],
   );
 
   const step = useCallback(
@@ -388,16 +392,16 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
       openCompose({
         onScheduled: () => setScheduledNonce((n) => n + 1),
         onSent: (outcome) => {
-          selectView("sent");
+          navigate(`/inbox?view=sent&open=${encodeURIComponent(outcome.id)}`);
           reload();
           outbox.reload();
-          openMessage(outcome.id);
+          syncCounters();
         },
       });
     } else {
       setComposing(true);
     }
-  }, [wide, openCompose, selectView, reload, outbox, openMessage]);
+  }, [wide, openCompose, reload, outbox, syncCounters]);
 
   useEffect(() => {
     if (!wide) return;

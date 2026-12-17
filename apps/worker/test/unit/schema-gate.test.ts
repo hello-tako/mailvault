@@ -48,6 +48,14 @@ describe("read-only deployment schema gate", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("SCHEMA_GATE_BLOCKED");
   });
+  it("accepts the complete migration ledger including documented historical names", () => {
+    const withLegacy = [
+      ...expected,
+      "0013_portal_grants.sql",
+      "0033_saas_security_and_lifecycle.sql",
+    ];
+    expect(run([{ success: true, results: withLegacy.map((name) => ({ name })) }]).status).toBe(0);
+  });
   it("blocks a ledger containing an unknown migration", () => {
     const result = run([
       { success: true, results: [...expected, "9999_unknown.sql"].map((name) => ({ name })) },

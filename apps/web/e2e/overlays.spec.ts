@@ -17,7 +17,7 @@ import { resetSeededFlags, SEEDED_ALIAS_ADDRESS, SEEDED_MAILS } from "./fixtures
  * opened it to perform is where a tap at its own centre actually lands.
  */
 
-const VIEWS = ["/#/", "/#/inbox", "/#/aliases", "/#/domains", "/#/settings"];
+const VIEWS = ["/#/", "/#/inbox", "/#/console", "/#/aliases", "/#/domains", "/#/settings"];
 const M1 = SEEDED_MAILS[0];
 const M2 = SEEDED_MAILS[1];
 
@@ -30,10 +30,10 @@ const M2 = SEEDED_MAILS[1];
 test("@mobile no view creates a containing block for the overlays inside it", async ({ page }) => {
   for (const view of VIEWS) {
     await page.goto(view);
-    await expect(page.locator(".page").first()).toBeVisible();
+    await expect(page.locator(".gmail-sheet, .page").first()).toBeVisible();
     const offenders = await page.evaluate(() => {
       const bad: string[] = [];
-      for (const el of document.querySelectorAll("body, .app, .main, .page")) {
+      for (const el of document.querySelectorAll("body, .gmail-shell, .gmail-body, .gmail-main, .gmail-sheet, .page")) {
         const cs = getComputedStyle(el);
         const name = (el.className || el.tagName).toString();
         if (cs.transform !== "none") bad.push(`${name}: transform=${cs.transform}`);
@@ -103,7 +103,7 @@ async function expectDialogUsable(page: Page) {
 test("@mobile the compose sheet is usable", async ({ page }) => {
   await page.goto("/#/inbox");
   await expect(page.locator(".msg").first()).toBeVisible();
-  await page.getByRole("button", { name: "Compose" }).click();
+  await page.locator(".mobile-compose-fab").click();
   await expectDialogUsable(page);
 });
 
@@ -118,7 +118,7 @@ test("@mobile the alias delete confirmation is usable", async ({ page }) => {
   const row = page.locator(".entity").filter({ hasText: SEEDED_ALIAS_ADDRESS });
   await row.locator(".entity-summary").click();
   await row.getByRole("button", { name: "More" }).click();
-  await row.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete" }).click();
   await expectDialogUsable(page);
   // Cancelled, not confirmed: the seeded alias is another suite's subject.
   await expect(row).toHaveCount(1);
@@ -129,7 +129,7 @@ test("@mobile the message delete confirmation is usable", async ({ page }) => {
   // Delete sits in the row's More menu now, so the confirmation is reached the way the owner
   // reaches it — and the menu is a popover, which is part of what this suite measures.
   await page.getByRole("button", { name: "More" }).click();
-  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete" }).click();
   await expectDialogUsable(page);
 });
 
@@ -138,8 +138,8 @@ test("@mobile a selection's bulk bar and its confirmation are both within reach"
   await expect(page.locator(".msg").first()).toBeVisible();
   await resetSeededFlags(page, []);
   await page.reload();
-  await page.locator(`[data-msg-id="${M1}"] input[type="checkbox"]`).check();
-  await page.locator(`[data-msg-id="${M2}"] input[type="checkbox"]`).check();
+  await page.locator(`[data-msg-id="${M1}"] .msg-avatar-btn`).click();
+  await page.locator(`[data-msg-id="${M2}"] .msg-avatar-btn`).click();
 
   const viewport = page.viewportSize()!;
   const bar = page.locator(".bulkbar");

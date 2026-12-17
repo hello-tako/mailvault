@@ -14,6 +14,7 @@ import { defineConfig, devices } from "@playwright/test";
  */
 const PORT = Number(process.env.E2E_PORT ?? 8787);
 const BASE = process.env.E2E_BASE_URL ?? `http://localhost:${PORT}`;
+const CHANNEL = process.env.PLAYWRIGHT_CHANNEL || undefined;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -25,6 +26,8 @@ export default defineConfig({
   reporter: [["list"]],
   use: {
     baseURL: BASE,
+    locale: "en-US",
+    ...(CHANNEL ? { channel: CHANNEL } : {}),
     trace: "on-first-retry",
   },
   projects: [

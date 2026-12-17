@@ -25,7 +25,7 @@ test.beforeEach(async ({ page }) => {
 
 const checkbox = (page: Page, id: string) =>
   page.locator(`[data-msg-id="${id}"] input[type="checkbox"]`);
-const rows = (page: Page) => page.locator(".msglist .msg");
+const rows = (page: Page) => page.locator(".msg-list .msg");
 
 test("ticking rows arms a selection and one action moves all of it", async ({ page }) => {
   await checkbox(page, M1).check();
@@ -38,7 +38,7 @@ test("ticking rows arms a selection and one action moves all of it", async ({ pa
   await expect(page.locator(".msg.is-selected")).toHaveCount(2);
 
   await page.getByRole("button", { name: "Mark read" }).click();
-  await expect(page.locator(".bulk-count")).toHaveText(/work on several/);
+  await expect(page.locator(".bulkbar")).toHaveCount(0);
   await expect(page.locator(`[data-msg-id="${M1}"].unread`)).toHaveCount(0);
   await expect(page.locator(`[data-msg-id="${M2}"].unread`)).toHaveCount(0);
 });
@@ -52,23 +52,25 @@ test("shift-click covers the rows in between", async ({ page }) => {
   await expect(page.locator(".bulk-count")).toHaveText("3 selected");
   await expect(page.locator(".msg.is-selected")).toHaveCount(3);
 
-  // The master checkbox covers the page, and a second press lets go of all of it.
+  // The master checkbox covers the page, and a second press lets go of all of it (unmounting BulkBar).
   await page.getByRole("checkbox", { name: "Select every message on this page" }).check();
   await expect(page.locator(".msg.is-selected")).toHaveCount(ids.length);
-  await page.getByRole("checkbox", { name: "Select every message on this page" }).uncheck();
+  await page.getByRole("checkbox", { name: "Select every message on this page" }).click();
+  await expect(page.locator(".bulkbar")).toHaveCount(0);
   await expect(page.locator(".msg.is-selected")).toHaveCount(0);
 });
 
 test("a star is the owner's own mark, and the Starred tab counts it", async ({ page }) => {
-  await expect(page.getByRole("button", { name: /^Starred/ })).toContainText("2");
+  const starredLink = page.locator(".rail-nav").getByRole("link", { name: /^Starred/ });
+  await expect(starredLink).toContainText("2");
 
   const row = page.locator(`[data-msg-id="${M2}"]`);
   await expect(row.locator(".star")).toHaveCount(1);
   await row.getByRole("button", { name: "Star" }).click();
   await expect(row.locator(".star.is-on")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Starred/ })).toContainText("3");
+  await expect(starredLink).toContainText("3");
 
-  await page.getByRole("button", { name: /^Starred/ }).click();
+  await starredLink.click();
   await expect(rows(page)).toHaveCount(3);
   // Every row in there is marked, which is the whole promise of the tab.
   await expect(rows(page).locator(".star.is-on")).toHaveCount(3);
@@ -84,16 +86,14 @@ test("archiving takes mail out of the working list, and back", async ({ page }) 
   await page.getByRole("button", { name: "Archive" }).click();
   await expect(rows(page)).toHaveCount(before - 1);
 
-  await page.getByRole("button", { name: "Filed" }).click();
+  await page.locator(".rail-nav").getByRole("link", { name: /^Filed/ }).click();
   await expect(page.locator(`[data-msg-id="${M1}"]`)).toBeVisible();
   await checkbox(page, M1).check();
   // In this tab the same control means the opposite thing, and says so.
   await page.getByRole("button", { name: "Back to inbox" }).click();
   await expect(page.locator(`[data-msg-id="${M1}"]`)).toHaveCount(0);
 
-  // Scoped to the strip: the rail beside it carries an "All mailboxes" entry, and two
-  // controls that both start with "All" should not be told apart by which one came first.
-  await page.locator(".tabs").getByRole("button", { name: /^All/ }).click();
+  await page.locator(".rail-nav").getByRole("link", { name: /^Inbox/ }).click();
   await expect(page.locator(`[data-msg-id="${M1}"]`)).toBeVisible();
 });
 
@@ -106,25 +106,22 @@ test("deleting asks first, and does nothing until you say so", async ({ page }) 
   await expect(page.locator(`[data-msg-id="${M1}"]`)).toBeVisible();
 });
 
-test("an operator in the search box is read back as a chip that removes itself", async ({ page }) => {
-  const search = page.locator("input.search");
+test("an operator in the search box narrows results and clears back to all mail", async ({ page }) => {
+  const search = page.locator('.search-pill input[type="search"]');
 
   await search.fill("has:attachment");
   await search.press("Enter");
   await expect(rows(page)).toHaveCount(1);
-  await expect(page.locator(".chip")).toHaveCount(1);
 
   await search.fill("has:attachment has:code");
   await search.press("Enter");
   // Two operators on one message that has only one of them: the list narrows to nothing.
   await expect(rows(page)).toHaveCount(0);
-  await expect(page.locator(".chip")).toHaveCount(2);
+  await expect(page.getByText("No matching messages")).toBeVisible();
 
-  // Dropping the chip that over-mustered the search brings the row back, because the chip is
-  // the query and not a decoration under it.
-  await page.locator(".chip").nth(1).click();
-  await expect(page.locator(".chip")).toHaveCount(1);
-  await expect(rows(page)).toHaveCount(1);
+  await page.locator(".search-clear-btn").click();
+  await expect(search).toHaveValue("");
+  await expect(rows(page)).toHaveCount(5);
 });
 
 test("Escape lets go of the selection before it closes anything", async ({ page }) => {
@@ -137,8 +134,8 @@ test("Escape lets go of the selection before it closes anything", async ({ page 
 });
 
 test("@mobile the bulk bar wraps instead of pushing the page sideways", async ({ page }) => {
-  await checkbox(page, M1).check();
-  await checkbox(page, M2).check();
+  await page.locator(`[data-msg-id="${M1}"] .msg-avatar-btn`).click();
+  await page.locator(`[data-msg-id="${M2}"] .msg-avatar-btn`).click();
   await expect(page.locator(".bulkbar")).toBeVisible();
   // A toolbar whose buttons sit side by side on a desktop must not widen a phone page: the
   // row of actions is allowed to break, the viewport is not allowed to scroll sideways.

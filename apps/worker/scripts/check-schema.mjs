@@ -63,8 +63,14 @@ if (
 const names = batches.flatMap((batch) => batch.results.map((row) => row.name));
 const applied = new Set(names);
 // Production applied 0013_portal_grants.sql under its pre-unification name before it
-// was renumbered to 0020_portal_grants.sql. Allow this historical name.
-const LEGACY_MIGRATIONS = new Set(["0013_portal_grants.sql"]);
+// was renumbered to 0020_portal_grants.sql. It also applied 0033_saas_security_and_lifecycle.sql
+// on 2026-12-16 (creating only the unused legacy `auth_rate_limits` table, dropped by
+// 0035_drop_legacy_auth_rate_limits.sql and superseded by 0034's `rate_limit_buckets`)
+// before commit 8097745 standardized on 0033_byoc_runtime_metadata.sql.
+const LEGACY_MIGRATIONS = new Set([
+  "0013_portal_grants.sql",
+  "0033_saas_security_and_lifecycle.sql",
+]);
 const unexpected = names.filter((name) => !expected.includes(name) && !LEGACY_MIGRATIONS.has(name));
 if (unexpected.length || applied.size !== names.length) {
   console.error(

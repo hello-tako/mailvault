@@ -96,13 +96,29 @@ export function createApp(): Hono<AppEnv> {
     const timer = new Elapsed();
     await next();
     const durationMs = timer.stop();
-    if (!c.res.headers.has("X-Request-Id")) {
-      c.res.headers.set("X-Request-Id", requestId);
-    }
-    if (c.res.status !== 101 && !c.res.headers.has("Cache-Control")) {
-      c.res.headers.set("Cache-Control", "private, no-store");
-    }
     const status = c.res.status;
+    // Skip 1xx (e.g. WebSocket 101 upgrade from MailboxHub), whose headers are immutable and
+    // cannot be cloned into a new Response without severing the socket. For 2xx+ responses
+    // with immutable headers (such as proxied `fetch()` / Durable Object responses), clone first.
+    if (status >= 200) {
+      const needsReqId = !c.res.headers.has("X-Request-Id");
+      const needsCache = !c.res.headers.has("Cache-Control");
+      if (needsReqId || needsCache) {
+        try {
+          if (needsReqId) c.res.headers.set("X-Request-Id", requestId);
+          if (needsCache) c.res.headers.set("Cache-Control", "private, no-store");
+        } catch {
+          const headers = new Headers(c.res.headers);
+          if (needsReqId) headers.set("X-Request-Id", requestId);
+          if (needsCache) headers.set("Cache-Control", "private, no-store");
+          c.res = new Response(c.res.body, {
+            status,
+            statusText: c.res.statusText,
+            headers,
+          });
+        }
+      }
+    }
     writeMetric(c.env, "http_api", {
       outcome: status >= 500 ? "error" : status >= 400 ? "client_error" : "ok",
       reason: `${Math.floor(status / 100)}xx`,

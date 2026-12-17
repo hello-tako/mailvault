@@ -4,6 +4,7 @@ import { disablePush, enablePush, pushState, type PushState } from "../lib/push"
 import { useAsync } from "../lib/useAsync";
 import { LANGS, lang, languageName, setLang, t, type Lang } from "../lib/i18n";
 import { THEME_CHOICES, setTheme, themeName, useTheme, type ThemeChoice } from "../lib/theme";
+import { insightsOpen, setInsightsOpen } from "../lib/insights";
 import { Link } from "../lib/router";
 import { IconAuto, IconMoon, IconSun } from "../components/Icons";
 
@@ -16,6 +17,7 @@ function AppearanceCard() {
   const current = lang();
   const { choice } = useTheme();
   const [, setDensity] = useState(localStorage.getItem("mailvault-density") ?? "cozy");
+  const [insights, setInsights] = useState(() => insightsOpen());
 
   return (
     <div className="card">
@@ -85,6 +87,35 @@ function AppearanceCard() {
               {t(d === "cozy" ? "set.densityCozy" : "set.densityCompact")}
             </button>
           ))}
+        </div>
+      </div>
+
+      <div className="setting-row">
+        <span className="label">
+          <b>{t("set.insightsTitle")}</b>
+          <span className="faint" style={{ fontSize: 13 }}>{t("set.insightsHint")}</span>
+        </span>
+        <div className="seg" role="group" aria-label={t("set.insightsLabel")}>
+          <button
+            type="button"
+            className={!insights ? "active" : ""}
+            onClick={() => {
+              setInsights(false);
+              setInsightsOpen(false);
+            }}
+          >
+            {t("set.insightsFold")}
+          </button>
+          <button
+            type="button"
+            className={insights ? "active" : ""}
+            onClick={() => {
+              setInsights(true);
+              setInsightsOpen(true);
+            }}
+          >
+            {t("set.insightsOpen")}
+          </button>
         </div>
       </div>
     </div>

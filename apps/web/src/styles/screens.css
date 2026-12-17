@@ -1594,10 +1594,14 @@
     padding: 16px 12px;
     box-shadow: var(--shadow-3);
     transform: translateX(-105%);
-    transition: transform var(--dur-2) var(--ease-out);
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform var(--dur-2) var(--ease-out), visibility var(--dur-2) var(--ease-out);
   }
   .gmail-rail.is-open {
     transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
   }
   .drawer-backdrop.is-open {
     display: block;

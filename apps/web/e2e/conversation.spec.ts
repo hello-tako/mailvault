@@ -56,10 +56,8 @@ test("unsubscribe: offered for an aligned sender, explained for one that is not"
   await openFold(page, "Unsubscribe");
   const card = page.locator(".unsubscribe");
   await expect(card).toBeVisible();
-  const link = card.getByRole("link", { name: "Unsubscribe" });
-  await expect(link).toHaveAttribute("href", "https://example.org/unsub?id=9f2");
-  // A new tab that cannot reach back into the app's window.
-  await expect(link).toHaveAttribute("rel", /noopener/);
+  // RFC 8058 one-click unsubscribe is preferred when the sender advertises List-Unsubscribe-Post.
+  await expect(card.getByRole("button", { name: "One-click unsubscribe" })).toBeVisible();
   await expect(card.getByRole("link", { name: "By email instead" })).toHaveAttribute("href", /^mailto:unsub@example\.org/);
 
   await page.goto(`/#/messages/${DIGEST}`);

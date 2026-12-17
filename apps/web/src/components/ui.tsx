@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MailStatus } from "@mailvault/shared";
 import { t } from "../lib/i18n";
@@ -270,14 +270,16 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
   const [left, setLeft] = useState(false);
-  const [coords, setCoords] = useState<{ top?: number; bottom?: number; left?: number; right?: number } | null>(null);
+  const [coords, setCoords] = useState<{ top?: number; bottom?: number; left?: number; right?: number; maxHeight?: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setCoords(null);
+      setUp(false);
+      setLeft(false);
       return;
     }
     const pop = popRef.current;
@@ -287,24 +289,31 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
     // scrollable action strips (such as mobile `.mail-actions`) or `.card` overflow boundaries.
     if (pop && trigger) {
       const rect = trigger.getBoundingClientRect();
-      const popHeight = pop.offsetHeight || 180;
       const popWidth = Math.max(pop.offsetWidth || 196, 196);
-      const bar = document.querySelector<HTMLElement>(".sidebar")?.getBoundingClientRect();
-      const overlaysBottom = !!bar && bar.top > window.innerHeight / 2 && bar.bottom >= window.innerHeight - 1;
-      const floor = overlaysBottom && bar ? bar.top : window.innerHeight;
-      const openUp = floor - rect.bottom < popHeight + 16 && rect.top > popHeight + 16;
+      const bars = Array.from(document.querySelectorAll<HTMLElement>(".mobile-bottom-nav, .sidebar"));
+      const bar = bars
+        .map((el) => el.getBoundingClientRect())
+        .find((r) => r.height > 0 && r.top > window.innerHeight / 2 && r.bottom >= window.innerHeight - 1);
+      const floor = bar ? bar.top : window.innerHeight;
+      const desiredHeight = Math.min(pop.scrollHeight || pop.offsetHeight || 180, 460);
+      const spaceBelow = floor - rect.bottom - 14;
+      const spaceAbove = rect.top - 14;
+      const openUp = spaceBelow < desiredHeight && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(120, Math.min(460, openUp ? spaceAbove : spaceBelow, floor - 16));
+      const renderedHeight = Math.min(desiredHeight, maxHeight);
       const alignLeft = rect.right - popWidth < 8;
       setUp(openUp);
       setLeft(alignLeft);
       setCoords({
         ...(openUp
-          ? { bottom: Math.max(8, window.innerHeight - rect.top + 6) }
-          : { top: Math.min(floor - 48, rect.bottom + 6) }),
+          ? { bottom: Math.max(window.innerHeight - floor + 8, window.innerHeight - rect.top + 6) }
+          : { top: Math.max(8, Math.min(rect.bottom + 6, floor - renderedHeight - 8)) }),
         ...(alignLeft
           ? { left: Math.max(8, Math.min(rect.left, window.innerWidth - popWidth - 8)) }
           : { right: Math.max(8, window.innerWidth - rect.right) }),
+        maxHeight,
       });
-      pop.querySelector<HTMLButtonElement>("[role='menuitem']:not([disabled])")?.focus();
+      pop.querySelector<HTMLButtonElement>("[role='menuitem']:not([disabled])")?.focus({ preventScroll: true });
     }
 
     const close = () => {
@@ -361,11 +370,13 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
             className={`menu-pop ${up ? "menu-up" : ""} ${left ? "menu-left" : ""}`}
             style={{
               position: "fixed",
-              zIndex: 60,
+              zIndex: 1200,
+              visibility: coords ? "visible" : "hidden",
               top: coords?.top ?? "auto",
               bottom: coords?.bottom ?? "auto",
               left: coords?.left ?? "auto",
               right: coords?.right ?? "auto",
+              maxHeight: coords?.maxHeight,
             }}
           >
             {items.map((item) => (

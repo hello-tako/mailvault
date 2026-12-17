@@ -199,6 +199,11 @@ export function MsgItem({
             {m.preview && !spoofed ? <span className="msg-preview">{m.preview}</span> : null}
           </Link>
           {!spoofed && !sent && m.primaryCode ? <CodeChip code={m.primaryCode} /> : null}
+          {!spoofed && m.attachmentCount > 0 ? (
+            <span className="msg-file" title={t("inbox.nAttachments", { n: m.attachmentCount })}>
+              📎 {m.attachmentCount}
+            </span>
+          ) : null}
         </span>
 
         <span className="msg-time">{relativeTime(m.receivedAt)}</span>

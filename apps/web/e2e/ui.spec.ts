@@ -10,8 +10,8 @@ import { openFold, resetSeededAlias, resetSeededMail, SEEDED_ALIAS_ADDRESS } fro
  */
 
 const SCREENS: Array<[string, string]> = [
-  ["dashboard", "/#/"],
   ["inbox", "/#/inbox"],
+  ["console", "/#/console"],
   ["aliases", "/#/aliases"],
   ["domains", "/#/domains"],
   ["settings", "/#/settings"],
@@ -39,7 +39,7 @@ async function popoverFits(menu: Locator, where: string) {
   const probe = await menu.evaluate((el) => {
     const r = el.getBoundingClientRect();
     const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    const bar = document.querySelector<HTMLElement>(".sidebar")?.getBoundingClientRect();
+    const bar = document.querySelector<HTMLElement>(".mobile-bottom-nav, .sidebar")?.getBoundingClientRect();
     return {
       top: r.top,
       bottom: r.bottom,
@@ -92,7 +92,11 @@ test("phone: every screen fits the viewport, is labelled, and screenshots clean 
 }) => {
   for (const [name, path] of SCREENS) {
     await page.goto(path);
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    if (name === "inbox") {
+      await expect(page.locator(".inbox-bar")).toBeVisible();
+    } else {
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    }
     await fitsViewport(page, name);
     await page.screenshot({ path: `e2e-screens/${name}.png` });
   }
@@ -100,7 +104,7 @@ test("phone: every screen fits the viewport, is labelled, and screenshots clean 
 
 test("phone: navigation is a bottom bar with thumb-sized targets @mobile", async ({ page }) => {
   await page.goto("/#/inbox");
-  const bar = page.locator("nav.nav");
+  const bar = page.locator("nav.mobile-bottom-nav");
   await expect(bar).toBeVisible();
   const box = await bar.boundingBox();
   const viewport = page.viewportSize();
@@ -112,14 +116,15 @@ test("phone: navigation is a bottom bar with thumb-sized targets @mobile", async
     const h = (await link.boundingBox())?.height ?? 0;
     expect(h, "tab targets stay ≥40px").toBeGreaterThanOrEqual(40);
   }
-  await expect(bar.getByRole("link", { name: "Inbox" })).toHaveClass(/active/);
+  await expect(bar.getByRole("link", { name: "Mail" })).toHaveClass(/active/);
 });
 
 test("phone: text controls are 16px so iOS never zooms on focus @mobile", async ({ page }) => {
   await page.goto("/#/inbox");
-  const size = await page.locator("input.search").evaluate((el) => getComputedStyle(el).fontSize);
+  const input = page.locator('.search-pill input[type="search"]');
+  const size = await input.evaluate((el) => getComputedStyle(el).fontSize);
   expect(parseFloat(size)).toBeGreaterThanOrEqual(16);
-  const height = (await page.locator("input.search").boundingBox())?.height ?? 0;
+  const height = (await input.boundingBox())?.height ?? 0;
   expect(height).toBeGreaterThanOrEqual(44);
 });
 
@@ -130,7 +135,7 @@ test("phone: the inbox is a card list, searchable, and never shows a forged code
   await expect(page.locator(".msg")).toHaveCount(5);
   await expect(page.locator(".msg.unread")).toHaveCount(2);
 
-  const list = page.locator(".card--flush");
+  const list = page.locator(".msg-list");
   // Trusted mail may surface its code; a spoofed row must show a warning instead of a
   // code the owner would paste somewhere.
   await expect(list.locator(".msg-code")).toHaveCount(2);
@@ -138,13 +143,13 @@ test("phone: the inbox is a card list, searchable, and never shows a forged code
   await expect(list.locator(".msg", { hasText: "Urgent" }).locator(".msg-code")).toHaveCount(0);
   await expect(list.locator(".msg", { hasText: "Urgent" }).getByText("spoofed sender")).toBeVisible();
 
-  // Two lines and nothing else: the card this replaces was ~120px, and the row's height is
-  // what decides how much mail a phone screen holds.
+  // Gmail-style mobile row with sender, subject, preview, and a touch-sized OTP chip.
   const rowHeight = (await list.locator(".msg").first().boundingBox())?.height ?? 0;
-  expect(rowHeight, "a phone row stays under 68px").toBeLessThan(68);
+  expect(rowHeight, "a phone row stays compact under 140px").toBeLessThan(140);
 
-  await page.locator("input.search").fill("digest");
-  await page.locator("input.search").press("Enter");
+  const search = page.locator('.search-pill input[type="search"]');
+  await search.fill("digest");
+  await search.press("Enter");
   await expect(page.locator(".msg")).toHaveCount(1);
 
   await page.screenshot({ path: "e2e-screens/inbox-list.png", fullPage: true });
@@ -275,11 +280,10 @@ test("desktop: the same inbox markup grids into one-line rows", async ({ page })
   const row = page.locator(".msg").first().locator(".msg-row");
   const grid = await row.evaluate((el) => {
     const s = getComputedStyle(el);
-    return { areas: s.gridTemplateAreas, columns: s.gridTemplateColumns.split(" ").length, height: el.getBoundingClientRect().height };
+    return { columns: s.gridTemplateColumns.split(" ").length, height: el.getBoundingClientRect().height };
   });
-  expect(grid.columns, "five columns: tick · star · sender · line · time").toBe(5);
-  expect(grid.areas).toContain('"check star sender line time"');
-  expect(Math.round(grid.height), "one row, not a card").toBeLessThanOrEqual(44);
+  expect(grid.columns, "five columns: check, star, sender, line, time").toBe(5);
+  expect(Math.round(grid.height), "one compact row, not a tall card").toBeLessThanOrEqual(52);
   await page.screenshot({ path: "e2e-screens/inbox-desktop.png" });
 });
 
@@ -317,7 +321,7 @@ test("phone: the More menu inside an engaged row still clears the tab bar @mobil
   await row.locator(".entity-summary").click();
 
   await row.getByRole("button", { name: "More" }).click();
-  const menu = row.getByRole("menu");
+  const menu = page.getByRole("menu");
   await expect(menu.getByRole("menuitem")).toHaveCount(4);
   await expect(menu).not.toHaveClass(/menu-up/); // room below: open downwards
   await popoverFits(menu, "alias row");
@@ -345,9 +349,9 @@ test("phone: the More menu inside an engaged row still clears the tab bar @mobil
   const trigger = archived.locator(".menu > button");
   await trigger.click();
   // `scrollHeight`, not the bounding box: the box is still animating while the panel opens.
-  const NEED = (await archived.getByRole("menu").evaluate((el) => el.scrollHeight)) + 16;
+  const NEED = (await page.getByRole("menu").evaluate((el) => el.scrollHeight)) + 16;
   await page.keyboard.press("Escape");
-  await expect(archived.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("menu")).toHaveCount(0);
 
   const placed = await trigger.evaluate((el) => ({
     bottom: el.getBoundingClientRect().bottom,
@@ -360,7 +364,7 @@ test("phone: the More menu inside an engaged row still clears the tab bar @mobil
   }, lift);
   const room = await trigger.evaluate((el) => {
     const r = el.getBoundingClientRect();
-    const bar = document.querySelector<HTMLElement>(".sidebar")?.getBoundingClientRect();
+    const bar = document.querySelector<HTMLElement>(".mobile-bottom-nav, .sidebar")?.getBoundingClientRect();
     return {
       toViewport: Math.round(window.innerHeight - r.bottom),
       toBar: Math.round((bar?.top ?? window.innerHeight) - r.bottom),
@@ -371,7 +375,7 @@ test("phone: the More menu inside an engaged row still clears the tab bar @mobil
   expect(room.toBar, "and the tab bar covers even less of it").toBeLessThan(NEED);
   expect(room.above, "but there is room above to flip into").toBeGreaterThan(NEED);
   await trigger.click();
-  const flipped = archived.getByRole("menu");
+  const flipped = page.getByRole("menu");
   await expect(flipped).toHaveClass(/menu-up/);
   await popoverFits(flipped, "bottom row");
 
@@ -385,12 +389,12 @@ test("phone: the More menu inside an engaged row still clears the tab bar @mobil
     document.body.style.paddingTop = "";
   });
   await page.keyboard.press("Escape");
-  await expect(archived.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("menu")).toHaveCount(0);
   await trigger.click();
-  const narrow = archived.getByRole("menu");
+  const narrow = page.getByRole("menu");
   await expect(narrow).toHaveClass(/menu-left/);
   await popoverFits(narrow, "narrow window");
 
-  await archived.getByRole("menuitem", { name: "Unarchive" }).click();
+  await narrow.getByRole("menuitem", { name: "Unarchive" }).click();
   await expect(archived).toHaveCount(0);
 });

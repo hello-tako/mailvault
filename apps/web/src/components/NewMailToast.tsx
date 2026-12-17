@@ -80,8 +80,8 @@ export function NewMailToast() {
   if (count === null && !sendFailed) return null;
 
   return (
-    <div className="toast-host" role="status">
-      <div className="toast">
+    <div className="toast-host">
+      <div className="toast" role="status">
         {sendFailed ? (
           <>
             <span className="msg-count">{t("toast.sendFailed")}</span>

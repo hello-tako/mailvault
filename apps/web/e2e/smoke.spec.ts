@@ -1,20 +1,34 @@
 import { expect, test } from "@playwright/test";
 
-test("dashboard loads and the API reports healthy", async ({ page }) => {
+test("workspace shell loads inbox and the API reports healthy", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-  // The vault band's status resolves from /api/health once it responds ok. It used to be a
-  // "●" glyph in the text; the mark is now an element, so the state is asserted on the band.
-  await expect(page.locator(".vault-top")).toContainText("Online");
-  await expect(page.locator(".vault-top .live-dot")).toHaveClass(/^(?!.*warn).*$/, "a healthy check is not flagged");
+  await expect(page.locator(".gmail-topbar")).toBeVisible();
+  await expect(page.locator(".inbox-bar")).toBeVisible();
+  await expect(page.locator(".msg-list .msg")).toHaveCount(5);
+
+  const health = await page.request.get("/api/health");
+  expect(health.status()).toBe(200);
+  const body = (await health.json()) as { ok: boolean };
+  expect(body.ok).toBe(true);
 });
 
-test("primary navigation switches views", async ({ page }) => {
+test("primary navigation switches between inbox, console, and settings", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "Inbox" }).click();
-  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
-  await page.getByRole("link", { name: "Domains" }).click();
-  await expect(page.getByRole("heading", { name: "Domains" })).toBeVisible();
-  await page.getByRole("link", { name: "Aliases" }).click();
-  await expect(page.getByRole("heading", { name: "Aliases" })).toBeVisible();
+  await page.locator(".gmail-rail-footer").getByRole("link", { name: /Admin Console/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Workspace Overview" })).toBeVisible();
+
+  await page.locator(".console-nav").getByRole("link", { name: "Domains" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Domains" })).toBeVisible();
+
+  await page.locator(".console-nav").getByRole("link", { name: "Aliases" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Aliases" })).toBeVisible();
+
+  await page.locator(".console-nav").getByRole("link", { name: "Security" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Security" })).toBeVisible();
+
+  await page.locator(".console-nav").getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+
+  await page.locator(".gmail-topbar").getByRole("link", { name: /MailVault/ }).click();
+  await expect(page.locator(".msg-list .msg")).toHaveCount(5);
 });

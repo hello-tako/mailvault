@@ -9,6 +9,7 @@ import {
 import { api, ApiClientError, type CheckoutProvider } from "../lib/api";
 import { relativeTime } from "../lib/format";
 import { t } from "../lib/i18n";
+import { registerPasskey, removePasskey } from "../lib/passkeys";
 import { Link, useRoute } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
 import { ByocCloudCard } from "../components/ByocCloudCard";
@@ -689,6 +690,109 @@ function ConsoleTeam() {
   );
 }
 
+function PasskeysCard() {
+  const { data, loading, reload } = useAsync(() => api.securityStatus(), []);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const supported = typeof window !== "undefined" && "PublicKeyCredential" in window;
+
+  async function add() {
+    setBusy(true);
+    setStatus(null);
+    try {
+      await registerPasskey();
+      setStatus({ tone: "ok", text: t("set.passRegistered") });
+      reload();
+    } catch (e) {
+      setStatus({
+        tone: "error",
+        text: e instanceof ApiClientError ? e.message : e instanceof Error ? e.message : t("set.requestFailed"),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function drop(id: string) {
+    setBusy(true);
+    setStatus(null);
+    try {
+      await removePasskey(id);
+      setStatus({ tone: "ok", text: t("set.passRemoved") });
+      reload();
+    } catch (e) {
+      setStatus({
+        tone: "error",
+        text: e instanceof ApiClientError ? e.message : e instanceof Error ? e.message : t("set.requestFailed"),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card stack">
+      <div>
+        <h2 style={{ fontSize: 17 }}>{t("set.passTitle")}</h2>
+        <p className="muted" style={{ margin: "4px 0 0", fontSize: 13.5 }}>{t("set.passIntro")}</p>
+      </div>
+
+      {loading && !data ? (
+        <p className="faint" style={{ margin: 0 }}>{t("common.loading")}</p>
+      ) : (
+        <>
+          {data && data.passkeys.length > 0 ? (
+            <ul className="msg-list">
+              {data.passkeys.map((p) => (
+                <li key={p.id} className="entity">
+                  <div className="entity-summary">
+                    <div className="entity-id">
+                      <div className="entity-name">{p.deviceLabel || t("set.passWord")}</div>
+                      <div className="entity-facts">
+                        <span>{t("set.added", { at: relativeTime(p.createdAt) })}</span>
+                        <span>
+                          {p.lastUsedAt
+                            ? t("set.lastUsed", { at: relativeTime(p.lastUsedAt) })
+                            : t("set.neverUsed")}
+                        </span>
+                        {p.transports?.length ? <span>{p.transports.join(", ")}</span> : null}
+                      </div>
+                    </div>
+                    <button type="button" className="ghost small" disabled={busy} onClick={() => void drop(p.id)}>
+                      {t("common.remove")}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="banner">{t("set.passNone")}</div>
+          )}
+
+          {status ? (
+            <div className={`banner ${status.tone === "ok" ? "ok" : "error"}`}>{status.text}</div>
+          ) : null}
+
+          <div className="row wrap">
+            <button type="button" className="primary small" disabled={busy || !supported} onClick={() => void add()}>
+              {t(data?.passkeys.length ? "set.passAddAnother" : "set.passRegister")}
+            </button>
+          </div>
+
+          {!supported ? <p className="faint" style={{ fontSize: 12, margin: 0 }}>{t("set.passUnsupported")}</p> : null}
+          {data?.rpId ? (
+            <p className="faint" style={{ fontSize: 12, margin: 0 }}>
+              {t("set.passBoundA")}
+              <span className="addr">{data.rpId}</span>
+              {t("set.passBoundB")}
+            </p>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
 function ConsoleSecurity({
   session,
   controlPlaneOnly,
@@ -767,6 +871,7 @@ function ConsoleSecurity({
         </div>
       ) : null}
 
+      {!controlPlaneOnly ? <PasskeysCard /> : null}
       {!controlPlaneOnly ? <EcosystemSuiteCard /> : null}
     </div>
   );
@@ -783,6 +888,7 @@ export function Console({
   section: ConsoleSection;
   session: SaasSessionView | null;
 }) {
+  const { query } = useRoute();
   const controlPlaneOnly = Boolean(session?.controlPlaneOnly);
   const isOperator = !controlPlaneOnly;
 
@@ -844,7 +950,7 @@ export function Console({
           ) : section === "domains" ? (
             <Domains />
           ) : section === "aliases" ? (
-            <Aliases openNew={false} />
+            <Aliases openNew={query.get("new") === "1"} />
           ) : (
             <Contacts />
           )}

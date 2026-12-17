@@ -34,6 +34,8 @@ test("command palette: finds a message and goes to it", async ({ page }) => {
 test("command palette: runs a domain action and leaves no marker behind", async ({ page }) => {
   await page.goto("/#/settings");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  // Wait for NewMailToast's initial unread baseline fetch before toggling state.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("mailvault-last-unread"))).not.toBeNull();
   await page.keyboard.press("/");
   await page.keyboard.type("sync from");
   await expect(page.getByRole("option", { name: /Sync from Cloudflare/ })).toBeVisible();
@@ -51,10 +53,10 @@ test("command palette: runs a domain action and leaves no marker behind", async 
 
 test("command palette: Escape closes without navigating", async ({ page }) => {
   await page.goto("/#/inbox");
-  await page.locator(".rail-search").click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("button", { name: "Search and commands" }).click();
+  await expect(page.getByRole("dialog", { name: "Search and commands" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Search and commands" })).toHaveCount(0);
   await expect(page).toHaveURL(/#\/inbox/);
 });
 
@@ -91,10 +93,10 @@ test("desktop: a message opens beside the list, and the list survives", async ({
   await expect(page.locator(".msg")).toHaveCount(5);
 
   await page.locator(".msg").first().locator(".msg-link").click();
-  const pane = page.locator(".mail-pane");
+  const pane = page.locator(".inbox-pane-reader");
   await expect(pane).toBeVisible();
   // The point of the pane: you are still looking at the list you were reading.
-  await expect(page.locator(".msglist .msg")).toHaveCount(5);
+  await expect(page.locator(".msg-list .msg")).toHaveCount(5);
   await expect(page.locator(".msg.is-active")).toHaveCount(1);
   expect(page.url()).toContain("open=");
   await expect(pane.locator(".msg, .backlink")).toHaveCount(0);
@@ -106,13 +108,15 @@ test("desktop: a message opens beside the list, and the list survives", async ({
   await expect(pane).toBeVisible();
 
   await page.keyboard.press("Escape");
-  await expect(page.locator(".mail-pane")).toHaveCount(0);
+  await expect(page.locator(".inbox-pane-reader")).toHaveCount(0);
   expect(page.url()).not.toContain("open=");
 });
 
 test("a nudge says how much arrived, and nothing else", async ({ page }) => {
   await page.goto("/#/settings");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  // Wait for NewMailToast's initial unread baseline fetch before toggling state.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("mailvault-last-unread"))).not.toBeNull();
 
   const setRead = async (id: string, isRead: boolean) => {
     await page.evaluate(

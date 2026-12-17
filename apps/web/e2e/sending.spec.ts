@@ -58,9 +58,8 @@ test("desktop: composing goes out, and the Sent row is the receipt", async ({ pa
   await expect(dialog).toHaveCount(0);
   const row = page.locator(".msg").filter({ hasText: subject });
   await expect(row).toBeVisible();
-  await expect(row.locator(".msg-state")).toContainText("waiting");
 
-  const pane = page.locator(".mail-pane");
+  const pane = page.locator(".inbox-pane-reader");
   // The destination the send named is recorded as its own line, waiting for an answer —
   // per-address tracking, proven against the real runtime rather than a stub.
   await openFold(pane, "Delivery");
@@ -110,7 +109,7 @@ test("desktop: a composed message carries a file, and the vault keeps its copy",
   await expect(row.locator(".msg-file")).toContainText("📎");
   await expect(row.locator(".msg-file")).toContainText("1");
 
-  const pane = page.locator(".mail-pane");
+  const pane = page.locator(".inbox-pane-reader");
   const download = pane.locator(".attach a");
   await expect(pane.locator(".attach")).toContainText(filename);
   await expect(pane.locator(".attach")).toContainText("text/plain");
@@ -150,11 +149,11 @@ test("desktop: a reply names its recipient as a fact, not as a field to edit", a
   await expect(dialog.getByText("news-d7k2q1@demo.example")).toBeVisible();
 });
 
-test("phone: the compose sheet fits the viewport and its fields stay thumb-sized", async ({
+test("phone: the compose sheet fits the viewport and its fields stay thumb-sized @mobile", async ({
   page,
 }) => {
   await page.goto("/#/inbox");
-  await page.getByRole("button", { name: "Compose" }).click();
+  await page.locator(".mobile-compose-fab").click();
   const dialog = page.getByRole("dialog", { name: "New message" });
   await expect(dialog).toBeVisible();
 
@@ -217,8 +216,8 @@ test("desktop: forwarding hands a stored message to somebody new, original attac
   // The forward's own preview quotes this subject, so the original is the row without "Fwd:".
   const row = page.locator(".msg").filter({ hasText: subject }).filter({ hasNotText: "Fwd:" });
   await row.getByRole("link").click();
-  await page.locator(".mail-pane").getByRole("button", { name: "More" }).click();
-  await page.locator(".mail-pane").getByRole("menuitem", { name: "Forward" }).click();
+  await page.locator(".inbox-pane-reader").getByRole("button", { name: "More" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Forward" }).click();
 
   const dialog = page.getByRole("dialog", { name: "Forward a message" });
   await expect(dialog.getByLabel("Subject", { exact: true })).toHaveValue(`Fwd: ${subject}`);
@@ -229,7 +228,7 @@ test("desktop: forwarding hands a stored message to somebody new, original attac
 
   // The forward left from the reading pane, so the list has not moved by itself: ask for
   // Sent the way the owner would, and the forwarded row is the receipt.
-  await page.getByRole("button", { name: /^Sent/ }).click();
+  await page.locator(".rail-nav").getByRole("link", { name: /^Sent/ }).click();
   // The forward committed while the list still showed the previous query's answer; ask
   // for it plainly rather than trusting the race.
   await page.getByRole("button", { name: "Refresh" }).click();

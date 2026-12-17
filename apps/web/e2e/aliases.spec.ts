@@ -3,7 +3,10 @@ import type { Locator } from "@playwright/test";
 
 /** A row keeps its actions folded until it is engaged — so engage it. */
 async function engage(row: Locator) {
-  await row.locator(".entity-summary").click();
+  const toggle = row.locator(".entity-toggle");
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") {
+    await row.locator(".entity-summary").click();
+  }
   await expect(row.locator(".entity-actions")).toBeVisible();
 }
 
@@ -44,7 +47,7 @@ test("lists the seeded alias, then creates and removes one", async ({ page }) =>
 
   await engage(row);
   await row.getByRole("button", { name: "More" }).click();
-  await row.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete" }).click();
   await page.getByRole("button", { name: "Delete alias" }).click();
   await expect(page.getByText("E2E alias")).toHaveCount(0);
 });
@@ -89,7 +92,7 @@ test("a custom name is normalized, explained, and creates what it previewed", as
   await expect(row).toBeVisible();
   await engage(row);
   await row.getByRole("button", { name: "More" }).click();
-  await row.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete" }).click();
   await page.getByRole("button", { name: "Delete alias" }).click();
   await expect(row).toHaveCount(0);
 });

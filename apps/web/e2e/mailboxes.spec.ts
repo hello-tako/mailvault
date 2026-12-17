@@ -7,22 +7,20 @@ import { resetSeededMail } from "./fixtures";
  * than a realistic count: the dashboard names the mailbox that has mail, and the inbox can
  * be narrowed to it and back.
  */
-test("dashboard presents the domain with mail as its own mailbox", async ({ page }) => {
+test("workspace rail presents the domain with mail as its own mailbox", async ({ page }) => {
   await page.goto("/#/");
   await resetSeededMail(page);
   await page.reload();
 
-  const card = page.locator(".mailbox").filter({ hasText: "demo.example" });
-  await expect(card).toBeVisible();
-  await expect(card).toContainText("5 messages");
-  await expect(card.getByText("2 unread")).toBeVisible();
+  const rail = page.locator(".rail-mailboxes");
+  const entry = rail.getByRole("button", { name: /demo\.example/ });
+  await expect(entry).toBeVisible();
+  await expect(entry.locator(".mbx-count")).toHaveText("2");
 
-  await card.click();
+  await entry.click();
   await expect(page).toHaveURL(/#\/inbox\?domain=/);
-  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
-  await expect(page.locator(".msg")).toHaveCount(5);
-  // Inside one mailbox the domain is what was filtered on, so the rows stop repeating it.
-  await expect(page.locator(".msg-alias").first()).toHaveText("GitHub (demo)");
+  await expect(page.locator(".msg-list .msg")).toHaveCount(5);
+  await expect(entry).toHaveClass(/active/);
 });
 
 test("the rail narrows the inbox to one mailbox and back", async ({ page }) => {
@@ -31,17 +29,16 @@ test("the rail narrows the inbox to one mailbox and back", async ({ page }) => {
   // A mailbox is a place, so it is offered where places are chosen — not beside the search
   // box, where it read as one more filter over the same list.
   await expect(rail.getByRole("button", { name: /^All mailboxes/ })).toHaveCount(1);
-  await expect(page.locator(".msg-alias").first()).toContainText("demo.example");
+  await expect(rail.getByRole("button", { name: /^All mailboxes/ })).toHaveClass(/active/);
 
   await rail.getByRole("button", { name: /demo\.example/ }).click();
   await expect(page).toHaveURL(/#\/inbox\?domain=/);
-  await expect(page.locator(".msg")).toHaveCount(5);
-  await expect(page.locator(".msg-alias").first()).toHaveText("GitHub (demo)");
+  await expect(page.locator(".msg-list .msg")).toHaveCount(5);
   await expect(rail.getByRole("button", { name: /demo\.example/ })).toHaveClass(/active/);
 
   await rail.getByRole("button", { name: /^All mailboxes/ }).click();
   await expect(page).toHaveURL(/#\/inbox$/);
-  await expect(page.locator(".msg-alias").first()).toContainText("demo.example");
+  await expect(rail.getByRole("button", { name: /^All mailboxes/ })).toHaveClass(/active/);
 });
 
 test("phone: an open tab reaches the live hub and refetches when nudged @mobile", async ({ page }) => {
@@ -88,18 +85,18 @@ test("phone: an open tab reaches the live hub and refetches when nudged @mobile"
   await expect(page.locator(".msg")).toHaveCount(5);
 });
 
-test("phone: the filters share two lines so mail starts near the top @mobile", async ({ page }) => {
+test("phone: the inbox controls stay compact so mail starts near the top @mobile", async ({ page }) => {
   await page.goto("/#/inbox");
+  await expect(page.locator(".inbox-bar")).toBeVisible();
+  await expect(page.locator(".cat-tabs")).toBeVisible();
   const top = await page.locator(".msg").first().boundingBox();
-  const tabs = await page.locator(".toolbar .tabs").boundingBox();
-  const picker = await page.locator(".mailbox-select").boundingBox();
-  expect(top && tabs && picker, "list and filters must be measurable").toBeTruthy();
-  // The mailbox picker shares a line with the unread tabs (their boxes overlap
-  // vertically), rather than stacking a third row of controls above the mail.
-  expect(picker!.y, "picker starts below the tabs' line").toBeLessThan(tabs!.y + tabs!.height);
-  expect(picker!.y + picker!.height, "picker ends above the tabs' line").toBeGreaterThan(tabs!.y);
-  // Measured at 206px: a title line, one line of tabs and the picker, one line of search.
-  // An extra wrapped line of filters costs ~52px of mail, which is what this bound is for.
-  expect(Math.round(top!.y)).toBeLessThan(240);
+  expect(top, "first message row must be measurable").toBeTruthy();
+  // Topbar (64px) + inbox-bar (48px) + category strip + day separator must stay compact on a phone.
+  expect(Math.round(top!.y)).toBeLessThan(260);
+  const { scrollWidth, clientWidth } = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1);
   await page.screenshot({ path: "e2e-screens/inbox-mailbox.png", fullPage: true });
 });

@@ -102,7 +102,9 @@ export function ComposeDockProvider({ children }: { children: ReactNode }) {
           {windows.map((win) => (
             <section
               key={win.id}
-              className={`compose-win${win.minimized ? " is-minimized" : ""}${win.maximized ? " is-maximized" : ""}`}
+              role="dialog"
+              aria-label={t("composer.title")}
+              className={`compose-win${win.minimized ? " is-min" : ""}${win.maximized ? " is-expanded" : ""}`}
             >
               <div
                 className="compose-win-head"

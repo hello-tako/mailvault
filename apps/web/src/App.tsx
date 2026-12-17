@@ -181,9 +181,11 @@ function GmailWorkspaceShell({
     };
     refresh();
     window.addEventListener(NEW_MAIL_EVENT, refresh);
+    window.addEventListener("mailvault:counters-changed", refresh);
     return () => {
       stopped = true;
       window.removeEventListener(NEW_MAIL_EVENT, refresh);
+      window.removeEventListener("mailvault:counters-changed", refresh);
     };
   }, [isControlPlaneOnly, path, activeView]);
 
@@ -194,17 +196,19 @@ function GmailWorkspaceShell({
         setPalette((open) => !open);
         return;
       }
-      if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if ((e.key === "?" || e.key === "/") && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const el = document.activeElement;
         if (
           el instanceof HTMLInputElement ||
           el instanceof HTMLTextAreaElement ||
-          el instanceof HTMLSelectElement
+          el instanceof HTMLSelectElement ||
+          (el instanceof HTMLElement && el.isContentEditable)
         ) {
           return;
         }
         e.preventDefault();
-        setHelp(true);
+        if (e.key === "/") setPalette(true);
+        else setHelp(true);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -285,6 +289,15 @@ function GmailWorkspaceShell({
       count: 0,
       unreadStyle: false,
       active: path === "/inbox" && activeView === "sent",
+    },
+    {
+      id: "archived",
+      to: "/inbox?view=archived",
+      label: t("inbox.filed"),
+      Icon: IconArchive,
+      count: counters?.filed?.total ?? 0,
+      unreadStyle: false,
+      active: path === "/inbox" && activeView === "archived",
     },
     {
       id: "spam",
@@ -448,7 +461,16 @@ function GmailWorkspaceShell({
                   ✕
                 </button>
               ) : null}
-              {!isByocMailSurface ? <span className="kbd-hint hide-mobile">⌘K</span> : null}
+              {!isByocMailSurface ? (
+                <button
+                  type="button"
+                  className="kbd-hint hide-mobile"
+                  aria-label={t("pal.title")}
+                  onClick={() => setPalette(true)}
+                >
+                  ⌘K
+                </button>
+              ) : null}
             </div>
           </form>
         ) : (
@@ -633,7 +655,17 @@ function GmailWorkspaceShell({
                   className="gmail-compose-fab"
                   onClick={() => {
                     setDrawerOpen(false);
-                    openCompose();
+                    openCompose({
+                      onSent: (outcome) => {
+                        const wideNow = window.matchMedia("(min-width: 900px)").matches;
+                        navigate(
+                          wideNow
+                            ? `/inbox?view=sent&open=${encodeURIComponent(outcome.id)}`
+                            : "/inbox?view=sent",
+                        );
+                        window.dispatchEvent(new Event(NEW_MAIL_EVENT));
+                      },
+                    });
                   }}
                 >
                   <IconCompose size={18} />
