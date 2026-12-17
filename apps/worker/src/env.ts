@@ -80,6 +80,26 @@ export interface Env {
    * both that and the ingest queue and the handler dispatches on `batch.queue`.
    */
   DELIVERY_EVENTS_QUEUE?: string;
+  /** Maximum attachments accepted on a single inbound email (default 50, max 100). */
+  MAX_INBOUND_ATTACHMENTS?: string;
+  /** Per-(alias, senderDomain) inbound messages per minute cap (default 60). */
+  INBOUND_RATE_LIMIT_PER_MIN?: string;
+  /** Per-alias inbound messages per minute cap across all senders (default 300). */
+  INBOUND_ALIAS_LIMIT_PER_MIN?: string;
+  /** Comma-separated envelope sender domains rejected on inbound receive. */
+  INBOUND_BLOCKED_DOMAINS?: string;
+  /** Outbound compose burst cap per minute (default 30). */
+  OUTBOX_BURST_PER_MIN?: string;
+  /** Optional Cloudflare R2 storage budget in GiB used by cost guardrails (default 10). */
+  R2_BUDGET_GB?: string;
+  /** Cost/quota warning threshold percentage (default 75). */
+  COST_WARN_PCT?: string;
+  /** Cost/quota critical threshold percentage (default 90). */
+  COST_CRIT_PCT?: string;
+  /** Optional HMAC/Bearer secret enabling `POST /api/webhooks/email-events` (fail-closed when unset). */
+  EMAIL_WEBHOOK_SECRET?: string;
+  /** Optional out-of-band webhook URL (Slack/Discord/custom JSON) for operational alerts during D1 outages. */
+  OPS_ALERT_WEBHOOK_URL?: string;
 
   // Secrets
   CLOUDFLARE_API_TOKEN?: string;
@@ -128,6 +148,20 @@ export interface Env {
 }
 
 export const DEFAULT_MAX_MESSAGE_BYTES = 20 * 1024 * 1024; // 20 MiB safety ceiling
+export const DEFAULT_MAX_INBOUND_ATTACHMENTS = 50;
+
+export function maxInboundAttachments(env: Env): number {
+  const raw = Number.parseInt(env.MAX_INBOUND_ATTACHMENTS ?? "", 10);
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_MAX_INBOUND_ATTACHMENTS;
+  return Math.min(raw, 100);
+}
+
+export function inboundBlockedDomains(env: Env): string[] {
+  return (env.INBOUND_BLOCKED_DOMAINS ?? "")
+    .split(",")
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean);
+}
 
 /** The queue Email Sending event subscriptions are pointed at. */
 export const DEFAULT_DELIVERY_EVENTS_QUEUE = "mail-delivery-events";

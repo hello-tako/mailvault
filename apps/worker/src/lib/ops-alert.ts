@@ -1,7 +1,8 @@
 import type { Env } from "../env";
-import { allowedEmails } from "../env";
+import { allowedEmails, authEmailFrom } from "../env";
 import { getSetting, setSetting } from "../db/settings";
-import { log } from "./logging";
+import { renderTransactionalEmail } from "../mail/templates";
+import { log, safeErrorMessage } from "./logging";
 import { writeMetric } from "./metrics";
 
 /**
@@ -18,7 +19,13 @@ import { writeMetric } from "./metrics";
  * read and one write — failures are rare, and the code that is failing must not be asked
  * to do more work while it fails.
  */
-export type OpsAlertKind = "ingest-commit" | "delivery-events";
+export type OpsAlertKind =
+  | "ingest-commit"
+  | "delivery-events"
+  | "scheduled-send"
+  | "queue-backlog"
+  | "cost-guardrail"
+  | "bounce-rate";
 
 /** Failures inside this window count as one streak; an older one starts fresh. */
 const ALERT_WINDOW_MS = 60 * 60_000;
@@ -36,6 +43,10 @@ export interface AlertState {
 const KIND_LABEL: Record<OpsAlertKind, string> = {
   "ingest-commit": "incoming mail could not be committed",
   "delivery-events": "delivery events could not be recorded",
+  "scheduled-send": "scheduled sends could not be dispatched",
+  "queue-backlog": "queue or job backlog exceeded threshold",
+  "cost-guardrail": "Cloudflare usage approaching configured budget",
+  "bounce-rate": "outbound bounce or complaint rate exceeded threshold",
 };
 
 function stateKey(kind: OpsAlertKind): string {
@@ -82,34 +93,80 @@ async function alertSender(db: D1Database): Promise<{ address: string; via: stri
   return row ? { address: row.address, via: row.via } : null;
 }
 
+async function postOpsWebhook(
+  env: Env,
+  payload: { kind: OpsAlertKind | "watchdog-drift"; subject: string; text: string },
+): Promise<boolean> {
+  const url = env.OPS_ALERT_WEBHOOK_URL?.trim();
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:") return false;
+    const res = await fetch(parsed.toString(), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "mailvault",
+        kind: payload.kind,
+        subject: payload.subject,
+        text: `${payload.subject}\n${payload.text}`,
+        content: `${payload.subject}\n${payload.text}`,
+        timestamp: new Date().toISOString(),
+      }),
+      signal: AbortSignal.timeout(4_000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Send the alert mail. The body names where to look, not what failed in detail: `detail`
  * is an error message from the pipeline (never mail content), and it is kept to one line.
  */
 async function sendAlert(env: Env, kind: OpsAlertKind, state: AlertState, detail: string): Promise<boolean> {
-  const to = allowedEmails(env)[0];
-  if (!to) return false;
-  if (!env.EMAIL) return false;
-  const sender = await alertSender(env.DB);
-  if (!sender) return false;
-
-  // The same sending-name rule as a compose: when the domain leaves through one of its own
-  // subdomains, the local part carries over and answers come back to the alias itself.
-  const local = sender.address.split("@")[0] ?? "";
-  const from = sender.via && local ? `${local}@${sender.via}` : sender.address;
+  const safeDetail = safeErrorMessage(detail).slice(0, 200);
   const subject = `[MailVault] ${state.count} failures: ${KIND_LABEL[kind]}`;
   const text = [
     `${state.count} failures in the last hour, first at ${state.firstAt}.`,
     "",
     `Pipeline: ${kind}`,
-    `Last error: ${detail.slice(0, 200)}`,
+    `Last error: ${safeDetail}`,
     "",
     "Jobs that exhausted their retries are parked in the matching dead-letter queue",
-    "(mail-ingest-dlq / mail-delivery-events-dlq) with their R2 objects untouched —",
-    "see DEPLOYMENT.md, \"Backups & disaster recovery\", for how to drive one again.",
+    "(mail-ingest-dlq / mail-send-scheduler-dlq / mail-delivery-events-dlq) with their R2 objects untouched —",
+    "see docs/OPS-RUNBOOK.md for inspection and replay steps.",
   ].join("\n");
+  const html = renderTransactionalEmail({
+    badge: "Operations Alert",
+    tone: "danger",
+    preheader: `${state.count} failures on ${kind}`,
+    heading: `${state.count} failures: ${KIND_LABEL[kind]}`,
+    bodyLines: [
+      `MailVault recorded ${state.count} failure(s) inside the last hour (first seen ${state.firstAt}).`,
+      "Jobs that exhaust their retries stay safely parked in their dead-letter queue with R2 objects untouched.",
+    ],
+    metaRows: [
+      { label: "Pipeline", value: kind },
+      { label: "Failures (1h)", value: String(state.count) },
+      { label: "Last error", value: safeDetail },
+    ],
+    footnote: "See docs/OPS-RUNBOOK.md for dead-letter inspection, replay, and recovery procedures.",
+  });
 
-  await env.EMAIL.send({ from, to: [to], subject, text, ...(sender.via ? { replyTo: sender.address } : {}) });
+  const webhookSent = await postOpsWebhook(env, { kind, subject, text });
+  const to = allowedEmails(env)[0];
+  if (!to || !env.EMAIL) return webhookSent;
+  const sender = await alertSender(env.DB);
+  if (!sender) return webhookSent;
+
+  // The same sending-name rule as a compose: when the domain leaves through one of its own
+  // subdomains, the local part carries over and answers come back to the alias itself.
+  const local = sender.address.split("@")[0] ?? "";
+  const from = sender.via && local ? `${local}@${sender.via}` : sender.address;
+
+  await env.EMAIL.send({ from, to: [to], subject, text, html, ...(sender.via ? { replyTo: sender.address } : {}) });
   return true;
 }
 
@@ -131,8 +188,91 @@ export async function recordOpsFailure(env: Env, kind: OpsAlertKind, detail: str
     if (shouldAlert) log.warn("ops_alert_sent", { kind, count: state.count, delivered: sent });
   } catch (err) {
     // The pipeline already logged its own failure; this only says the page could not go out.
+    // Attempt the out-of-band webhook even when D1 is unavailable so total D1 outages still page.
+    await postOpsWebhook(env, {
+      kind,
+      subject: `[MailVault] Pipeline alert (D1 unavailable): ${kind}`,
+      text: safeErrorMessage(detail).slice(0, 200),
+    }).catch(() => false);
     writeMetric(env, "ops_alert", { outcome: "failed", reason: "alert_error" });
     log.warn("ops_alert_failed", { kind, error: err instanceof Error ? err.message : "error" });
+  }
+}
+
+/** Read current persisted operational alert streaks (used by `GET /api/ops/status`). */
+export async function listOpsAlertStates(db: D1Database): Promise<Record<OpsAlertKind, AlertState | null>> {
+  const kinds: OpsAlertKind[] = [
+    "ingest-commit",
+    "delivery-events",
+    "scheduled-send",
+    "queue-backlog",
+    "cost-guardrail",
+    "bounce-rate",
+  ];
+  const entries = await Promise.all(kinds.map(async (k) => [k, await readState(db, k).catch(() => null)] as const));
+  return Object.fromEntries(entries) as Record<OpsAlertKind, AlertState | null>;
+}
+
+/** Send a cooldown-protected (once per 24h) threshold alert for backlog, bounce rate, or cost guardrails. */
+export async function sendOpsThresholdAlert(
+  env: Env,
+  kind: "queue-backlog" | "cost-guardrail" | "bounce-rate",
+  opts: { severity: "warning" | "danger"; subject: string; summaryLines: string[]; metaRows: Array<{ label: string; value: string }> },
+): Promise<boolean> {
+  try {
+    const nowMs = Date.now();
+    const prev = await readState(env.DB, kind);
+    const cooled = !prev?.lastSentAt || nowMs - Date.parse(prev.lastSentAt) > ALERT_COOLDOWN_MS;
+    if (!cooled) return false;
+
+    const text = [
+      ...opts.summaryLines,
+      "",
+      ...opts.metaRows.map((r) => `${r.label}: ${r.value}`),
+    ].join("\n");
+    const html = renderTransactionalEmail({
+      badge: "Operations Guardrail",
+      tone: opts.severity,
+      heading: opts.subject,
+      bodyLines: opts.summaryLines,
+      metaRows: opts.metaRows,
+      footnote: "Cooldown: at most one alert per guardrail category every 24 hours. See docs/OPS-RUNBOOK.md.",
+    });
+
+    const webhookSent = await postOpsWebhook(env, { kind, subject: opts.subject, text });
+    let emailSent = false;
+    const to = allowedEmails(env)[0];
+    if (to && env.EMAIL) {
+      const sender = await alertSender(env.DB);
+      const from = sender
+        ? sender.via
+          ? `${sender.address.split("@")[0]}@${sender.via}`
+          : sender.address
+        : env.AUTH_EMAIL_FROM?.trim()
+          ? authEmailFrom(env)
+          : null;
+      if (from) {
+        await env.EMAIL.send({
+          from,
+          to: [to],
+          subject: opts.subject,
+          text,
+          html,
+          ...(sender?.via ? { replyTo: sender.address } : {}),
+        });
+        emailSent = true;
+      }
+    }
+    const delivered = webhookSent || emailSent;
+    if (delivered) {
+      const now = new Date(nowMs).toISOString();
+      await setSetting(env.DB, stateKey(kind), JSON.stringify({ count: (prev?.count ?? 0) + 1, firstAt: now, lastSentAt: now }));
+      writeMetric(env, "ops_alert", { outcome: "ok", reason: kind });
+    }
+    return delivered;
+  } catch (err) {
+    log.warn("ops_threshold_alert_failed", { kind, error: err instanceof Error ? err.message : "error" });
+    return false;
   }
 }
 

@@ -18,6 +18,7 @@ import { Elapsed, writeMetric } from "./lib/metrics";
 import { recordOpsFailure, sendWatchdogDriftAlert } from "./lib/ops-alert";
 import { MailboxHub, notifyNewMail, notifySendFailed } from "./live/hub";
 import { log } from "./lib/logging";
+import { newTraceId, retryDelaySeconds } from "./lib/queue-retry";
 import { runWatchdog } from "./provisioning/watchdog";
 import { getSetting, setSetting } from "./db/settings";
 import { backfillFtsBodies } from "./mail/fts-backfill";
@@ -99,8 +100,9 @@ export default {
    */
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
     const timer = new Elapsed();
+    const traceId = newTraceId("mail");
     try {
-      const staged = await stageEmail(message, env, env.DB, env.MAIL_BUCKET);
+      const staged = await stageEmail(message, env, env.DB, env.MAIL_BUCKET, { traceId });
       const stageMs = timer.stop();
       if (staged.status !== "staged") {
         writeMetric(env, "ingest", {
@@ -113,6 +115,12 @@ export default {
       // Do not delete staged objects when send fails: the queue may have accepted the job.
       await env.MAIL_INGEST_QUEUE.send(staged.job);
       writeMetric(env, "ingest", { outcome: "staged", stageMs });
+      log.info("mail_staged", {
+        traceId,
+        messageId: staged.job.messageId,
+        aliasId: staged.job.aliasId,
+        stageMs,
+      });
     } catch (err) {
       // Rejected for retry; log without body/token (section 34). The throw is deliberate.
       writeMetric(env, "ingest", {
@@ -120,7 +128,7 @@ export default {
         reason: "handler_error",
         stageMs: timer.stop(),
       });
-      log.error("email_handler_failed", { error: err instanceof Error ? err.message : "error" });
+      log.error("email_handler_failed", { traceId, error: err instanceof Error ? err.message : "error" });
       throw err;
     }
   },
@@ -138,7 +146,7 @@ export default {
    */
   async queue(batch: MessageBatch<unknown>, env: Env, ctx: ExecutionContext): Promise<void> {
     if (batch.queue === "mail-send-scheduler") {
-      await consumeSchedulerBatch(batch as MessageBatch<{ id: string }>, env);
+      await consumeSchedulerBatch(batch as MessageBatch<{ id: string }>, env, ctx);
       return;
     }
     if (batch.queue === deliveryEventsQueue(env)) {
@@ -294,8 +302,15 @@ async function consumeIngestBatch(
   env: Env,
   ctx: ExecutionContext,
 ): Promise<void> {
+  // Read shared settings once per batch instead of repeating on every message.
+  let cachedQuiet: ReturnType<typeof parseQuietHours> | undefined;
+  let cachedAutoAi: Awaited<ReturnType<typeof resolveAutoTriageAiConfig>> | undefined;
+  let batchNotify = false;
+  let batchSendFailed = false;
+
   for (const message of batch.messages) {
     const timer = new Elapsed();
+    const traceId = message.body?.traceId;
     try {
       const result = await commitIngest(message.body, env.DB, env.MAIL_BUCKET, env);
       writeMetric(env, "ingest_commit", {
@@ -314,32 +329,33 @@ async function consumeIngestBatch(
           envelopeFrom: message.body.envelopeFrom,
           headerFrom: msgRow?.header_from ?? null,
         });
-        const quiet = parseQuietHours(await getSetting(env.DB, "quietHours"));
+        if (cachedQuiet === undefined) {
+          cachedQuiet = parseQuietHours(await getSetting(env.DB, "quietHours"));
+        }
         if (muted) {
           writeMetric(env, "notify", { outcome: "skipped", reason: "muted" });
-        } else if (quiet && isQuietAt(quiet, new Date())) {
+        } else if (cachedQuiet && isQuietAt(cachedQuiet, new Date())) {
           // Quiet hours (D2): the mail is stored, the interruption waits for the digest.
           await setSetting(env.DB, "quietHoursPending", "1");
           writeMetric(env, "notify", { outcome: "skipped", reason: "quiet_hours" });
         } else {
-          // Notify only after the mail is durable, and detached: a slow or dead push
-          // endpoint must never affect delivery or make the message retry.
-          ctx.waitUntil(
-            Promise.allSettled([pushToAll(env, env.DB), notifyNewMail(env)]).then(() => undefined),
-          );
+          batchNotify = true;
         }
 
         if (result.dsnFailedOutboundId) {
-          ctx.waitUntil(notifySendFailed(env).catch(() => undefined));
+          batchSendFailed = true;
         }
 
         // Detached System-1 (TypeSafe AI Jev) triage when configured: never blocks delivery ack.
-        const autoAi = await resolveAutoTriageAiConfig(env);
-        if (autoAi) {
+        if (cachedAutoAi === undefined) {
+          cachedAutoAi = await resolveAutoTriageAiConfig(env);
+        }
+        if (cachedAutoAi) {
           const messageId = result.messageId;
           ctx.waitUntil(
-            analyzeAndPersistMessageDecision(env, messageId, autoAi).catch((err) => {
+            analyzeAndPersistMessageDecision(env, messageId, cachedAutoAi).catch((err) => {
               log.warn("auto_triage_jev_failed", {
+                traceId,
                 messageId,
                 error: err instanceof Error ? err.message : "error",
               });
@@ -349,42 +365,61 @@ async function consumeIngestBatch(
       }
       message.ack();
     } catch (err) {
+      const delaySeconds = retryDelaySeconds(message.attempts);
       writeMetric(env, "ingest_commit", {
         outcome: "failed",
         reason: "commit_error",
         commitMs: timer.stop(),
       });
       log.error("ingest_commit_failed", {
+        traceId,
+        messageId: message.body?.messageId,
+        aliasId: message.body?.aliasId,
         attempt: message.attempts,
+        delaySeconds,
         error: err instanceof Error ? err.message : "error",
       });
-      message.retry();
+      message.retry({ delaySeconds });
       // Detached on purpose: the alert is about the streak, and asking a failing pipeline
       // to also send mail synchronously would put the alert inside the retry it reports on.
       ctx.waitUntil(recordOpsFailure(env, "ingest-commit", err instanceof Error ? err.message : "error"));
     }
   }
+
+  // Coalesce push/websocket nudges once per batch after durable acks.
+  if (batchNotify) {
+    ctx.waitUntil(
+      Promise.allSettled([pushToAll(env, env.DB), notifyNewMail(env)]).then(() => undefined),
+    );
+  }
+  if (batchSendFailed) {
+    ctx.waitUntil(notifySendFailed(env).catch(() => undefined));
+  }
 }
 
-/**
- * The delivery-event half. A database failure retries the batch; a record this mailbox
- * cannot place is counted and dropped inside the consumer, because no number of retries
- * turns an unknown message id into a known one. Nothing here touches R2 — a delivery event
- * reports on a message, it is not a copy of one.
- */
 /** The scheduler's queue: each message is one scheduled_sends row id (B6). */
-async function consumeSchedulerBatch(batch: MessageBatch<{ id: string }>, env: Env): Promise<void> {
+async function consumeSchedulerBatch(
+  batch: MessageBatch<{ id: string }>,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<void> {
   for (const message of batch.messages) {
+    const timer = new Elapsed();
     try {
       const outcome = await processScheduledSend(env, message.body.id);
-      writeMetric(env, "scheduled_send", { outcome });
+      writeMetric(env, "scheduled_send", { outcome, commitMs: timer.stop() });
       message.ack();
     } catch (err) {
+      const delaySeconds = retryDelaySeconds(message.attempts, 30, 1800);
+      writeMetric(env, "scheduled_send", { outcome: "failed", reason: "dispatch_error", commitMs: timer.stop() });
       log.error("scheduled_send_error", {
         id: message.body?.id,
+        attempt: message.attempts,
+        delaySeconds,
         error: err instanceof Error ? err.message : "error",
       });
-      message.retry();
+      message.retry({ delaySeconds });
+      ctx.waitUntil(recordOpsFailure(env, "scheduled-send", err instanceof Error ? err.message : "error"));
     }
   }
 }
@@ -397,20 +432,41 @@ async function consumeDeliveryBatch(batch: MessageBatch<unknown>, env: Env, ctx:
       env.DB,
     );
     for (const message of batch.messages) message.ack();
-    // A delivery that failed is news while there is still time to resend it another way.
-    // Detached like the ingest notifications: a nudge must never delay the ack.
     if (tally.failedMessages.length > 0) {
-      ctx.waitUntil(
-        notifySendFailed(env).catch(() => undefined),
-      );
+      ctx.waitUntil(notifySendFailed(env).catch(() => undefined));
     }
-  } catch (err) {
-    writeMetric(env, "delivery", { outcome: "failed", reason: "db_error" });
-    log.error("delivery_event_failed", {
-      attempt: batch.messages[0]?.attempts,
-      error: err instanceof Error ? err.message : "error",
+    return;
+  } catch (batchErr) {
+    // Isolate per message so one poison/failing event never forces healthy events to retry.
+    log.warn("delivery_batch_fallback_per_message", {
+      size: batch.messages.length,
+      error: batchErr instanceof Error ? batchErr.message : "error",
     });
-    for (const message of batch.messages) message.retry();
-    ctx.waitUntil(recordOpsFailure(env, "delivery-events", err instanceof Error ? err.message : "error"));
+  }
+
+  let notifyFailed = false;
+  let lastError: string | null = null;
+  for (const message of batch.messages) {
+    try {
+      const tally = await consumeDeliveryEvents([message.body], env, env.DB);
+      if (tally.failedMessages.length > 0) notifyFailed = true;
+      message.ack();
+    } catch (err) {
+      const delaySeconds = retryDelaySeconds(message.attempts);
+      lastError = err instanceof Error ? err.message : "error";
+      writeMetric(env, "delivery", { outcome: "failed", reason: "db_error" });
+      log.error("delivery_event_failed", {
+        attempt: message.attempts,
+        delaySeconds,
+        error: lastError,
+      });
+      message.retry({ delaySeconds });
+    }
+  }
+  if (notifyFailed) {
+    ctx.waitUntil(notifySendFailed(env).catch(() => undefined));
+  }
+  if (lastError) {
+    ctx.waitUntil(recordOpsFailure(env, "delivery-events", lastError));
   }
 }

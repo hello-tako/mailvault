@@ -1,8 +1,10 @@
 import type { Env } from "../env";
-import { maxMessageBytes, trustedArcSealers } from "../env";
+import { inboundBlockedDomains, maxInboundAttachments, maxMessageBytes, trustedArcSealers } from "../env";
 import { sha256Hex, newId, nowIso } from "../lib/util";
 import { sanitizeFilename } from "../lib/filename";
-import { log } from "../lib/logging";
+import { log, redactEmailForLog } from "../lib/logging";
+import { newTraceId } from "../lib/queue-retry";
+import { checkRateLimit, parsePositiveInt } from "../lib/rate-limit";
 import { findActiveAliasByAddress } from "../db/aliases";
 import { getDomainById } from "../db/domains";
 import { isMessageDeletionTombstoned } from "../db/deletions";
@@ -55,7 +57,14 @@ export type IngestResult =
   | { status: "duplicate" }
   | {
       status: "rejected";
-      reason: "unknown_recipient" | "invalid_recipient" | "too_large" | "unauthenticated";
+      reason:
+        | "unknown_recipient"
+        | "invalid_recipient"
+        | "too_large"
+        | "too_many_attachments"
+        | "rate_limited"
+        | "blocked_sender"
+        | "unauthenticated";
     };
 
 /**
@@ -75,6 +84,8 @@ export interface IngestJob {
   parsedKey: string;
   envelopeFrom: string;
   envelopeTo: string;
+  /** Optional correlation ID carried from the SMTP `email()` handler into queue commit logs. */
+  traceId?: string;
 }
 
 /** DKIM key lookups. Omitted in production, where the DNS-over-HTTPS resolver is used. */
@@ -82,6 +93,8 @@ export interface IngestOptions {
   resolveTxt?: TxtResolver;
   /** Force default._bimi.<domain> DNS lookup even when no BIMI-Selector header was sent. */
   resolveBimi?: boolean;
+  /** Optional correlation ID supplied by the caller for structured trace logging. */
+  traceId?: string;
 }
 
 const INBOUND_STAGING_LEASE_MS = 5 * 60 * 1000;
@@ -229,12 +242,13 @@ export async function stageEmail(
   bucket: R2Bucket,
   options: IngestOptions = {},
 ): Promise<StageResult> {
+  const traceId = options.traceId ?? newTraceId("mail");
   const receivedAt = nowIso();
   const recipient = normalizeLookupAddress(message.to);
   const { valid } = splitAddress(message.to);
   if (!valid || !recipient) {
     message.setReject("invalid recipient");
-    log.warn("mail_rejected", { reason: "invalid_recipient" });
+    log.warn("mail_rejected", { traceId, reason: "invalid_recipient" });
     return { status: "rejected", result: { status: "rejected", reason: "invalid_recipient" } };
   }
 
@@ -242,21 +256,65 @@ export async function stageEmail(
   if (!alias) {
     // Unknown or disabled aliases are dropped — never auto-created (section 11).
     message.setReject("no mailbox for this address");
-    log.info("mail_rejected", { reason: "unknown_recipient", recipient });
+    log.info("mail_rejected", {
+      traceId,
+      reason: "unknown_recipient",
+      recipientDomain: redactEmailForLog(recipient),
+    });
     return { status: "rejected", result: { status: "rejected", reason: "unknown_recipient" } };
+  }
+
+  const senderDomain = senderDomainOf(message.from);
+  const blockedDomains = inboundBlockedDomains(env);
+  if (senderDomain && blockedDomains.includes(senderDomain)) {
+    message.setReject("sender domain blocked");
+    log.info("mail_rejected", { traceId, reason: "blocked_sender", aliasId: alias.id, senderDomain });
+    return { status: "rejected", result: { status: "rejected", reason: "blocked_sender" } };
+  }
+
+  // Basic inbound flood protection (fail-open on transient D1 failure so legitimate mail is never lost).
+  const senderCap = parsePositiveInt(env.INBOUND_RATE_LIMIT_PER_MIN, 60, 1, 5_000);
+  const aliasCap = parsePositiveInt(env.INBOUND_ALIAS_LIMIT_PER_MIN, 300, 1, 10_000);
+  if (senderDomain) {
+    const senderRl = await checkRateLimit(db, {
+      key: `in:sd:${alias.id}:${senderDomain}`,
+      limit: senderCap,
+      windowSeconds: 60,
+    });
+    if (!senderRl.allowed) {
+      message.setReject("temporarily rate limited; try again later");
+      log.warn("mail_rejected", {
+        traceId,
+        reason: "rate_limited",
+        scope: "sender_domain",
+        aliasId: alias.id,
+        senderDomain,
+      });
+      return { status: "rejected", result: { status: "rejected", reason: "rate_limited" } };
+    }
+  }
+  const aliasRl = await checkRateLimit(db, {
+    key: `in:alias:${alias.id}`,
+    limit: aliasCap,
+    windowSeconds: 60,
+  });
+  if (!aliasRl.allowed) {
+    message.setReject("temporarily rate limited; try again later");
+    log.warn("mail_rejected", { traceId, reason: "rate_limited", scope: "alias", aliasId: alias.id });
+    return { status: "rejected", result: { status: "rejected", reason: "rate_limited" } };
   }
 
   const cap = maxMessageBytes(env);
   if (message.rawSize && message.rawSize > cap) {
     message.setReject("message too large");
-    log.info("mail_rejected", { reason: "too_large", aliasId: alias.id });
+    log.info("mail_rejected", { traceId, reason: "too_large", aliasId: alias.id });
     return { status: "rejected", result: { status: "rejected", reason: "too_large" } };
   }
 
   const bytes = await readCapped(message.raw, cap);
   if (!bytes) {
     message.setReject("message too large");
-    log.info("mail_rejected", { reason: "too_large", aliasId: alias.id });
+    log.info("mail_rejected", { traceId, reason: "too_large", aliasId: alias.id });
     return { status: "rejected", result: { status: "rejected", reason: "too_large" } };
   }
 
@@ -265,13 +323,13 @@ export async function stageEmail(
   // different aliases stay separate, while the same event redelivered dedupes.
   const dedupeKey = await sha256Hex(`${recipient}|${rawHex}`);
   if (await isMessageDeletionTombstoned(db, dedupeKey)) {
-    log.info("mail_delete_tombstone_duplicate", { aliasId: alias.id });
+    log.info("mail_delete_tombstone_duplicate", { traceId, aliasId: alias.id });
     return { status: "duplicate", result: { status: "duplicate" } };
   }
   const existing = await findIngestByDedupeKey(db, dedupeKey);
   if (existing) {
     if (existing.status === "COMMITTED" && (await ingestRecordCoreComplete(existing, db, bucket))) {
-      log.info("mail_duplicate", { aliasId: alias.id });
+      log.info("mail_duplicate", { traceId, aliasId: alias.id });
       return { status: "duplicate", result: { status: "duplicate" } };
     }
     return {
@@ -287,6 +345,7 @@ export async function stageEmail(
         parsedKey: existing.parsedKey,
         envelopeFrom: existing.envelopeFrom,
         envelopeTo: existing.envelopeTo,
+        traceId,
       },
     };
   }
@@ -342,10 +401,24 @@ export async function stageEmail(
   } catch (err) {
     degraded = true;
     log.warn("mail_parse_failed", {
+      traceId,
       aliasId: alias.id,
       error: err instanceof Error ? err.message : "parse_error",
     });
     headerTo = message.to;
+  }
+
+  const attachmentCap = maxInboundAttachments(env);
+  if (parsedAttachments.length > attachmentCap) {
+    message.setReject(`too many attachments (max ${attachmentCap})`);
+    log.warn("mail_rejected", {
+      traceId,
+      reason: "too_many_attachments",
+      aliasId: alias.id,
+      count: parsedAttachments.length,
+      limit: attachmentCap,
+    });
+    return { status: "rejected", result: { status: "rejected", reason: "too_many_attachments" } };
   }
 
   const dsnReport = !degraded
@@ -431,6 +504,7 @@ export async function stageEmail(
     parsedKey,
     envelopeFrom: message.from,
     envelopeTo: message.to,
+    traceId,
   };
   const leaseToken = newId();
   const manifestStarted = await beginInboundStaging(db, {
@@ -451,13 +525,11 @@ export async function stageEmail(
   try {
     await assertWritable();
     await putRaw(bucket, rawKey, bytes);
-    await assertWritable();
     for (let i = 0; i < parsedAttachments.length; i += 1) {
       await assertWritable();
       const source = parsedAttachments[i]!;
       const key = attachmentRows[i]!.r2Key;
       await putAttachment(bucket, key, source.bytes, source.contentType);
-      await assertWritable();
     }
     // The staged object is what the commit reads back, so it holds everything the
     // metadata row needs — including the headers the verdict was judged from.
@@ -488,6 +560,7 @@ export async function stageEmail(
       rootContentType,
       dsnReport,
     };
+    await assertWritable();
     await putParsed(bucket, parsedKey, staged);
     if (!(await finishInboundStaging(db, messageId, leaseToken))) {
       throw new InboundStagingFenced();
@@ -500,10 +573,11 @@ export async function stageEmail(
     }
     await deleteKeys(bucket, writtenKeys);
     if (err instanceof InboundStagingFenced) {
-      log.info("mail_stage_fenced", { aliasId: alias.id });
+      log.info("mail_stage_fenced", { traceId, aliasId: alias.id });
       return { status: "duplicate", result: { status: "duplicate" } };
     }
     log.error("mail_stage_failed", {
+      traceId,
       aliasId: alias.id,
       error: err instanceof Error ? err.message : "error",
     });
@@ -537,9 +611,10 @@ export async function commitIngest(
   }
   let record = await findIngestById(db, job.messageId);
   if (record?.deletionPending) return deletedIngestDuplicate(job, env);
+  const traceId = job.traceId;
   const obj = await getObject(bucket, job.parsedKey);
   if (!obj) {
-    log.error("mail_commit_missing", { messageId: job.messageId, aliasId: job.aliasId });
+    log.error("mail_commit_missing", { traceId, messageId: job.messageId, aliasId: job.aliasId });
     throw new Error("staged_parse_missing");
   }
   const staged = await obj.json<StagedParse>();
@@ -732,11 +807,15 @@ export async function commitIngest(
   if (staged.dsnReport) {
     try {
       const correlated = await correlateInboundDsn(db, job.messageId, staged.dsnReport);
-      if (correlated.matchedOutboundId && correlated.terminalFailed) {
-        dsnFailedOutboundId = correlated.matchedOutboundId;
+      if (correlated.matchedOutboundId) {
+        await bumpMessagesSync(db, [correlated.matchedOutboundId], "upsert").catch(() => undefined);
+        if (correlated.terminalFailed) {
+          dsnFailedOutboundId = correlated.matchedOutboundId;
+        }
       }
     } catch (err) {
       log.warn("inbound_dsn_correlation_failed", {
+        traceId,
         messageId: job.messageId,
         error: err instanceof Error ? err.message : "dsn_error",
       });
@@ -746,6 +825,7 @@ export async function commitIngest(
   await bumpMessagesSync(db, [job.messageId], "upsert").catch(() => undefined);
 
   log.info("mail_stored", {
+    traceId,
     aliasId: job.aliasId,
     domainId: job.domainId,
     messageId: job.messageId,

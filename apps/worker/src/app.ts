@@ -35,6 +35,8 @@ import { jmapRoute } from "./routes/jmap";
 import { domainSuiteRoute } from "./routes/domain-suite";
 import { pgpRoute } from "./routes/pgp";
 import { legalRoute } from "./routes/legal";
+import { suppressionsRoute } from "./routes/suppressions";
+import { webhooksRoute } from "./routes/webhooks";
 
 const PUBLIC_API_PATHS = new Set([
   "/api/health",
@@ -51,7 +53,7 @@ const PUBLIC_API_PATHS = new Set([
 ]);
 
 function isPublicWebhookPath(path: string): boolean {
-  return path.startsWith("/api/billing/webhooks/");
+  return path.startsWith("/api/billing/webhooks/") || path === "/api/webhooks/email-events";
 }
 
 function isJmapProtocolPath(path: string): boolean {
@@ -162,6 +164,8 @@ export function createApp(): Hono<AppEnv> {
   app.route("/", jmapRoute);
   app.route("/", domainSuiteRoute);
   app.route("/", pgpRoute);
+  app.route("/", suppressionsRoute);
+  app.route("/", webhooksRoute);
 
   return app;
 }

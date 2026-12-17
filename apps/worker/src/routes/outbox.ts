@@ -72,7 +72,7 @@ export const outboxRoute = new Hono<AppEnv>()
     );
 
     if (!result.ok) {
-      log.warn("outbox_refused", { actor: actorOf(c).email, code: result.code });
+      log.warn("outbox_refused", { actor: actorOf(c).email, errorCode: result.code });
       // A refusal is the mailbox declining something the owner asked for, so it is a 400
       // with the machine code kept so the compose screen can explain a reply-auth refusal.
       throw new AppError(400, result.code, result.message);

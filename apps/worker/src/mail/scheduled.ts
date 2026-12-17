@@ -1,4 +1,4 @@
-import { MAX_SCHEDULE_HORIZON_SECONDS } from "@mailvault/shared";
+import { MAX_SCHEDULE_HORIZON_SECONDS, SendStatus } from "@mailvault/shared";
 import type { Env } from "../env";
 import { extendStagedAttachmentsExpiry } from "../db/staged-attachments";
 import { notifySendFailed } from "../live/hub";
@@ -119,11 +119,17 @@ export async function cancelScheduledSend(
   bucket?: R2Bucket,
 ): Promise<boolean> {
   const existing = await db
-    .prepare(`SELECT payload_json FROM scheduled_sends WHERE id = ?1 AND state = 'WAITING'`)
+    .prepare(
+      `SELECT payload_json FROM scheduled_sends
+        WHERE id = ?1 AND state = 'WAITING' AND (error IS NULL OR error NOT LIKE '__CLAIM__:%')`,
+    )
     .bind(id)
     .first<{ payload_json: string }>();
   const res = await db
-    .prepare(`UPDATE scheduled_sends SET state = 'CANCELLED', updated_at = ?2 WHERE id = ?1 AND state = 'WAITING'`)
+    .prepare(
+      `UPDATE scheduled_sends SET state = 'CANCELLED', updated_at = ?2
+        WHERE id = ?1 AND state = 'WAITING' AND (error IS NULL OR error NOT LIKE '__CLAIM__:%')`,
+    )
     .bind(id, nowIso())
     .run();
   const changed = (res.meta.changes ?? 0) > 0;
@@ -187,41 +193,86 @@ export async function processScheduledSend(env: Env, id: string): Promise<"sent"
         ? "forward"
         : "compose";
 
+  const TRANSIENT_CODES = new Set(["SEND_IN_PROGRESS", "RATE_LIMITED"]);
   let result;
-  if (effectiveKind === "reply") {
-    if (!payload.replyToMessageId) {
-      result = { ok: false as const, code: "MISSING_PARENT", message: "Missing replyToMessageId on scheduled reply." };
+  try {
+    if (effectiveKind === "reply") {
+      if (!payload.replyToMessageId) {
+        result = { ok: false as const, code: "MISSING_PARENT", message: "Missing replyToMessageId on scheduled reply." };
+      } else {
+        result = await sendReply(String(payload.replyToMessageId), payload as never, env, db, env.MAIL_BUCKET);
+      }
+    } else if (effectiveKind === "forward") {
+      if (!payload.forwardOfMessageId) {
+        result = { ok: false as const, code: "MISSING_PARENT", message: "Missing forwardOfMessageId on scheduled forward." };
+      } else {
+        result = await forwardMessage(String(payload.forwardOfMessageId), payload as never, env, db, env.MAIL_BUCKET);
+      }
     } else {
-      result = await sendReply(String(payload.replyToMessageId), payload as never, env, db, env.MAIL_BUCKET);
+      result = await sendOutbound(payload as never, env, db, env.MAIL_BUCKET);
     }
-  } else if (effectiveKind === "forward") {
-    if (!payload.forwardOfMessageId) {
-      result = { ok: false as const, code: "MISSING_PARENT", message: "Missing forwardOfMessageId on scheduled forward." };
-    } else {
-      result = await forwardMessage(String(payload.forwardOfMessageId), payload as never, env, db, env.MAIL_BUCKET);
-    }
-  } else {
-    result = await sendOutbound(payload as never, env, db, env.MAIL_BUCKET);
+  } catch (err) {
+    // Release the claim so the queue consumer's exponential backoff retry can execute instead of skipping.
+    await db
+      .prepare(`UPDATE scheduled_sends SET error = NULL, updated_at = ?3 WHERE id = ?1 AND error = ?2`)
+      .bind(id, claimToken, nowIso())
+      .run()
+      .catch(() => undefined);
+    throw err;
   }
 
   const now = nowIso();
+  if (result.ok) {
+    const isUnknown = result.outcome.status === SendStatus.Unknown;
+    await db
+      .prepare(
+        `UPDATE scheduled_sends
+            SET state = 'SENT',
+                payload_json = CASE WHEN ?5 = 1 THEN payload_json ELSE '{}' END,
+                message_id = ?2,
+                error = ?6,
+                updated_at = ?3
+          WHERE id = ?1 AND error = ?4`,
+      )
+      .bind(
+        id,
+        result.outcome.id,
+        now,
+        claimToken,
+        isUnknown ? 1 : 0,
+        isUnknown ? "PROVIDER_ACCEPTANCE_UNKNOWN: operator reconciliation required" : null,
+      )
+      .run();
+    if (r2Key && !isUnknown) {
+      await deleteKeys(env.MAIL_BUCKET, [r2Key]).catch(() => undefined);
+    }
+    log.info("scheduled_send_sent", { id, messageId: result.outcome.id, unknownAcceptance: isUnknown });
+    return "sent";
+  }
+
+  if (TRANSIENT_CODES.has(result.code)) {
+    // Keep R2 payload intact and release claim so queue retry or cron can retry cleanly.
+    await db
+      .prepare(`UPDATE scheduled_sends SET error = NULL, updated_at = ?3 WHERE id = ?1 AND error = ?2`)
+      .bind(id, claimToken, now)
+      .run()
+      .catch(() => undefined);
+    log.warn("scheduled_send_transient_retry", { id, errorCode: result.code });
+    throw new Error(`scheduled_send_transient:${result.code}`);
+  }
+
+  await db
+    .prepare(
+      `UPDATE scheduled_sends SET state = 'FAILED', error = ?2, updated_at = ?3
+        WHERE id = ?1 AND error = ?4`,
+    )
+    .bind(id, `${result.code}: ${result.message}`, now, claimToken)
+    .run();
   if (r2Key) {
     await deleteKeys(env.MAIL_BUCKET, [r2Key]).catch(() => undefined);
   }
-  if (result.ok) {
-    await db
-      .prepare(`UPDATE scheduled_sends SET state = 'SENT', payload_json = '{}', message_id = ?2, error = NULL, updated_at = ?3 WHERE id = ?1`)
-      .bind(id, result.outcome.id, now)
-      .run();
-    log.info("scheduled_send_sent", { id, messageId: result.outcome.id });
-    return "sent";
-  }
-  await db
-    .prepare(`UPDATE scheduled_sends SET state = 'FAILED', error = ?2, updated_at = ?3 WHERE id = ?1`)
-    .bind(id, `${result.code}: ${result.message}`, now)
-    .run();
   await notifySendFailed(env).catch(() => undefined);
-  log.warn("scheduled_send_failed", { id, code: result.code, message: result.message });
+  log.warn("scheduled_send_failed", { id, errorCode: result.code, message: result.message });
   return "failed";
 }
 
@@ -246,8 +297,15 @@ export async function sweepOverdueScheduledSends(env: Env, limit = 20): Promise<
     .all<{ id: string }>();
   let processed = 0;
   for (const row of results ?? []) {
-    const outcome = await processScheduledSend(env, row.id);
-    if (outcome !== "skipped") processed += 1;
+    try {
+      const outcome = await processScheduledSend(env, row.id);
+      if (outcome !== "skipped") processed += 1;
+    } catch (err) {
+      log.warn("scheduled_sweep_item_retry", {
+        id: row.id,
+        error: err instanceof Error ? err.message : "error",
+      });
+    }
   }
   return processed;
 }

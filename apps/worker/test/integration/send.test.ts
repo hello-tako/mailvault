@@ -141,6 +141,8 @@ async function row(id: string) {
 beforeEach(async () => {
   sent = [];
   TEST_ENV.EMAIL = acceptingStub();
+  await DB.prepare(`DELETE FROM email_suppressions`).run();
+  await DB.prepare(`DELETE FROM rate_limit_buckets`).run();
   await DB.prepare(`DELETE FROM deletion_jobs`).run();
   await DB.prepare(`DELETE FROM outbound_jobs`).run();
   await DB.prepare(`DELETE FROM messages`).run();

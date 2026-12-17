@@ -33,6 +33,8 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   sends = 0;
+  await b.db.prepare("DELETE FROM email_suppressions").run();
+  await b.db.prepare("DELETE FROM rate_limit_buckets").run();
   await b.db.prepare("DELETE FROM deletion_jobs").run();
   if (await b.db.prepare("SELECT 1 FROM sqlite_master WHERE name='outbound_jobs'").first()) {
     await b.db.prepare("DELETE FROM outbound_jobs").run();
@@ -415,8 +417,12 @@ describe("outbound durable idempotency", () => {
       }),
     } as unknown as SendEmail;
     expect((await sendOutbound(request(), b.env, b.db, b.bucket)).ok).toBe(false);
+    // Single-recipient E_RECIPIENT_SUPPRESSED auto-suppresses that address, so the
+    // follow-up quota-refund check sends to a distinct recipient.
     b.env.EMAIL = provider();
-    expect((await sendOutbound(request(), b.env, b.db, b.bucket)).ok).toBe(true);
+    expect(
+      (await sendOutbound({ ...request(), to: ["fresh-recipient@durability.example"] }, b.env, b.db, b.bucket)).ok,
+    ).toBe(true);
   });
   it("does not restore the daily budget by deleting accepted mail", async () => {
     b.env.MAX_SENDS_PER_DAY = "1";
