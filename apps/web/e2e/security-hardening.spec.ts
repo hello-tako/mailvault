@@ -99,6 +99,10 @@ test("desktop: real WebAuthn gates deletion and last-passkey removal", async ({
 
   await page.goto("/#/console/security");
   await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Remove passkey?" })
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
   await expect(page.getByText("Passkey removed.", { exact: true })).toBeVisible();
   await expect(
     page.getByText("sign-in alone cannot authorize them.", { exact: false }),

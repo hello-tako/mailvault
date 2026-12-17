@@ -154,6 +154,7 @@
 .rail-link-label {
   flex: 1 1 auto;
   min-width: 0;
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -251,6 +252,18 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.gmail-rail-footer .rail-link {
+  gap: 10px;
+  padding: 0 10px 0 14px;
+}
+
+.gmail-rail-footer .pill {
+  font-size: 10px;
+  padding: 1px 6px;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
 }
 
 /* Elevated Mail Sheet */

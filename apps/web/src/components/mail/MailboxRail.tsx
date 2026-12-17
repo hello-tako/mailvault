@@ -61,7 +61,12 @@ export function MailboxRail({
       <span className="rail-heading">{t("rail.mailboxes")}</span>
       <ul>
         <li>
-          <button type="button" className="" onClick={() => navigate("/inbox")}>
+          <button
+            type="button"
+            className={current ? "" : "active"}
+            aria-current={current ? undefined : "page"}
+            onClick={() => navigate("/inbox")}
+          >
             <IconInbox size={14} />
             <span className="mbx-name">{t("inbox.allMailboxes")}</span>
             {totalUnread > 0 ? <span className="mbx-count">{totalUnread}</span> : null}

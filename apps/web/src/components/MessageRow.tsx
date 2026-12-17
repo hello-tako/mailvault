@@ -29,7 +29,7 @@ function CodeChip({ code }: { code: string }) {
       }}
     >
       {code}
-      <span aria-hidden="true">{copied ? " ✓" : ""}</span>
+      {copied ? <span aria-hidden="true">✓</span> : null}
     </button>
   );
 }

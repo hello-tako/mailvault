@@ -25,6 +25,21 @@ test("a rule needs something to match on before it can be added", async ({ page 
 
 test("creating, pausing and removing a rule, and nothing can delete mail", async ({ page }) => {
   await page.goto("/#/aliases");
+  // Clean up any leftover rule from an interrupted earlier run so the selector stays unique.
+  await page.evaluate(async () => {
+    const res = await fetch("/api/rules");
+    if (!res.ok) return;
+    const data = await res.json();
+    for (const r of data.items ?? []) {
+      if (r.match?.subjectContains === "e2e digest" || r.matchSubject === "e2e digest") {
+        await fetch(`/api/rules/${r.id}`, {
+          method: "DELETE",
+          headers: { "x-mailvault": "1" },
+        });
+      }
+    }
+  });
+  await page.reload();
   await openFold(page, "New rule");
   const card = page.locator(".card").filter({ hasText: /^Rules/ });
   await card.getByLabel("Subject contains").fill("e2e digest");
@@ -41,6 +56,10 @@ test("creating, pausing and removing a rule, and nothing can delete mail", async
 
   await row.getByRole("button", { name: "More" }).click();
   await page.getByRole("menu").getByRole("menuitem", { name: "Delete rule" }).click();
+  await page
+    .getByRole("dialog", { name: "Delete rule" })
+    .getByRole("button", { name: "Delete rule" })
+    .click();
   await expect(row).toHaveCount(0);
 });
 

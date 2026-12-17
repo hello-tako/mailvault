@@ -34,7 +34,7 @@ test("lists the seeded alias, then creates and removes one", async ({ page }) =>
   const modal = page.getByRole("dialog", { name: "Create alias" });
   await expect(modal).toBeVisible();
   await modal.getByPlaceholder("GitHub Personal").fill("E2E alias");
-  await modal.getByRole("button", { name: "Random" }).click();
+  await modal.getByRole("tab", { name: "Random" }).click();
   await modal.getByRole("button", { name: /^Create alias$/ }).click();
 
   const row = page.locator(".entity").filter({ hasText: "E2E alias" });
@@ -74,7 +74,7 @@ test("a custom name is normalized, explained, and creates what it previewed", as
 
   await page.getByRole("button", { name: "+ Create alias" }).click();
   const modal = page.getByRole("dialog", { name: "Create alias" });
-  await modal.getByRole("button", { name: "Custom" }).click();
+  await modal.getByRole("tab", { name: "Custom" }).click();
   const name = modal.getByLabel("Custom local part");
   const create = modal.getByRole("button", { name: /^Create alias$/ });
 

@@ -567,18 +567,20 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       if (document.querySelector(".palette, .modal")) return;
       const el = document.activeElement;
-      if (
-        el instanceof HTMLInputElement ||
-        el instanceof HTMLTextAreaElement ||
-        el instanceof HTMLSelectElement ||
-        (el instanceof HTMLElement && (el.isContentEditable || Boolean(el.closest(".compose-win"))))
-      )
-        return;
-      if (e.key === "Escape" && selection.count > 0) {
+      const inCompose = el instanceof HTMLElement && Boolean(el.closest(".compose-win"));
+      if (e.key === "Escape" && selection.count > 0 && !inCompose) {
         e.preventDefault();
         selection.clear();
         return;
       }
+      if (
+        el instanceof HTMLInputElement ||
+        el instanceof HTMLTextAreaElement ||
+        el instanceof HTMLSelectElement ||
+        (el instanceof HTMLElement && el.isContentEditable) ||
+        inCompose
+      )
+        return;
       if (e.key === "Escape" && openId) {
         e.preventDefault();
         openMessage(null);

@@ -413,6 +413,10 @@ button.primary.wizard-cta,
   padding: 20px 28px 48px;
 }
 
+.console-content .page {
+  max-width: min(1040px, 100%);
+}
+
 .page {
   width: 100%;
   min-width: 0;
@@ -528,6 +532,16 @@ button.primary.wizard-cta,
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+}
+
+.kpi-card .pill {
+  align-self: flex-start;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.25;
+  font-size: 11px;
+  padding: 3px 8px;
 }
 
 .kpi-value {

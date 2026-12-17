@@ -188,7 +188,7 @@ export function ComposeDockProvider({ children }: { children: ReactNode }) {
               <section
                 key={win.id}
                 role="dialog"
-                aria-label={title}
+                aria-label={t("composer.title")}
                 className={`compose-win${win.minimized ? " is-min" : ""}${win.maximized ? " is-expanded" : ""}`}
               >
                 <div className="compose-win-head" style={{ cursor: "default" }}>
@@ -196,6 +196,7 @@ export function ComposeDockProvider({ children }: { children: ReactNode }) {
                     type="button"
                     className="ghost compose-win-title"
                     aria-expanded={!win.minimized}
+                    title={title}
                     style={{
                       display: "block",
                       flex: 1,
