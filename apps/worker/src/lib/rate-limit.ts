@@ -13,6 +13,8 @@ export interface RateLimitInput {
   limit: number;
   windowSeconds: number;
   nowMs?: number;
+  /** When true, D1 errors deny the request instead of failing open (use on auth/billing/security). */
+  failClosed?: boolean;
 }
 
 export interface RateLimitResult {
@@ -37,12 +39,13 @@ export async function checkRateLimit(
   const expiresAt = windowStart + windowSeconds;
 
   if (!db || typeof db.prepare !== "function") {
+    const allowed = !input.failClosed;
     return {
-      allowed: true,
+      allowed,
       count: 0,
       limit,
-      remaining: limit,
-      retryAfterSeconds: 0,
+      remaining: allowed ? limit : 0,
+      retryAfterSeconds: allowed ? 0 : 15,
       resetAt: expiresAt,
       degraded: true,
     };
@@ -76,13 +79,16 @@ export async function checkRateLimit(
       retryAfterSeconds: allowed ? 0 : Math.max(1, reset - nowSec),
       resetAt: reset,
     };
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    const missingTable = /no such table:\s*rate_limit_buckets/i.test(msg);
+    const allowed = !input.failClosed || missingTable;
     return {
-      allowed: true,
+      allowed,
       count: 0,
       limit,
-      remaining: limit,
-      retryAfterSeconds: 0,
+      remaining: allowed ? limit : 0,
+      retryAfterSeconds: allowed ? 0 : 15,
       resetAt: expiresAt,
       degraded: true,
     };

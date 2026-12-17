@@ -221,19 +221,40 @@ export default {
       });
     }
 
-    const keyParam = url.searchParams.get("key");
-    if (env.OWNER_ACCESS_KEY && keyParam && keyParam === env.OWNER_ACCESS_KEY && url.pathname === "/") {
+    const secHeaders = {
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    };
+    if (url.pathname === "/api/auth/login" && request.method === "POST") {
+      let keyInput = "";
+      const ct = request.headers.get("content-type") || "";
+      if (ct.includes("application/json")) {
+        const body = await request.json().catch(() => null);
+        keyInput = typeof body?.key === "string" ? body.key.trim() : "";
+      } else {
+        const fd = await request.formData().catch(() => null);
+        keyInput = typeof fd?.get("key") === "string" ? String(fd.get("key")).trim() : "";
+      }
+      if (!env.OWNER_ACCESS_KEY || !keyInput || !constantTimeEq(keyInput, env.OWNER_ACCESS_KEY)) {
+        return Response.json({ error: "Invalid access key" }, { status: 401, headers: secHeaders });
+      }
       const headers = new Headers({
+        ...secHeaders,
         Location: "/",
-        "Set-Cookie": "mv_node_key=" + encodeURIComponent(keyParam) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000",
+        "Set-Cookie": "mv_node_key=" + encodeURIComponent(keyInput) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000",
       });
-      return new Response(null, { status: 302, headers });
+      return ct.includes("application/json")
+        ? Response.json({ ok: true }, { status: 200, headers })
+        : new Response(null, { status: 303, headers });
     }
 
     if (!isAuthorized(request, env)) {
       return new Response(
-        '<!doctype html><html><body style="margin:0;background:#f6f8fc;color:#1f1f1f;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;display:grid;place-items:center;min-height:100vh;padding:16px"><form method="get" action="/" style="background:#ffffff;padding:32px;border-radius:16px;border:1px solid #dadce0;box-shadow:0 8px 24px rgba(15,23,42,.08);max-width:380px;width:100%"><h2 style="margin:0 0 8px;color:#1a73e8;font-size:20px">MailVault Sovereign Node</h2><p style="margin:0 0 18px;color:#5f6368;font-size:14px;line-height:1.5">Nhập mã khóa BYOC để mở hộp thư độc lập chạy trên Cloudflare của bạn.</p><input type="password" name="key" placeholder="Access key" required style="width:100%;height:44px;padding:0 12px;border-radius:8px;border:1px solid #dadce0;background:#fff;color:#1f1f1f;margin-bottom:14px;box-sizing:border-box;font-size:14px"><button type="submit" style="width:100%;height:44px;border-radius:999px;border:0;background:#1a73e8;color:#fff;font-weight:600;font-size:14px;cursor:pointer">Mở khóa Hộp thư</button></form></body></html>',
-        { status: 401, headers: { "content-type": "text/html; charset=utf-8" } }
+        '<!doctype html><html><body style="margin:0;background:#f6f8fc;color:#1f1f1f;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;display:grid;place-items:center;min-height:100vh;padding:16px"><form method="post" action="/api/auth/login" style="background:#ffffff;padding:32px;border-radius:16px;border:1px solid #dadce0;box-shadow:0 8px 24px rgba(15,23,42,.08);max-width:380px;width:100%"><h2 style="margin:0 0 8px;color:#1a73e8;font-size:20px">MailVault Sovereign Node</h2><p style="margin:0 0 18px;color:#5f6368;font-size:14px;line-height:1.5">Nhập mã khóa BYOC để mở hộp thư độc lập chạy trên Cloudflare của bạn.</p><input type="password" name="key" placeholder="Access key" autocomplete="current-password" required style="width:100%;height:44px;padding:0 12px;border-radius:8px;border:1px solid #dadce0;background:#fff;color:#1f1f1f;margin-bottom:14px;box-sizing:border-box;font-size:14px"><button type="submit" style="width:100%;height:44px;border-radius:999px;border:0;background:#1a73e8;color:#fff;font-weight:600;font-size:14px;cursor:pointer">Mở khóa Hộp thư</button></form></body></html>',
+        { status: 401, headers: { "content-type": "text/html; charset=utf-8", ...secHeaders } }
       );
     }
 
@@ -339,7 +360,17 @@ export async function publishFleetRelease(
   env: Env,
   input: PublishFleetReleaseInput,
 ): Promise<FleetRelease> {
-  const bytes = new TextEncoder().encode(input.scriptSource);
+  const src = input.scriptSource;
+  if (!/\basync\s+fetch\s*\(|\bfetch\s*:\s*async\s*\(|\bfetch\s*\(/.test(src)) {
+    throw badRequest("Fleet release bundle must export a fetch() handler.");
+  }
+  if (!/\basync\s+email\s*\(|\bemail\s*:\s*async\s*\(|\bemail\s*\(/.test(src)) {
+    throw badRequest("Fleet release bundle must export an email() handler so customer mail is not lost.");
+  }
+  if (!/OWNER_ACCESS_KEY/.test(src)) {
+    throw badRequest("Fleet release bundle must enforce OWNER_ACCESS_KEY authentication.");
+  }
+  const bytes = new TextEncoder().encode(src);
   const hash = await sha256Hex(bytes);
   const key = `fleet/releases/${input.version}/worker.mjs`;
   const now = nowIso();
@@ -447,6 +478,7 @@ export async function deployWorkerBundleToCustomer(
     ownerAccessKey?: string;
     zoneId?: string;
     attachR2?: boolean;
+    isDataPlaneOwner?: boolean;
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<{
@@ -479,12 +511,27 @@ export async function deployWorkerBundleToCustomer(
   }
 
   const accountId = input.accountId?.trim() || conn?.cf_account_id || "";
-  if (!accountId) {
-    throw badRequest("Cloudflare accountId is required to deploy Worker bundle.");
+  if (!accountId || !/^[a-f0-9]{32}$/i.test(accountId)) {
+    throw badRequest("A valid 32-character Cloudflare accountId is required to deploy Worker bundle.");
+  }
+
+  const workerName = input.workerName || "mail-vault";
+  const hostAccount = env.CF_ACCOUNT_ID?.trim().toLowerCase();
+  const hostWorker = (env.MAIL_WORKER_NAME?.trim() || "mail-vault").toLowerCase();
+  if (hostAccount && accountId.toLowerCase() === hostAccount) {
+    if (!input.isDataPlaneOwner) {
+      throw new AppError(403, "HOST_ACCOUNT_FORBIDDEN", "Cannot deploy a BYOC Worker into the platform host account.");
+    }
+    if (workerName.toLowerCase() === hostWorker) {
+      throw new AppError(
+        403,
+        "SELF_OVERWRITE_FORBIDDEN",
+        `Refusing to overwrite the active platform control-plane Worker "${hostWorker}".`,
+      );
+    }
   }
 
   const bundle = await loadReleaseBundle(env, input.version);
-  const workerName = input.workerName || "mail-vault";
   const now = nowIso();
 
   await env.DB.prepare(
@@ -504,10 +551,11 @@ export async function deployWorkerBundleToCustomer(
     .bind(newId(), workspaceId, accountId, workerName, input.customDomain ?? null, bundle.version, now)
     .run();
 
-  const shouldBindR2 = input.attachR2 !== undefined ? input.attachR2 : true;
+  const shouldBindR2 = input.attachR2 !== undefined ? input.attachR2 : Boolean(conn?.r2_ready);
   const effectiveD1Id = input.d1DatabaseId ?? conn?.d1_database_id ?? undefined;
   const bindings: Array<Record<string, unknown>> = [
     { type: "ai", name: "AI" },
+    { type: "send_email", name: "EMAIL" },
     { type: "plain_text", name: "MAIL_WORKER_NAME", text: workerName },
     { type: "plain_text", name: "MAILVAULT_BUNDLE_VERSION", text: bundle.version },
     { type: "plain_text", name: "MAILVAULT_BUNDLE_SHA256", text: bundle.sha256 },
@@ -526,12 +574,22 @@ export async function deployWorkerBundleToCustomer(
     bindings.push({ type: "secret_text", name: "OWNER_ACCESS_KEY", text: input.ownerAccessKey.trim() });
   }
 
-  const metadata = {
+  const metadata: Record<string, unknown> = {
     main_module: "worker.mjs",
     compatibility_date: DEFAULT_COMPAT_DATE,
     compatibility_flags: ["nodejs_compat"],
     bindings,
+    observability: {
+      enabled: true,
+      redact_query_string: true,
+      logs: { enabled: true, invocation_logs: true },
+      traces: { enabled: true },
+    },
   };
+  if (!input.ownerAccessKey?.trim()) {
+    // Preserve existing OWNER_ACCESS_KEY secret_text bindings when re-deploying without rotation.
+    metadata.keep_bindings = ["secret_text"];
+  }
 
   const form = new FormData();
   form.append(
@@ -575,7 +633,6 @@ export async function deployWorkerBundleToCustomer(
     const domainPayload: Record<string, unknown> = {
       hostname: input.customDomain.trim().toLowerCase(),
       service: workerName,
-      environment: "production",
     };
     if (input.zoneId?.trim()) {
       domainPayload.zone_id = input.zoneId.trim();
@@ -608,13 +665,20 @@ export async function deployWorkerBundleToCustomer(
   }
 
   const finished = nowIso();
+  const domainFailed = Boolean(input.customDomain?.trim() && !customDomainAttached);
   await env.DB.prepare(
     `UPDATE fleet_nodes
-        SET current_version = ?2, target_version = ?2, rollout_status = 'HEALTHY',
-            last_deployed_at = ?3, last_error = NULL, updated_at = ?3
+        SET current_version = ?2, target_version = ?2, rollout_status = ?4,
+            last_deployed_at = ?3, last_error = ?5, updated_at = ?3
       WHERE workspace_id = ?1`,
   )
-    .bind(workspaceId, bundle.version, finished)
+    .bind(
+      workspaceId,
+      bundle.version,
+      finished,
+      domainFailed ? "FAILED" : "HEALTHY",
+      domainFailed ? (customDomainError ?? "Custom domain attachment failed").slice(0, 500) : null,
+    )
     .run();
 
   const node = (await getWorkspaceFleetNode(env.DB, workspaceId))!;
@@ -653,18 +717,29 @@ export async function runRollingFleetUpgrade(
 }> {
   await loadReleaseBundle(env, input.targetVersion);
 
+  const now = nowIso();
   const { results } = await env.DB.prepare(
     `SELECT n.workspace_id, n.cf_account_id, n.worker_name, n.custom_domain, n.current_version,
-            c.d1_database_id, c.r2_ready, c.encrypted_node_key
+            c.d1_database_id, c.r2_ready, c.encrypted_node_key, c.zone_id
        FROM fleet_nodes n
        JOIN byoc_connections c ON c.workspace_id = n.workspace_id
+       JOIN workspaces w ON w.id = n.workspace_id
+       LEFT JOIN workspace_subscriptions s ON s.workspace_id = n.workspace_id
       WHERE c.storage_mode = 'MANAGED'
         AND c.encrypted_token IS NOT NULL
         AND COALESCE(n.current_version, '') <> ?1
+        AND (
+          w.mode = 'SELF_HOSTED'
+          OR (
+            s.plan IN ('PRO', 'TEAM', 'AGENCY')
+            AND s.status IN ('ACTIVE', 'TRIALING')
+            AND (s.current_period_end IS NULL OR s.current_period_end > ?3)
+          )
+        )
       ORDER BY n.updated_at ASC
       LIMIT ?2`,
   )
-    .bind(input.targetVersion, input.batchSize)
+    .bind(input.targetVersion, input.batchSize, now)
     .all<{
       workspace_id: string;
       cf_account_id: string;

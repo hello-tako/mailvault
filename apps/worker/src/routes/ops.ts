@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import { MAILVAULT_VERSION } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
 import { getBacklogSnapshot, getDeliveryMetrics, getStorageAndCostSnapshot } from "../db/ops";
-import { googleOAuthConfigured } from "../env";
+import { cloudflareOAuthConfigured, googleOAuthConfigured } from "../env";
+import { billingProvidersReadiness } from "../saas/billing";
 import { Elapsed } from "../lib/metrics";
 import { listOpsAlertStates } from "../lib/ops-alert";
 import { nowIso } from "../lib/util";
@@ -64,6 +65,9 @@ export const opsRoute = new Hono<AppEnv>().get("/api/ops/status", async (c) => {
         aiBound: Boolean(c.env.AI),
         vectorizeBound: Boolean(c.env.VECTORIZE),
         googleOAuthConfigured: googleOAuthConfigured(c.env),
+        cloudflareOAuthConfigured: cloudflareOAuthConfigured(c.env),
+        dodoBillingConfigured: billingProvidersReadiness(c.env).dodo,
+        sepayBillingConfigured: billingProvidersReadiness(c.env).sepay,
         emailWebhookConfigured: Boolean(c.env.EMAIL_WEBHOOK_SECRET?.trim()),
         opsAlertWebhookConfigured: Boolean(c.env.OPS_ALERT_WEBHOOK_URL?.trim()),
         encryptionKeyConfigured: Boolean(c.env.ENCRYPTION_MASTER_KEY?.trim()),

@@ -92,7 +92,9 @@ import type {
   UpdateMailTemplateInput,
   UploadPgpKeyInput,
   UpsertContactInput,
+  SaasSessionItem,
   WorkspaceBillingSummary,
+  WorkspaceInvitationView,
   WorkspaceInviteMemberInput,
   WorkspaceRole,
 } from "@mailvault/shared";
@@ -103,7 +105,7 @@ import { grantHeaders } from "./grant";
  * tied to `BufferSource`, which is not what JSON carries, so they stay loose here and the
  * WebAuthn library does the conversion at the boundary.
  */
-export type CheckoutProvider = BillingProvider | "dodo";
+export type CheckoutProvider = BillingProvider;
 
 export interface PasskeyOptions {
   options: unknown;
@@ -458,11 +460,19 @@ export const api = {
   listCalendarEvents: (limit = 100) =>
     request<{ items: CalendarRsvpRecord[] }>(`/calendar/events${qs({ limit })}`),
 
-  // Phase 5: Commercial Billing, BYOC Fleet Bundle Uploader, Shared Team Inbox & SQLite Sharding
+  // Commercial Billing, BYOC Fleet Bundle Uploader & Shared Team Inbox
   billingPlans: () => request<{ plans: PlanEntitlements[] }>("/billing/plans"),
   billingStatus: () => request<WorkspaceBillingSummary>("/billing/status"),
-  billingCheckout: (input: Omit<BillingCheckoutInput, "provider"> & { provider: CheckoutProvider }) =>
+  billingCheckout: (input: BillingCheckoutInput) =>
     request<BillingInvoice>("/billing/checkout", mutation(input)),
+  billingSyncInvoice: (invoiceId: string) =>
+    request<BillingInvoice>(`/billing/invoices/${encodeURIComponent(invoiceId)}/sync`, mutation({})),
+  billingPortal: () => request<{ url: string }>("/billing/portal", mutation({})),
+  billingCancel: () =>
+    request<{ cancelledAtPeriodEnd: boolean; currentPeriodEnd: string | null }>(
+      "/billing/cancel",
+      mutation({}),
+    ),
   fleetStatus: () =>
     request<{ node: FleetNode | null; releases: FleetRelease[]; fleetNodes: FleetNode[] }>(
       "/fleet/status",
@@ -476,6 +486,7 @@ export const api = {
       sha256: string;
       scriptUploaded: boolean;
       customDomainAttached: boolean;
+      customDomainError: string | null;
     }>("/fleet/deploy", mutation(input)),
   fleetRollout: (input: FleetRolloutInput) =>
     request<{
@@ -684,6 +695,9 @@ export const api = {
     ),
   saasChangePassword: (input: { currentPassword?: string; newPassword: string }) =>
     request<{ ok: boolean }>("/saas/auth/change-password", mutation(input)),
+  saasListSessions: () => request<{ items: SaasSessionItem[] }>("/saas/sessions"),
+  saasRevokeSession: (sessionId: string) =>
+    request<{ revoked: boolean }>(`/saas/sessions/${encodeURIComponent(sessionId)}`, mutation(undefined, "DELETE")),
   workspaceMembers: () =>
     request<{
       workspace: { id: string; name: string; role: WorkspaceRole };
@@ -694,11 +708,35 @@ export const api = {
         role: WorkspaceRole;
         createdAt: string;
       }>;
+      invitations?: WorkspaceInvitationView[];
+      seats?: { members: number; pendingInvites: number; used: number; limit: number };
     }>("/saas/workspace/members"),
   inviteWorkspaceMember: (input: WorkspaceInviteMemberInput) =>
-    request<{ userId: string; email: string; role: WorkspaceRole }>(
+    request<WorkspaceInvitationView & { emailSent?: boolean }>(
       "/saas/workspace/members",
       mutation(input),
+    ),
+  revokeWorkspaceInvitation: (invitationId: string) =>
+    request<{ revoked: boolean }>(
+      `/saas/workspace/invitations/${encodeURIComponent(invitationId)}`,
+      mutation(undefined, "DELETE"),
+    ),
+  acceptWorkspaceInvitation: (input: { token: string; password?: string; displayName?: string }) =>
+    request<{
+      accepted: boolean;
+      workspaceId: string;
+      role: WorkspaceRole;
+      user: { id: string; email: string; displayName: string | null; emailVerified: boolean };
+    }>("/saas/workspace/invitations/accept", mutation(input)),
+  updateWorkspaceMemberRole: (userId: string, role: WorkspaceRole) =>
+    request<{ updated: boolean; role: WorkspaceRole }>(
+      `/saas/workspace/members/${encodeURIComponent(userId)}`,
+      mutation({ role }, "PATCH"),
+    ),
+  removeWorkspaceMember: (userId: string) =>
+    request<{ removed: boolean }>(
+      `/saas/workspace/members/${encodeURIComponent(userId)}`,
+      mutation(undefined, "DELETE"),
     ),
   cloudflareGuide: () =>
     request<{

@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { WorkspaceRole } from "@mailvault/shared";
 import type { Env } from "./env";
-import { allowedEmails, devAuthBypassEnabled } from "./env";
+import { allowedEmails, devAuthBypassEnabled, isDevelopment } from "./env";
 import { verifySaasSessionToken } from "./db/saas";
 
 export const SAAS_SESSION_COOKIE = "mv_session";
@@ -30,6 +30,7 @@ export interface Actor {
   sub: string;
   userId?: string;
   workspaceId?: string;
+  sessionId?: string;
   role?: WorkspaceRole;
   emailVerified?: boolean;
   authMode?: "cloudflare-access" | "saas-session" | "dev-bypass";
@@ -105,6 +106,7 @@ export async function verifyAccessIdentity(env: Env, request: Request): Promise<
           sub: session.user.id,
           userId: session.user.id,
           workspaceId: session.workspace.id,
+          sessionId: session.sessionId,
           role: session.workspace.role,
           emailVerified: Boolean(session.user.emailVerifiedAt),
           authMode: "saas-session",
@@ -141,7 +143,11 @@ export async function verifyAccessIdentity(env: Env, request: Request): Promise<
       if (!email) continue;
 
       const allow = allowedEmails(env);
-      if (allow.length > 0 && !allow.includes(email)) continue;
+      if (allow.length === 0) {
+        if (!isDevelopment(env)) continue;
+      } else if (!allow.includes(email)) {
+        continue;
+      }
 
       return { email, sub, authMode: "cloudflare-access" };
     } catch {

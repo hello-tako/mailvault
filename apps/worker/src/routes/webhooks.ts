@@ -8,6 +8,7 @@ import { consumeDeliveryEvents } from "../mail/delivery";
 
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 const MAX_EVENTS_PER_REQUEST = 100;
+const WEBHOOK_TS_TOLERANCE_SEC = 300;
 
 function constantTimeEqual(a: string, b: string): boolean {
   if (a.length !== b.length || a.length === 0) return false;
@@ -38,18 +39,23 @@ export async function verifyEmailWebhookAuth(
   const sigHeader =
     headers.get("x-mailvault-signature")?.trim() ||
     headers.get("x-webhook-signature")?.trim();
-  if (sigHeader) {
-    const providedHex = sigHeader.replace(/^sha256=/i, "").trim().toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(providedHex)) return false;
-    const expectedHex = await hmacSha256Hex(secret, rawBody);
-    return constantTimeEqual(providedHex, expectedHex);
+  if (!sigHeader) return false;
+  const providedHex = sigHeader.replace(/^sha256=/i, "").trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(providedHex)) return false;
+
+  const tsRaw =
+    headers.get("x-mailvault-timestamp")?.trim() ||
+    headers.get("webhook-timestamp")?.trim();
+  if (tsRaw) {
+    const tsSec = Number(tsRaw);
+    if (!Number.isFinite(tsSec) || Math.abs(Date.now() / 1000 - tsSec) > WEBHOOK_TS_TOLERANCE_SEC) {
+      return false;
+    }
+    const expectedTsHex = await hmacSha256Hex(secret, `${tsRaw}.${rawBody}`);
+    return constantTimeEqual(providedHex, expectedTsHex);
   }
-  const auth = headers.get("authorization")?.trim() ?? "";
-  if (/^Bearer\s+/i.test(auth)) {
-    const token = auth.replace(/^Bearer\s+/i, "").trim();
-    return constantTimeEqual(token, secret);
-  }
-  return false;
+  const expectedHex = await hmacSha256Hex(secret, rawBody);
+  return constantTimeEqual(providedHex, expectedHex);
 }
 
 /**
@@ -60,17 +66,7 @@ export async function verifyEmailWebhookAuth(
  * Fail-closed: returns 503 whenever `EMAIL_WEBHOOK_SECRET` is not configured.
  */
 export const webhooksRoute = new Hono<AppEnv>().post("/api/webhooks/email-events", async (c) => {
-  const ip = clientIpFromHeaders(c.req.raw.headers);
-  const rl = await checkRateLimit(c.env.DB, {
-    key: `wh:email:${ip}`,
-    limit: 120,
-    windowSeconds: 60,
-  });
-  for (const [k, v] of Object.entries(rateLimitHeaders(rl))) c.header(k, v);
-  if (!rl.allowed) {
-    throw rateLimited("Webhook rate limit exceeded.", rl.retryAfterSeconds);
-  }
-
+  // Fail-closed & verify HMAC BEFORE touching D1 rate-limit storage (prevents unauthenticated write amplification).
   const secret = c.env.EMAIL_WEBHOOK_SECRET?.trim();
   if (!secret) {
     throw new AppError(503, "WEBHOOK_NOT_CONFIGURED", "Email delivery webhook is not enabled.");
@@ -89,6 +85,18 @@ export const webhooksRoute = new Hono<AppEnv>().post("/api/webhooks/email-events
   if (!verified) {
     log.warn("email_webhook_unauthorized", { path: c.req.path });
     throw unauthorized("Invalid webhook signature.");
+  }
+
+  const ip = clientIpFromHeaders(c.req.raw.headers);
+  const rl = await checkRateLimit(c.env.DB, {
+    key: `wh:email:${ip}`,
+    limit: 120,
+    windowSeconds: 60,
+    failClosed: true,
+  });
+  for (const [k, v] of Object.entries(rateLimitHeaders(rl))) c.header(k, v);
+  if (!rl.allowed) {
+    throw rateLimited("Webhook rate limit exceeded.", rl.retryAfterSeconds);
   }
 
   let parsed: unknown;
@@ -118,8 +126,12 @@ export const webhooksRoute = new Hono<AppEnv>().post("/api/webhooks/email-events
   }
 
   const tally = await consumeDeliveryEvents(events, c.env, c.env.DB);
-  if (tally.failedMessages.length > 0 && c.executionCtx?.waitUntil) {
-    c.executionCtx.waitUntil(notifySendFailed(c.env).catch(() => undefined));
+  if (tally.failedMessages.length > 0) {
+    try {
+      c.executionCtx?.waitUntil(notifySendFailed(c.env).catch(() => undefined));
+    } catch {
+      /* executionCtx is absent in unit-test Hono invocations without a Worker ctx */
+    }
   }
   log.info("email_webhook_processed", {
     received: events.length,

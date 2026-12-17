@@ -10,6 +10,8 @@ import {
 import { z } from "zod";
 import type { AppEnv } from "../app-env";
 import { isDevelopment, maxSendsPerDay } from "../env";
+import { ensureWorkspaceForActor } from "../db/saas";
+import { getEffectiveWorkspaceEntitlements, incrementDailyUsage } from "../saas/entitlements";
 import { AppError, badRequest, notFound, rateLimited } from "../lib/errors";
 import { log } from "../lib/logging";
 import { checkRateLimit, parsePositiveInt, rateLimitHeaders } from "../lib/rate-limit";
@@ -32,7 +34,7 @@ const ScheduleBodySchema = z
     kind: z.enum(["compose", "reply", "forward"]),
     input: z.record(z.string(), z.unknown()),
     delaySeconds: z.number().int().min(5).max(MAX_SCHEDULE_HORIZON_SECONDS).optional(),
-    sendAt: z.string().datetime().optional(),
+    sendAt: z.string().datetime({ offset: true }).optional(),
   })
   .refine((v) => v.delaySeconds !== undefined || v.sendAt !== undefined, {
     message: "Provide either delaySeconds or sendAt.",
@@ -61,6 +63,14 @@ export const outboxRoute = new Hono<AppEnv>()
         throw rateLimited("Outbound burst rate limit exceeded. Wait a moment before sending again.", rl.retryAfterSeconds);
       }
     }
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    const eff = await getEffectiveWorkspaceEntitlements(c.env, ws.id, actor);
+    const dailyLimitOverride = eff.isSelfHostedExempt
+      ? maxSendsPerDay(c.env) === 50 && c.env.ENVIRONMENT === "production"
+        ? eff.entitlements.sendsPerDayLimit
+        : Math.max(maxSendsPerDay(c.env), eff.entitlements.sendsPerDayLimit)
+      : eff.entitlements.sendsPerDayLimit;
     const input = await readJson(c, ComposeInputSchema);
     const result = await sendOutbound(
       {
@@ -82,15 +92,17 @@ export const outboxRoute = new Hono<AppEnv>()
       c.env,
       c.env.DB,
       c.env.MAIL_BUCKET,
+      { dailyLimitOverride: c.env.MAX_SENDS_PER_DAY && isDevelopment(c.env) ? maxSendsPerDay(c.env) : dailyLimitOverride },
     );
 
     if (!result.ok) {
-      log.warn("outbox_refused", { actor: actorOf(c).email, errorCode: result.code });
+      log.warn("outbox_refused", { actor: actor.email, errorCode: result.code });
       // A refusal is the mailbox declining something the owner asked for, so it is a 400
       // with the machine code kept so the compose screen can explain a reply-auth refusal.
       throw new AppError(400, result.code, result.message);
     }
-    log.info("outbox_sent", { actor: actorOf(c).email, messageId: result.outcome.id });
+    await incrementDailyUsage(c.env.DB, ws.id, "sends", 1).catch(() => undefined);
+    log.info("outbox_sent", { actor: actor.email, messageId: result.outcome.id });
     return c.json(result.outcome, 201);
   })
 
@@ -99,8 +111,14 @@ export const outboxRoute = new Hono<AppEnv>()
    * asks this before it lets a message be written, so an unusable sender is never offered.
    */
   .get("/api/outbox/capabilities", async (c) => {
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    const eff = await getEffectiveWorkspaceEntitlements(c.env, ws.id, actor);
     const domains = await listDomains(c.env.DB);
-    const limit = maxSendsPerDay(c.env);
+    const limit =
+      c.env.MAX_SENDS_PER_DAY && isDevelopment(c.env)
+        ? maxSendsPerDay(c.env)
+        : eff.entitlements.sendsPerDayLimit;
     const sent = await countSentSince(c.env.DB, dayStart());
     return c.json({
       canCompose: !!c.env.EMAIL && domains.some((d) => d.sendingStatus === "ENABLED"),
@@ -133,6 +151,20 @@ export const outboxRoute = new Hono<AppEnv>()
    *   cron sweep as automatic fallback.
    */
   .post("/api/outbox/schedule", async (c) => {
+    const actor = actorOf(c);
+    if (!isDevelopment(c.env) || c.env.OUTBOX_BURST_PER_MIN) {
+      const burstLimit = parsePositiveInt(c.env.OUTBOX_BURST_PER_MIN, 30, 1, 500);
+      const rl = await checkRateLimit(c.env.DB, {
+        key: `outbox:sched:${actor.email.toLowerCase()}`,
+        limit: burstLimit,
+        windowSeconds: 60,
+        failClosed: true,
+      });
+      for (const [k, v] of Object.entries(rateLimitHeaders(rl))) c.header(k, v);
+      if (!rl.allowed) {
+        throw rateLimited("Scheduled send rate limit exceeded.", rl.retryAfterSeconds);
+      }
+    }
     const body = await readJson(c, ScheduleBodySchema);
     let effectiveDelay = body.delaySeconds ?? 0;
     if (body.sendAt) {

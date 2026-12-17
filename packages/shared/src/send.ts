@@ -180,13 +180,13 @@ export type ScheduledForwardInput = z.infer<typeof ScheduledForwardInputSchema>;
  * as typed — they are a draft, not a recipient list, and are validated only when sent. */
 export const DraftInputSchema = z.object({
   id: z.string().trim().min(1).max(120),
-  fromAddress: z.string().trim().max(254).optional(),
-  to: z.string().max(2000).optional(),
-  cc: z.string().max(2000).optional(),
-  bcc: z.string().max(2000).optional(),
-  subject: z.string().max(SEND_LIMITS.maxSubjectChars).optional(),
-  text: z.string().max(200_000).optional(),
-  replyToMessageId: z.string().min(1).optional(),
+  fromAddress: z.string().trim().max(254).nullish(),
+  to: z.string().max(2000).nullish(),
+  cc: z.string().max(2000).nullish(),
+  bcc: z.string().max(2000).nullish(),
+  subject: z.string().max(SEND_LIMITS.maxSubjectChars).nullish(),
+  text: z.string().max(200_000).nullish(),
+  replyToMessageId: z.string().min(1).nullish(),
 });
 
 /** Autocomplete input: a fragment of an address or a display name, nothing more. */
@@ -203,6 +203,7 @@ export const RecipientSuggestionSchema = z.object({
   lastSeen: z.string(),
   /** True when this mailbox sent to that address, not just received from it. */
   outgoing: z.boolean().default(false),
+  contact: z.boolean().optional(),
 });
 export type RecipientSuggestion = z.infer<typeof RecipientSuggestionSchema>;
 

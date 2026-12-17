@@ -13,7 +13,9 @@ import {
   SaasRegisterInputSchema,
   SaasResetPasswordInputSchema,
   SaasVerifyEmailInputSchema,
+  WorkspaceAcceptInviteSchema,
   WorkspaceInviteMemberSchema,
+  WorkspaceUpdateMemberRoleSchema,
   type SaasSessionView,
 } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
@@ -24,26 +26,46 @@ import {
   verifyAccessIdentity,
 } from "../auth";
 import {
-  addWorkspaceMember,
+  acceptWorkspaceInvitation,
   authenticateSaasUser,
   changeUserPassword,
   consumeAuthToken,
   countSaasUsers,
   createAuthToken,
   createSaasSession,
+  createWorkspaceInvitation,
   ensureWorkspaceForActor,
   findSaasUserByEmail,
+  listUserSessions,
+  listWorkspaceInvitations,
   listWorkspaceMembers,
   markUserEmailVerified,
   registerSaasAccount,
+  removeWorkspaceMember,
   resetUserPassword,
   revokeSaasSession,
+  revokeUserSessionById,
+  revokeWorkspaceInvitation,
+  updateWorkspaceMemberRole,
 } from "../db/saas";
-import { googleOAuthConfigured, isPublicSaasRequest } from "../env";
-import { AppError, badRequest, forbidden, rateLimited } from "../lib/errors";
+import { cloudflareOAuthConfigured, googleOAuthConfigured, isDevelopment, isPublicSaasRequest } from "../env";
+import { AppError, badRequest, forbidden, notFound, rateLimited } from "../lib/errors";
 import { log } from "../lib/logging";
 import { checkRateLimit, clientIpFromHeaders, rateLimitHeaders } from "../lib/rate-limit";
-import { sendPasswordResetEmail, sendVerificationEmail } from "../saas/auth-mail";
+import {
+  sendPasswordResetEmail,
+  sendVerificationEmail,
+  sendWorkspaceInviteEmail,
+} from "../saas/auth-mail";
+import {
+  assertDailyQuota,
+  countWorkspaceByocDomains,
+  countWorkspaceSeatsAndInvites,
+  getEffectiveWorkspaceEntitlements,
+  incrementDailyUsage,
+  planLimitError,
+  requiredPlanFor,
+} from "../saas/entitlements";
 import {
   buildCloudflareTokenGuide,
   connectCustomerCloudflare,
@@ -64,7 +86,12 @@ import {
   summarizeByocMessage,
   type ByocMailboxFolder,
 } from "../saas/byoc-mailbox";
-import { completeGoogleOAuth, startGoogleOAuth } from "../saas/google-oauth";
+import {
+  clearGoogleOAuthStateCookie,
+  completeGoogleOAuth,
+  resolveAllowedAppOrigin,
+  startGoogleOAuth,
+} from "../saas/google-oauth";
 import { actorOf, readJson } from "./_helpers";
 
 function buildSessionCookie(requestUrl: string, token: string, maxAgeSeconds: number): string {
@@ -93,10 +120,10 @@ async function enforceAuthRateLimit(
   limit: number,
   windowSeconds = 60,
 ): Promise<void> {
-  const rl = await checkRateLimit(c.env.DB, { key, limit, windowSeconds });
+  const rl = await checkRateLimit(c.env.DB, { key, limit, windowSeconds, failClosed: true });
   for (const [k, v] of Object.entries(rateLimitHeaders(rl))) c.header(k, v);
   if (!rl.allowed) {
-    throw rateLimited("Too many authentication attempts. Please try again shortly.", rl.retryAfterSeconds);
+    throw rateLimited("Too many requests. Please try again shortly.", rl.retryAfterSeconds);
   }
 }
 
@@ -117,6 +144,7 @@ export const saasRoute = new Hono<AppEnv>()
       ? true
       : registrationAllowedForRequest(c.env, c.req.url, await countSaasUsers(c.env.DB).catch(() => 0));
     const googleEnabled = googleOAuthConfigured(c.env);
+    const cfOAuthEnabled = cloudflareOAuthConfigured(c.env);
     const emailSendingAvailable = Boolean(c.env.EMAIL);
     const actor = await verifyAccessIdentity(c.env, c.req.raw);
     if (!actor) {
@@ -125,7 +153,9 @@ export const saasRoute = new Hono<AppEnv>()
         authMode: "unauthenticated",
         saasRegistrationOpen: openSignup,
         controlPlaneOnly: false,
+        isOperator: false,
         googleOAuthEnabled: googleEnabled,
+        cloudflareOAuthEnabled: cfOAuthEnabled,
         emailSendingAvailable,
         user: null,
         workspace: null,
@@ -135,16 +165,20 @@ export const saasRoute = new Hono<AppEnv>()
     }
 
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
-    const [byoc, profile] = await Promise.all([
+    const isOwner = isDataPlaneOwner(c.env, actor);
+    const [byoc, profile, eff] = await Promise.all([
       getByocConnectionSummary(c.env.DB, ws.id),
       findSaasUserByEmail(c.env.DB, actor.email).catch(() => null),
+      getEffectiveWorkspaceEntitlements(c.env, ws.id, actor).catch(() => null),
     ]);
     const view: SaasSessionView = {
       authenticated: true,
       authMode: actor.authMode ?? "cloudflare-access",
       saasRegistrationOpen: openSignup,
-      controlPlaneOnly: !isDataPlaneOwner(c.env, actor),
+      controlPlaneOnly: !isOwner,
+      isOperator: isOwner,
       googleOAuthEnabled: googleEnabled,
+      cloudflareOAuthEnabled: cfOAuthEnabled,
       emailSendingAvailable,
       user: {
         id: profile?.id ?? actor.userId ?? actor.sub,
@@ -154,13 +188,15 @@ export const saasRoute = new Hono<AppEnv>()
           actor.authMode === "cloudflare-access" || actor.authMode === "dev-bypass"
             ? true
             : Boolean(profile?.emailVerifiedAt),
+        hasPassword: profile?.hasPassword ?? true,
         avatarUrl: profile?.avatarUrl ?? null,
       },
       workspace: {
         id: ws.id,
         slug: ws.slug,
         name: ws.name,
-        plan: ws.plan,
+        plan: eff?.storedPlan ?? ws.plan,
+        effectivePlan: eff?.effectivePlan ?? ws.plan,
         role: ws.role,
         mode: ws.mode,
       },
@@ -196,7 +232,7 @@ export const saasRoute = new Hono<AppEnv>()
     let verificationEmailSent = false;
     const verifyTok = await createAuthToken(c.env.DB, user.id, "verify_email", 24 * 60, true);
     if (verifyTok && c.env.EMAIL) {
-      const origin = new URL(c.req.url).origin;
+      const origin = resolveAllowedAppOrigin(c.env, c.req.url);
       const verifyUrl = `${origin}/#/verify-email?token=${encodeURIComponent(verifyTok.token)}`;
       verificationEmailSent = await sendVerificationEmail(c.env, {
         to: user.email,
@@ -241,7 +277,12 @@ export const saasRoute = new Hono<AppEnv>()
     c.header("Set-Cookie", buildSessionCookie(c.req.url, session.token, 14 * 86_400));
     log.info("saas_user_logged_in", { userId: user.id, workspaceId: workspace.id });
     return c.json({
-      user: { id: user.id, email: user.email, displayName: user.displayName },
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        emailVerified: Boolean(user.emailVerifiedAt),
+      },
       workspace,
       expiresAt: session.expiresAt,
     });
@@ -270,14 +311,15 @@ export const saasRoute = new Hono<AppEnv>()
   /** Authenticated: resend verification email (45s cooldown enforced in DB). */
   .post("/api/saas/auth/resend-verification", async (c) => {
     const actor = actorOf(c);
+    await enforceAuthRateLimit(c, `auth:resend:ip:${clientIpFromHeaders(c.req.raw.headers)}`, 6, 300);
     const user = await findSaasUserByEmail(c.env.DB, actor.email);
     if (!user) throw badRequest("Account not found.");
     if (user.emailVerifiedAt) return c.json({ sent: false, alreadyVerified: true });
     const tok = await createAuthToken(c.env.DB, user.id, "verify_email", 24 * 60, false);
     if (!tok) {
-      return c.json({ sent: false, cooldown: true }, 429);
+      return c.json({ sent: false, cooldown: true }, 200);
     }
-    const origin = new URL(c.req.url).origin;
+    const origin = resolveAllowedAppOrigin(c.env, c.req.url);
     const verifyUrl = `${origin}/#/verify-email?token=${encodeURIComponent(tok.token)}`;
     const sent = await sendVerificationEmail(c.env, {
       to: user.email,
@@ -295,7 +337,7 @@ export const saasRoute = new Hono<AppEnv>()
     if (user && user.status === "ACTIVE") {
       const tok = await createAuthToken(c.env.DB, user.id, "password_reset", 30, false);
       if (tok) {
-        const origin = new URL(c.req.url).origin;
+        const origin = resolveAllowedAppOrigin(c.env, c.req.url);
         const resetUrl = `${origin}/#/reset-password?token=${encodeURIComponent(tok.token)}`;
         await sendPasswordResetEmail(c.env, {
           to: user.email,
@@ -322,20 +364,49 @@ export const saasRoute = new Hono<AppEnv>()
     return c.json({ ok: true });
   })
 
-  /** Authenticated: change password for an active account (or set a password on a Google OAuth account). */
+  /** Authenticated: change password for an active account (or set a password on a Google-only account). */
   .post("/api/saas/auth/change-password", async (c) => {
     const actor = actorOf(c);
+    await enforceAuthRateLimit(c, `auth:chpw:${actor.userId ?? actor.email}`, 6, 300);
     const user = await findSaasUserByEmail(c.env.DB, actor.email);
     if (!user) throw badRequest("Account not found.");
-    const body = await readJson(c, SaasChangePasswordInputSchema);
-    await changeUserPassword(c.env.DB, user.id, body.currentPassword, body.newPassword);
+    const body = await readJson(c, SaasChangePasswordInputSchema, AUTH_JSON_CAP);
+    await changeUserPassword(
+      c.env.DB,
+      user.id,
+      body.currentPassword,
+      body.newPassword,
+      actor.sessionId ?? null,
+    );
     log.info("saas_password_changed", { userId: user.id });
     return c.json({ ok: true });
   })
 
+  /** Authenticated: list active native SaaS sessions for the current user. */
+  .get("/api/saas/sessions", async (c) => {
+    const actor = actorOf(c);
+    const user = await findSaasUserByEmail(c.env.DB, actor.email);
+    if (!user) return c.json({ items: [] });
+    return c.json({ items: await listUserSessions(c.env.DB, user.id, actor.sessionId ?? null) });
+  })
+
+  /** Authenticated: revoke a specific native SaaS session owned by the current user. */
+  .delete("/api/saas/sessions/:id", async (c) => {
+    const actor = actorOf(c);
+    const user = await findSaasUserByEmail(c.env.DB, actor.email);
+    if (!user) throw notFound("Session not found.");
+    const revoked = await revokeUserSessionById(c.env.DB, user.id, c.req.param("id"));
+    if (!revoked) throw notFound("Session not found.");
+    return c.json({ revoked: true });
+  })
+
   /** Public: start Google OAuth 2.0 PKCE flow ("Continue with Google"). */
   .get("/api/saas/auth/google/start", async (c) => {
-    const { authorizeUrl, stateCookie } = await startGoogleOAuth(c.env, c.req.url);
+    await enforceAuthRateLimit(c, `auth:gstart:ip:${clientIpFromHeaders(c.req.raw.headers)}`, 20, 60);
+    const { authorizeUrl, stateCookie } = await startGoogleOAuth(c.env, c.req.url, {
+      returnTo: c.req.query("next"),
+      planIntent: c.req.query("plan"),
+    });
     const headers = new Headers({ Location: authorizeUrl, "Cache-Control": "no-store" });
     headers.append("Set-Cookie", stateCookie);
     return new Response(null, { status: 302, headers });
@@ -343,7 +414,8 @@ export const saasRoute = new Hono<AppEnv>()
 
   /** Public: Google OAuth 2.0 callback — validates PKCE & CSRF state, links/creates user, sets session cookie. */
   .get("/api/saas/auth/google/callback", async (c) => {
-    const origin = new URL(c.req.url).origin;
+    await enforceAuthRateLimit(c, `auth:gcb:ip:${clientIpFromHeaders(c.req.raw.headers)}`, 20, 60);
+    const origin = resolveAllowedAppOrigin(c.env, c.req.url);
     try {
       const userCount = await countSaasUsers(c.env.DB).catch(() => 0);
       const allowNewRegistration = registrationAllowedForRequest(c.env, c.req.url, userCount);
@@ -353,36 +425,150 @@ export const saasRoute = new Hono<AppEnv>()
       headers.append("Set-Cookie", buildSessionCookie(c.req.url, outcome.sessionToken, 14 * 86_400));
       return new Response(null, { status: 302, headers });
     } catch (err) {
-      log.warn("google_oauth_callback_failed", {
-        errorCode: err instanceof AppError ? err.code : "OAUTH_FAILED",
-      });
-      const msg = err instanceof AppError ? err.message : "Google sign-in failed. Please try again.";
-      const failUrl = `${origin}/#/login?authError=${encodeURIComponent(msg)}`;
-      return new Response(null, {
-        status: 302,
-        headers: { Location: failUrl, "Cache-Control": "no-store" },
-      });
+      const errorCode = err instanceof AppError ? String(err.code) : "OAUTH_FAILED";
+      log.warn("google_oauth_callback_failed", { errorCode });
+      const failUrl = `${origin}/#/login?authError=${encodeURIComponent(errorCode)}`;
+      const headers = new Headers({ Location: failUrl, "Cache-Control": "no-store" });
+      headers.append("Set-Cookie", clearGoogleOAuthStateCookie(c.req.url));
+      return new Response(null, { status: 302, headers });
     }
   })
 
   .get("/api/saas/workspace/members", async (c) => {
-    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
-    return c.json({ workspace: ws, items: await listWorkspaceMembers(c.env.DB, ws.id) });
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    const [items, invitations, eff, seatCounts] = await Promise.all([
+      listWorkspaceMembers(c.env.DB, ws.id),
+      ws.role === "owner" || ws.role === "admin"
+        ? listWorkspaceInvitations(c.env.DB, ws.id)
+        : Promise.resolve([]),
+      getEffectiveWorkspaceEntitlements(c.env, ws.id, actor),
+      countWorkspaceSeatsAndInvites(c.env.DB, ws.id),
+    ]);
+    return c.json({
+      workspace: ws,
+      items,
+      invitations,
+      seats: {
+        members: seatCounts.members,
+        pendingInvites: seatCounts.pendingInvites,
+        used: seatCounts.total,
+        limit: eff.entitlements.seatsLimit,
+      },
+    });
   })
 
   .post("/api/saas/workspace/members", async (c) => {
-    const { ws } = await requireAdminWorkspace(c);
+    const { actor, ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `ws:invite:${ws.id}`, 15, 300);
     const body = await readJson(c, WorkspaceInviteMemberSchema, AUTH_JSON_CAP);
-    if (body.role === "owner" && ws.role !== "owner") {
-      throw forbidden("Only a workspace owner can assign the owner role.");
+    const eff = await getEffectiveWorkspaceEntitlements(c.env, ws.id, actor);
+    const counts = await countWorkspaceSeatsAndInvites(c.env.DB, ws.id);
+    if (!eff.isSelfHostedExempt && counts.total >= eff.entitlements.seatsLimit) {
+      throw planLimitError(
+        `Seat limit reached (${counts.total}/${eff.entitlements.seatsLimit}) for your ${eff.effectivePlan} plan.`,
+        {
+          feature: "seatsLimit",
+          currentPlan: eff.effectivePlan,
+          requiredPlan: requiredPlanFor((e) => e.seatsLimit > counts.total),
+          limit: eff.entitlements.seatsLimit,
+          current: counts.total,
+        },
+      );
     }
-    const member = await addWorkspaceMember(c.env.DB, ws.id, body);
-    log.info("saas_member_added", { workspaceId: ws.id, memberUserId: member.userId, role: member.role });
-    return c.json(member, 201);
+    const inviter = await findSaasUserByEmail(c.env.DB, actor.email);
+    const inviterId = inviter?.id ?? ws.ownerUserId;
+    const { invitation, rawToken } = await createWorkspaceInvitation(c.env.DB, ws.id, inviterId, body);
+    const origin = resolveAllowedAppOrigin(c.env, c.req.url);
+    const inviteUrl = `${origin}/#/accept-invite?token=${encodeURIComponent(rawToken)}`;
+    const emailSent = await sendWorkspaceInviteEmail(c.env, {
+      to: invitation.email,
+      workspaceName: ws.name,
+      inviterEmail: actor.email,
+      role: invitation.role,
+      inviteUrl,
+    });
+    log.info("saas_member_invited", {
+      workspaceId: ws.id,
+      invitationId: invitation.id,
+      role: invitation.role,
+      emailSent,
+    });
+    return c.json(
+      {
+        ...invitation,
+        emailSent,
+        ...(!emailSent && isDevelopment(c.env) ? { inviteUrl } : {}),
+      },
+      201,
+    );
+  })
+
+  .delete("/api/saas/workspace/invitations/:id", async (c) => {
+    const { ws } = await requireAdminWorkspace(c);
+    const revoked = await revokeWorkspaceInvitation(c.env.DB, ws.id, c.req.param("id"));
+    if (!revoked) throw notFound("Invitation not found.");
+    return c.json({ revoked: true });
+  })
+
+  .post("/api/saas/workspace/invitations/accept", async (c) => {
+    await enforceAuthRateLimit(c, `ws:accinv:ip:${clientIpFromHeaders(c.req.raw.headers)}`, 15, 60);
+    const body = await readJson(c, WorkspaceAcceptInviteSchema, AUTH_JSON_CAP);
+    const existingActor = await verifyAccessIdentity(c.env, c.req.raw).catch(() => null);
+    const outcome = await acceptWorkspaceInvitation(c.env.DB, body.token, {
+      authenticatedUserId: existingActor?.userId,
+      password: body.password,
+      displayName: body.displayName,
+    });
+    const session = await createSaasSession(c.env.DB, {
+      userId: outcome.user.id,
+      workspaceId: outcome.workspaceId,
+      userAgent: c.req.header("user-agent"),
+      ipHint: c.req.header("cf-connecting-ip"),
+    });
+    c.header("Set-Cookie", buildSessionCookie(c.req.url, session.token, 14 * 86_400));
+    log.info("saas_invitation_accepted", {
+      workspaceId: outcome.workspaceId,
+      userId: outcome.user.id,
+      role: outcome.role,
+    });
+    return c.json({
+      accepted: true,
+      workspaceId: outcome.workspaceId,
+      role: outcome.role,
+      user: {
+        id: outcome.user.id,
+        email: outcome.user.email,
+        displayName: outcome.user.displayName,
+        emailVerified: Boolean(outcome.user.emailVerifiedAt),
+      },
+    });
+  })
+
+  .patch("/api/saas/workspace/members/:userId", async (c) => {
+    const { ws } = await requireAdminWorkspace(c);
+    const body = await readJson(c, WorkspaceUpdateMemberRoleSchema, AUTH_JSON_CAP);
+    await updateWorkspaceMemberRole(c.env.DB, ws.id, c.req.param("userId"), body.role, ws.role);
+    log.info("saas_member_role_updated", {
+      workspaceId: ws.id,
+      targetUserId: c.req.param("userId"),
+      role: body.role,
+    });
+    return c.json({ updated: true, role: body.role });
+  })
+
+  .delete("/api/saas/workspace/members/:userId", async (c) => {
+    const { ws } = await requireAdminWorkspace(c);
+    await removeWorkspaceMember(c.env.DB, ws.id, c.req.param("userId"), ws.role);
+    log.info("saas_member_removed", {
+      workspaceId: ws.id,
+      targetUserId: c.req.param("userId"),
+    });
+    return c.json({ removed: true });
   })
 
   .get("/api/saas/cloudflare/guide", (c) => {
-    c.header("Cache-Control", "public, max-age=3600");
+    c.header("Cache-Control", "private, max-age=3600");
     return c.json(buildCloudflareTokenGuide());
   })
 
@@ -392,9 +578,14 @@ export const saasRoute = new Hono<AppEnv>()
   })
 
   .post("/api/saas/cloudflare/connect", async (c) => {
-    const { ws } = await requireAdminWorkspace(c);
-    const body = await readJson(c, ByocConnectInputSchema);
-    const summary = await connectCustomerCloudflare(c.env, ws.id, body);
+    const { actor, ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `byoc:conn:${ws.id}`, 12, 300);
+    const body = await readJson(c, ByocConnectInputSchema, AUTH_JSON_CAP);
+    const summary = await connectCustomerCloudflare(
+      c.env,
+      ws.id,
+      { ...body, isDataPlaneOwner: isDataPlaneOwner(c.env, actor) },
+    );
     log.info("byoc_cloudflare_connected", {
       workspaceId: ws.id,
       cfAccountId: summary.cfAccountId,
@@ -412,9 +603,42 @@ export const saasRoute = new Hono<AppEnv>()
   })
 
   .post("/api/saas/cloudflare/provision", async (c) => {
-    const { ws } = await requireAdminWorkspace(c);
-    const body = await readJson(c, ByocProvisionInputSchema);
-    const report = await provisionCustomerByocStack(c.env, ws.id, body);
+    const { actor, ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `byoc:prov:${ws.id}`, 8, 300);
+    const body = await readJson(c, ByocProvisionInputSchema, AUTH_JSON_CAP);
+    if (body.provisionDomain && body.zoneId) {
+      const eff = await getEffectiveWorkspaceEntitlements(c.env, ws.id, actor);
+      if (!eff.isSelfHostedExempt) {
+        const alreadyTracked = await c.env.DB.prepare(
+          `SELECT 1 FROM byoc_domains WHERE workspace_id = ?1 AND cf_zone_id = ?2
+           UNION ALL
+           SELECT 1 FROM byoc_connections WHERE workspace_id = ?1 AND zone_id = ?2
+           LIMIT 1`,
+        )
+          .bind(ws.id, body.zoneId)
+          .first();
+        if (!alreadyTracked) {
+          const currentDomains = await countWorkspaceByocDomains(c.env.DB, ws.id);
+          if (currentDomains >= eff.entitlements.domainsLimit) {
+            throw planLimitError(
+              `Domain limit reached (${currentDomains}/${eff.entitlements.domainsLimit}) for your ${eff.effectivePlan} plan.`,
+              {
+                feature: "domainsLimit",
+                currentPlan: eff.effectivePlan,
+                requiredPlan: requiredPlanFor((e) => e.domainsLimit > currentDomains),
+                limit: eff.entitlements.domainsLimit,
+                current: currentDomains,
+              },
+            );
+          }
+        }
+      }
+    }
+    const report = await provisionCustomerByocStack(
+      c.env,
+      ws.id,
+      { ...body, isDataPlaneOwner: isDataPlaneOwner(c.env, actor) },
+    );
     log.info("byoc_stack_provisioned", {
       workspaceId: ws.id,
       deploymentId: report.deploymentId,
@@ -424,9 +648,44 @@ export const saasRoute = new Hono<AppEnv>()
   })
 
   .post("/api/saas/cloudflare/express-setup", async (c) => {
-    const { ws } = await requireAdminWorkspace(c);
-    const body = await readJson(c, ByocExpressSetupInputSchema);
-    const result = await expressSetupCustomerByoc(c.env, ws.id, body);
+    const { actor, ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `byoc:express:${ws.id}`, 6, 300);
+    const body = await readJson(c, ByocExpressSetupInputSchema, AUTH_JSON_CAP);
+    const eff = await getEffectiveWorkspaceEntitlements(c.env, ws.id, actor);
+    if (!eff.isSelfHostedExempt && body.zoneId) {
+      const alreadyTracked = await c.env.DB.prepare(
+        `SELECT 1 FROM byoc_domains WHERE workspace_id = ?1 AND cf_zone_id = ?2
+         UNION ALL
+         SELECT 1 FROM byoc_connections WHERE workspace_id = ?1 AND zone_id = ?2
+         LIMIT 1`,
+      )
+        .bind(ws.id, body.zoneId)
+        .first();
+      if (!alreadyTracked) {
+        const currentDomains = await countWorkspaceByocDomains(c.env.DB, ws.id);
+        if (currentDomains >= eff.entitlements.domainsLimit) {
+          throw planLimitError(
+            `Domain limit reached (${currentDomains}/${eff.entitlements.domainsLimit}) for your ${eff.effectivePlan} plan.`,
+            {
+              feature: "domainsLimit",
+              currentPlan: eff.effectivePlan,
+              requiredPlan: requiredPlanFor((e) => e.domainsLimit > currentDomains),
+              limit: eff.entitlements.domainsLimit,
+              current: currentDomains,
+            },
+          );
+        }
+      }
+    }
+    const result = await expressSetupCustomerByoc(
+      c.env,
+      ws.id,
+      {
+        ...body,
+        isDataPlaneOwner: isDataPlaneOwner(c.env, actor),
+        actorEmailVerified: Boolean(actor.emailVerified || isDataPlaneOwner(c.env, actor)),
+      },
+    );
     log.info("byoc_express_setup_completed", {
       workspaceId: ws.id,
       deploymentId: result.deploymentId,
@@ -469,22 +728,32 @@ export const saasRoute = new Hono<AppEnv>()
 
   .patch("/api/saas/mailbox/messages/:id", async (c) => {
     const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
-    const body = await readJson(c, ByocPatchMessageInputSchema);
+    const body = await readJson(c, ByocPatchMessageInputSchema, AUTH_JSON_CAP);
     const out = await patchByocMessage(c.env, ws.id, c.req.param("id"), body);
     return c.json(out);
   })
 
   .delete("/api/saas/mailbox/messages/:id", async (c) => {
-    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const { ws } = await requireAdminWorkspace(c);
     const out = await deleteByocMessage(c.env, ws.id, c.req.param("id"));
     return c.json(out);
   })
 
   .post("/api/saas/mailbox/messages/:id/summarize", async (c) => {
-    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const actor = actorOf(c);
+    const isOwner = isDataPlaneOwner(c.env, actor);
+    if (!isOwner && !actor.emailVerified) {
+      throw forbidden("Verify your email address before running AI summarization.");
+    }
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await enforceAuthRateLimit(c, `byoc:ai:${ws.id}`, 10, 60);
+    await assertDailyQuota(c.env, ws.id, actor, "ai_requests", 1);
     const langParam = c.req.query("lang");
     const lang = langParam === "en" || langParam === "ja" ? langParam : "vi";
-    const out = await summarizeByocMessage(c.env, ws.id, c.req.param("id"), lang);
+    const out = await summarizeByocMessage(c.env, ws.id, c.req.param("id"), lang, fetch, {
+      allowHostWorkersAi: isOwner,
+    });
+    await incrementDailyUsage(c.env.DB, ws.id, "ai_requests", 1);
     return c.json(out);
   })
 
@@ -494,16 +763,42 @@ export const saasRoute = new Hono<AppEnv>()
   })
 
   .post("/api/saas/mailbox/aliases", async (c) => {
-    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
-    const body = await readJson(c, ByocCreateAliasInputSchema);
+    const { actor, ws } = await requireAdminWorkspace(c);
+    const body = await readJson(c, ByocCreateAliasInputSchema, AUTH_JSON_CAP);
+    const eff = await getEffectiveWorkspaceEntitlements(c.env, ws.id, actor);
+    if (!eff.isSelfHostedExempt) {
+      const existing = await listByocAliases(c.env, ws.id);
+      const alreadyExists = existing.items.some(
+        (a) => a.address.toLowerCase() === `${body.localPart}@${existing.primaryDomain ?? ""}`.toLowerCase(),
+      );
+      if (!alreadyExists && existing.items.length >= eff.entitlements.aliasesLimit) {
+        throw planLimitError(
+          `Alias limit reached (${existing.items.length}/${eff.entitlements.aliasesLimit}) for your ${eff.effectivePlan} plan.`,
+          {
+            feature: "aliasesLimit",
+            currentPlan: eff.effectivePlan,
+            requiredPlan: requiredPlanFor((e) => e.aliasesLimit > existing.items.length),
+            limit: eff.entitlements.aliasesLimit,
+            current: existing.items.length,
+          },
+        );
+      }
+    }
     const alias = await createByocAlias(c.env, ws.id, body);
     return c.json(alias, 201);
   })
 
   .post("/api/saas/mailbox/test-email", async (c) => {
-    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const { actor, ws } = await requireAdminWorkspace(c);
+    if (!isDataPlaneOwner(c.env, actor) && !actor.emailVerified) {
+      throw forbidden("Verify your email address before sending a test email.");
+    }
     await enforceAuthRateLimit(c, `byoc:test:${ws.id}`, 5, 300);
+    await assertDailyQuota(c.env, ws.id, actor, "test_emails", 1);
     const body = await readJson(c, TestEmailBodySchema, 8 * 1024);
     const out = await sendByocMailboxTestEmail(c.env, ws.id, body.to);
+    if (out.sent) {
+      await incrementDailyUsage(c.env.DB, ws.id, "test_emails", 1);
+    }
     return c.json(out);
   });

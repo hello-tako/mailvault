@@ -47,13 +47,13 @@ const toDraft = (r: DraftRow): Draft => ({
 
 export interface DraftInput {
   id: string;
-  fromAddress?: string;
-  to?: string;
-  cc?: string;
-  bcc?: string;
-  subject?: string;
-  text?: string;
-  replyToMessageId?: string;
+  fromAddress?: string | null;
+  to?: string | null;
+  cc?: string | null;
+  bcc?: string | null;
+  subject?: string | null;
+  text?: string | null;
+  replyToMessageId?: string | null;
 }
 
 export async function upsertDraft(db: D1Database, input: DraftInput): Promise<Draft> {

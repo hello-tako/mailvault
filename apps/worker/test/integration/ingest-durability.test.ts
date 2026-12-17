@@ -941,17 +941,19 @@ describe("ingest durability on real Miniflare D1/R2", () => {
       },
     } as unknown as Env;
     try {
-      await expect(commitIngest(staged.job, DB, BUCKET, env)).rejects.toThrow(
-        "semantic_index_incomplete",
-      );
-      await expectComplete(staged.job, "SEMANTIC_PENDING");
+      // Semantic indexing failures must NOT fail or block inbound mail delivery;
+      // the message commits as stored and cron/manual backfill picks it up later.
+      expect((await commitIngest(staged.job, DB, BUCKET, env)).status).toBe("stored");
+      expect(vectorWrites).toBe(0);
+      await expectComplete(staged.job);
       expect(
         await DB.prepare(`SELECT hits FROM rules WHERE id = ?1`)
           .bind(ruleId)
           .first<{ hits: number }>(),
       ).toMatchObject({ hits: 1 });
       fail = false;
-      expect((await commitIngest(staged.job, DB, BUCKET, env)).status).toBe("stored");
+      const { backfill } = await import("../../src/lib/semantic");
+      await backfill(env, 10);
       expect(vectorWrites).toBe(1);
       expect(
         await DB.prepare(`SELECT hits FROM rules WHERE id = ?1`)

@@ -145,6 +145,7 @@ export async function portalCandidates(db: D1Database, aliasId: string, sinceIso
          FROM messages
         WHERE alias_id = ?1 AND direction = 'IN' AND received_at >= ?2
           AND ${visibleMessageSql("messages")}
+          AND messages.trashed_at IS NULL AND COALESCE(messages.is_spam, 0) = 0
           AND extracted_codes_json IS NOT NULL AND extracted_codes_json <> '[]'
         ORDER BY received_at DESC LIMIT 25`,
     )

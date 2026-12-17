@@ -219,6 +219,7 @@ export async function sendOutbound(
   env: Env,
   db: D1Database,
   bucket: R2Bucket,
+  opts: { dailyLimitOverride?: number } = {},
 ): Promise<SendResult> {
   const from = normalizeLookupAddress(req.fromAddress);
   if (!from || !splitAddress(from).valid)
@@ -397,7 +398,11 @@ export async function sendOutbound(
       stagedAttachmentIds: req.stagedAttachmentIds ?? [],
     }),
   );
-  const { job, lease } = await reserveOutbound(db, key, hash, maxSendsPerDay(env));
+  const dailyLimit =
+    typeof opts.dailyLimitOverride === "number" && Number.isFinite(opts.dailyLimitOverride)
+      ? Math.max(1, Math.min(Math.floor(opts.dailyLimitOverride), 5000))
+      : maxSendsPerDay(env);
+  const { job, lease } = await reserveOutbound(db, key, hash, dailyLimit);
   if (!job) return fail("DAILY_LIMIT", "The daily send budget is exhausted.");
   if (job.request_hash !== hash)
     return fail("IDEMPOTENCY_CONFLICT", "That send key was already used for different content.");

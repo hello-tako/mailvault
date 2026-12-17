@@ -162,6 +162,7 @@ export function Row({
         <div className="entity-id">{summary}</div>
         {actions ? (
           <button
+            type="button"
             className="ghost small entity-toggle"
             aria-expanded={open}
             aria-controls={panel}
@@ -213,6 +214,7 @@ export function CopyButton({ text, label, small }: { text: string; label?: strin
 
   return (
     <button
+      type="button"
       className={`small ${small ? "ghost" : ""} ${copied ? "is-copied" : ""}`}
       onClick={copy}
       aria-label={t("common.copyX", { what: text })}
@@ -242,7 +244,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
       <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
         <div className="row spread">
           <h2>{title}</h2>
-          <button className="ghost small" onClick={onClose} aria-label={t("common.close")}>
+          <button type="button" className="ghost small" onClick={onClose} aria-label={t("common.close")}>
             ✕
           </button>
         </div>
@@ -354,6 +356,7 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
   return (
     <div className="menu" ref={wrapRef}>
       <button
+        type="button"
         ref={triggerRef}
         className={small ? "small" : ""}
         aria-haspopup="menu"
@@ -381,6 +384,7 @@ export function Menu({ label, items, small }: { label?: string; items: MenuItem[
           >
             {items.map((item) => (
               <button
+                type="button"
                 key={item.label}
                 role="menuitem"
                 className={item.danger ? "danger" : ""}
@@ -420,8 +424,8 @@ export function ConfirmDialog({
     <Modal title={title} onClose={onClose}>
       <div className="muted" style={{ marginBottom: 18 }}>{description}</div>
       <div className="row-end">
-        <button onClick={onClose}>{t("common.cancel")}</button>
-        <button className={danger ? "danger" : "primary"} onClick={onConfirm}>
+        <button type="button" onClick={onClose}>{t("common.cancel")}</button>
+        <button type="button" className={danger ? "danger" : "primary"} onClick={onConfirm}>
           {confirmLabel}
         </button>
       </div>

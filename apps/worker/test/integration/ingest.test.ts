@@ -585,6 +585,7 @@ describe("ingest queue consumer", () => {
       respond: async () => undefined,
     }));
     return {
+      queue: "mail-ingest",
       messages,
       decisions,
       ackAll: () => void decisions.push("ackAll"),

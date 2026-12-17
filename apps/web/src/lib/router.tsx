@@ -7,15 +7,26 @@ import { useCallback, useEffect, useState } from "react";
  * serves index.html for every path and the client owns navigation.
  */
 function currentLocation(): { path: string; query: URLSearchParams } {
-  const raw = window.location.hash.slice(1) || "/";
+  const hash = window.location.hash;
+  if (!hash && window.location.pathname && window.location.pathname !== "/") {
+    return {
+      path: window.location.pathname,
+      query: new URLSearchParams(window.location.search),
+    };
+  }
+  const raw = hash.slice(1) || "/";
   const [path, qs] = raw.split("?");
   return { path: path || "/", query: new URLSearchParams(qs ?? "") };
 }
 
 export function navigate(to: string, replace = false): void {
   const target = `#${to}`;
+  const sameHash = window.location.hash === target;
   if (replace) window.location.replace(target);
   else window.location.hash = target;
+  if (sameHash) {
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  }
 }
 
 export function useRoute(): { path: string; query: URLSearchParams } {
@@ -37,8 +48,13 @@ export function matchRoute(pattern: string, path: string): Record<string, string
   for (let i = 0; i < pp.length; i++) {
     const seg = pp[i]!;
     const val = ap[i]!;
-    if (seg.startsWith(":")) params[seg.slice(1)] = decodeURIComponent(val);
-    else if (seg !== val) return null;
+    if (seg.startsWith(":")) {
+      try {
+        params[seg.slice(1)] = decodeURIComponent(val);
+      } catch {
+        return null;
+      }
+    } else if (seg !== val) return null;
   }
   return params;
 }
@@ -48,12 +64,13 @@ export function Link({
   className,
   children,
   onClick,
+  ...rest
 }: {
   to: string;
   className?: string;
   children: React.ReactNode;
   onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void;
-}) {
+} & Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "onClick">) {
   const handle = useCallback(
     (e: React.MouseEvent<HTMLAnchorElement>) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -65,7 +82,7 @@ export function Link({
     [to, onClick],
   );
   return (
-    <a href={`#${to}`} className={className} onClick={handle}>
+    <a {...rest} href={`#${to}`} className={className} onClick={handle}>
       {children}
     </a>
   );

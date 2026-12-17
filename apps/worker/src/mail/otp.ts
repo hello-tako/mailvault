@@ -26,7 +26,6 @@ const STRONG_KEYWORDS = [
   "use this code",
   "code:",
   "code is",
-  "pin",
   "mã xác thực",
   "mã xác nhận",
   "mã bảo mật",
@@ -61,9 +60,13 @@ function contextAround(text: string, index: number, length: number, radius = 60)
   return text.slice(start, end);
 }
 
+const STRONG_WORD_PATTERNS = [/\bpin\b/i];
+
 function hasKeyword(ctx: string): "strong" | "weak" | "none" {
   const lower = ctx.toLowerCase();
-  if (STRONG_KEYWORDS.some((k) => lower.includes(k))) return "strong";
+  if (STRONG_KEYWORDS.some((k) => lower.includes(k)) || STRONG_WORD_PATTERNS.some((re) => re.test(ctx))) {
+    return "strong";
+  }
   if (WEAK_KEYWORDS.some((k) => lower.includes(k))) return "weak";
   return "none";
 }
@@ -100,8 +103,11 @@ function looksLikeNoise(text: string, index: number, length: number, value: stri
   ) {
     return true;
   }
-  // Bare 4-digit year with no strong immediate label
+  // Bare 4-digit year or compact YYYYMMDD date with no strong immediate label
   if (value.length === 4 && /^(19|20)\d\d$/.test(value) && !immediatelyLabeledOtp) return true;
+  if (value.length === 8 && /^(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(value) && !immediatelyLabeledOtp) {
+    return true;
+  }
 
   return false;
 }
@@ -114,7 +120,7 @@ function numericConfidence(value: string, kw: "strong" | "weak" | "none"): numbe
   else base = 0.66; // 4-digit
   if (kw === "strong") base += 0.2;
   else if (kw === "weak") base += 0.1;
-  else base -= 0.25; // digit run with no verification context is likely noise
+  else base -= 0.38; // digit run with no verification context must stay below PORTAL_MIN_CONFIDENCE (0.6)
   return Math.max(0, Math.min(1, base));
 }
 

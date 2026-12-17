@@ -792,8 +792,9 @@ export async function commitIngest(
     ) {
       return deletedIngestDuplicate(job, env);
     }
-    if (env && shouldIndex && !(await indexIfEnabled(env, job.messageId)))
-      throw new Error("semantic_index_incomplete");
+    if (env && shouldIndex && !(await indexIfEnabled(env, job.messageId))) {
+      log.warn("semantic_index_deferred", { traceId, messageId: job.messageId });
+    }
     if (await isIngestDeletionBlocked(db, job.messageId, job.dedupeKey, job.aliasId))
       return deletedIngestDuplicate(job, env);
     await completeIngest(db, job.messageId);
@@ -804,9 +805,12 @@ export async function commitIngest(
   await markInboundStagingCommitted(db, job.messageId);
 
   let dsnFailedOutboundId: string | null = null;
-  if (staged.dsnReport) {
+  if (staged.dsnReport && auth.verdict !== "SPOOFED") {
     try {
-      const correlated = await correlateInboundDsn(db, job.messageId, staged.dsnReport);
+      const correlated = await correlateInboundDsn(db, job.messageId, staged.dsnReport, {
+        allowSuppress: true,
+        dsnAliasId: job.aliasId,
+      });
       if (correlated.matchedOutboundId) {
         await bumpMessagesSync(db, [correlated.matchedOutboundId], "upsert").catch(() => undefined);
         if (correlated.terminalFailed) {

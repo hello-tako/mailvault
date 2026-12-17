@@ -25,8 +25,10 @@ interface ByocD1Context {
   primaryDomain: string | null;
   primaryAlias: string | null;
   customDomain: string | null;
+  workersDevUrl: string | null;
   workerName: string | null;
   nodeUrl: string | null;
+  primaryZoneActive: boolean;
 }
 
 interface RawByocMsgRow {
@@ -57,7 +59,7 @@ interface RawByocAliasRow {
 async function resolveByocD1Context(env: Env, workspaceId: string): Promise<ByocD1Context> {
   const row = await env.DB.prepare(
     `SELECT cf_account_id, encrypted_token, d1_database_id, worker_name, custom_domain,
-            primary_domain, primary_alias, encrypted_node_key
+            workers_dev_url, primary_domain, primary_alias, zones_json
        FROM byoc_connections
       WHERE workspace_id = ?1`,
   )
@@ -68,9 +70,10 @@ async function resolveByocD1Context(env: Env, workspaceId: string): Promise<Byoc
       d1_database_id: string | null;
       worker_name: string | null;
       custom_domain: string | null;
+      workers_dev_url: string | null;
       primary_domain: string | null;
       primary_alias: string | null;
-      encrypted_node_key: string | null;
+      zones_json: string | null;
     }>();
 
   if (!row || !row.d1_database_id) {
@@ -94,15 +97,21 @@ async function resolveByocD1Context(env: Env, workspaceId: string): Promise<Byoc
     `workspace:${workspaceId}:byoc-cf-token`,
   );
 
-  let nodeUrl: string | null = row.custom_domain ? `https://${row.custom_domain}` : null;
-  if (row.custom_domain && row.encrypted_node_key) {
-    const key = await decryptSecret(
-      env,
-      row.encrypted_node_key,
-      `workspace:${workspaceId}:byoc-node-key`,
-    ).catch(() => null);
-    if (key) {
-      nodeUrl = `https://${row.custom_domain}/?key=${encodeURIComponent(key)}`;
+  // Never embed OWNER_ACCESS_KEY in URLs returned by API responses.
+  const nodeUrl: string | null = row.custom_domain
+    ? `https://${row.custom_domain}`
+    : row.workers_dev_url ?? null;
+
+  let primaryZoneActive = false;
+  if (row.primary_domain) {
+    try {
+      const zones = JSON.parse(row.zones_json || "[]") as Array<{ name?: string; status?: string }>;
+      const matched = zones.find(
+        (z) => z.name?.toLowerCase() === row.primary_domain!.toLowerCase(),
+      );
+      primaryZoneActive = matched ? matched.status === "active" : false;
+    } catch {
+      primaryZoneActive = false;
     }
   }
 
@@ -114,8 +123,10 @@ async function resolveByocD1Context(env: Env, workspaceId: string): Promise<Byoc
     primaryDomain: row.primary_domain ?? null,
     primaryAlias: row.primary_alias ?? null,
     customDomain: row.custom_domain ?? null,
+    workersDevUrl: row.workers_dev_url ?? null,
     workerName: row.worker_name ?? null,
     nodeUrl,
+    primaryZoneActive,
   };
 }
 
@@ -364,9 +375,23 @@ export async function summarizeByocMessage(
   messageId: string,
   lang: "vi" | "en" | "ja" = "vi",
   fetchImpl: typeof fetch = fetch,
+  opts: { allowHostWorkersAi?: boolean } = {},
 ) {
   const msg = await getByocMessage(env, workspaceId, messageId, {}, fetchImpl);
-  const aiConfig = await resolveWorkspaceAiConfig(env, workspaceId);
+  const aiConfig = await resolveWorkspaceAiConfig(env, workspaceId, {
+    allowHostFallback: Boolean(opts.allowHostWorkersAi),
+  });
+  // Never let multi-tenant BYOC accounts drain the host's Workers AI quota for free.
+  if (!opts.allowHostWorkersAi) {
+    aiConfig.workersAiAvailable = false;
+    if (!aiConfig.fptApiKey && !aiConfig.typesafeApiKey) {
+      throw new AppError(
+        400,
+        "BYOC_AI_KEY_REQUIRED",
+        "Configure your own FPT AI / TypeSafe API key in Console -> AI (or run AI inside your sovereign Worker) to summarize BYOC mail.",
+      );
+    }
+  }
   const plainBody =
     msg.textBody?.trim() ||
     (msg.htmlBody ? msg.htmlBody.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : "") ||
@@ -448,11 +473,22 @@ export async function sendByocMailboxTestEmail(
   if (!domainName) {
     throw badRequest("No primary domain configured on this BYOC workspace.");
   }
+  if (!ctx.primaryZoneActive) {
+    throw badRequest(`Domain ${domainName} must be active in Cloudflare before dispatching a test email.`);
+  }
   let target = ctx.primaryAlias ?? `hello@${domainName}`;
   if (recipientOverride?.trim()) {
     const clean = recipientOverride.trim().toLowerCase();
     if (!clean.endsWith(`@${domainName.toLowerCase()}`)) {
       throw badRequest(`Test email recipient must belong to your domain @${domainName}.`);
+    }
+    const existing = await queryCustomerD1<{ address: string }>(
+      ctx,
+      `SELECT address FROM byoc_aliases WHERE LOWER(address) = ? AND status = 'ACTIVE' LIMIT 1`,
+      [clean],
+    ).catch(() => []);
+    if (existing.length === 0 && clean !== (ctx.primaryAlias ?? "").toLowerCase()) {
+      throw badRequest(`Alias ${clean} is not active in your BYOC mailbox.`);
     }
     target = clean;
   }

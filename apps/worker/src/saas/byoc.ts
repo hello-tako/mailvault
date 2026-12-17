@@ -1,4 +1,5 @@
 import {
+  CF_HEX_ID_RE,
   PreflightClassification,
   SendingStatus,
   type ByocCapabilityCheck,
@@ -16,8 +17,9 @@ import type { CfEnvelope, CfZone } from "../cf/types";
 import { createAlias } from "../db/aliases";
 import { getDomainByZoneId, setDomainSending, setDomainSendingVia, upsertDiscoveredZones } from "../db/domains";
 import type { Env } from "../env";
-import { AppError, badRequest, notFound } from "../lib/errors";
+import { AppError, badRequest, forbidden, notFound } from "../lib/errors";
 import { newId, nowIso, randomToken } from "../lib/util";
+import { isApexDnsRecord, isCloudflareRoutingMx } from "../provisioning/mx";
 import { preflightZone } from "../provisioning/preflight";
 import { provisionDomain } from "../provisioning/provisioner";
 import { sendByocWelcomeTestEmail } from "./auth-mail";
@@ -141,32 +143,58 @@ export async function inspectCustomerCloudflare(
   }
 
   const accounts = accountsRes.result ?? [];
-  const matchedAccount = preferredAccountId
-    ? accounts.find((a) => a.id === preferredAccountId)
+  const trimmedPreferred = preferredAccountId?.trim() || undefined;
+  if (trimmedPreferred && !CF_HEX_ID_RE.test(trimmedPreferred)) {
+    throw badRequest("Cloudflare Account ID must be a 32-character hexadecimal string.");
+  }
+  const matchedAccount = trimmedPreferred
+    ? accounts.find((a) => a.id.toLowerCase() === trimmedPreferred.toLowerCase())
     : accounts[0];
-  const zoneAccount = zones.find((z) => z.account?.id)?.account;
+  const zoneAccount = trimmedPreferred
+    ? zones.find((z) => z.account?.id?.toLowerCase() === trimmedPreferred.toLowerCase())?.account
+    : zones.find((z) => z.account?.id)?.account;
 
-  const accountId = preferredAccountId || matchedAccount?.id || zoneAccount?.id || "";
-  const accountName = matchedAccount?.name ?? zoneAccount?.name ?? null;
+  let accountId = matchedAccount?.id || zoneAccount?.id || "";
+  let accountName = matchedAccount?.name ?? zoneAccount?.name ?? null;
+  let accountVerified = Boolean(matchedAccount || zoneAccount);
 
-  if (!accountId) {
+  if (trimmedPreferred && !accountVerified) {
+    const verifyAcc = await cfRaw<{ id?: string; name?: string }>(
+      token,
+      "GET",
+      `/accounts/${encodeURIComponent(trimmedPreferred)}`,
+      undefined,
+      fetchImpl,
+    );
+    if (!verifyAcc.ok || !verifyAcc.result?.id) {
+      throw forbidden("The supplied Cloudflare Account ID is not accessible by this API token.");
+    }
+    accountId = verifyAcc.result.id;
+    accountName = verifyAcc.result.name ?? null;
+    accountVerified = true;
+  }
+
+  if (!accountId || !CF_HEX_ID_RE.test(accountId)) {
     throw badRequest(
       "Could not discover a Cloudflare Account ID from this token. Add 'Account Settings -> Read' or 'Zone -> Read', or supply your Account ID explicitly.",
     );
   }
+  const encAccountId = encodeURIComponent(accountId);
 
   const [d1Probe, workersProbe, r2Probe, queuesProbe, vectorizeProbe] = await Promise.all([
-    cfRaw<unknown>(token, "GET", `/accounts/${accountId}/d1/database?per_page=10`, undefined, fetchImpl),
-    cfRaw<unknown>(token, "GET", `/accounts/${accountId}/workers/scripts`, undefined, fetchImpl),
-    cfRaw<unknown>(token, "GET", `/accounts/${accountId}/r2/buckets`, undefined, fetchImpl),
-    cfRaw<unknown>(token, "GET", `/accounts/${accountId}/queues`, undefined, fetchImpl),
-    cfRaw<unknown>(token, "GET", `/accounts/${accountId}/vectorize/v2/indexes`, undefined, fetchImpl),
+    cfRaw<unknown>(token, "GET", `/accounts/${encAccountId}/d1/database?per_page=10`, undefined, fetchImpl),
+    cfRaw<unknown>(token, "GET", `/accounts/${encAccountId}/workers/scripts`, undefined, fetchImpl),
+    cfRaw<unknown>(token, "GET", `/accounts/${encAccountId}/r2/buckets`, undefined, fetchImpl),
+    cfRaw<unknown>(token, "GET", `/accounts/${encAccountId}/queues`, undefined, fetchImpl),
+    cfRaw<unknown>(token, "GET", `/accounts/${encAccountId}/vectorize/v2/indexes`, undefined, fetchImpl),
   ]);
 
   const capabilities: ByocCapabilityCheck[] = [
     {
       capability: "account",
-      ok: accountsRes.ok || Boolean(accountId),
+      ok: accountsRes.ok || accountVerified,
+      required: true,
+      verifiedScope: "read",
       permission: "Account -> Account Settings -> Read",
       detail: accountName ?? accountId,
     },
@@ -240,7 +268,9 @@ export async function inspectCustomerCloudflare(
       {
         capability: "email_sending",
         ok: sendingOk.ok,
-        permission: "Zone -> Email Sending -> Edit",
+        required: false,
+        verifiedScope: "read",
+        permission: "Account -> Email Sending -> Edit",
         detail: sendingOk.detail,
       },
     );
@@ -254,17 +284,20 @@ function connectionAad(workspaceId: string): string {
 }
 
 function isSameHostAccount(env: Env, accountId: string): boolean {
-  const hostAcc = env.CF_ACCOUNT_ID?.trim();
-  return Boolean(hostAcc && hostAcc === accountId);
+  const hostAcc = env.CF_ACCOUNT_ID?.trim().toLowerCase();
+  return Boolean(hostAcc && hostAcc === accountId.toLowerCase());
 }
 
 export async function connectCustomerCloudflare(
   env: Env,
   workspaceId: string,
-  input: { apiToken: string; accountId?: string; storageMode: ByocStorageMode },
+  input: { apiToken: string; accountId?: string; storageMode: ByocStorageMode; isDataPlaneOwner?: boolean },
   fetchImpl: typeof fetch = fetch,
 ): Promise<ByocConnectionSummary> {
   const inspected = await inspectCustomerCloudflare(input.apiToken, input.accountId, fetchImpl);
+  if (isSameHostAccount(env, inspected.accountId) && !input.isDataPlaneOwner) {
+    throw forbidden("You cannot bind a BYOC workspace to the platform host Cloudflare account.");
+  }
   const now = nowIso();
   const isManaged = input.storageMode === "MANAGED";
   const encryptedToken = isManaged
@@ -312,7 +345,7 @@ export async function connectCustomerCloudflare(
     )
     .run();
 
-  if (inspected.zones.length > 0 && isSameHostAccount(env, inspected.accountId)) {
+  if (inspected.zones.length > 0 && input.isDataPlaneOwner && isSameHostAccount(env, inspected.accountId)) {
     const discovered: DiscoveredZone[] = inspected.zones.map((z) => ({
       cloudflareZoneId: z.id,
       cloudflareAccountId: z.account?.id ?? inspected.accountId,
@@ -430,7 +463,7 @@ export interface ByocDeploymentReport {
 export async function provisionCustomerByocStack(
   env: Env,
   workspaceId: string,
-  input: ByocProvisionInput & { workerName?: string; allowTakeover?: boolean },
+  input: ByocProvisionInput & { workerName?: string; allowTakeover?: boolean; isDataPlaneOwner?: boolean },
   fetchImpl: typeof fetch = fetch,
 ): Promise<ByocDeploymentReport> {
   const stored = await env.DB.prepare(
@@ -454,6 +487,16 @@ export async function provisionCustomerByocStack(
     const inspected = await inspectCustomerCloudflare(token, undefined, fetchImpl);
     accountId = inspected.accountId;
   }
+  if (!CF_HEX_ID_RE.test(accountId)) {
+    throw badRequest("Cloudflare Account ID must be a 32-character hexadecimal string.");
+  }
+  if (isSameHostAccount(env, accountId) && !input.isDataPlaneOwner) {
+    throw forbidden("You cannot provision a BYOC workspace inside the platform host Cloudflare account.");
+  }
+  if (input.zoneId && !CF_HEX_ID_RE.test(input.zoneId)) {
+    throw badRequest("Cloudflare Zone ID must be a 32-character hexadecimal string.");
+  }
+  const encAccountId = encodeURIComponent(accountId);
 
   const deploymentId = newId();
   const startedAt = nowIso();
@@ -474,7 +517,7 @@ export async function provisionCustomerByocStack(
     const d1List = await cfRaw<Array<{ uuid?: string; id?: string; name?: string }>>(
       token,
       "GET",
-      `/accounts/${accountId}/d1/database?per_page=50`,
+      `/accounts/${encAccountId}/d1/database?name=${encodeURIComponent(D1_DB_NAME)}&per_page=50`,
       undefined,
       fetchImpl,
     );
@@ -500,7 +543,7 @@ export async function provisionCustomerByocStack(
         const createdD1 = await cfRaw<{ uuid?: string; id?: string; name?: string }>(
           token,
           "POST",
-          `/accounts/${accountId}/d1/database`,
+          `/accounts/${encAccountId}/d1/database`,
           { name: D1_DB_NAME },
           fetchImpl,
         );
@@ -528,7 +571,7 @@ export async function provisionCustomerByocStack(
     const r2List = await cfRaw<{ buckets?: Array<{ name?: string }> } | Array<{ name?: string }>>(
       token,
       "GET",
-      `/accounts/${accountId}/r2/buckets`,
+      `/accounts/${encAccountId}/r2/buckets`,
       undefined,
       fetchImpl,
     );
@@ -552,7 +595,7 @@ export async function provisionCustomerByocStack(
         const created = await cfRaw<unknown>(
           token,
           "POST",
-          `/accounts/${accountId}/r2/buckets`,
+          `/accounts/${encAccountId}/r2/buckets`,
           { name: bucketName },
           fetchImpl,
         );
@@ -585,7 +628,7 @@ export async function provisionCustomerByocStack(
     const qList = await cfRaw<Array<{ queue_id?: string; queue_name?: string }>>(
       token,
       "GET",
-      `/accounts/${accountId}/queues`,
+      `/accounts/${encAccountId}/queues`,
       undefined,
       fetchImpl,
     );
@@ -605,7 +648,7 @@ export async function provisionCustomerByocStack(
         const created = await cfRaw<{ queue_id?: string }>(
           token,
           "POST",
-          `/accounts/${accountId}/queues`,
+          `/accounts/${encAccountId}/queues`,
           { queue_name: qName },
           fetchImpl,
         );
@@ -633,7 +676,7 @@ export async function provisionCustomerByocStack(
     const vecList = await cfRaw<Array<{ name?: string }>>(
       token,
       "GET",
-      `/accounts/${accountId}/vectorize/v2/indexes`,
+      `/accounts/${encAccountId}/vectorize/v2/indexes`,
       undefined,
       fetchImpl,
     );
@@ -656,7 +699,7 @@ export async function provisionCustomerByocStack(
       const createdVec = await cfRaw<unknown>(
         token,
         "POST",
-        `/accounts/${accountId}/vectorize/v2/indexes`,
+        `/accounts/${encAccountId}/vectorize/v2/indexes`,
         {
           name: VECTORIZE_INDEX_NAME,
           config: { dimensions: 1024, metric: "cosine" },
@@ -690,7 +733,7 @@ export async function provisionCustomerByocStack(
       fetch: fetchImpl,
       maxRetries: 1,
     });
-    const sameHost = isSameHostAccount(env, accountId);
+    const sameHost = Boolean(input.isDataPlaneOwner && isSameHostAccount(env, accountId));
     const zones = await client.listAllZones().catch(() => [] as CfZone[]);
     if (sameHost && zones.length > 0) {
       await upsertDiscoveredZones(
@@ -759,20 +802,42 @@ export async function provisionCustomerByocStack(
         });
       } else {
         try {
-          if (canAutoTakeover && pf.classification === PreflightClassification.MxConflict) {
-            const existingMx = await client.listDnsRecords(input.zoneId, "MX", domainMeta.name);
-            for (const rec of existingMx) {
-              if (!rec.content.toLowerCase().endsWith(".mx.cloudflare.net")) {
-                await client.deleteDnsRecord(input.zoneId, rec.id);
-              }
-            }
-          }
+          // Safe enable-before-delete order: enable Email Routing FIRST so Cloudflare publishes
+          // its route*.mx.cloudflare.net records before any pre-existing foreign MX is removed.
           try {
             await client.enableEmailRouting(input.zoneId);
           } catch (enableErr) {
             const msg = enableErr instanceof Error ? enableErr.message.toLowerCase() : "";
             if (!msg.includes("already") && !msg.includes("enabled")) {
               throw enableErr;
+            }
+          }
+          if (canAutoTakeover && pf.classification === PreflightClassification.MxConflict) {
+            const currentMx = await client.listDnsRecords(input.zoneId, "MX", domainMeta.name);
+            const apexMx = currentMx.filter((rec) => isApexDnsRecord(rec.name, domainMeta.name));
+            const hasCfMx = apexMx.some((rec) => isCloudflareRoutingMx(rec.content));
+            const foreignMx = apexMx.filter((rec) => !isCloudflareRoutingMx(rec.content));
+            if (hasCfMx && foreignMx.length > 0) {
+              // Persist a backup snapshot BEFORE deleting any foreign MX record.
+              await env.DB.prepare(
+                `INSERT INTO byoc_provisioning_events
+                   (id, workspace_id, deployment_id, cf_zone_id, domain_name, event_type, detail_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'mx_takeover_backup', ?6, ?7)`,
+              )
+                .bind(
+                  newId(),
+                  workspaceId,
+                  deploymentId,
+                  input.zoneId,
+                  domainMeta.name,
+                  JSON.stringify({ deleted: foreignMx.map((r) => ({ id: r.id, name: r.name, content: r.content, priority: r.priority, ttl: r.ttl })) }),
+                  nowIso(),
+                )
+                .run();
+              resources.backedUpMxCount = foreignMx.length;
+              for (const rec of foreignMx) {
+                await client.deleteDnsRecord(input.zoneId, rec.id);
+              }
             }
           }
           await client.setCatchAllWorker(input.zoneId, workerName);
@@ -1003,13 +1068,6 @@ async function bootstrapCustomerD1Schema(
        created_at TEXT NOT NULL
      );`,
   ];
-  if (primaryAlias) {
-    const safeAlias = primaryAlias.replace(/'/g, "''");
-    const now = nowIso().replace(/'/g, "''");
-    statements.push(
-      `INSERT OR IGNORE INTO byoc_aliases (address, label, status, created_at) VALUES ('${safeAlias}', 'Primary', 'ACTIVE', '${now}');`,
-    );
-  }
   const sql = statements.join("\n");
   const res = await cfRaw<unknown>(
     token,
@@ -1018,6 +1076,18 @@ async function bootstrapCustomerD1Schema(
     { sql },
     fetchImpl,
   );
+  if (res.ok && primaryAlias) {
+    await cfRaw<unknown>(
+      token,
+      "POST",
+      `/accounts/${encodeURIComponent(accountId)}/d1/database/${encodeURIComponent(d1DatabaseId)}/query`,
+      {
+        sql: `INSERT OR IGNORE INTO byoc_aliases (address, label, status, created_at) VALUES (?, 'Primary', 'ACTIVE', ?)`,
+        params: [primaryAlias, nowIso()],
+      },
+      fetchImpl,
+    );
+  }
   // Best-effort idempotent column migrations for customer D1s created on earlier schema v1
   if (res.ok) {
     const alterCols = [
@@ -1066,7 +1136,7 @@ async function bootstrapCustomerD1Schema(
 export async function expressSetupCustomerByoc(
   env: Env,
   workspaceId: string,
-  input: ByocExpressSetupInput,
+  input: ByocExpressSetupInput & { isDataPlaneOwner?: boolean; actorEmailVerified?: boolean },
   fetchImpl: typeof fetch = fetch,
 ): Promise<ByocExpressSetupResult> {
   const startedAtMs = Date.now();
@@ -1082,6 +1152,7 @@ export async function expressSetupCustomerByoc(
         apiToken: input.apiToken.trim(),
         accountId: input.accountId?.trim() || undefined,
         storageMode: input.storageMode,
+        isDataPlaneOwner: input.isDataPlaneOwner,
       },
       fetchImpl,
     );
@@ -1144,7 +1215,9 @@ export async function expressSetupCustomerByoc(
       primaryLocal: localPart,
       provisionInfra: true,
       provisionDomain: false,
+      allowTakeover: false,
       workerName,
+      isDataPlaneOwner: input.isDataPlaneOwner,
     },
     fetchImpl,
   );
@@ -1170,7 +1243,18 @@ export async function expressSetupCustomerByoc(
   // 4. Upload Sovereign BYOC Worker FIRST (so Email Routing Catch-All target Worker exists!)
   const customDomain =
     input.attachCustomDomain !== false && targetDomainName ? `mail.${targetDomainName}` : undefined;
-  const ownerAccessKey = randomToken(24);
+  // Preserve existing OWNER_ACCESS_KEY on retry so previously saved credentials keep working.
+  const existingConnKey = await env.DB.prepare(
+    `SELECT encrypted_node_key FROM byoc_connections WHERE workspace_id = ?1 LIMIT 1`,
+  )
+    .bind(workspaceId)
+    .first<{ encrypted_node_key: string | null }>()
+    .catch(() => null);
+  const existingPlainKey = existingConnKey?.encrypted_node_key
+    ? await decryptSecret(env, existingConnKey.encrypted_node_key, `workspace:${workspaceId}:byoc-node-key`).catch(() => null)
+    : null;
+  const generatedNewKey = !existingPlainKey;
+  const ownerAccessKey = existingPlainKey ?? randomToken(24);
   let mailboxUrl: string | null = null;
   let workerUploaded = false;
   let attachedCustomDomain: string | null = null;
@@ -1189,13 +1273,15 @@ export async function expressSetupCustomerByoc(
         attachR2: r2Ready,
         r2BucketName: "mail-vault-storage",
         ownerAccessKey,
+        isDataPlaneOwner: input.isDataPlaneOwner,
       },
       fetchImpl,
     );
     workerUploaded = deployOutcome.scriptUploaded;
     if (deployOutcome.customDomainAttached && customDomain) {
       attachedCustomDomain = customDomain;
-      mailboxUrl = `https://${customDomain}/?key=${encodeURIComponent(ownerAccessKey)}`;
+      // Never embed OWNER_ACCESS_KEY inside mailboxUrl query strings.
+      mailboxUrl = `https://${customDomain}`;
       resources.customDomain = customDomain;
     }
     resources.workerVersion = deployOutcome.version;
@@ -1236,6 +1322,7 @@ export async function expressSetupCustomerByoc(
         provisionDomain: true,
         workerName,
         allowTakeover: Boolean(input.allowTakeover),
+        isDataPlaneOwner: input.isDataPlaneOwner,
       },
       fetchImpl,
     );
@@ -1250,18 +1337,22 @@ export async function expressSetupCustomerByoc(
   }
 
   // 6. Persist runtime metadata on byoc_connections for the built-in Live BYOC Mailbox
-  const encryptedNodeKey = workerUploaded
-    ? await encryptSecret(env, ownerAccessKey, `workspace:${workspaceId}:byoc-node-key`).catch(() => null)
-    : null;
+  // In EPHEMERAL (zero-retention) mode, NEVER persist encrypted_node_key to host D1.
+  const isEphemeral = (summary.storageMode ?? input.storageMode) === "EPHEMERAL";
+  const encryptedNodeKey =
+    workerUploaded && !isEphemeral
+      ? await encryptSecret(env, ownerAccessKey, `workspace:${workspaceId}:byoc-node-key`)
+      : null;
   await env.DB.prepare(
     `UPDATE byoc_connections
         SET d1_database_id = COALESCE(?2, d1_database_id),
-            worker_name = ?3,
+            worker_name = CASE WHEN ?10 = 1 THEN ?3 ELSE worker_name END,
             custom_domain = COALESCE(?4, custom_domain),
+            zone_id = COALESCE(?11, zone_id),
             primary_domain = COALESCE(?5, primary_domain),
             primary_alias = COALESCE(?6, primary_alias),
             r2_ready = ?7,
-            encrypted_node_key = COALESCE(?8, encrypted_node_key),
+            encrypted_node_key = CASE WHEN ?12 = 1 THEN NULL ELSE COALESCE(?8, encrypted_node_key) END,
             updated_at = ?9
       WHERE workspace_id = ?1`,
   )
@@ -1275,11 +1366,21 @@ export async function expressSetupCustomerByoc(
       r2Ready ? 1 : 0,
       encryptedNodeKey,
       nowIso(),
+      workerUploaded ? 1 : 0,
+      chosenZone?.id ?? null,
+      isEphemeral ? 1 : 0,
     )
     .run();
 
-  // 7. Dispatch live verification Welcome Email
-  if (input.sendTestEmail !== false && primaryAlias && domainName) {
+  // 7. Dispatch live verification Welcome Email ONLY for active zones & verified user accounts
+  const zoneIsActive = chosenZone?.status === "active";
+  if (
+    input.sendTestEmail !== false &&
+    primaryAlias &&
+    domainName &&
+    zoneIsActive &&
+    input.actorEmailVerified !== false
+  ) {
     const testSent = await sendByocWelcomeTestEmail(env, {
       to: primaryAlias,
       domainName,
@@ -1291,7 +1392,9 @@ export async function expressSetupCustomerByoc(
       status: testSent ? "ok" : "skipped",
       detail: testSent
         ? `Welcome email dispatched to ${primaryAlias}`
-        : "Email Sending binding skipped in current environment",
+        : env.EMAIL
+          ? "Welcome email could not be delivered (check sender status or suppression list)"
+          : "Email Sending binding skipped in current environment",
     });
   }
 
@@ -1332,6 +1435,8 @@ export async function expressSetupCustomerByoc(
     primaryAlias,
     d1DatabaseId,
     mailboxUrl,
+    storageMode: isEphemeral ? "EPHEMERAL" : "MANAGED",
+    oneTimeAccessKey: workerUploaded && (generatedNewKey || isEphemeral) ? ownerAccessKey : null,
     steps: orderedSteps,
     resources,
   };

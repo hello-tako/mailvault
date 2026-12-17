@@ -538,6 +538,53 @@
   align-items: stretch;
 }
 
+.console-pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.pricing-card.is-selected {
+  border: 2px solid var(--accent);
+  box-shadow: var(--shadow-3);
+}
+
+.usage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 14px;
+}
+
+.usage-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.usage-meter {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.usage-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width var(--dur-2) var(--ease-out);
+}
+
+.usage-bar.is-warn {
+  background: var(--warn, #d97706);
+}
+
+.usage-bar.is-full {
+  background: var(--danger, #dc2626);
+}
+
 .pricing-card {
   display: flex;
   flex-direction: column;

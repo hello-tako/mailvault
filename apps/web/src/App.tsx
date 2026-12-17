@@ -52,6 +52,7 @@ const AUTH_ROUTES = new Set([
   "/forgot-password",
   "/reset-password",
   "/verify-email",
+  "/accept-invite",
 ]);
 
 const SHORTCUTS: Array<[string, string]> = [
@@ -382,7 +383,15 @@ function GmailWorkspaceShell({
   const renderMainContent = () => {
     if (isOnboarding) return <Onboarding onComplete={onSessionRefresh} />;
     if (isSettings) return <Settings />;
-    if (consoleSection) return <Console section={consoleSection} session={session} />;
+    if (consoleSection) {
+      return (
+        <Console
+          section={consoleSection}
+          session={session}
+          onSessionRefresh={onSessionRefresh}
+        />
+      );
+    }
 
     if (isControlPlaneOnly) {
       if (path === "/inbox" || byocReady) {
@@ -759,66 +768,106 @@ function GmailWorkspaceShell({
 }
 
 export function App() {
-  const { path } = useRoute();
+  const { path, query } = useRoute();
   useLang();
   useTheme();
 
   const [sessionChecked, setSessionChecked] = useState(false);
+  const [sessionError, setSessionError] = useState(false);
   const [session, setSession] = useState<SaasSessionView | null>(null);
 
-  const inspectSession = useCallback(() => {
-    void api
-      .saasSession()
-      .then((s) => {
-        setSession(s);
-        setSessionChecked(true);
-      })
-      .catch(() => {
-        setSessionChecked(true);
-      });
+  const inspectSession = useCallback(async (): Promise<SaasSessionView | null> => {
+    try {
+      const s = await api.saasSession();
+      setSession(s);
+      setSessionError(false);
+      setSessionChecked(true);
+      return s;
+    } catch {
+      setSessionError(true);
+      setSessionChecked(true);
+      return null;
+    }
   }, []);
 
   useEffect(() => {
-    inspectSession();
-    const onExpired = () => inspectSession();
+    void inspectSession();
+    let cooling = false;
+    const onExpired = () => {
+      if (cooling) return;
+      cooling = true;
+      setTimeout(() => {
+        cooling = false;
+      }, 1500);
+      void inspectSession();
+    };
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, [inspectSession]);
 
   const isAuthRoute = AUTH_ROUTES.has(path);
 
+  useEffect(() => {
+    if (!sessionChecked || !session?.authenticated) return;
+    if (path !== "/login" && path !== "/register") return;
+    const plan = query.get("plan");
+    const next = query.get("next");
+    const dest = plan
+      ? `/console/billing?plan=${encodeURIComponent(plan)}`
+      : next && next.startsWith("/") && !next.startsWith("//")
+        ? next
+        : "/inbox";
+    navigate(dest, true);
+  }, [sessionChecked, session?.authenticated, path, query]);
+
   const handleAuthenticated = useCallback(
     (targetPath?: string) => {
-      const dest = targetPath ?? "/console";
-      if (typeof window !== "undefined" && window.location.search) {
-        window.history.replaceState({}, "", `${window.location.pathname}#${dest}`);
-      }
-      navigate(dest, true);
-      inspectSession();
+      void inspectSession().then((fresh) => {
+        const dest =
+          targetPath ??
+          (fresh?.controlPlaneOnly
+            ? fresh.byoc?.d1DatabaseId
+              ? "/inbox"
+              : "/onboarding"
+            : "/inbox");
+        if (typeof window !== "undefined" && (window.location.search || window.location.pathname !== "/")) {
+          window.history.replaceState({}, "", `/#${dest}`);
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+          return;
+        }
+        navigate(dest, true);
+      });
     },
     [inspectSession],
   );
 
   const handleSignedOut = useCallback(() => {
-    setSession((prev) =>
-      prev
-        ? { ...prev, authenticated: false, authMode: "unauthenticated", user: null, workspace: null }
-        : {
-            authenticated: false,
-            authMode: "unauthenticated",
-            saasRegistrationOpen: true,
-            user: null,
-            workspace: null,
-            byoc: null,
-          },
-    );
+    try {
+      localStorage.removeItem("mailvault-draft");
+      localStorage.removeItem("mailvault-last-unread");
+    } catch {
+      /* ignore storage errors */
+    }
+    setSession((prev) => ({
+      authenticated: false,
+      authMode: "unauthenticated",
+      saasRegistrationOpen: prev?.saasRegistrationOpen ?? true,
+      controlPlaneOnly: false,
+      isOperator: false,
+      googleOAuthEnabled: prev?.googleOAuthEnabled,
+      cloudflareOAuthEnabled: prev?.cloudflareOAuthEnabled,
+      emailSendingAvailable: prev?.emailSendingAvailable,
+      user: null,
+      workspace: null,
+      byoc: null,
+    }));
     navigate("/", true);
-    inspectSession();
+    void inspectSession();
   }, [inspectSession]);
 
   if (!sessionChecked) {
     return (
-      <div className="auth-loading" aria-busy="true">
+      <div className="auth-loading" aria-busy="true" aria-label={t("common.loading")}>
         <VaultMark size={40} />
       </div>
     );
@@ -829,13 +878,45 @@ export function App() {
     return <Pricing authenticated={Boolean(session?.authenticated)} />;
   }
 
-  // Explicit auth routes render pure centered AuthPortal
+  // Explicit auth routes render pure centered AuthPortal (redirect already-signed-in users off login/register)
   if (isAuthRoute) {
+    if (session?.authenticated && (path === "/login" || path === "/register")) {
+      return (
+        <div className="auth-loading" aria-busy="true" aria-label={t("common.loading")}>
+          <VaultMark size={40} />
+        </div>
+      );
+    }
     return <AuthPortal session={session} onAuthenticated={handleAuthenticated} />;
   }
 
+  // Fail closed when session introspection fails: never mount authenticated shell with session = null.
+  if (sessionError || !session) {
+    return (
+      <div className="auth-page">
+        <main className="auth-box stack" style={{ textAlign: "center", gap: 14 }}>
+          <VaultMark size={40} />
+          <h1>MailVault</h1>
+          <p className="muted" style={{ margin: 0 }}>
+            {t("console.sessionError")}
+          </p>
+          <button
+            type="button"
+            className="primary block"
+            onClick={() => {
+              setSessionChecked(false);
+              void inspectSession();
+            }}
+          >
+            {t("common.retry")}
+          </button>
+        </main>
+      </div>
+    );
+  }
+
   // Unauthenticated visitor routing: strict separation between Landing (`/`) and Auth (`/login`)
-  if (session?.authenticated === false) {
+  if (!session.authenticated) {
     if (session.saasRegistrationOpen && (path === "/" || path === "")) {
       return <Landing authenticated={false} />;
     }

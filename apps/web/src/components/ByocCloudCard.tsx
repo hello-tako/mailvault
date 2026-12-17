@@ -11,8 +11,12 @@ import { IconCheckCircle, IconCloud, IconSparkles } from "./Icons";
 
 type Banner = { tone: "ok" | "error"; text: string } | null;
 
-export function ByocCloudCard() {
-  const { data: session, reload: reloadSession } = useAsync(() => api.saasSession(), []);
+export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
+  const { data: session, reload: reloadLocalSession } = useAsync(() => api.saasSession(), []);
+  const reloadSession = () => {
+    reloadLocalSession();
+    onChanged?.();
+  };
   const { data: guide } = useAsync(() => api.cloudflareGuide(), []);
 
   const [showGuide, setShowGuide] = useState(false);
@@ -139,6 +143,7 @@ export function ByocCloudCard() {
         primaryLocal: primaryLocal.trim() || "hello",
         provisionInfra,
         provisionDomain: provisionDomain && Boolean(zoneId),
+        allowTakeover: false,
       });
       setSteps(report.steps);
       setBanner({

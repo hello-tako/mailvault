@@ -26,7 +26,9 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
           {plans.map((p) => {
             const isPopular = p.tier === "PRO";
             const targetUrl = authenticated
-              ? "/console/billing"
+              ? p.tier === "FREE"
+                ? "/console/billing"
+                : `/console/billing?plan=${p.tier}`
               : p.tier === "FREE"
                 ? "/register"
                 : `/register?plan=${p.tier}`;
@@ -45,7 +47,12 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
 
                 <div className="pricing-price">
                   {p.priceUsdMonthly === 0 ? (
-                    <strong style={{ fontSize: 22 }}>{t("cloud.freePrice")}</strong>
+                    <>
+                      <strong style={{ fontSize: 22 }}>{t("cloud.freePrice")}</strong>
+                      <div className="faint" style={{ width: "100%", fontSize: 13 }} aria-hidden="true">
+                        &nbsp;
+                      </div>
+                    </>
                   ) : (
                     <>
                       <strong>${p.priceUsdMonthly}</strong>
@@ -68,9 +75,8 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
                   <li className={p.sharedInbox ? "" : "faint"}>
                     {p.sharedInbox ? "✓" : "—"} {t("cloud.featureShared")}
                   </li>
-                  <li className={p.doSqliteSharding ? "" : "faint"}>
-                    {p.doSqliteSharding ? "✓" : "—"} {t("cloud.featureShard")}
-                  </li>
+                  <li>✓ {t("cloud.featureAliases", { n: p.aliasesLimit })}</li>
+                  <li>✓ {t("cloud.featureAi", { n: p.aiRequestsPerDay })}</li>
                 </ul>
 
                 <div style={{ marginTop: "auto", paddingTop: 8 }}>

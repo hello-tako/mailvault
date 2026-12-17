@@ -78,6 +78,7 @@ export async function setMessageAssignment(
   messageId: string,
   input: MessageAssignmentInput,
   actorEmail: string,
+  workspaceId?: string | null,
 ): Promise<MessageAssignment> {
   await assertMessageVisible(db, messageId);
   const existing = await db
@@ -92,15 +93,16 @@ export async function setMessageAssignment(
 
   await db
     .prepare(
-      `INSERT INTO message_assignments (message_id, assignee_email, status, assigned_by, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5)
+      `INSERT INTO message_assignments (message_id, workspace_id, assignee_email, status, assigned_by, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6)
        ON CONFLICT(message_id) DO UPDATE SET
+         workspace_id = COALESCE(excluded.workspace_id, message_assignments.workspace_id),
          assignee_email = excluded.assignee_email,
          status = excluded.status,
          assigned_by = excluded.assigned_by,
          updated_at = excluded.updated_at`,
     )
-    .bind(messageId, nextAssignee, nextStatus, actorEmail.toLowerCase(), now)
+    .bind(messageId, workspaceId ?? null, nextAssignee, nextStatus, actorEmail.toLowerCase(), now)
     .run();
 
   return {
@@ -117,6 +119,7 @@ export async function addInternalNote(
   messageId: string,
   authorEmail: string,
   body: string,
+  workspaceId?: string | null,
 ): Promise<MessageInternalNote> {
   await assertMessageVisible(db, messageId);
   const id = newId();
@@ -124,10 +127,10 @@ export async function addInternalNote(
   const trimmed = body.trim();
   await db
     .prepare(
-      `INSERT INTO message_internal_notes (id, message_id, author_email, body, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5)`,
+      `INSERT INTO message_internal_notes (id, message_id, workspace_id, author_email, body, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
     )
-    .bind(id, messageId, authorEmail.toLowerCase(), trimmed, now)
+    .bind(id, messageId, workspaceId ?? null, authorEmail.toLowerCase(), trimmed, now)
     .run();
   return { id, messageId, authorEmail: authorEmail.toLowerCase(), body: trimmed, createdAt: now };
 }
@@ -136,10 +139,26 @@ export async function deleteInternalNote(
   db: D1Database,
   messageId: string,
   noteId: string,
+  auth?: { actorEmail: string; isAdminOrOwner?: boolean; workspaceId?: string | null },
 ): Promise<boolean> {
+  if (auth && !auth.isAdminOrOwner) {
+    const res = await db
+      .prepare(
+        `DELETE FROM message_internal_notes
+          WHERE id = ?1 AND message_id = ?2 AND LOWER(author_email) = LOWER(?3)
+            AND (?4 IS NULL OR workspace_id IS NULL OR workspace_id = ?4)`,
+      )
+      .bind(noteId, messageId, auth.actorEmail, auth.workspaceId ?? null)
+      .run();
+    return Number(res.meta.changes ?? 0) > 0;
+  }
   const res = await db
-    .prepare(`DELETE FROM message_internal_notes WHERE id = ?1 AND message_id = ?2`)
-    .bind(noteId, messageId)
+    .prepare(
+      `DELETE FROM message_internal_notes
+        WHERE id = ?1 AND message_id = ?2
+          AND (?3 IS NULL OR workspace_id IS NULL OR workspace_id = ?3)`,
+    )
+    .bind(noteId, messageId, auth?.workspaceId ?? null)
     .run();
   return Number(res.meta.changes ?? 0) > 0;
 }

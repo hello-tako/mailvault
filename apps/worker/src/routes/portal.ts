@@ -2,8 +2,9 @@ import { Hono } from "hono";
 import type { AppEnv } from "../app-env";
 import { getAliasById } from "../db/aliases";
 import { findGrantByToken, portalCandidates, touchGrant } from "../db/portal";
+import { isDevelopment } from "../env";
 import { log } from "../lib/logging";
-import { rateLimited } from "../lib/errors";
+import { AppError, rateLimited } from "../lib/errors";
 import { PORTAL_WINDOW_MINUTES, pickPortalCode } from "../portal/code";
 import { portalPage } from "../portal/page";
 
@@ -58,27 +59,50 @@ function count(ip: string, kind: "pages" | "bad" | "polls", max: number): void {
 }
 
 const VIEW_SESSION_TTL_MS = 30 * 60_000;
-let ephemeralSecret: string | null = null;
-function ticketSecret(env: AppEnv["Bindings"]): string {
-  if (env.VAPID_PRIVATE_KEY) return env.VAPID_PRIVATE_KEY;
-  if (env.CF_ACCESS_AUD) return env.CF_ACCESS_AUD;
-  if (!ephemeralSecret) {
-    const bytes = new Uint8Array(32);
-    crypto.getRandomValues(bytes);
-    ephemeralSecret = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+let devEphemeralSecret: string | null = null;
+
+async function deriveTicketHmacKey(env: AppEnv["Bindings"]): Promise<CryptoKey> {
+  const rawSecret =
+    env.PORTAL_TICKET_SECRET?.trim() ||
+    env.ENCRYPTION_MASTER_KEY?.trim() ||
+    env.VAPID_PRIVATE_KEY?.trim() ||
+    "";
+  let secret = rawSecret;
+  if (!secret) {
+    if (!isDevelopment(env)) {
+      throw new AppError(503, "PORTAL_UNCONFIGURED", "Portal view-ticket secret is not configured.");
+    }
+    if (!devEphemeralSecret) {
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      devEphemeralSecret = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    secret = devEphemeralSecret;
   }
-  return ephemeralSecret;
+  const baseKey = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    "HKDF",
+    false,
+    ["deriveKey"],
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: new TextEncoder().encode("mailvault-portal-ticket-v1"),
+      info: new TextEncoder().encode("portal:view-ticket"),
+    },
+    baseKey,
+    { name: "HMAC", hash: "SHA-256", length: 256 },
+    false,
+    ["sign"],
+  );
 }
 
 async function signViewTicket(env: AppEnv["Bindings"], grantId: string, expMs: number): Promise<string> {
   const payload = `${grantId}.${expMs}`;
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(ticketSecret(env)),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
+  const key = await deriveTicketHmacKey(env);
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
   const hex = [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
   return `${expMs}.${hex}`;
@@ -118,8 +142,13 @@ function clientIp(headers: Headers): string {
   return headers.get("cf-connecting-ip") ?? headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
 }
 
-async function resolve(c: { env: AppEnv["Bindings"] }, token: string, allowAtViewCap = false) {
-  const grant = await findGrantByToken(c.env.DB, token);
+async function resolve(
+  c: { env: AppEnv["Bindings"] },
+  token: string,
+  allowAtViewCap = false,
+  preloadedGrant?: Awaited<ReturnType<typeof findGrantByToken>>,
+) {
+  const grant = preloadedGrant !== undefined ? preloadedGrant : await findGrantByToken(c.env.DB, token);
   if (!grant || grant.revokedAt) return { state: "invalid" as const };
   if (Date.parse(grant.expiresAt) <= Date.now()) return { state: "expired" as const, grant };
   if (
@@ -203,13 +232,13 @@ export const portalRoute = new Hono<AppEnv>()
       return c.json({ state: "invalid" }, { status: 404, headers: { ...NO_STORE } });
     }
     const hasTicket = await verifyViewTicket(c.env, rawGrant.id, c.req.header("x-portal-view"));
-    const found = await resolve(c, token, hasTicket);
+    const found = await resolve(c, token, hasTicket, rawGrant);
     if (found.state !== "open") {
       return c.json({ state: found.state }, { status: statusFor(found.state), headers: { ...NO_STORE } });
     }
-    // Direct `/code` callers that bypassed `GET /c/:token` on a view-capped grant must not
-    // poll forever at `views === 0`: charge the initial look on first direct access.
-    if (!hasTicket && found.grant.maxViews !== null && found.grant.views === 0) {
+    // Direct `/code` callers without a valid viewer ticket must always consume 1 view on
+    // view-capped grants so multi-view grants cannot be polled infinitely at `views === 1`.
+    if (!hasTicket && found.grant.maxViews !== null) {
       const consumed = await touchGrant(c.env.DB, found.grant.id);
       if (!consumed) {
         return c.json({ state: "spent" }, { status: 403, headers: { ...NO_STORE } });

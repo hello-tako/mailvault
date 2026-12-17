@@ -188,10 +188,32 @@ describe("delivery event parser & webhook auth", () => {
     ).toBe(false);
     expect(
       await verifyEmailWebhookAuth(secret, new Headers({ authorization: `Bearer ${secret}` }), body),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       await verifyEmailWebhookAuth(secret, new Headers({ authorization: "Bearer wrong" }), body),
     ).toBe(false);
     expect(await verifyEmailWebhookAuth(secret, new Headers(), body)).toBe(false);
+
+    // Optional timestamped HMAC signature (within ±300s accepted, stale rejected)
+    const nowTs = String(Math.floor(Date.now() / 1000));
+    const tsSigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${nowTs}.${body}`));
+    const tsSigHex = [...new Uint8Array(tsSigBuf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    expect(
+      await verifyEmailWebhookAuth(
+        secret,
+        new Headers({ "x-mailvault-timestamp": nowTs, "x-mailvault-signature": `sha256=${tsSigHex}` }),
+        body,
+      ),
+    ).toBe(true);
+    const oldTs = String(Math.floor(Date.now() / 1000) - 900);
+    const oldSigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${oldTs}.${body}`));
+    const oldSigHex = [...new Uint8Array(oldSigBuf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    expect(
+      await verifyEmailWebhookAuth(
+        secret,
+        new Headers({ "x-mailvault-timestamp": oldTs, "x-mailvault-signature": `sha256=${oldSigHex}` }),
+        body,
+      ),
+    ).toBe(false);
   });
 });

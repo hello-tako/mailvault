@@ -119,6 +119,11 @@ export interface Env {
   /** Google OAuth 2.0 Web Client credentials for "Continue with Google". */
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  /** Optional Cloudflare Self-Managed OAuth App credentials for 1-click "Connect with Cloudflare". */
+  CLOUDFLARE_OAUTH_CLIENT_ID?: string;
+  CLOUDFLARE_OAUTH_CLIENT_SECRET?: string;
+  /** Optional dedicated HMAC secret for customer code portal view tickets (else HKDF from ENCRYPTION_MASTER_KEY / VAPID_PRIVATE_KEY). */
+  PORTAL_TICKET_SECRET?: string;
 
   // Dual-Brain AI: System 2 (FPT AI Factory) & System 1 (TypeSafe AI Jev)
   FPT_AI_API_KEY?: string;
@@ -177,7 +182,7 @@ export function maxSendsPerDay(env: Env): number {
   const raw = Number.parseInt(env.MAX_SENDS_PER_DAY ?? "", 10);
   if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_MAX_SENDS_PER_DAY;
   // Cloudflare's own account quota is the hard wall; never claim a budget above it.
-  return Math.min(raw, 1000);
+  return Math.min(raw, 5000);
 }
 
 export function maxMessageBytes(env: Env): number {
@@ -217,7 +222,28 @@ export function domainDenylist(env: Env): string[] {
 }
 
 export function appOrigin(env: Env): string {
-  return (env.APP_ORIGIN ?? "").replace(/\/+$/, "");
+  return (env.APP_ORIGIN ?? "")
+    .split(",")
+    .map((item) => item.trim().replace(/\/+$/, ""))
+    .filter(Boolean)
+    .join(",");
+}
+
+export function allowedAppOrigins(env: Env): string[] {
+  const out = new Set<string>();
+  for (const item of (env.APP_ORIGIN ?? "").split(",")) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    try {
+      out.add(new URL(trimmed).origin);
+    } catch {
+      /* ignore malformed entry */
+    }
+  }
+  for (const host of saasPublicHosts(env)) {
+    out.add(`https://${host}`);
+  }
+  return [...out];
 }
 
 export function saasPublicSignupEnabled(env: Env): boolean {
@@ -245,6 +271,10 @@ export function isPublicSaasRequest(env: Env, requestUrl: string): boolean {
 
 export function googleOAuthConfigured(env: Env): boolean {
   return Boolean(env.GOOGLE_CLIENT_ID?.trim() && env.GOOGLE_CLIENT_SECRET?.trim());
+}
+
+export function cloudflareOAuthConfigured(env: Env): boolean {
+  return Boolean(env.CLOUDFLARE_OAUTH_CLIENT_ID?.trim() && env.CLOUDFLARE_OAUTH_CLIENT_SECRET?.trim());
 }
 
 export function authEmailFrom(env: Env): string {

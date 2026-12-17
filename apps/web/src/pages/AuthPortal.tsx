@@ -14,13 +14,16 @@ import {
   VaultMark,
 } from "../components/Icons";
 
-type AuthMode = "login" | "register" | "forgot" | "reset" | "verify";
+type AuthMode = "login" | "register" | "forgot" | "reset" | "verify" | "accept-invite";
+
+const PLAN_INTENT_KEY = "mailvault-plan-intent";
 
 function modeFromPath(path: string): AuthMode {
   if (path === "/register") return "register";
   if (path === "/forgot-password") return "forgot";
   if (path === "/reset-password") return "reset";
   if (path === "/verify-email") return "verify";
+  if (path === "/accept-invite") return "accept-invite";
   return "login";
 }
 
@@ -37,7 +40,14 @@ function resolveAuthError(raw: string | null): string | null {
   if (code === "oauth_failed" || code === "invalid_state" || code === "google_error") {
     return t("auth.errOauthFailed");
   }
-  return t("auth.errGeneric", { reason: raw });
+  if (code === "forbidden") {
+    return t("auth.errSignupClosed");
+  }
+  if (code === "validation_error" || code === "rate_limited") {
+    return t("auth.errOauthFailed");
+  }
+  // Never reflect arbitrary query strings verbatim (prevents content spoofing).
+  return t("auth.errOauthFailed");
 }
 
 /**
@@ -64,12 +74,46 @@ export function AuthPortal({
   }, [path, query]);
 
   const token = query.get("token") ?? searchParams.get("token") ?? "";
-  const planIntent = query.get("plan") ?? "";
+  const storedPlan = useMemo(() => {
+    try {
+      const v = sessionStorage.getItem(PLAN_INTENT_KEY)?.trim().toUpperCase() ?? "";
+      return v === "PRO" || v === "TEAM" || v === "AGENCY" ? v : "";
+    } catch {
+      return "";
+    }
+  }, [path]);
+  const rawPlan = (query.get("plan") ?? searchParams.get("plan") ?? "").trim().toUpperCase();
+  const planIntent =
+    rawPlan === "PRO" || rawPlan === "TEAM" || rawPlan === "AGENCY" ? rawPlan : storedPlan;
+  const rawNext = (query.get("next") ?? searchParams.get("next") ?? "").trim();
+  const nextIntent = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "";
   const oauthError = resolveAuthError(query.get("authError") ?? searchParams.get("authError"));
+
+  useEffect(() => {
+    if (rawPlan === "PRO" || rawPlan === "TEAM" || rawPlan === "AGENCY") {
+      try {
+        sessionStorage.setItem(PLAN_INTENT_KEY, rawPlan);
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [rawPlan]);
+
+  function consumePlanIntent(): string {
+    const p = planIntent;
+    try {
+      sessionStorage.removeItem(PLAN_INTENT_KEY);
+    } catch {
+      /* ignore */
+    }
+    return p;
+  }
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [workspaceName, setWorkspaceName] = useState("");
+  const [inviteDisplayName, setInviteDisplayName] = useState("");
+  const [invitePassword, setInvitePassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -114,13 +158,22 @@ export function AuthPortal({
   const currentLang = lang();
   const currentTheme = theme();
 
+  function authQuerySuffix(): string {
+    const p = new URLSearchParams();
+    if (planIntent) p.set("plan", planIntent);
+    if (nextIntent) p.set("next", nextIntent);
+    const s = p.toString();
+    return s ? `?${s}` : "";
+  }
+
   function switchMode(next: AuthMode) {
     setMode(next);
     setError(null);
     setForgotSentTo(null);
     setResetDone(false);
-    if (next === "login") navigate("/login");
-    else if (next === "register") navigate("/register");
+    const suffix = authQuerySuffix();
+    if (next === "login") navigate(`/login${suffix}`);
+    else if (next === "register") navigate(`/register${suffix}`);
     else if (next === "forgot") navigate("/forgot-password");
   }
 
@@ -130,7 +183,11 @@ export function AuthPortal({
     setError(null);
     try {
       await api.saasLogin({ email: email.trim(), password });
-      onAuthenticated(planIntent ? "/console/billing" : undefined);
+      const chosenPlan = consumePlanIntent();
+      const dest = chosenPlan
+        ? `/console/billing?plan=${chosenPlan}`
+        : nextIntent || undefined;
+      onAuthenticated(dest);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : t("common.error"));
     } finally {
@@ -194,6 +251,29 @@ export function AuthPortal({
     }
   }
 
+  async function handleAcceptInvite(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token) {
+      setError(t("auth.acceptInviteMissingToken"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await api.acceptWorkspaceInvitation({
+        token,
+        ...(inviteDisplayName.trim() ? { displayName: inviteDisplayName.trim() } : {}),
+        ...(invitePassword ? { password: invitePassword } : {}),
+      });
+      consumePlanIntent();
+      onAuthenticated("/inbox");
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : t("common.error"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const titleKey =
     mode === "register"
       ? "auth.headingRegister"
@@ -203,7 +283,9 @@ export function AuthPortal({
           ? "auth.resetTitle"
           : mode === "verify"
             ? "auth.verifyTitle"
-            : "auth.headingLogin";
+            : mode === "accept-invite"
+              ? "auth.acceptInviteTitle"
+              : "auth.headingLogin";
 
   return (
     <div className="auth-page">
@@ -237,6 +319,13 @@ export function AuthPortal({
           <h1>{t(titleKey)}</h1>
           {mode === "login" || mode === "register" ? (
             <p>{t(mode === "register" ? "auth.subRegister" : "auth.subLogin")}</p>
+          ) : mode === "accept-invite" ? (
+            <p>{t("auth.acceptInviteSub")}</p>
+          ) : null}
+          {planIntent && (mode === "login" || mode === "register" || mode === "verify") ? (
+            <span className="pill accent" style={{ marginTop: 6 }}>
+              {t("auth.selectedPlan", { plan: planIntent })}
+            </span>
           ) : null}
         </div>
 
@@ -246,7 +335,57 @@ export function AuthPortal({
           </div>
         ) : null}
 
-        {mode === "verify" ? (
+        {mode === "accept-invite" ? (
+          <form onSubmit={(e) => void handleAcceptInvite(e)} className="stack">
+            {!token ? (
+              <div className="banner error" role="alert">
+                {t("auth.acceptInviteMissingToken")}
+              </div>
+            ) : (
+              <>
+                <div className="field">
+                  <label htmlFor="auth-inv-name">{t("auth.acceptInviteDisplayName")}</label>
+                  <input
+                    id="auth-inv-name"
+                    type="text"
+                    autoComplete="name"
+                    value={inviteDisplayName}
+                    onChange={(e) => setInviteDisplayName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="auth-inv-pw">{t("auth.acceptInvitePasswordHint")}</label>
+                  <div className="pw-wrap">
+                    <input
+                      id="auth-inv-pw"
+                      type={showPassword ? "text" : "password"}
+                      minLength={8}
+                      autoComplete="new-password"
+                      placeholder="••••••••"
+                      value={invitePassword}
+                      onChange={(e) => setInvitePassword(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="pw-toggle"
+                      aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
+                      onClick={() => setShowPassword((v) => !v)}
+                    >
+                      {showPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                    </button>
+                  </div>
+                </div>
+                {error ? <div className="banner error" role="alert">{error}</div> : null}
+                <button type="submit" className="primary block auth-submit-btn" disabled={busy}>
+                  {busy ? t("common.working") : t("auth.acceptInviteBtn")}
+                </button>
+              </>
+            )}
+            <button type="button" className="ghost small" onClick={() => switchMode("login")}>
+              {t("auth.backToLogin")}
+            </button>
+          </form>
+        ) : mode === "verify" ? (
           <div className="stack">
             {verifyState === "checking" || verifyState === "idle" ? (
               <div className="loading">
@@ -258,7 +397,12 @@ export function AuthPortal({
                 <button
                   type="button"
                   className="primary block"
-                  onClick={() => onAuthenticated("/onboarding")}
+                  onClick={() => {
+                    const chosenPlan = consumePlanIntent();
+                    onAuthenticated(
+                      chosenPlan ? `/console/billing?plan=${chosenPlan}` : nextIntent || "/onboarding",
+                    );
+                  }}
                 >
                   {t("auth.continueToSetup")}
                 </button>
@@ -329,7 +473,12 @@ export function AuthPortal({
             <button
               type="button"
               className="primary block"
-              onClick={() => onAuthenticated(planIntent ? "/console/billing" : "/onboarding")}
+              onClick={() => {
+                const chosenPlan = consumePlanIntent();
+                onAuthenticated(
+                  chosenPlan ? `/console/billing?plan=${chosenPlan}` : nextIntent || "/onboarding",
+                );
+              }}
             >
               {t("auth.continueToSetup")}
             </button>
@@ -369,7 +518,10 @@ export function AuthPortal({
           <div className="stack" style={{ gap: 14 }}>
             {googleEnabled ? (
               <>
-                <a href="/api/saas/auth/google/start" className="btn auth-google-btn block">
+                <a
+                  href={`/api/saas/auth/google/start${authQuerySuffix()}`}
+                  className="btn auth-google-btn block"
+                >
                   <IconGoogle size={18} />
                   <span>{t("auth.continueGoogle")}</span>
                 </a>
@@ -504,14 +656,14 @@ export function AuthPortal({
                 {mode === "login" ? (
                   <>
                     {t("auth.noAccount")}{" "}
-                    <Link to="/register">
+                    <Link to={`/register${authQuerySuffix()}`} onClick={() => setError(null)}>
                       <b>{t("saas.tabRegister")}</b>
                     </Link>
                   </>
                 ) : (
                   <>
                     {t("auth.haveAccount")}{" "}
-                    <Link to="/login">
+                    <Link to={`/login${authQuerySuffix()}`} onClick={() => setError(null)}>
                       <b>{t("saas.tabLogin")}</b>
                     </Link>
                   </>

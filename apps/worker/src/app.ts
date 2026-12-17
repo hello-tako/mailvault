@@ -44,6 +44,7 @@ import { opsRoute } from "./routes/ops";
 const PUBLIC_API_PATHS = new Set([
   "/api/health",
   "/api/billing/plans",
+  "/api/billing/return",
   "/api/saas/session",
   "/api/saas/auth/register",
   "/api/saas/auth/login",
@@ -53,6 +54,8 @@ const PUBLIC_API_PATHS = new Set([
   "/api/saas/auth/verify-email",
   "/api/saas/auth/google/start",
   "/api/saas/auth/google/callback",
+  "/api/saas/cloudflare/oauth/callback",
+  "/api/saas/workspace/invitations/accept",
 ]);
 
 function isPublicWebhookPath(path: string): boolean {
@@ -70,7 +73,9 @@ function isControlPlaneAllowedPath(path: string): boolean {
     path.startsWith("/api/fleet/") ||
     path === "/api/ai/status" ||
     path === "/api/ai/config" ||
-    path === "/api/shards/status"
+    path === "/api/ai/test" ||
+    path === "/api/shards/status" ||
+    path === "/api/shards/migrate"
   );
 }
 

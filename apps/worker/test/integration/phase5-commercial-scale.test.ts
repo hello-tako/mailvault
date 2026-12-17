@@ -82,11 +82,25 @@ describe("Phase 5: BYOC Fleet Uploader, Commercial SaaS Billing, Shared Team Inb
     const sess = await j(await worker.fetch(req("/api/saas/session", { headers: H }), TEST_ENV, CTX));
     const ws = { id: sess.workspace.id as string };
 
+    const fleetAccId = "cccccccccccccccccccccccccccccccc";
+    const validBundle = (ver: string) =>
+      `export default {\n` +
+      `  async fetch(req, env) {\n` +
+      `    const key = env.OWNER_ACCESS_KEY || "";\n` +
+      `    if (!key) return new Response("unconfigured", { status: 503 });\n` +
+      `    return new Response("MailVault Sovereign Worker ${ver}");\n` +
+      `  },\n` +
+      `  async email(message, env) {\n` +
+      `    if (env.DB) await env.DB.prepare("SELECT 1").first();\n` +
+      `    return message.to;\n` +
+      `  },\n` +
+      `};\n`;
+
     const uploadedUrls: string[] = [];
     const mockCfFetch: typeof fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.includes("/accounts?per_page")) {
-        return Response.json({ success: true, result: [{ id: "acc-fleet-001", name: "Customer CF" }] });
+        return Response.json({ success: true, result: [{ id: fleetAccId, name: "Customer CF" }] });
       }
       if (url.includes("/zones")) {
         return Response.json({ success: true, result: [] });
@@ -112,6 +126,22 @@ describe("Phase 5: BYOC Fleet Uploader, Commercial SaaS Billing, Shared Team Inb
       mockCfFetch,
     );
 
+    // Tiny stub without email() / OWNER_ACCESS_KEY must be rejected
+    const badRel = await worker.fetch(
+      req("/api/fleet/releases", {
+        method: "POST",
+        headers: H,
+        body: JSON.stringify({
+          version: "1.9.0",
+          channel: "stable",
+          scriptSource: `export default { async fetch() { return new Response("stub"); } };`,
+        }),
+      }),
+      TEST_ENV,
+      CTX,
+    );
+    expect(badRel.status).toBe(400);
+
     // Publish v2.0.0 and v2.1.0 signed bundles
     const rel200 = await worker.fetch(
       req("/api/fleet/releases", {
@@ -120,7 +150,7 @@ describe("Phase 5: BYOC Fleet Uploader, Commercial SaaS Billing, Shared Team Inb
         body: JSON.stringify({
           version: "2.0.0",
           channel: "stable",
-          scriptSource: `export default { async fetch() { return new Response("v2.0.0"); } };`,
+          scriptSource: validBundle("v2.0.0"),
           changelog: "Initial BYOC bundle",
         }),
       }),
@@ -143,7 +173,7 @@ describe("Phase 5: BYOC Fleet Uploader, Commercial SaaS Billing, Shared Team Inb
     expect(deployRes.scriptUploaded).toBe(true);
     expect(deployRes.customDomainAttached).toBe(true);
     expect(deployRes.node.currentVersion).toBe("2.0.0");
-    expect(uploadedUrls[0]).toContain("/accounts/acc-fleet-001/workers/scripts/mail-vault");
+    expect(uploadedUrls[0]).toContain(`/accounts/${fleetAccId}/workers/scripts/mail-vault`);
 
     // Publish v2.1.0 and trigger Rolling Fleet Auto-Upgrade
     await worker.fetch(
@@ -153,7 +183,7 @@ describe("Phase 5: BYOC Fleet Uploader, Commercial SaaS Billing, Shared Team Inb
         body: JSON.stringify({
           version: "2.1.0",
           channel: "stable",
-          scriptSource: `export default { async fetch() { return new Response("v2.1.0"); } };`,
+          scriptSource: validBundle("v2.1.0"),
           changelog: "Security & speed upgrade",
         }),
       }),
@@ -219,12 +249,14 @@ describe("Phase 5: BYOC Fleet Uploader, Commercial SaaS Billing, Shared Team Inb
     expect(badSepayAmount.status).toBe(200);
     expect((await j(badSepayAmount)).handled).toBe(false);
 
-    // Valid SePay webhook activates PRO plan
+    // Valid SePay webhook with matching accountNumber activates PRO plan
     const okWebhook = await worker.fetch(
       new Request("http://localhost/api/billing/webhooks/sepay", {
         method: "POST",
         headers: { Authorization: "Apikey sepay_secret_phase5", "content-type": "application/json" },
         body: JSON.stringify({
+          id: 99001,
+          accountNumber: "0901234567",
           content: `Thanh toan goi PRO ${inv.paymentCode}`,
           transferAmount: inv.amountCents,
           transferType: "in",
@@ -240,26 +272,18 @@ describe("Phase 5: BYOC Fleet Uploader, Commercial SaaS Billing, Shared Team Inb
     const statusAfterSepay = await j(await worker.fetch(req("/api/billing/status", { headers: H }), TEST_ENV, CTX));
     expect(statusAfterSepay.plan).toBe("PRO");
 
-    // 2. Stripe HMAC-SHA256 webhook upgrades workspace to TEAM
+    // 2. Unshipped Stripe webhook must return 404 UNSUPPORTED_PROVIDER
     const stripeInvId = crypto.randomUUID();
     await DB.prepare(
       `INSERT INTO billing_invoices (id, workspace_id, provider, plan, amount_cents, currency, status, created_at)
-       VALUES (?1, ?2, 'stripe', 'TEAM', 2900, 'USD', 'PENDING', ?3)`,
+       VALUES (?1, ?2, 'dodo', 'TEAM', 2900, 'USD', 'PENDING', ?3)`,
     )
       .bind(stripeInvId, inv.workspaceId, new Date().toISOString())
       .run();
 
     const stripePayload = JSON.stringify({
       type: "checkout.session.completed",
-      data: {
-        object: {
-          id: "cs_test_123",
-          customer: "cus_test_1",
-          subscription: "sub_test_1",
-          payment_status: "paid",
-          metadata: { invoice_id: stripeInvId, workspace_id: inv.workspaceId, plan: "TEAM" },
-        },
-      },
+      data: { object: { id: "cs_test_123" } },
     });
     const ts = String(Math.floor(Date.now() / 1000));
     const sig = await hmacHex("whsec_test_stripe_phase5", `${ts}.${stripePayload}`);
@@ -273,25 +297,8 @@ describe("Phase 5: BYOC Fleet Uploader, Commercial SaaS Billing, Shared Team Inb
       TEST_ENV,
       CTX,
     );
-    expect(stripeHook.status).toBe(200);
-    expect((await j(stripeHook)).plan).toBe("TEAM");
-
-    // Replaying the exact same paid Stripe webhook must be idempotently ignored
-    const stripeReplay = await worker.fetch(
-      new Request("http://localhost/api/billing/webhooks/stripe", {
-        method: "POST",
-        headers: { "stripe-signature": `t=${ts},v1=${sig}`, "content-type": "application/json" },
-        body: stripePayload,
-      }),
-      TEST_ENV,
-      CTX,
-    );
-    expect(stripeReplay.status).toBe(200);
-    expect((await j(stripeReplay)).handled).toBe(false);
-
-    const statusAfterStripe = await j(await worker.fetch(req("/api/billing/status", { headers: H }), TEST_ENV, CTX));
-    expect(statusAfterStripe.plan).toBe("TEAM");
-    expect(statusAfterStripe.entitlements.doSqliteSharding).toBe(true);
+    expect(stripeHook.status).toBe(404);
+    expect(statusAfterSepay.entitlements.doSqliteSharding).toBe(false);
   });
 
   it("supports Shared Team Inbox assignments, internal notes, and SQLite DO shard sync", async () => {
@@ -371,14 +378,15 @@ describe("Phase 5: BYOC Fleet Uploader, Commercial SaaS Billing, Shared Team Inb
     );
     expect(delNote.status).toBe(200);
 
-    // SQLite DO Sharding sync
-    const migrated = await j(
-      await worker.fetch(req("/api/shards/migrate", { method: "POST", headers: H, body: "{}" }), TEST_ENV, CTX),
+    // SQLite DO Sharding sync honestly returns 503 when MAILBOX_SHARD binding is not attached
+    const migrateRes = await worker.fetch(
+      req("/api/shards/migrate", { method: "POST", headers: H, body: "{}" }),
+      TEST_ENV,
+      CTX,
     );
-    expect(migrated.shard.status).toBe("READY");
-    expect(migrated.shard.messageCount).toBeGreaterThanOrEqual(1);
+    expect(migrateRes.status).toBe(503);
 
     const shardStatus = await j(await worker.fetch(req("/api/shards/status", { headers: H }), TEST_ENV, CTX));
-    expect(shardStatus.shard.id).toBe(migrated.shard.id);
+    expect(shardStatus.bindingAvailable).toBe(false);
   });
 });
