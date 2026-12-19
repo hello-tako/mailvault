@@ -65,6 +65,10 @@ export interface WorkspaceBillingSummary {
     domains: number;
     sendsToday: number;
     aiRequestsToday: number;
+    aliases?: {
+      used: number;
+      limit: number;
+    };
   };
   providersConfigured: {
     dodo: boolean;

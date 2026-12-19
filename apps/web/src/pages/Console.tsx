@@ -2,7 +2,11 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { SAAS_PLAN_CATALOG, SAAS_PLAN_ORDER } from "@mailvault/shared/constants";
 import type {
   BillingInvoice,
+  ByocDeliverabilityResult,
+  ByocDomainSummary,
+  ByocProbeResult,
   ByocProvisioningEventView,
+  FleetNodeHealthResult,
   PlanEntitlements,
   SaasSessionView,
   WorkspaceRole,
@@ -26,12 +30,27 @@ import {
   IconEyeOff,
   IconGauge,
   IconGlobe,
+  IconHeartPulse,
+  IconKey,
+  IconRefresh,
+  IconSent,
   IconShieldCheck,
   IconSliders,
   IconSparkles,
+  IconTrash,
   IconUsers,
+  IconWrench,
 } from "../components/Icons";
-import { ConfirmDialog, CopyButton, ErrorBanner, Loading, SkeletonCards } from "../components/ui";
+import {
+  ConfirmDialog,
+  CopyButton,
+  DomainBadge,
+  EntitlementErrorBanner,
+  ErrorBanner,
+  Loading,
+  ProgressBar,
+  SkeletonCards,
+} from "../components/ui";
 
 const Domains = lazy(() => import("./Domains").then((m) => ({ default: m.Domains })));
 const Aliases = lazy(() => import("./Aliases").then((m) => ({ default: m.Aliases })));
@@ -67,6 +86,33 @@ function isAllowedCheckoutUrl(raw: string | null | undefined): boolean {
   }
 }
 
+function deliverabilityScoreClass(score: number): "is-ok" | "is-warn" | "is-danger" {
+  if (score >= 85) return "is-ok";
+  if (score >= 60) return "is-warn";
+  return "is-danger";
+}
+
+function checkTone(status: "pass" | "warn" | "fail" | "info"): string {
+  if (status === "pass") return "ready";
+  if (status === "fail") return "error";
+  if (status === "warn") return "conflict";
+  return "neutral";
+}
+
+function authPillTone(result: string | null | undefined): string {
+  const val = (result ?? "").trim().toLowerCase();
+  if (val === "pass") return "ready";
+  if (val === "fail" || val === "softfail" || val === "permerror") return "error";
+  if (val === "temperror" || val === "neutral") return "conflict";
+  return "neutral";
+}
+
+function guardrailTone(status: "ok" | "warn" | "critical"): "ok" | "warn" | "danger" {
+  if (status === "critical") return "danger";
+  if (status === "warn") return "warn";
+  return "ok";
+}
+
 function ConsoleOverview({
   session,
   controlPlaneOnly,
@@ -76,7 +122,29 @@ function ConsoleOverview({
 }) {
   const billing = useAsync(() => api.billingStatus(), []);
   const fleet = useAsync(() => api.fleetStatus(), []);
+  const canAccessOwnerOps =
+    !controlPlaneOnly &&
+    Boolean(session?.isOperator || session?.workspace?.role === "owner");
+  const ops = useAsync(
+    () => (canAccessOwnerOps ? api.opsStatus() : Promise.resolve(null)),
+    [canAccessOwnerOps],
+  );
   const byoc = session?.byoc;
+  const b = billing.data;
+  const aliasesUsed = b?.usage.aliases?.used ?? 0;
+  const aliasesLimit = b?.usage.aliases?.limit ?? b?.entitlements.aliasesLimit ?? 0;
+  const overviewMetrics =
+    b && !b.isSelfHostedExempt
+      ? [
+          { label: t("billing.usageSeats"), value: b.usage.seats, limit: b.entitlements.seatsLimit },
+          { label: t("billing.usageDomains"), value: b.usage.domains, limit: b.entitlements.domainsLimit },
+          { label: t("billing.usageAliases"), value: aliasesUsed, limit: aliasesLimit },
+          { label: t("billing.usageSends"), value: b.usage.sendsToday, limit: b.entitlements.sendsPerDayLimit },
+          { label: t("billing.usageAi"), value: b.usage.aiRequestsToday, limit: b.entitlements.aiRequestsPerDay },
+        ]
+      : [];
+  const nearQuotaLimit = overviewMetrics.some((m) => m.limit > 0 && m.value / m.limit >= 0.8);
+  const opsData = ops.data;
 
   return (
     <div className="page stack" style={{ gap: 20 }}>
@@ -193,6 +261,177 @@ function ConsoleOverview({
       </div>
       )}
 
+      {overviewMetrics.length > 0 ? (
+        <div className="card stack" style={{ gap: 12 }}>
+          <div className="row spread wrap" style={{ gap: 8 }}>
+            <h2 style={{ fontSize: 16, margin: 0 }}>{t("console.usagePanelTitle")}</h2>
+            <Link to="/console/billing" className={`btn small ${nearQuotaLimit ? "primary" : "tonal"}`}>
+              {t("billing.upgradeQuotaCta")}
+            </Link>
+          </div>
+          {nearQuotaLimit ? (
+            <div className="banner warn" role="status">
+              {t("console.usageNearLimit")}
+            </div>
+          ) : null}
+          <div className="usage-grid">
+            {overviewMetrics.map((m) => (
+              <ProgressBar key={m.label} label={m.label} value={m.value} limit={m.limit} />
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {canAccessOwnerOps ? (
+        <div className="card stack" style={{ gap: 14 }}>
+          <div className="row spread wrap" style={{ gap: 8 }}>
+            <div className="row" style={{ gap: 8 }}>
+              <IconHeartPulse size={18} style={{ color: "var(--accent)" }} />
+              <h2 style={{ fontSize: 16, margin: 0 }}>{t("ops.title")}</h2>
+              {opsData ? (
+                <span className={`pill ${opsData.ok ? "ready" : "error"}`}>
+                  v{opsData.version}
+                </span>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className="ghost small"
+              disabled={ops.loading}
+              onClick={() => ops.reload()}
+            >
+              <IconRefresh size={14} />
+              <span>{ops.loading ? t("common.working") : t("common.refresh")}</span>
+            </button>
+          </div>
+
+          {ops.loading && !opsData ? (
+            <Loading />
+          ) : ops.error && !opsData ? (
+            <ErrorBanner message={ops.error} />
+          ) : opsData ? (
+            <>
+              <div className="ops-grid">
+                <div className="ops-stat">
+                  <span className="faint" style={{ fontSize: 12 }}>{t("ops.d1Status")}</span>
+                  <div className="row spread" style={{ marginTop: 4 }}>
+                    <span className={`pill ${opsData.checks.d1.status === "ok" ? "ready" : "error"}`}>
+                      {opsData.checks.d1.status.toUpperCase()}
+                    </span>
+                    <b className="mono" style={{ fontSize: 13 }}>{opsData.checks.d1.latencyMs}ms</b>
+                  </div>
+                </div>
+                <div className="ops-stat">
+                  <span className="faint" style={{ fontSize: 12 }}>{t("ops.r2Status")}</span>
+                  <div className="row spread" style={{ marginTop: 4 }}>
+                    <span className={`pill ${opsData.checks.r2.status === "ok" ? "ready" : "error"}`}>
+                      {opsData.checks.r2.status.toUpperCase()}
+                    </span>
+                    <b className="mono" style={{ fontSize: 13 }}>{opsData.checks.r2.latencyMs}ms</b>
+                  </div>
+                </div>
+                {opsData.delivery ? (
+                  <>
+                    <div className="ops-stat">
+                      <span className="faint" style={{ fontSize: 12 }}>{t("ops.delivery24h")}</span>
+                      <b style={{ fontSize: 18 }}>
+                        {opsData.delivery.last24h.deliveryRatePct}%
+                      </b>
+                      <span className="faint" style={{ fontSize: 12 }}>
+                        {t("ops.bounceRate", { pct: opsData.delivery.last24h.bounceRatePct })} ({opsData.delivery.last24h.total})
+                      </span>
+                    </div>
+                    <div className="ops-stat">
+                      <span className="faint" style={{ fontSize: 12 }}>{t("ops.delivery7d")}</span>
+                      <b style={{ fontSize: 18 }}>
+                        {opsData.delivery.last7d.deliveryRatePct}%
+                      </b>
+                      <span className="faint" style={{ fontSize: 12 }}>
+                        {t("ops.bounceRate", { pct: opsData.delivery.last7d.bounceRatePct })} ({opsData.delivery.last7d.total})
+                      </span>
+                    </div>
+                  </>
+                ) : null}
+              </div>
+
+              {opsData.backlog ? (
+                <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
+                  <span className="faint" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                    {t("ops.backlogTitle")}:
+                  </span>
+                  <span className={`pill ${opsData.backlog.overdueScheduled > 0 ? "conflict" : "neutral"}`}>
+                    {t("ops.backlogScheduled", {
+                      n: opsData.backlog.waitingScheduled,
+                      overdue: opsData.backlog.overdueScheduled,
+                    })}
+                  </span>
+                  <span className={`pill ${opsData.backlog.failedDeletions > 0 ? "error" : "neutral"}`}>
+                    {t("ops.backlogDeletions", {
+                      n: opsData.backlog.pendingDeletions,
+                      failed: opsData.backlog.failedDeletions,
+                    })}
+                  </span>
+                  <span
+                    className={`pill ${
+                      opsData.backlog.stuckInboundStaging + opsData.backlog.stuckOutboundStaging > 0
+                        ? "conflict"
+                        : "neutral"
+                    }`}
+                  >
+                    {t("ops.backlogStaging", {
+                      n: opsData.backlog.stuckInboundStaging + opsData.backlog.stuckOutboundStaging,
+                    })}
+                  </span>
+                </div>
+              ) : null}
+
+              {opsData.costGuardrails ? (
+                <div className="stack" style={{ gap: 10 }}>
+                  <div className="row spread wrap" style={{ gap: 8 }}>
+                    <b style={{ fontSize: 13.5 }}>{t("ops.guardrailsTitle")}</b>
+                    <span
+                      className={`pill ${
+                        opsData.costGuardrails.status === "critical"
+                          ? "error"
+                          : opsData.costGuardrails.status === "warn"
+                            ? "conflict"
+                            : "ready"
+                      }`}
+                    >
+                      {t("ops.estMonthly", {
+                        base: opsData.costGuardrails.estimatedMonthlyBaseUsd.toFixed(2),
+                        overage: opsData.costGuardrails.estimatedR2OverageUsd.toFixed(2),
+                      })}
+                    </span>
+                  </div>
+                  <div className="usage-grid">
+                    <ProgressBar
+                      label={t("ops.metricDailySends")}
+                      value={opsData.costGuardrails.dailySends.used}
+                      limit={opsData.costGuardrails.dailySends.limit}
+                      tone={guardrailTone(opsData.costGuardrails.dailySends.status)}
+                    />
+                    <ProgressBar
+                      label={t("ops.metricR2Storage")}
+                      value={Number(opsData.costGuardrails.r2StorageGb.used.toFixed(2))}
+                      limit={opsData.costGuardrails.r2StorageGb.limit}
+                      unit={opsData.costGuardrails.r2StorageGb.unit}
+                      tone={guardrailTone(opsData.costGuardrails.r2StorageGb.status)}
+                    />
+                    <ProgressBar
+                      label={t("ops.metricD1Rows")}
+                      value={opsData.costGuardrails.d1TotalRows.used}
+                      limit={opsData.costGuardrails.d1TotalRows.limit}
+                      tone={guardrailTone(opsData.costGuardrails.d1TotalRows.status)}
+                    />
+                  </div>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="console-tiles">
         <Link to="/console/byoc" className="console-tile">
           <span className="console-tile-icon"><IconCloud size={20} /></span>
@@ -254,20 +493,29 @@ function ConsoleByoc({
   isOperator: boolean;
   onSessionRefresh?: () => void;
 }) {
-  const isVi = lang() === "vi";
-  const tr = (enText: string, viText: string) => (isVi ? viText : enText);
   const domains = useAsync(() => api.cloudflareDomains(), []);
   const deployments = useAsync(() => api.cloudflareDeployments(), []);
   const fleet = useAsync(() => api.fleetStatus(), []);
+  const byocConnected = Boolean(session?.byoc?.connected);
+  const fleetHealth = useAsync<FleetNodeHealthResult | null>(
+    () => (byocConnected || Boolean(fleet.data?.node) ? api.fleetHealth() : Promise.resolve(null)),
+    [byocConnected, fleet.data?.node?.workerName],
+  );
   const [events, setEvents] = useState<ByocProvisioningEventView[]>([]);
   const [eventsLoaded, setEventsLoaded] = useState(false);
   const [eventsLoading, setEventsLoading] = useState(false);
   const [eventsError, setEventsError] = useState<string | null>(null);
-  const eventsMountedRef = useRef(true);
+  const mountedRef = useRef(true);
+  const probeTimersRef = useRef<Map<string, number>>(new Map());
+
   useEffect(() => {
-    eventsMountedRef.current = true;
+    mountedRef.current = true;
     return () => {
-      eventsMountedRef.current = false;
+      mountedRef.current = false;
+      for (const timer of probeTimersRef.current.values()) {
+        window.clearInterval(timer);
+      }
+      probeTimersRef.current.clear();
     };
   }, []);
 
@@ -276,14 +524,14 @@ function ConsoleByoc({
     setEventsError(null);
     try {
       const res = await api.cloudflareEvents(25);
-      if (!eventsMountedRef.current) return;
+      if (!mountedRef.current) return;
       setEvents(res.items ?? []);
       setEventsLoaded(true);
     } catch (e) {
-      if (!eventsMountedRef.current) return;
+      if (!mountedRef.current) return;
       setEventsError(e instanceof ApiClientError ? e.message : t("common.error"));
     } finally {
-      if (eventsMountedRef.current) setEventsLoading(false);
+      if (mountedRef.current) setEventsLoading(false);
     }
   }
 
@@ -312,9 +560,34 @@ function ConsoleByoc({
     }
   }
 
-  const byocConnected = Boolean(session?.byoc?.connected);
   const [workerName, setWorkerName] = useState("mail-vault");
   const [customDomain, setCustomDomain] = useState("");
+  const workerNameTouchedRef = useRef(false);
+  const customDomainTouchedRef = useRef(false);
+
+  // Hydrate workerName & customDomain inputs automatically when a Fleet node exists.
+  useEffect(() => {
+    const node = fleet.data?.node;
+    if (!node) return;
+    if (!workerNameTouchedRef.current && node.workerName) {
+      setWorkerName(node.workerName);
+    }
+    if (!customDomainTouchedRef.current && node.customDomain) {
+      setCustomDomain(node.customDomain);
+    }
+  }, [fleet.data?.node]);
+
+  const [delivByZone, setDelivByZone] = useState<Record<string, ByocDeliverabilityResult>>({});
+  const [probeByZone, setProbeByZone] = useState<
+    Record<string, { loading: boolean; result: ByocProbeResult | null; error?: string | null }>
+  >({});
+  const [domainBusyKey, setDomainBusyKey] = useState<string | null>(null);
+  const [removeDomainTarget, setRemoveDomainTarget] = useState<ByocDomainSummary | null>(null);
+
+  const [confirmRotateKey, setConfirmRotateKey] = useState(false);
+  const [rotatedKey, setRotatedKey] = useState<string | null>(null);
+  const [showRotatedKey, setShowRotatedKey] = useState(false);
+
   const [releaseVer, setReleaseVer] = useState("2.2.0");
   const [releaseNotes, setReleaseNotes] = useState("Sovereign BYOC Worker update");
   const [releaseSource, setReleaseSource] = useState("");
@@ -324,11 +597,180 @@ function ConsoleByoc({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [warn, setWarn] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [errObj, setErrObj] = useState<unknown>(null);
+
+  async function handleDiagnoseDomain(dom: ByocDomainSummary) {
+    setDomainBusyKey(`diagnose:${dom.id}`);
+    setErrObj(null);
+    try {
+      const res = await api.cloudflareDomainDeliverability(dom.cfZoneId);
+      if (!mountedRef.current) return;
+      setDelivByZone((prev) => ({ ...prev, [dom.cfZoneId]: res }));
+    } catch (e) {
+      if (mountedRef.current) setErrObj(e);
+    } finally {
+      if (mountedRef.current) setDomainBusyKey(null);
+    }
+  }
+
+  async function handleHealDomain(dom: ByocDomainSummary) {
+    setDomainBusyKey(`heal:${dom.id}`);
+    setErrObj(null);
+    setNotice(null);
+    try {
+      const res = await api.cloudflareHealDomain(dom.cfZoneId);
+      if (!mountedRef.current) return;
+      setDelivByZone((prev) => ({ ...prev, [dom.cfZoneId]: res.deliverability }));
+      setNotice(
+        res.repaired.length > 0
+          ? t("console.healedSummary", { domain: dom.name, items: res.repaired.join(", ") })
+          : t("console.healedNoChanges", { domain: dom.name }),
+      );
+      if (res.errors.length > 0) {
+        setWarn(res.errors.join("; "));
+      }
+      domains.reload();
+    } catch (e) {
+      if (mountedRef.current) setErrObj(e);
+    } finally {
+      if (mountedRef.current) setDomainBusyKey(null);
+    }
+  }
+
+  async function handleTestMailDomain(dom: ByocDomainSummary) {
+    const zoneId = dom.cfZoneId;
+    const prevTimer = probeTimersRef.current.get(zoneId);
+    if (prevTimer !== undefined) {
+      window.clearInterval(prevTimer);
+      probeTimersRef.current.delete(zoneId);
+    }
+    setDomainBusyKey(`probe:${dom.id}`);
+    setErrObj(null);
+    setProbeByZone((prev) => ({ ...prev, [zoneId]: { loading: true, result: null, error: null } }));
+    try {
+      const sent = await api.cloudflareSendProbe({
+        to: dom.primaryAlias || `hello@${dom.name}`,
+        mode: "bidirectional",
+      });
+      if (!mountedRef.current) return;
+      setProbeByZone((prev) => ({
+        ...prev,
+        [zoneId]: { loading: !sent.arrived, result: sent, error: null },
+      }));
+      if (sent.arrived || !sent.probeId) {
+        return;
+      }
+      let polls = 0;
+      const timer = window.setInterval(() => {
+        polls += 1;
+        void api
+          .cloudflareCheckProbe(sent.probeId, { cleanup: true })
+          .then((check) => {
+            if (!mountedRef.current) return;
+            const done = check.arrived || polls >= 24;
+            setProbeByZone((prev) => ({
+              ...prev,
+              [zoneId]: { loading: !done, result: check, error: null },
+            }));
+            if (done) {
+              window.clearInterval(timer);
+              probeTimersRef.current.delete(zoneId);
+            }
+          })
+          .catch(() => {
+            if (polls >= 24) {
+              window.clearInterval(timer);
+              probeTimersRef.current.delete(zoneId);
+              if (mountedRef.current) {
+                setProbeByZone((prev) => ({
+                  ...prev,
+                  [zoneId]: {
+                    loading: false,
+                    result: prev[zoneId]?.result ?? sent,
+                    error: t("deliverability.probeFail"),
+                  },
+                }));
+              }
+            }
+          });
+      }, 2500);
+      probeTimersRef.current.set(zoneId, timer);
+    } catch (e) {
+      if (mountedRef.current) {
+        setProbeByZone((prev) => ({
+          ...prev,
+          [zoneId]: {
+            loading: false,
+            result: null,
+            error: e instanceof ApiClientError ? e.message : t("common.error"),
+          },
+        }));
+        setErrObj(e);
+      }
+    } finally {
+      if (mountedRef.current) setDomainBusyKey(null);
+    }
+  }
+
+  async function handleSetPrimaryDomain(dom: ByocDomainSummary) {
+    setDomainBusyKey(`primary:${dom.id}`);
+    setErrObj(null);
+    setNotice(null);
+    try {
+      await api.patchByocDomain(dom.id, { setPrimary: true });
+      setNotice(t("console.primarySetOk", { domain: dom.name }));
+      domains.reload();
+      onSessionRefresh?.();
+    } catch (e) {
+      setErrObj(e);
+    } finally {
+      setDomainBusyKey(null);
+    }
+  }
+
+  async function handleConfirmRemoveDomain() {
+    if (!removeDomainTarget) return;
+    const target = removeDomainTarget;
+    setRemoveDomainTarget(null);
+    setDomainBusyKey(`remove:${target.id}`);
+    setErrObj(null);
+    setNotice(null);
+    try {
+      await api.deleteByocDomain(target.id);
+      setNotice(t("console.domainRemovedOk", { domain: target.name }));
+      domains.reload();
+      onSessionRefresh?.();
+    } catch (e) {
+      setErrObj(e);
+    } finally {
+      setDomainBusyKey(null);
+    }
+  }
+
+  async function handleRotateKey() {
+    setConfirmRotateKey(false);
+    setBusy(true);
+    setErrObj(null);
+    setNotice(null);
+    try {
+      const res = await api.fleetRotateKey({
+        workerName: workerName.trim() || undefined,
+      });
+      setRotatedKey(res.oneTimeAccessKey);
+      setShowRotatedKey(true);
+      setNotice(t("fleet.rotateKeyDone", { worker: res.workerName }));
+      fleet.reload();
+      fleetHealth.reload();
+    } catch (e) {
+      setErrObj(e);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function deployBundle() {
     setBusy(true);
-    setErr(null);
+    setErrObj(null);
     setNotice(null);
     setWarn(null);
     try {
@@ -341,11 +783,12 @@ function ConsoleByoc({
         setWarn(t("cloud.customDomainWarning", { err: res.customDomainError }));
       }
       fleet.reload();
+      fleetHealth.reload();
       domains.reload();
       if (eventsLoaded) void loadEvents();
       onSessionRefresh?.();
     } catch (e) {
-      setErr(e instanceof ApiClientError ? e.message : t("common.error"));
+      setErrObj(e);
     } finally {
       setBusy(false);
     }
@@ -362,9 +805,9 @@ function ConsoleByoc({
       const text = await file.text();
       setReleaseSource(text);
       setReleaseFileName(file.name);
-      setErr(null);
+      setErrObj(null);
     } catch {
-      setErr(t("common.error"));
+      setErrObj(new Error(t("common.error")));
     }
   }
 
@@ -377,11 +820,11 @@ function ConsoleByoc({
       !releaseSource.includes("email") ||
       !releaseSource.includes("OWNER_ACCESS_KEY")
     ) {
-      setErr(t("cloud.releaseFileRequired"));
+      setErrObj(new Error(t("cloud.releaseFileRequired")));
       return;
     }
     setBusy(true);
-    setErr(null);
+    setErrObj(null);
     try {
       const rel = await api.fleetPublishRelease({
         version: releaseVer.trim(),
@@ -395,7 +838,7 @@ function ConsoleByoc({
       setNotice(t("cloud.publishedOk", { version: rel.version }));
       fleet.reload();
     } catch (e2) {
-      setErr(e2 instanceof ApiClientError ? e2.message : t("common.error"));
+      setErrObj(e2);
     } finally {
       setBusy(false);
     }
@@ -405,7 +848,7 @@ function ConsoleByoc({
     const targetVersion = rolloutVer.trim() || fleet.data?.releases?.[0]?.version || "";
     if (!targetVersion) return;
     setBusy(true);
-    setErr(null);
+    setErrObj(null);
     try {
       const out = await api.fleetRollout({ targetVersion, batchSize: 20, dryRun });
       setNotice(
@@ -418,11 +861,13 @@ function ConsoleByoc({
       );
       fleet.reload();
     } catch (e) {
-      setErr(e instanceof ApiClientError ? e.message : t("common.error"));
+      setErrObj(e);
     } finally {
       setBusy(false);
     }
   }
+
+  const health = fleetHealth.data;
 
   return (
     <div className="page stack" style={{ gap: 16 }}>
@@ -433,15 +878,16 @@ function ConsoleByoc({
         </div>
       </div>
 
-      {notice ? <div className="banner ok">{notice}</div> : null}
-      {warn ? <div className="banner">{warn}</div> : null}
-      {err ? <ErrorBanner message={err} /> : null}
+      {notice ? <div className="banner ok" role="status">{notice}</div> : null}
+      {warn ? <div className="banner warn" role="status">{warn}</div> : null}
+      {errObj ? <EntitlementErrorBanner error={errObj} /> : null}
 
       <ByocCloudCard
         onChanged={() => {
           domains.reload();
           deployments.reload();
           fleet.reload();
+          fleetHealth.reload();
           if (eventsLoaded) void loadEvents();
           onSessionRefresh?.();
         }}
@@ -450,12 +896,10 @@ function ConsoleByoc({
       {byocConnected || domains.loading || domains.error || (domains.data?.items?.length ?? 0) > 0 ? (
         <div className="card stack" style={{ gap: 12 }}>
           <div className="row spread wrap" style={{ gap: 8 }}>
-            <h2 style={{ fontSize: 17, margin: 0 }}>
-              {tr("Connected Domains", "Tên miền đã kết nối")}
-            </h2>
+            <h2 style={{ fontSize: 17, margin: 0 }}>{t("console.connectedDomains")}</h2>
             {byocConnected ? (
-              <Link to="/onboarding" className="btn primary small">
-                {tr("+ Add domain", "+ Thêm tên miền")}
+              <Link to="/onboarding?step=2&addDomain=1" className="btn primary small">
+                {t("console.addDomainBtn")}
               </Link>
             ) : null}
           </div>
@@ -471,110 +915,400 @@ function ConsoleByoc({
             </div>
           ) : (domains.data?.items?.length ?? 0) === 0 ? (
             <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
-              {tr(
-                "No BYOC domains provisioned yet. Add a domain to deploy mail routing and DNS records.",
-                "Chưa có tên miền BYOC nào được cấp phát. Hãy thêm tên miền để triển khai định tuyến mail và DNS.",
-              )}
+              {t("console.noByocDomains")}
             </p>
           ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t("console.colDomain")}</th>
-                    <th>{tr("Primary alias", "Địa chỉ chính")}</th>
-                    <th>{tr("Mail", "Nhận mail")}</th>
-                    <th>{tr("Sending", "Gửi mail")}</th>
-                    <th>{tr("Endpoint", "Điểm truy cập")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {domains.data!.items.map((dom) => {
-                    const customUrl = toSafeHttpsUrl(dom.customDomain);
-                    const fallbackUrl = toSafeHttpsUrl(dom.workersDevUrl);
-                    return (
-                      <tr key={dom.id}>
-                        <td>
-                          <div className="row wrap" style={{ gap: 6 }}>
-                            <b>{dom.name}</b>
-                            <span className={`pill ${statusPillTone(dom.zoneStatus)}`}>
-                              {dom.zoneStatus}
+            <div className="console-domain-list">
+              {domains.data!.items.map((dom) => {
+                const customUrl = toSafeHttpsUrl(dom.customDomain);
+                const fallbackUrl = toSafeHttpsUrl(dom.workersDevUrl);
+                const isPrimary =
+                  session?.byoc?.primaryDomain?.toLowerCase() === dom.name.toLowerCase();
+                const deliv = delivByZone[dom.cfZoneId];
+                const probeState = probeByZone[dom.cfZoneId];
+                const tlsStatus = deliv?.tlsStatus ?? dom.tlsStatus;
+                const rowBusy = Boolean(domainBusyKey?.endsWith(`:${dom.id}`));
+
+                return (
+                  <div key={dom.id} className="console-domain-item">
+                    <div className="row spread wrap" style={{ gap: 10 }}>
+                      <div className="row wrap" style={{ gap: 6, alignItems: "center" }}>
+                        <DomainBadge name={dom.name} accentColor={dom.accentColor} size="sm" />
+                        <b>{dom.name}</b>
+                        {isPrimary ? (
+                          <span className="pill accent">{t("console.primaryBadge")}</span>
+                        ) : null}
+                        <span className={`pill ${statusPillTone(dom.zoneStatus)}`}>
+                          {dom.zoneStatus}
+                        </span>
+                        <span className={`pill ${statusPillTone(dom.mailStatus)}`}>
+                          {t("console.colMail")}: {dom.mailStatus}
+                        </span>
+                        <span className={`pill ${statusPillTone(dom.sendingStatus)}`}>
+                          {t("console.colSending")}: {dom.sendingStatus}
+                        </span>
+                        {tlsStatus ? (
+                          <span className={`pill ${statusPillTone(tlsStatus)}`}>
+                            TLS: {tlsStatus}
+                          </span>
+                        ) : null}
+                        {deliv ? (
+                          <span className={`pill ${deliverabilityScoreClass(deliv.score) === "is-ok" ? "ready" : deliverabilityScoreClass(deliv.score) === "is-warn" ? "conflict" : "error"}`}>
+                            {deliv.score}/100 ({deliv.grade})
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="row wrap" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="small"
+                          disabled={rowBusy}
+                          onClick={() => void handleDiagnoseDomain(dom)}
+                        >
+                          <IconHeartPulse size={14} />
+                          <span>
+                            {domainBusyKey === `diagnose:${dom.id}`
+                              ? t("common.working")
+                              : t("console.diagnoseBtn")}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="small primary"
+                          disabled={rowBusy}
+                          onClick={() => void handleHealDomain(dom)}
+                        >
+                          <IconWrench size={14} />
+                          <span>
+                            {domainBusyKey === `heal:${dom.id}`
+                              ? t("deliverability.healing")
+                              : t("console.healDnsBtn")}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="small"
+                          disabled={rowBusy || Boolean(probeState?.loading)}
+                          onClick={() => void handleTestMailDomain(dom)}
+                        >
+                          <IconSent size={14} />
+                          <span>
+                            {probeState?.loading
+                              ? t("deliverability.probing")
+                              : t("console.testMailBtn")}
+                          </span>
+                        </button>
+                        {!isPrimary ? (
+                          <button
+                            type="button"
+                            className="ghost small"
+                            disabled={rowBusy}
+                            onClick={() => void handleSetPrimaryDomain(dom)}
+                          >
+                            {t("console.setPrimaryBtn")}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="ghost small"
+                          disabled={rowBusy}
+                          aria-label={`${t("common.remove")} ${dom.name}`}
+                          onClick={() => setRemoveDomainTarget(dom)}
+                        >
+                          <IconTrash size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="row wrap faint" style={{ gap: 12, fontSize: 12.5 }}>
+                      <span>
+                        {t("console.colPrimaryAlias")}:{" "}
+                        <code className="addr">{dom.primaryAlias ?? "—"}</code>
+                      </span>
+                      {customUrl ? (
+                        <a
+                          href={customUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="addr"
+                        >
+                          {dom.customDomain} ↗
+                        </a>
+                      ) : null}
+                      {fallbackUrl ? (
+                        <a
+                          href={fallbackUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="addr faint"
+                        >
+                          {dom.workersDevUrl} ↗
+                        </a>
+                      ) : null}
+                    </div>
+
+                    {deliv ? (
+                      <div className="stack" style={{ gap: 10, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+                        <div className="deliv-head">
+                          <div className={`deliv-score ${deliverabilityScoreClass(deliv.score)}`}>
+                            {deliv.score}
+                          </div>
+                          <div className="stack" style={{ gap: 4 }}>
+                            <div className="row wrap" style={{ gap: 6 }}>
+                              <b>{t("deliverability.title")}</b>
+                              <span className="pill accent">
+                                {t("deliverability.gradeLabel", { grade: deliv.grade })}
+                              </span>
+                              {typeof deliv.spfLookups === "number" ? (
+                                <span className={`pill ${deliv.spfLookups > 10 ? "error" : "neutral"}`}>
+                                  {t("deliverability.checkSpfLookups", { n: deliv.spfLookups })}
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="faint" style={{ fontSize: 12.5 }}>
+                              {deliv.sendingIdentity ?? deliv.domain}
                             </span>
                           </div>
-                        </td>
-                        <td className="addr">{dom.primaryAlias ?? "-"}</td>
-                        <td>
-                          <span className={`pill ${statusPillTone(dom.mailStatus)}`}>
-                            {dom.mailStatus}
-                          </span>
-                        </td>
-                        <td>
-                          <span className={`pill ${statusPillTone(dom.sendingStatus)}`}>
-                            {dom.sendingStatus}
-                          </span>
-                        </td>
-                        <td>
-                          <div className="stack" style={{ gap: 3 }}>
-                            {customUrl ? (
-                              <a
-                                href={customUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="addr"
-                              >
-                                {dom.customDomain} ↗
-                              </a>
-                            ) : null}
-                            {fallbackUrl ? (
-                              <a
-                                href={fallbackUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="addr faint"
-                                style={{ fontSize: 12 }}
-                              >
-                                {dom.workersDevUrl} ↗
-                              </a>
-                            ) : null}
-                            {!customUrl && !fallbackUrl ? <span className="faint">-</span> : null}
+                        </div>
+
+                        <div className="deliv-checks">
+                          {deliv.checks.map((chk) => (
+                            <div key={chk.id} className="deliv-check">
+                              <span className={`pill ${checkTone(chk.status)}`}>{chk.label}</span>
+                              <span className="faint" style={{ fontSize: 12.5 }}>
+                                {chk.summary}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+
+                        {deliv.driftItems.length > 0 ? (
+                          <div className="banner warn stack" style={{ gap: 4, flexDirection: "column", alignItems: "stretch" }}>
+                            <b>{t("console.driftDetected")}</b>
+                            {deliv.driftItems.map((dr) => (
+                              <div key={dr.id} style={{ fontSize: 12.5 }}>
+                                {dr.summary}
+                                {dr.recommendation ? ` — ${dr.recommendation}` : ""}
+                              </div>
+                            ))}
                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {probeState ? (
+                      <div
+                        className={`banner ${
+                          probeState.error
+                            ? "error"
+                            : probeState.result?.arrived
+                              ? "ok"
+                              : ""
+                        }`}
+                        role="status"
+                        style={{ gap: 8, flexWrap: "wrap" }}
+                      >
+                        {probeState.error ? (
+                          <span>{probeState.error}</span>
+                        ) : probeState.result?.arrived ? (
+                          <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
+                            <b>
+                              {typeof probeState.result.latencyMs === "number"
+                                ? t("onboard.probeVerifiedLatency", {
+                                    ms: probeState.result.latencyMs,
+                                    to: probeState.result.to,
+                                  })
+                                : t("deliverability.probePass", {
+                                    ms: probeState.result.latencyMs ?? 0,
+                                  })}
+                            </b>
+                            {probeState.result.authResults ? (
+                              <>
+                                <span className={`pill ${authPillTone(probeState.result.authResults.spf)}`}>
+                                  SPF: {probeState.result.authResults.spf}
+                                </span>
+                                <span className={`pill ${authPillTone(probeState.result.authResults.dkim)}`}>
+                                  DKIM: {probeState.result.authResults.dkim}
+                                </span>
+                                <span className={`pill ${authPillTone(probeState.result.authResults.dmarc)}`}>
+                                  DMARC: {probeState.result.authResults.dmarc}
+                                </span>
+                              </>
+                            ) : null}
+                            {probeState.result.cleanedUp ? (
+                              <span className="faint" style={{ fontSize: 12 }}>
+                                ({t("onboard.probeCleanedUp")})
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <span>{t("deliverability.probing")} ({probeState.result?.to ?? dom.name})</span>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
       ) : null}
 
-      <div className="card stack">
-        <div className="row spread wrap">
-          <h2 style={{ fontSize: 17 }}>{t("billing.fleetTitle")}</h2>
-          {fleet.data?.node ? (
-            <span className="pill ready">
-              {fleet.data.node.workerName} v{fleet.data.node.currentVersion ?? "—"}
-            </span>
-          ) : null}
+      <div className="card stack" style={{ gap: 12 }}>
+        <div className="row spread wrap" style={{ gap: 8 }}>
+          <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
+            <h2 style={{ fontSize: 17, margin: 0 }}>{t("billing.fleetTitle")}</h2>
+            {fleet.data?.node ? (
+              <span className="pill ready">
+                {fleet.data.node.workerName} v{fleet.data.node.currentVersion ?? "—"}
+              </span>
+            ) : null}
+            {health ? (
+              <span
+                className={`pill ${
+                  health.reachable && health.tlsOk
+                    ? "ready"
+                    : health.reachable
+                      ? "conflict"
+                      : "error"
+                }`}
+              >
+                {health.reachable && health.tlsOk
+                  ? t("fleet.healthOk")
+                  : health.reachable
+                    ? t("fleet.healthDegraded")
+                    : t("fleet.healthOffline")}
+              </span>
+            ) : null}
+          </div>
+          <div className="row wrap" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="ghost small"
+              disabled={fleetHealth.loading || busy}
+              onClick={() => fleetHealth.reload()}
+            >
+              <IconRefresh size={14} />
+              <span>{t("fleet.checkHealthBtn")}</span>
+            </button>
+            {fleet.data?.node ? (
+              <button
+                type="button"
+                className="small"
+                disabled={busy}
+                onClick={() => setConfirmRotateKey(true)}
+              >
+                <IconKey size={14} />
+                <span>{t("fleet.rotateKeyBtn")}</span>
+              </button>
+            ) : null}
+          </div>
         </div>
+
+        {health ? (
+          <div className="row wrap" style={{ gap: 6, alignItems: "center" }}>
+            <span className="faint" style={{ fontSize: 12.5 }}>{t("fleet.bindingsLabel")}:</span>
+            <span className={`pill ${health.bindings.d1 ? "ready" : "error"}`}>
+              D1: {health.bindings.d1 ? "OK" : "OFF"}
+            </span>
+            <span className={`pill ${health.bindings.r2 ? "ready" : "neutral"}`}>
+              R2: {health.bindings.r2 ? "OK" : "OFF"}
+            </span>
+            <span className={`pill ${health.bindings.ai ? "ready" : "neutral"}`}>
+              AI: {health.bindings.ai ? "OK" : "OFF"}
+            </span>
+            <span className={`pill ${health.bindings.email ? "ready" : "conflict"}`}>
+              EMAIL: {health.bindings.email ? "OK" : "OFF"}
+            </span>
+            <span className={`pill ${health.tlsOk ? "ready" : "conflict"}`}>
+              TLS: {health.tlsOk ? "OK" : "WAIT"}
+            </span>
+          </div>
+        ) : null}
+
+        {health?.updateAvailable ? (
+          <div
+            className="banner warn stack"
+            role="status"
+            style={{ gap: 8, flexDirection: "column", alignItems: "stretch" }}
+          >
+            <div className="row spread wrap" style={{ gap: 8 }}>
+              <b>
+                {t("fleet.updateBanner", {
+                  current: health.version ?? fleet.data?.node?.currentVersion ?? "—",
+                  latest: health.latestVersion,
+                })}
+              </b>
+              <button
+                type="button"
+                className="primary small"
+                disabled={busy}
+                onClick={() => void deployBundle()}
+              >
+                {busy ? t("fleet.upgrading") : t("fleet.upgradeNowBtn")}
+              </button>
+            </div>
+            {health.changelog ? (
+              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                {health.changelog}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {rotatedKey ? (
+          <div
+            className="banner ok stack"
+            role="status"
+            style={{ gap: 8, flexDirection: "column", alignItems: "stretch" }}
+          >
+            <div className="row spread wrap" style={{ gap: 8 }}>
+              <b className="row" style={{ gap: 6 }}>
+                <IconKey size={15} />
+                <span>{t("byoc.accessKeyTitle")}</span>
+              </b>
+              <div className="row wrap" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => setShowRotatedKey((v) => !v)}
+                >
+                  {showRotatedKey ? t("auth.hidePassword") : t("auth.showPassword")}
+                </button>
+                <CopyButton text={rotatedKey} small />
+              </div>
+            </div>
+            <code className="mono-box" style={{ wordBreak: "break-all" }}>
+              {showRotatedKey ? rotatedKey : "•".repeat(Math.min(32, rotatedKey.length))}
+            </code>
+            <span className="faint" style={{ fontSize: 12.5 }}>{t("byoc.accessKeyHint")}</span>
+          </div>
+        ) : null}
+
         <div className="row wrap" style={{ gap: 8 }}>
           <input
-            aria-label="Worker name"
+            aria-label={t("console.workerNameLabel")}
             value={workerName}
-            onChange={(e) => setWorkerName(e.target.value)}
+            onChange={(e) => {
+              workerNameTouchedRef.current = true;
+              setWorkerName(e.target.value);
+            }}
             placeholder="mail-vault"
             style={{ flex: "1 1 160px", maxWidth: 220 }}
           />
           <input
-            aria-label="Custom domain"
+            aria-label={t("console.customDomainLabel")}
             value={customDomain}
-            onChange={(e) => setCustomDomain(e.target.value)}
+            onChange={(e) => {
+              customDomainTouchedRef.current = true;
+              setCustomDomain(e.target.value);
+            }}
             placeholder="mail.yourdomain.com"
             style={{ flex: "1 1 220px", maxWidth: 300 }}
           />
           <button type="button" className="primary small" disabled={busy} onClick={() => void deployBundle()}>
-            {t("billing.fleetBtn")}
+            {busy ? t("fleet.upgrading") : t("billing.fleetBtn")}
           </button>
         </div>
       </div>
@@ -621,16 +1355,13 @@ function ConsoleByoc({
         }}
       >
         <summary>
-          <span>{tr("Provisioning Events", "Lịch sử cấp phát")}</span>
+          <span>{t("console.provisioningEvents")}</span>
           {eventsLoaded ? <span className="fold-n">{events.length}</span> : null}
         </summary>
         <div className="fold-body stack" style={{ gap: 10 }}>
           <div className="row spread wrap" style={{ gap: 8 }}>
             <span className="muted" style={{ fontSize: 12.5 }}>
-              {tr(
-                "Inspect MX record backups and recent Cloudflare provisioning actions.",
-                "Xem bản sao lưu bản ghi MX và các thao tác cấp phát Cloudflare gần đây.",
-              )}
+              {t("console.provisioningEventsDesc")}
             </span>
             <button
               type="button"
@@ -647,7 +1378,7 @@ function ConsoleByoc({
             <ErrorBanner message={eventsError} />
           ) : events.length === 0 ? (
             <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              {tr("No provisioning events recorded yet.", "Chưa có sự kiện cấp phát nào.")}
+              {t("console.noProvisioningEvents")}
             </p>
           ) : (
             <ul className="record-list" style={{ margin: 0 }}>
@@ -763,6 +1494,28 @@ function ConsoleByoc({
         </details>
       ) : null}
 
+      {removeDomainTarget ? (
+        <ConfirmDialog
+          title={t("console.removeDomainTitle")}
+          description={t("console.removeDomainDesc", { domain: removeDomainTarget.name })}
+          confirmLabel={t("common.remove")}
+          danger
+          onClose={() => setRemoveDomainTarget(null)}
+          onConfirm={() => void handleConfirmRemoveDomain()}
+        />
+      ) : null}
+
+      {confirmRotateKey ? (
+        <ConfirmDialog
+          title={t("fleet.rotateKeyTitle")}
+          description={t("fleet.rotateKeyDesc")}
+          confirmLabel={t("fleet.rotateKeyBtn")}
+          danger
+          onClose={() => setConfirmRotateKey(false)}
+          onConfirm={() => void handleRotateKey()}
+        />
+      ) : null}
+
       {confirmLiveRollout ? (
         <ConfirmDialog
           title={t("cloud.rolloutConfirmTitle")}
@@ -805,6 +1558,15 @@ function ConsoleBilling({
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const planRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    if (!selectedPlan) return;
+    const el = planRefs.current[selectedPlan];
+    if (el) {
+      el.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    }
+  }, [selectedPlan, plansReq.data]);
 
   useEffect(() => {
     if (returnResult === "succeeded") {
@@ -963,10 +1725,20 @@ function ConsoleBilling({
     ? [
         { label: t("billing.usageSeats"), used: b.usage.seats, limit: b.entitlements.seatsLimit },
         { label: t("billing.usageDomains"), used: b.usage.domains, limit: b.entitlements.domainsLimit },
+        {
+          label: t("billing.usageAliases"),
+          used: b.usage.aliases?.used ?? 0,
+          limit: b.usage.aliases?.limit ?? b.entitlements.aliasesLimit,
+        },
         { label: t("billing.usageSends"), used: b.usage.sendsToday, limit: b.entitlements.sendsPerDayLimit },
         { label: t("billing.usageAi"), used: b.usage.aiRequestsToday, limit: b.entitlements.aiRequestsPerDay },
       ]
     : [];
+  const noCheckoutProviders =
+    Boolean(b) &&
+    !b?.isSelfHostedExempt &&
+    !providersConfigured.dodo &&
+    !providersConfigured.sepay;
 
   return (
     <div className="page stack" style={{ gap: 20 }}>
@@ -1056,22 +1828,21 @@ function ConsoleBilling({
         <div className="card stack" style={{ gap: 12 }}>
           <h2 style={{ fontSize: 16, margin: 0 }}>{t("billing.usageTitle")}</h2>
           <div className="usage-grid">
-            {usageRows.map((u) => {
-              const pct = u.limit > 0 ? Math.min(100, Math.round((u.used / u.limit) * 100)) : 0;
-              const tone = pct >= 100 ? "is-full" : pct >= 80 ? "is-warn" : "";
-              return (
-                <div key={u.label} className="usage-item">
-                  <div className="row spread" style={{ fontSize: 13 }}>
-                    <span className="muted">{u.label}</span>
-                    <b>{u.used} / {u.limit}</b>
-                  </div>
-                  <div className="usage-meter">
-                    <div className={`usage-bar ${tone}`} style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-              );
-            })}
+            {usageRows.map((u) => (
+              <ProgressBar key={u.label} label={u.label} value={u.used} limit={u.limit} />
+            ))}
           </div>
+        </div>
+      ) : null}
+
+      {noCheckoutProviders ? (
+        <div
+          className="banner warn stack"
+          role="status"
+          style={{ gap: 4, flexDirection: "column", alignItems: "stretch" }}
+        >
+          <b>{t("billing.noProvidersTitle")}</b>
+          <span style={{ fontSize: 13 }}>{t("billing.noProvidersDesc")}</span>
         </div>
       ) : null}
 
@@ -1081,39 +1852,45 @@ function ConsoleBilling({
           const isSelected = selectedPlan === p.tier && !isCurrent;
           const isPopular = p.tier === "PRO";
           return (
-            <PricingCard
+            <div
               key={p.tier}
-              plan={p}
-              variant="console"
-              isPopular={isPopular}
-              isCurrent={isCurrent}
-              isSelected={isSelected}
+              ref={(el) => {
+                planRefs.current[p.tier] = el;
+              }}
+              style={{ display: "flex", flexDirection: "column" }}
             >
-
-              {p.tier !== "FREE" ? (
-                <div className="stack" style={{ gap: 6, marginTop: "auto" }}>
-                  <button
-                    type="button"
-                    className="small primary block"
-                    disabled={busy || isCurrent || !providersConfigured.dodo}
-                    title={!providersConfigured.dodo ? t("billing.dodoUnavailable") : undefined}
-                    onClick={() => void startCheckout(p.tier as "PRO" | "TEAM" | "AGENCY", "dodo")}
-                  >
-                    {hasActiveDodoSub ? t("billing.switchPlanDodo") : t("billing.upgradeDodo")}
-                  </button>
-                  {providersConfigured.sepay ? (
+              <PricingCard
+                plan={p}
+                variant="console"
+                isPopular={isPopular}
+                isCurrent={isCurrent}
+                isSelected={isSelected}
+              >
+                {p.tier !== "FREE" ? (
+                  <div className="billing-cta-group" style={{ marginTop: "auto" }}>
                     <button
                       type="button"
-                      className="small block"
-                      disabled={busy || isCurrent}
-                      onClick={() => void startCheckout(p.tier as "PRO" | "TEAM" | "AGENCY", "sepay")}
+                      className="small primary block"
+                      disabled={busy || isCurrent || !providersConfigured.dodo}
+                      title={!providersConfigured.dodo ? t("billing.dodoUnavailable") : undefined}
+                      onClick={() => void startCheckout(p.tier as "PRO" | "TEAM" | "AGENCY", "dodo")}
                     >
-                      {t("billing.upgradeSepayShort")}
+                      {hasActiveDodoSub ? t("billing.switchPlanDodo") : t("billing.upgradeDodo")}
                     </button>
-                  ) : null}
-                </div>
-              ) : null}
-            </PricingCard>
+                    {providersConfigured.sepay ? (
+                      <button
+                        type="button"
+                        className="small block"
+                        disabled={busy || isCurrent}
+                        onClick={() => void startCheckout(p.tier as "PRO" | "TEAM" | "AGENCY", "sepay")}
+                      >
+                        {t("billing.upgradeSepayShort")}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </PricingCard>
+            </div>
           );
         })}
       </div>
@@ -1262,30 +2039,46 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
   const [name, setName] = useState("");
   const [role, setRole] = useState<"admin" | "member">("member");
   const [busy, setBusy] = useState(false);
+  const [resendingId, setResendingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [errObj, setErrObj] = useState<unknown>(null);
+  const [freshInvite, setFreshInvite] = useState<{
+    email: string;
+    inviteUrl: string;
+    expiresAt?: string;
+  } | null>(null);
   const [removeTarget, setRemoveTarget] = useState<{ userId: string; email: string } | null>(null);
 
   const callerRole = members.data?.workspace.role ?? session?.workspace?.role ?? "member";
   const canManage = callerRole === "owner" || callerRole === "admin";
   const selfUserId = session?.user?.id ?? null;
   const seats = members.data?.seats;
+  const seatsFull = Boolean(seats && seats.used >= seats.limit);
   const invitations = members.data?.invitations ?? [];
+  const activeLang: "en" | "vi" = lang() === "vi" ? "vi" : "en";
 
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault();
     if (!email.trim() || !canManage) return;
     setBusy(true);
-    setErr(null);
+    setErrObj(null);
     setNotice(null);
     try {
       const added = await api.inviteWorkspaceMember({
         email: email.trim(),
         displayName: name.trim() || undefined,
         role,
+        lang: activeLang,
       });
       setEmail("");
       setName("");
+      if (added.inviteUrl) {
+        setFreshInvite({
+          email: added.email,
+          inviteUrl: added.inviteUrl,
+          expiresAt: added.expiresAt,
+        });
+      }
       setNotice(
         added.emailSent === false
           ? t("console.inviteCreatedNoMail", { email: added.email, role: added.role })
@@ -1293,22 +2086,44 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
       );
       members.reload();
     } catch (e2) {
-      setErr(e2 instanceof ApiClientError ? e2.message : t("common.error"));
+      setErrObj(e2);
     } finally {
       setBusy(false);
     }
   }
 
+  async function handleResendInvite(invitationId: string) {
+    setResendingId(invitationId);
+    setErrObj(null);
+    setNotice(null);
+    try {
+      const resent = await api.resendWorkspaceInvitation(invitationId, activeLang);
+      if (resent.inviteUrl) {
+        setFreshInvite({
+          email: resent.email,
+          inviteUrl: resent.inviteUrl,
+          expiresAt: resent.expiresAt,
+        });
+      }
+      setNotice(t("team.inviteResent", { email: resent.email }));
+      members.reload();
+    } catch (e2) {
+      setErrObj(e2);
+    } finally {
+      setResendingId(null);
+    }
+  }
+
   async function handleRevokeInvite(invitationId: string) {
     setBusy(true);
-    setErr(null);
+    setErrObj(null);
     setNotice(null);
     try {
       await api.revokeWorkspaceInvitation(invitationId);
       setNotice(t("console.inviteRevoked"));
       members.reload();
     } catch (e2) {
-      setErr(e2 instanceof ApiClientError ? e2.message : t("common.error"));
+      setErrObj(e2);
     } finally {
       setBusy(false);
     }
@@ -1316,14 +2131,14 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
 
   async function handleRoleChange(userId: string, memberEmail: string, nextRole: WorkspaceRole) {
     setBusy(true);
-    setErr(null);
+    setErrObj(null);
     setNotice(null);
     try {
       await api.updateWorkspaceMemberRole(userId, nextRole);
       setNotice(t("console.memberRoleUpdated", { email: memberEmail, role: nextRole }));
       members.reload();
     } catch (e2) {
-      setErr(e2 instanceof ApiClientError ? e2.message : t("common.error"));
+      setErrObj(e2);
     } finally {
       setBusy(false);
     }
@@ -1334,14 +2149,14 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
     const target = removeTarget;
     setRemoveTarget(null);
     setBusy(true);
-    setErr(null);
+    setErrObj(null);
     setNotice(null);
     try {
       await api.removeWorkspaceMember(target.userId);
       setNotice(t("console.memberRemoved", { email: target.email }));
       members.reload();
     } catch (e2) {
-      setErr(e2 instanceof ApiClientError ? e2.message : t("common.error"));
+      setErrObj(e2);
     } finally {
       setBusy(false);
     }
@@ -1355,14 +2170,49 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
           <p>{t("cloud.teamIntro")}</p>
         </div>
         {seats ? (
-          <span className={`pill ${seats.used >= seats.limit ? "conflict" : "ready"}`}>
+          <span className={`pill ${seatsFull ? "conflict" : "ready"}`}>
             {t("console.seatsCounter", { used: seats.used, limit: seats.limit })}
           </span>
         ) : null}
       </div>
 
-      {notice ? <div className="banner ok">{notice}</div> : null}
-      {err ? <ErrorBanner message={err} /> : null}
+      {notice ? <div className="banner ok" role="status">{notice}</div> : null}
+      {errObj ? <EntitlementErrorBanner error={errObj} /> : null}
+
+      {seatsFull && seats ? (
+        <div
+          className="banner warn row spread wrap"
+          role="status"
+          style={{ gap: 10 }}
+        >
+          <div className="stack" style={{ gap: 2 }}>
+            <b>{t("team.seatsFullTitle", { used: seats.used, limit: seats.limit })}</b>
+            <span style={{ fontSize: 13 }}>{t("team.seatsFullDesc")}</span>
+          </div>
+          <Link to="/console/billing?plan=TEAM" className="btn primary small">
+            {t("billing.upgradeQuotaCta")}
+          </Link>
+        </div>
+      ) : null}
+
+      {freshInvite ? (
+        <div
+          className="banner ok stack"
+          role="status"
+          style={{ gap: 8, flexDirection: "column", alignItems: "stretch" }}
+        >
+          <div className="row spread wrap" style={{ gap: 8 }}>
+            <b>{t("team.inviteLinkCalloutTitle", { email: freshInvite.email })}</b>
+            <CopyButton text={freshInvite.inviteUrl} label={t("team.copyInvite")} small />
+          </div>
+          <code className="mono-box" style={{ wordBreak: "break-all" }}>
+            {freshInvite.inviteUrl}
+          </code>
+          <span className="faint" style={{ fontSize: 12.5 }}>
+            {t("team.inviteLinkCalloutDesc")}
+          </span>
+        </div>
+      ) : null}
 
       <div className="card stack">
         {canManage ? (
@@ -1492,14 +2342,24 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
                     <td><span className="pill neutral">{inv.role}</span></td>
                     <td className="faint">{t("billing.expiresAt", { at: relativeTime(inv.expiresAt) })}</td>
                     <td>
-                      <button
-                        type="button"
-                        className="ghost small"
-                        disabled={busy}
-                        onClick={() => void handleRevokeInvite(inv.id)}
-                      >
-                        {t("console.revokeInvite")}
-                      </button>
+                      <div className="row wrap" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="small"
+                          disabled={busy || resendingId === inv.id}
+                          onClick={() => void handleResendInvite(inv.id)}
+                        >
+                          {resendingId === inv.id ? t("common.working") : t("team.resendInvite")}
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost small"
+                          disabled={busy || resendingId === inv.id}
+                          onClick={() => void handleRevokeInvite(inv.id)}
+                        >
+                          {t("console.revokeInvite")}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1985,7 +2845,7 @@ export function Console({
                   <p>{t("console.tileAiDesc")}</p>
                 </div>
               </div>
-              <AiEngineCard />
+              <AiEngineCard session={session} />
             </div>
           ) : section === "security" ? (
             <ConsoleSecurity

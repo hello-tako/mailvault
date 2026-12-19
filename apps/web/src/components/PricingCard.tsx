@@ -1,12 +1,17 @@
 import type { ReactNode } from "react";
 import type { PlanEntitlements } from "@mailvault/shared/constants";
 import { formatVnd } from "../lib/format";
-import { t } from "../lib/i18n";
+import { lang, t } from "../lib/i18n";
+import { IconCheck } from "./Icons";
 
 export interface PricingCardProps {
   plan: PlanEntitlements;
   /** Compact heading/spacing for the in-console billing grid. */
   variant?: "marketing" | "console";
+  /** Display currency emphasis; secondary currency is always shown beneath. */
+  currency?: "USD" | "VND";
+  /** Short positioning subtitle rendered on the public pricing grid. */
+  tagline?: string;
   isPopular?: boolean;
   isCurrent?: boolean;
   isSelected?: boolean;
@@ -15,10 +20,29 @@ export interface PricingCardProps {
   children?: ReactNode;
 }
 
+function FeatureRow({ included, label }: { included: boolean; label: string }) {
+  return (
+    <li className={included ? "pricing-feat-item" : "pricing-feat-item is-muted"}>
+      {included ? (
+        <span className="pricing-feat-icon is-ok" aria-hidden="true">
+          <IconCheck size={13} />
+        </span>
+      ) : (
+        <span className="pricing-feat-icon is-off" aria-hidden="true">
+          <span className="pricing-feat-dash" />
+        </span>
+      )}
+      <span>{label}</span>
+    </li>
+  );
+}
+
 /** Shared plan card for both the public `/pricing` page and `/console/billing`. */
 export function PricingCard({
   plan,
   variant = "marketing",
+  currency = "USD",
+  tagline,
   isPopular = false,
   isCurrent = false,
   isSelected = false,
@@ -26,6 +50,7 @@ export function PricingCard({
   children,
 }: PricingCardProps) {
   const isConsole = variant === "console";
+  const isVi = lang() === "vi";
   const resolvedBadge =
     badge !== undefined
       ? badge
@@ -39,6 +64,7 @@ export function PricingCard({
 
   const className = [
     "pricing-card",
+    isConsole ? "is-console" : "",
     isCurrent ? "is-current" : "",
     isSelected ? "is-selected" : "",
     isPopular && !isSelected ? "is-popular" : "",
@@ -46,7 +72,11 @@ export function PricingCard({
     .filter(Boolean)
     .join(" ");
 
-  const subFontSize = isConsole ? 12.5 : 13;
+  const freeSubLabel = isConsole
+    ? "\u00A0"
+    : isVi
+      ? "Chạy trực tiếp trên Cloudflare Free"
+      : "Runs directly on Cloudflare Free";
 
   return (
     <article className={className}>
@@ -57,24 +87,45 @@ export function PricingCard({
         </div>
       ) : (
         <div className="pricing-head">
-          {resolvedBadge}
+          <div className="pricing-head-top">
+            <span className="pricing-tier-code">{plan.tier}</span>
+            {resolvedBadge}
+          </div>
           <h2>{plan.name}</h2>
+          {tagline ? <p className="pricing-tagline">{tagline}</p> : null}
         </div>
       )}
 
       <div className="pricing-price">
         {plan.priceUsdMonthly === 0 ? (
           <>
-            <strong style={isConsole ? undefined : { fontSize: 22 }}>{t("cloud.freePrice")}</strong>
-            <div className="faint" style={{ width: "100%", fontSize: subFontSize }} aria-hidden="true">
-              &nbsp;
+            <div className="pricing-price-main">
+              <strong className="pricing-amount pricing-amount--free">{t("cloud.freePrice")}</strong>
+            </div>
+            <div className="pricing-price-sub" aria-hidden={isConsole || undefined}>
+              {freeSubLabel}
+            </div>
+          </>
+        ) : currency === "VND" ? (
+          <>
+            <div className="pricing-price-main">
+              <strong className="pricing-amount pricing-amount--vnd">
+                {formatVnd(plan.priceVndMonthly)}
+              </strong>
+              <span className="pricing-period">{t("cloud.perMonth")}</span>
+            </div>
+            <div className="pricing-price-sub">
+              ${plan.priceUsdMonthly}
+              {t("cloud.perMonth")}
             </div>
           </>
         ) : (
           <>
-            <strong>${plan.priceUsdMonthly}</strong>
-            <span className="faint">{t("cloud.perMonth")}</span>
-            <div className="faint" style={{ width: "100%", fontSize: subFontSize }}>
+            <div className="pricing-price-main">
+              <strong className="pricing-amount">${plan.priceUsdMonthly}</strong>
+              <span className="pricing-period">{t("cloud.perMonth")}</span>
+            </div>
+            <div className="pricing-price-sub">
               {formatVnd(plan.priceVndMonthly)}
               {t("cloud.perMonth")}
             </div>
@@ -83,17 +134,13 @@ export function PricingCard({
       </div>
 
       <ul className="pricing-features">
-        <li>✓ {t("cloud.featureSeats", { n: plan.seatsLimit })}</li>
-        <li>✓ {t("cloud.featureDomains", { n: plan.domainsLimit })}</li>
-        <li>✓ {t("cloud.featureAliases", { n: plan.aliasesLimit })}</li>
-        <li>✓ {t("cloud.featureSends", { n: plan.sendsPerDayLimit })}</li>
-        <li>✓ {t("cloud.featureAi", { n: plan.aiRequestsPerDay })}</li>
-        <li className={plan.byocFleetAutoUpdate ? "" : "faint"}>
-          {plan.byocFleetAutoUpdate ? "✓" : "—"} {t("cloud.featureFleet")}
-        </li>
-        <li className={plan.sharedInbox ? "" : "faint"}>
-          {plan.sharedInbox ? "✓" : "—"} {t("cloud.featureShared")}
-        </li>
+        <FeatureRow included label={t("cloud.featureSeats", { n: plan.seatsLimit })} />
+        <FeatureRow included label={t("cloud.featureDomains", { n: plan.domainsLimit })} />
+        <FeatureRow included label={t("cloud.featureAliases", { n: plan.aliasesLimit })} />
+        <FeatureRow included label={t("cloud.featureSends", { n: plan.sendsPerDayLimit })} />
+        <FeatureRow included label={t("cloud.featureAi", { n: plan.aiRequestsPerDay })} />
+        <FeatureRow included={plan.byocFleetAutoUpdate} label={t("cloud.featureFleet")} />
+        <FeatureRow included={plan.sharedInbox} label={t("cloud.featureShared")} />
       </ul>
 
       {children}

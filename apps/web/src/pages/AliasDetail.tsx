@@ -116,7 +116,7 @@ export function AliasDetail({ id }: { id: string }) {
                 </h1>
                 <div className="addr muted">{a.address}</div>
                 <div className="faint" style={{ fontSize: 12, marginTop: 6 }}>
-                  {t(a.status === "ACTIVE" ? "alias.receiving" : "alias.notReceiving")} · {a.domainName} ·{" "}
+                  {t(a.status === "ACTIVE" ? "alias.receiving" : "alias.notReceiving")} / {a.domainName} /{" "}
                   {t("common.created", { at: relativeTime(a.createdAt) })}
                 </div>
               </div>
@@ -196,7 +196,7 @@ export function AliasDetail({ id }: { id: string }) {
               id={`${fieldId}-signature`}
               className="search mono"
               rows={4}
-              style={{ width: "100%", resize: "vertical", fontSize: 12 }}
+              style={{ width: "100%", resize: "vertical" }}
               placeholder={t("alias.signaturePlaceholder")}
               value={signatureHtml}
               maxLength={4000}

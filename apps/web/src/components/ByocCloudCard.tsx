@@ -8,8 +8,8 @@ import type {
 import { api, ApiClientError } from "../lib/api";
 import { t, useLang } from "../lib/i18n";
 import { useAsync } from "../lib/useAsync";
-import { IconCheckCircle, IconCloud, IconEye, IconEyeOff, IconSparkles } from "./Icons";
-import { ConfirmDialog, CopyButton, ErrorBanner, Loading } from "./ui";
+import { IconCheckCircle, IconCloud, IconEye, IconEyeOff, IconKey, IconSparkles } from "./Icons";
+import { ConfirmDialog, CopyButton, EntitlementErrorBanner, ErrorBanner, Loading } from "./ui";
 
 type Banner = { tone: "ok" | "warn" | "error"; text: string } | null;
 
@@ -79,8 +79,11 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
   const [provisionDomain, setProvisionDomain] = useState(true);
   const [steps, setSteps] = useState<ByocProvisionStep[] | null>(null);
   const [expressResult, setExpressResult] = useState<ByocExpressSetupResult | null>(null);
+  const [oneTimeAccessKey, setOneTimeAccessKey] = useState<string | null>(null);
+  const [showAccessKey, setShowAccessKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
+  const [actionError, setActionError] = useState<unknown>(null);
   const [connectMissing, setConnectMissing] = useState<string[]>([]);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
@@ -108,8 +111,12 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
     if (!cleanToken && !byoc?.hasStoredToken) return;
     setBusy(true);
     setBanner(null);
+    setActionError(null);
     setSteps(null);
     setExpressResult(null);
+    setOneTimeAccessKey(null);
+    setShowAccessKey(false);
+    const startedAt = Date.now();
     try {
       const res = await api.cloudflareExpressSetup({
         ...(cleanToken ? { apiToken: cleanToken } : {}),
@@ -120,26 +127,67 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         workerName: "mail-vault",
         attachCustomDomain: true,
         sendTestEmail: true,
+        resumable: true,
+        lang: activeLang === "vi" ? "vi" : "en",
       });
       const actualMode = res.storageMode ?? storageMode;
       if (actualMode === "MANAGED") {
         setApiToken("");
       }
+      let finalResult: ByocExpressSetupResult = res;
       setExpressResult(res);
       setSteps(res.steps);
+      const initialKey =
+        res.oneTimeAccessKey ??
+        (typeof res.resources?.oneTimeAccessKey === "string" ? res.resources.oneTimeAccessKey : null);
+      if (initialKey) setOneTimeAccessKey(initialKey);
+
+      if (res.status === "RUNNING" && res.deploymentId) {
+        const ephemeralToken = actualMode === "EPHEMERAL" && cleanToken ? cleanToken : undefined;
+        for (let i = 0; i < 40; i++) {
+          const stepRes = await api.cloudflareRunDeploymentStep(
+            res.deploymentId,
+            ephemeralToken ? { apiToken: ephemeralToken } : {},
+          );
+          setSteps(stepRes.steps);
+          const stepKey =
+            stepRes.result?.oneTimeAccessKey ??
+            (typeof stepRes.resources?.oneTimeAccessKey === "string"
+              ? stepRes.resources.oneTimeAccessKey
+              : null);
+          if (stepKey) setOneTimeAccessKey(stepKey);
+          if (stepRes.result) {
+            finalResult = stepRes.result;
+            setExpressResult(stepRes.result);
+          } else {
+            finalResult = {
+              ...finalResult,
+              status: stepRes.status,
+              steps: stepRes.steps,
+              resources: stepRes.resources,
+              durationMs: Date.now() - startedAt,
+            };
+          }
+          if (stepRes.done) break;
+        }
+      }
+
+      const elapsedSec = Math.max(1, Math.round((finalResult.durationMs || Date.now() - startedAt) / 1000));
       setBanner({
-        tone: res.status === "FAILED" ? "error" : res.status === "PARTIAL" ? "warn" : "ok",
+        tone:
+          finalResult.status === "FAILED"
+            ? "error"
+            : finalResult.status === "PARTIAL"
+              ? "warn"
+              : "ok",
         text: t("byoc.expressDone", {
-          status: res.status,
-          sec: Math.max(1, Math.round(res.durationMs / 1000)),
+          status: finalResult.status,
+          sec: elapsedSec,
         }),
       });
       reloadSession();
     } catch (err) {
-      setBanner({
-        tone: "error",
-        text: err instanceof ApiClientError ? err.message : t("common.error"),
-      });
+      setActionError(err);
     } finally {
       setBusy(false);
     }
@@ -149,6 +197,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
     if (!apiToken.trim()) return;
     setBusy(true);
     setBanner(null);
+    setActionError(null);
     setConnectMissing([]);
     try {
       const summary = await api.cloudflareConnect({
@@ -186,10 +235,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
       });
       reloadSession();
     } catch (err) {
-      setBanner({
-        tone: "error",
-        text: err instanceof ApiClientError ? err.message : t("common.error"),
-      });
+      setActionError(err);
     } finally {
       setBusy(false);
     }
@@ -200,10 +246,12 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
     setBusy(true);
     setDisconnectError(null);
     setBanner(null);
+    setActionError(null);
     try {
       await api.cloudflareDisconnect();
       setSteps(null);
       setExpressResult(null);
+      setOneTimeAccessKey(null);
       setConnectMissing([]);
       setConfirmDisconnect(false);
       setDisconnectError(null);
@@ -219,6 +267,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
   async function handleProvision() {
     setBusy(true);
     setBanner(null);
+    setActionError(null);
     setSteps(null);
     try {
       const report = await api.cloudflareProvision({
@@ -231,16 +280,18 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         allowTakeover: false,
       });
       setSteps(report.steps);
+      const resKey =
+        typeof report.resources?.oneTimeAccessKey === "string"
+          ? report.resources.oneTimeAccessKey
+          : null;
+      if (resKey) setOneTimeAccessKey(resKey);
       setBanner({
         tone: report.status === "FAILED" ? "error" : "ok",
         text: t("byoc.provisionDone", { status: report.status }),
       });
       reloadSession();
     } catch (err) {
-      setBanner({
-        tone: "error",
-        text: err instanceof ApiClientError ? err.message : t("common.error"),
-      });
+      setActionError(err);
     } finally {
       setBusy(false);
     }
@@ -328,6 +379,37 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
               </a>
             ) : null}
           </div>
+        </div>
+      ) : null}
+
+      {oneTimeAccessKey ? (
+        <div
+          className="banner stack"
+          role="status"
+          style={{ gap: 8, marginBottom: 14, flexDirection: "column", alignItems: "stretch" }}
+        >
+          <div className="row spread wrap" style={{ gap: 8 }}>
+            <b className="row" style={{ gap: 6 }}>
+              <IconKey size={15} />
+              <span>{t("byoc.accessKeyTitle")}</span>
+            </b>
+            <div className="row wrap" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => setShowAccessKey((v) => !v)}
+              >
+                {showAccessKey ? t("auth.hidePassword") : t("auth.showPassword")}
+              </button>
+              <CopyButton text={oneTimeAccessKey} small />
+            </div>
+          </div>
+          <code className="mono-box" style={{ wordBreak: "break-all" }}>
+            {showAccessKey ? oneTimeAccessKey : "•".repeat(Math.min(32, oneTimeAccessKey.length))}
+          </code>
+          <span className="faint" style={{ fontSize: 12.5 }}>
+            {t("byoc.accessKeyHint")}
+          </span>
         </div>
       ) : null}
 
@@ -657,6 +739,12 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         </div>
       </details>
 
+      {actionError ? (
+        <div style={{ marginTop: 12 }}>
+          <EntitlementErrorBanner error={actionError} />
+        </div>
+      ) : null}
+
       {banner ? (
         <div
           className={`banner ${banner.tone}`}
@@ -669,14 +757,11 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
 
       {confirmDisconnect ? (
         <ConfirmDialog
-          title={`${t("byoc.disconnectBtn")} Cloudflare?`}
+          title={t("byoc.disconnectTitle")}
           confirmLabel={t("byoc.disconnectBtn")}
           description={
             <>
-              <div>
-                Remove the stored Cloudflare API connection from this workspace? Your Cloudflare
-                account resources (D1, R2, Worker, and DNS) will not be deleted.
-              </div>
+              <div>{t("byoc.disconnectBody")}</div>
               {disconnectError ? (
                 <div style={{ marginTop: 10 }}>
                   <ErrorBanner message={disconnectError} />

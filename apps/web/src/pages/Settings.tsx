@@ -281,7 +281,7 @@ function NotificationsCard() {
  * All workspace admin (BYOC, Billing, AI, Team, Security, Domains, Aliases) lives in `/console`.
  */
 export function Settings() {
-  const { data: session } = useAsync(() => api.saasSession(), []);
+  const { data: session, error: sessionError } = useAsync(() => api.saasSession(), []);
   const controlPlaneOnly = Boolean(session?.controlPlaneOnly);
 
   return (
@@ -297,6 +297,7 @@ export function Settings() {
           </Link>
         </div>
 
+        {sessionError ? <ErrorBanner message={sessionError} /> : null}
         <AppearanceCard controlPlaneOnly={controlPlaneOnly} />
         {session && !controlPlaneOnly ? <NotificationsCard /> : null}
       </div>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { AiGenerationMode } from "@mailvault/shared";
+import type { AiGenerationMode, FleetNodeHealthResult, SaasSessionView } from "@mailvault/shared";
 import { api, ApiClientError } from "../lib/api";
 import { t } from "../lib/i18n";
 import { useAsync } from "../lib/useAsync";
@@ -14,8 +14,15 @@ type ProbeReport = {
   typesafeJev: { ok: boolean; configured: boolean; model: string; latencyMs: number; detail: string };
 };
 
-export function AiEngineCard() {
+export function AiEngineCard({ session }: { session?: SaasSessionView | null } = {}) {
   const { data, loading, error, reload } = useAsync(() => api.aiStatus(), []);
+  const isByocScope = Boolean(
+    session?.controlPlaneOnly || session?.workspace?.mode === "BYOC",
+  );
+  const fleetHealth = useAsync<FleetNodeHealthResult | null>(
+    () => (isByocScope && session?.byoc?.connected ? api.fleetHealth() : Promise.resolve(null)),
+    [isByocScope, session?.byoc?.connected],
+  );
   const [generationMode, setGenerationMode] = useState<AiGenerationMode>("parallel");
   const [fptBaseUrl, setFptBaseUrl] = useState("https://token-api.fpt.ai/v1");
   const [fptModel, setFptModel] = useState("DeepSeek-V4.1-Flash-1214");
@@ -114,6 +121,32 @@ export function AiEngineCard() {
         {t("ai.cardIntro")}
       </p>
 
+      {isByocScope ? (
+        <div
+          className="banner stack"
+          role="status"
+          style={{ gap: 6, marginBottom: 12, flexDirection: "column", alignItems: "stretch" }}
+        >
+          <div className="row spread wrap" style={{ gap: 8 }}>
+            <b>{t("ai.byocScopeTitle")}</b>
+            {session?.byoc?.connected ? (
+              fleetHealth.loading && !fleetHealth.data ? (
+                <span className="pill neutral">{t("common.loading")}</span>
+              ) : fleetHealth.data?.reachable ? (
+                <span className={`pill ${fleetHealth.data.bindings.ai ? "ready" : "neutral"}`}>
+                  {fleetHealth.data.bindings.ai
+                    ? t("ai.sovereignBindingOk")
+                    : t("ai.sovereignBindingOff")}
+                </span>
+              ) : (
+                <span className="pill conflict">{t("ai.sovereignBindingOffline")}</span>
+              )
+            ) : null}
+          </div>
+          <span style={{ fontSize: 13 }}>{t("ai.byocScopeDesc")}</span>
+        </div>
+      ) : null}
+
       {loading && !data ? (
         <Loading />
       ) : error && !data ? (
@@ -135,13 +168,13 @@ export function AiEngineCard() {
 
       <div className="row wrap" style={{ gap: 8, marginBottom: 12 }}>
         <span className={`pill ${data?.workersAiAvailable ? "ready" : "neutral"}`}>
-          Workers AI: {data?.workersAiAvailable ? "OK" : "Off"}
+          Workers AI: {data?.workersAiAvailable ? t("ai.statusOk") : t("ai.statusOff")}
         </span>
         <span className={`pill ${data?.fptConfigured ? "ready" : "neutral"}`}>
-          FPT AI Factory: {data?.fptConfigured ? (data.fptKeyHint ?? "Configured") : "Unset"}
+          FPT AI Factory: {data?.fptConfigured ? (data.fptKeyHint ?? t("ai.statusConfigured")) : t("ai.statusUnset")}
         </span>
         <span className={`pill ${data?.typesafeConfigured ? "ready" : "accent"}`}>
-          TypeSafe Jev: {data?.typesafeConfigured ? (data.typesafeKeyHint ?? "Configured") : "Calibrated Fallback"}
+          TypeSafe Jev: {data?.typesafeConfigured ? (data.typesafeKeyHint ?? t("ai.statusConfigured")) : t("ai.statusFallback")}
         </span>
       </div>
 
@@ -214,10 +247,10 @@ export function AiEngineCard() {
                 type="button"
                 className="ghost small"
                 disabled={busy}
-                aria-label={`Clear ${t("ai.fptKeyLabel")}`}
+                aria-label={t("ai.clearKeyAria", { label: t("ai.fptKeyLabel") })}
                 onClick={() => void clearKey("fpt")}
               >
-                Clear
+                {t("ai.clearKeyBtn")}
               </button>
             ) : null}
           </div>
@@ -289,10 +322,10 @@ export function AiEngineCard() {
                   type="button"
                   className="ghost small"
                   disabled={busy}
-                  aria-label={`Clear ${t("ai.jevKeyLabel")}`}
+                  aria-label={t("ai.clearKeyAria", { label: t("ai.jevKeyLabel") })}
                   onClick={() => void clearKey("typesafe")}
                 >
-                  Clear
+                  {t("ai.clearKeyBtn")}
                 </button>
               ) : null}
             </div>
@@ -311,7 +344,7 @@ export function AiEngineCard() {
           ).map(([label, item]) => (
             <li key={label}>
               <span className={`pill ${item.ok ? "ready" : item.configured ? "error" : "neutral"}`}>
-                {item.ok ? "OK" : item.configured ? "ERR" : "OFF"}
+                {item.ok ? t("ai.statusOk") : item.configured ? t("ai.statusErr") : t("ai.statusOff")}
               </span>
               <b>{label}</b>
               <span className="addr faint">

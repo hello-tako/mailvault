@@ -20,9 +20,11 @@ import type {
   ByocCreateZoneInput,
   ByocCreateZoneResult,
   ByocDeploymentView,
+  ByocDeliverabilityResult,
   ByocDomainSummary,
   ByocExpressSetupInput,
   ByocExpressSetupResult,
+  ByocHealResult,
   ByocInternalNote,
   ByocMailboxAlias,
   ByocMailboxCounts,
@@ -34,6 +36,7 @@ import type {
   ByocPatchMessageInput,
   ByocPreflightInput,
   ByocPreflightResult,
+  ByocProbeInput,
   ByocProbeResult,
   ByocProvisionInput,
   ByocProvisionStep,
@@ -59,8 +62,10 @@ import type {
   DriftReport,
   FleetDeployInput,
   FleetNode,
+  FleetNodeHealthResult,
   FleetRelease,
   FleetRolloutInput,
+  FleetRotateKeyInput,
   FollowUpNudgeReason,
   Health,
   ImportDmarcXmlInput,
@@ -77,6 +82,8 @@ import type {
   MessageLabelsPatch,
   MessageListQuery,
   MessageCounters,
+  OwnerDomainHealResult,
+  OwnerProbeCheckResult,
   Paginated,
   Passkey,
   PgpKeyRecord,
@@ -117,6 +124,7 @@ import type {
   UpsertContactInput,
   SaasSessionItem,
   WorkspaceBillingSummary,
+  WorkspaceInvitationPreview,
   WorkspaceInvitationView,
   WorkspaceInviteMemberInput,
   WorkspaceListItem,
@@ -264,6 +272,7 @@ function qs(params: Record<string, string | number | boolean | undefined | null>
 
 export const api = {
   health: () => request<Health>("/health"),
+  opsStatus: () => request<OpsStatusSnapshot>("/ops/status"),
   dashboard: () => request<DashboardStats>("/dashboard"),
 
   listDomains: () => request<{ items: Domain[] }>("/domains"),
@@ -292,13 +301,22 @@ export const api = {
 
   /** Send a probe letter to a fresh alias on this domain (W4/A8). */
   sendSetupProbe: (zoneId: string) =>
-    request<{ probeAddress: string; aliasId: string; sentAt: string }>(
+    request<{ probeAddress: string; aliasId: string; sentFrom?: string; selfTest?: boolean; sentAt: string }>(
       `/domains/${encodeURIComponent(zoneId)}/probe`,
       mutation({}),
     ),
   setupProbeStatus: (zoneId: string, aliasId: string) =>
-    request<{ arrived: boolean; messageId?: string }>(
+    request<OwnerProbeCheckResult>(
       `/domains/${encodeURIComponent(zoneId)}/probe?aliasId=${encodeURIComponent(aliasId)}`,
+    ),
+  domainDeliverability: (idOrZoneId: string) =>
+    request<OwnerDomainHealResult["deliverability"]>(
+      `/domains/${encodeURIComponent(idOrZoneId)}/deliverability`,
+    ),
+  domainHeal: (zoneId: string, opts: { allowTakeover?: boolean } = {}) =>
+    request<OwnerDomainHealResult>(
+      `/domains/${encodeURIComponent(zoneId)}/heal`,
+      mutation(opts),
     ),
 
   /** The Mail Setup wizard's one-read diagnosis (W1): read-only, ordered next steps. */
@@ -512,6 +530,15 @@ export const api = {
     request<{ node: FleetNode | null; releases: FleetRelease[]; fleetNodes: FleetNode[] }>(
       "/fleet/status",
     ),
+  fleetHealth: () => request<FleetNodeHealthResult>("/saas/fleet/health"),
+  fleetRotateKey: (input: Partial<FleetRotateKeyInput> = {}) =>
+    request<{
+      rotated: boolean;
+      workerName: string;
+      version: string;
+      oneTimeAccessKey: string;
+      node: FleetNode;
+    }>("/saas/fleet/rotate-key", mutation(input)),
   fleetPublishRelease: (input: PublishFleetReleaseInput) =>
     request<FleetRelease>("/fleet/releases", mutation(input)),
   fleetDeploy: (input: Partial<FleetDeployInput>) =>
@@ -718,8 +745,8 @@ export const api = {
       expiresAt: string;
     }>("/saas/auth/login", mutation(input)),
   saasLogout: () => request<{ ok: boolean }>("/saas/auth/logout", mutation()),
-  saasForgotPassword: (email: string) =>
-    request<{ ok: boolean }>("/saas/auth/forgot-password", mutation({ email })),
+  saasForgotPassword: (email: string, lang?: "en" | "vi") =>
+    request<{ ok: boolean }>("/saas/auth/forgot-password", mutation(lang ? { email, lang } : { email })),
   saasResetPassword: (token: string, newPassword: string) =>
     request<{ ok: boolean }>("/saas/auth/reset-password", mutation({ token, newPassword })),
   saasVerifyEmail: (token: string) =>
@@ -748,9 +775,25 @@ export const api = {
       seats?: { members: number; pendingInvites: number; used: number; limit: number };
     }>("/saas/workspace/members"),
   inviteWorkspaceMember: (input: WorkspaceInviteMemberInput) =>
-    request<WorkspaceInvitationView & { emailSent?: boolean }>(
+    request<WorkspaceInvitationView & { emailSent?: boolean; inviteUrl?: string }>(
       "/saas/workspace/members",
       mutation(input),
+    ),
+  previewWorkspaceInvitation: (token: string) =>
+    request<WorkspaceInvitationPreview>(`/saas/workspace/invitations/preview${qs({ token })}`),
+  resendWorkspaceInvitation: (invitationId: string, lang?: "en" | "vi") =>
+    request<{
+      id: string;
+      email: string;
+      displayName: string | null;
+      role: "admin" | "member";
+      status: string;
+      expiresAt: string;
+      emailSent: boolean;
+      inviteUrl: string;
+    }>(
+      `/saas/workspace/invitations/${encodeURIComponent(invitationId)}/resend`,
+      mutation(lang ? { lang } : {}),
     ),
   revokeWorkspaceInvitation: (invitationId: string) =>
     request<{ revoked: boolean }>(
@@ -783,6 +826,8 @@ export const api = {
     request<ByocConnectionSummary>("/saas/cloudflare/connect", mutation(input)),
   cloudflareDisconnect: () =>
     request<{ removed: boolean }>("/saas/cloudflare/connect", mutation(undefined, "DELETE")),
+  cloudflareSelectAccount: (accountId: string) =>
+    request<ByocConnectionSummary>("/saas/cloudflare/select-account", mutation({ accountId })),
   cloudflarePreflight: (input: ByocPreflightInput) =>
     request<ByocPreflightResult>("/saas/cloudflare/preflight", mutation(input)),
   cloudflareCreateZone: (input: ByocCreateZoneInput) =>
@@ -818,10 +863,24 @@ export const api = {
       `/saas/cloudflare/deployments/${encodeURIComponent(deploymentId)}/step`,
       mutation(input),
     ),
-  cloudflareSendProbe: (to?: string) =>
-    request<ByocProbeResult>("/saas/cloudflare/probe", mutation(to ? { to } : {})),
-  cloudflareCheckProbe: (probeId: string) =>
-    request<ByocProbeResult>(`/saas/cloudflare/probe/${encodeURIComponent(probeId)}`),
+  cloudflareSendProbe: (input?: string | ByocProbeInput) =>
+    request<ByocProbeResult>(
+      "/saas/cloudflare/probe",
+      mutation(typeof input === "string" ? { to: input } : (input ?? {})),
+    ),
+  cloudflareCheckProbe: (probeId: string, opts: { cleanup?: boolean } = {}) =>
+    request<ByocProbeResult>(
+      `/saas/cloudflare/probe/${encodeURIComponent(probeId)}${qs({ cleanup: opts.cleanup ? "1" : undefined })}`,
+    ),
+  cloudflareDomainDeliverability: (zoneId: string) =>
+    request<ByocDeliverabilityResult>(
+      `/saas/cloudflare/domains/${encodeURIComponent(zoneId)}/deliverability`,
+    ),
+  cloudflareHealDomain: (zoneId: string, opts: { allowTakeover?: boolean } = {}) =>
+    request<ByocHealResult>(
+      `/saas/cloudflare/domains/${encodeURIComponent(zoneId)}/heal`,
+      mutation(opts),
+    ),
   listWorkspaces: () =>
     request<{ items: WorkspaceListItem[]; activeWorkspaceId: string }>("/saas/workspaces"),
   switchWorkspace: (id: string) =>
@@ -1144,6 +1203,90 @@ export interface SemanticStatus {
   model: string;
   dimensions: number;
   available: boolean;
+}
+
+export interface OpsBudgetMetric {
+  used: number;
+  limit: number;
+  unit: string;
+  pct: number;
+  status: "ok" | "warn" | "critical";
+}
+
+export interface OpsStatusSnapshot {
+  ok: boolean;
+  version: string;
+  time: string;
+  checks: {
+    d1: { status: "ok" | "error"; latencyMs: number };
+    r2: { status: "ok" | "error"; latencyMs: number };
+  };
+  readiness: {
+    cloudflareTokenConfigured: boolean;
+    emailSendingBound: boolean;
+    ingestQueueBound: boolean;
+    schedulerQueueBound: boolean;
+    analyticsBound: boolean;
+    aiBound: boolean;
+    vectorizeBound: boolean;
+    googleOAuthConfigured: boolean;
+    cloudflareOAuthConfigured: boolean;
+    dodoBillingConfigured: boolean;
+    sepayBillingConfigured: boolean;
+    emailWebhookConfigured: boolean;
+    opsAlertWebhookConfigured: boolean;
+    encryptionKeyConfigured: boolean;
+  };
+  delivery: {
+    last24h: {
+      total: number;
+      delivered: number;
+      bounced: number;
+      complained: number;
+      failed: number;
+      deliveryRatePct: number;
+      bounceRatePct: number;
+      activeSuppressions: number;
+    };
+    last7d: {
+      total: number;
+      delivered: number;
+      bounced: number;
+      complained: number;
+      failed: number;
+      deliveryRatePct: number;
+      bounceRatePct: number;
+      activeSuppressions: number;
+    };
+  } | null;
+  backlog: {
+    waitingScheduled: number;
+    overdueScheduled: number;
+    pendingDeletions: number;
+    failedDeletions: number;
+    stuckInboundStaging: number;
+    stuckOutboundStaging: number;
+    unknownOutbound: number;
+  } | null;
+  costGuardrails: {
+    status: "ok" | "warn" | "critical";
+    warnPct: number;
+    critPct: number;
+    estimatedMonthlyBaseUsd: number;
+    estimatedR2OverageUsd: number;
+    dailySends: OpsBudgetMetric;
+    r2StorageGb: OpsBudgetMetric;
+    d1TotalRows: OpsBudgetMetric;
+    rowCounts: {
+      messages: number;
+      attachments: number;
+      users: number;
+      userSessions: number;
+      aliases: number;
+      domains: number;
+    };
+  } | null;
+  alertStreaks: unknown;
 }
 
 /** Authenticated, same-origin download URL for an attachment (never a public URL). */
