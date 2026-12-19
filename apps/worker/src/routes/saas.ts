@@ -7,7 +7,9 @@ import {
   ByocCreateAliasInputSchema,
   ByocCreateZoneInputSchema,
   ByocExpressSetupInputSchema,
+  ByocMarkAllReadInputSchema,
   ByocPatchAliasInputSchema,
+  ByocPatchDomainInputSchema,
   ByocPatchMessageInputSchema,
   ByocPreflightInputSchema,
   ByocProvisionInputSchema,
@@ -25,6 +27,7 @@ import {
   WorkspaceInviteMemberSchema,
   WorkspaceUpdateMemberRoleSchema,
   type SaasSessionView,
+  type WorkspaceListItem,
 } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
 import {
@@ -32,6 +35,7 @@ import {
   extractSaasSessionToken,
   isDataPlaneOwner,
   verifyAccessIdentity,
+  type Actor,
 } from "../auth";
 import {
   acceptWorkspaceInvitation,
@@ -45,6 +49,7 @@ import {
   ensureWorkspaceForActor,
   findSaasUserByEmail,
   listUserSessions,
+  listUserWorkspaces,
   listWorkspaceInvitations,
   listWorkspaceMembers,
   markUserEmailVerified,
@@ -54,6 +59,7 @@ import {
   revokeSaasSession,
   revokeUserSessionById,
   revokeWorkspaceInvitation,
+  switchUserSessionWorkspace,
   updateWorkspaceMemberRole,
 } from "../db/saas";
 import { cloudflareOAuthConfigured, googleOAuthConfigured, isDevelopment, isPublicSaasRequest } from "../env";
@@ -67,6 +73,7 @@ import {
 } from "../saas/auth-mail";
 import {
   assertDailyQuota,
+  assertFeatureEntitlement,
   countWorkspaceByocDomains,
   countWorkspaceSeatsAndInvites,
   getEffectiveWorkspaceEntitlements,
@@ -81,6 +88,7 @@ import {
   connectCustomerCloudflare,
   createCustomerZone,
   createVerifiedRoutingAddress,
+  deleteByocDomain,
   disconnectByoc,
   expressSetupCustomerByoc,
   getByocConnectionSummary,
@@ -88,6 +96,7 @@ import {
   listByocDeployments,
   listByocDomains,
   listByocProvisioningEvents,
+  patchByocDomain,
   preflightCustomerZone,
   provisionCustomerByocStack,
   runByocDeploymentStep,
@@ -99,20 +108,30 @@ import {
   startCloudflareOAuth,
 } from "../saas/cf-oauth";
 import {
+  addByocNote,
+  analyzeByocMessage,
   bulkByocMessages,
   createByocAlias,
   deleteByocAlias,
   deleteByocMessage,
+  deleteByocNote,
   emptyByocTrash,
+  getByocAssignment,
+  getByocCounters,
   getByocMessage,
   listByocAliases,
+  listByocCorrespondents,
   listByocMessages,
+  listByocNotes,
+  markAllByocRead,
   patchByocAlias,
   patchByocMessage,
   proxyByocAttachment,
   proxyByocRawMessage,
+  putByocAssignment,
   sendByocEmail,
   sendByocMailboxTestEmail,
+  smartReplyByocMessage,
   summarizeByocMessage,
   type ByocMailboxFolder,
 } from "../saas/byoc-mailbox";
@@ -161,6 +180,26 @@ const MailboxItemIdSchema = z
   .regex(/^[A-Za-z0-9._-]{1,128}$/, "Invalid identifier")
   .refine((v) => v !== "." && v !== "..", "Invalid identifier");
 const MailboxAliasAddressSchema = z.string().trim().toLowerCase().email().max(320);
+const SmartReplyBodySchema = z.object({
+  lang: z.enum(["vi", "en", "ja"]).optional(),
+  instruction: z.string().trim().max(500).optional(),
+});
+const PutAssignmentBodySchema = z.object({
+  assigneeEmail: z
+    .union([
+      z.null(),
+      z
+        .string()
+        .trim()
+        .transform((v) => (v === "" ? null : v.toLowerCase()))
+        .refine((v) => v === null || /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(v), "Invalid email address"),
+    ])
+    .optional(),
+  status: z.enum(["OPEN", "PENDING", "RESOLVED"]).optional(),
+});
+const CreateNoteBodySchema = z.object({
+  body: z.string().trim().min(1).max(4000),
+});
 
 async function readOptionalJson<T extends z.ZodTypeAny>(
   c: Context<AppEnv>,
@@ -212,73 +251,151 @@ async function requireAdminWorkspace(c: Context<AppEnv>) {
   return { actor, ws };
 }
 
-export const saasRoute = new Hono<AppEnv>()
-  /** Public session introspection: tells the SPA whether Access, SaaS session, Google OAuth, or Sign-Up applies. */
-  .get("/api/saas/session", async (c) => {
-    const publicHost = isPublicSaasRequest(c.env, c.req.url);
-    const openSignup = publicHost
-      ? true
-      : registrationAllowedForRequest(c.env, c.req.url, await countSaasUsers(c.env.DB).catch(() => 0));
-    const googleEnabled = googleOAuthConfigured(c.env);
-    const cfOAuthEnabled = cloudflareOAuthConfigured(c.env);
-    const emailSendingAvailable = Boolean(c.env.EMAIL);
-    const actor = await verifyAccessIdentity(c.env, c.req.raw);
-    if (!actor) {
-      const view: SaasSessionView = {
-        authenticated: false,
-        authMode: "unauthenticated",
-        saasRegistrationOpen: openSignup,
-        controlPlaneOnly: false,
-        isOperator: false,
-        googleOAuthEnabled: googleEnabled,
-        cloudflareOAuthEnabled: cfOAuthEnabled,
-        emailSendingAvailable,
-        user: null,
-        workspace: null,
-        byoc: null,
+async function listEnrichedWorkspaces(
+  c: Context<AppEnv>,
+  actor: Actor,
+  userId: string | null,
+  activeWorkspaceId: string,
+): Promise<WorkspaceListItem[]> {
+  if (!userId) return [];
+  const raw = await listUserWorkspaces(c.env.DB, userId, activeWorkspaceId);
+  return Promise.all(
+    raw.map(async (item) => {
+      const eff = await getEffectiveWorkspaceEntitlements(c.env, item.id, actor).catch(() => null);
+      return {
+        ...item,
+        plan: eff?.storedPlan ?? item.plan,
+        effectivePlan: eff?.effectivePlan ?? item.plan,
       };
-      return c.json(view);
-    }
+    }),
+  );
+}
 
-    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
-    const isOwner = isDataPlaneOwner(c.env, actor);
-    const [byoc, profile, eff] = await Promise.all([
-      getByocConnectionSummary(c.env.DB, ws.id),
-      findSaasUserByEmail(c.env.DB, actor.email).catch(() => null),
-      getEffectiveWorkspaceEntitlements(c.env, ws.id, actor).catch(() => null),
-    ]);
-    const view: SaasSessionView = {
-      authenticated: true,
-      authMode: actor.authMode ?? "cloudflare-access",
+async function buildSaasSessionView(
+  c: Context<AppEnv>,
+  actor: Actor | null,
+): Promise<SaasSessionView> {
+  const publicHost = isPublicSaasRequest(c.env, c.req.url);
+  const openSignup = publicHost
+    ? true
+    : registrationAllowedForRequest(c.env, c.req.url, await countSaasUsers(c.env.DB).catch(() => 0));
+  const googleEnabled = googleOAuthConfigured(c.env);
+  const cfOAuthEnabled = cloudflareOAuthConfigured(c.env);
+  const emailSendingAvailable = Boolean(c.env.EMAIL);
+
+  if (!actor) {
+    return {
+      authenticated: false,
+      authMode: "unauthenticated",
       saasRegistrationOpen: openSignup,
-      controlPlaneOnly: !isOwner,
-      isOperator: isOwner,
+      controlPlaneOnly: false,
+      isOperator: false,
       googleOAuthEnabled: googleEnabled,
       cloudflareOAuthEnabled: cfOAuthEnabled,
       emailSendingAvailable,
-      user: {
-        id: profile?.id ?? actor.userId ?? actor.sub,
-        email: actor.email,
-        displayName: profile?.displayName ?? (actor.email.split("@")[0] || null),
-        emailVerified:
-          actor.authMode === "cloudflare-access" || actor.authMode === "dev-bypass"
-            ? true
-            : Boolean(profile?.emailVerifiedAt),
-        hasPassword: profile?.hasPassword ?? true,
-        avatarUrl: profile?.avatarUrl ?? null,
-      },
-      workspace: {
-        id: ws.id,
-        slug: ws.slug,
-        name: ws.name,
-        plan: eff?.storedPlan ?? ws.plan,
-        effectivePlan: eff?.effectivePlan ?? ws.plan,
-        role: ws.role,
-        mode: ws.mode,
-      },
-      byoc,
+      user: null,
+      workspace: null,
+      workspaces: [],
+      byoc: null,
     };
-    return c.json(view);
+  }
+
+  const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+  const isOwner = isDataPlaneOwner(c.env, actor);
+  const [byoc, profile, eff] = await Promise.all([
+    getByocConnectionSummary(c.env.DB, ws.id),
+    findSaasUserByEmail(c.env.DB, actor.email).catch(() => null),
+    getEffectiveWorkspaceEntitlements(c.env, ws.id, actor).catch(() => null),
+  ]);
+  const resolvedUserId = profile?.id ?? actor.userId ?? null;
+  const workspaces = await listEnrichedWorkspaces(c, actor, resolvedUserId, ws.id);
+
+  return {
+    authenticated: true,
+    authMode: actor.authMode ?? "cloudflare-access",
+    saasRegistrationOpen: openSignup,
+    controlPlaneOnly: !isOwner,
+    isOperator: isOwner,
+    googleOAuthEnabled: googleEnabled,
+    cloudflareOAuthEnabled: cfOAuthEnabled,
+    emailSendingAvailable,
+    user: {
+      id: profile?.id ?? actor.userId ?? actor.sub,
+      email: actor.email,
+      displayName: profile?.displayName ?? (actor.email.split("@")[0] || null),
+      emailVerified:
+        actor.authMode === "cloudflare-access" || actor.authMode === "dev-bypass"
+          ? true
+          : Boolean(profile?.emailVerifiedAt),
+      hasPassword: profile?.hasPassword ?? true,
+      avatarUrl: profile?.avatarUrl ?? null,
+    },
+    workspace: {
+      id: ws.id,
+      slug: ws.slug,
+      name: ws.name,
+      plan: eff?.storedPlan ?? ws.plan,
+      effectivePlan: eff?.effectivePlan ?? ws.plan,
+      role: ws.role,
+      mode: ws.mode,
+    },
+    workspaces:
+      workspaces.length > 0
+        ? workspaces
+        : [
+            {
+              id: ws.id,
+              slug: ws.slug,
+              name: ws.name,
+              plan: eff?.storedPlan ?? ws.plan,
+              effectivePlan: eff?.effectivePlan ?? ws.plan,
+              role: ws.role,
+              mode: ws.mode,
+              domainsCount: 0,
+              active: true,
+            },
+          ],
+    byoc,
+  };
+}
+
+export const saasRoute = new Hono<AppEnv>()
+  /** Public session introspection: tells the SPA whether Access, SaaS session, Google OAuth, or Sign-Up applies. */
+  .get("/api/saas/session", async (c) => {
+    const actor = await verifyAccessIdentity(c.env, c.req.raw);
+    return c.json(await buildSaasSessionView(c, actor));
+  })
+
+  .get("/api/saas/workspaces", async (c) => {
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    const profile = actor.userId ? null : await findSaasUserByEmail(c.env.DB, actor.email).catch(() => null);
+    const userId = actor.userId ?? profile?.id ?? null;
+    const items = await listEnrichedWorkspaces(c, actor, userId, ws.id);
+    return c.json({ items, activeWorkspaceId: ws.id });
+  })
+
+  .post("/api/saas/workspaces/:id/switch", async (c) => {
+    const actor = actorOf(c);
+    const parsedId = SlugIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid workspace ID.");
+    const profile = actor.userId ? null : await findSaasUserByEmail(c.env.DB, actor.email).catch(() => null);
+    const userId = actor.userId ?? profile?.id;
+    if (!userId) {
+      throw forbidden("Workspace switching requires a MailVault user account.");
+    }
+    const switched = await switchUserSessionWorkspace(c.env.DB, {
+      userId,
+      sessionId: actor.sessionId,
+      targetWorkspaceId: parsedId.data,
+    });
+    const nextActor: Actor = {
+      ...actor,
+      userId,
+      workspaceId: switched.id,
+      role: switched.role,
+    };
+    return c.json(await buildSaasSessionView(c, nextActor));
   })
 
   .post("/api/saas/auth/register", async (c) => {
@@ -910,6 +1027,22 @@ export const saasRoute = new Hono<AppEnv>()
     return c.json({ items: await listByocDomains(c.env.DB, ws.id) });
   })
 
+  .patch("/api/saas/cloudflare/domains/:id", async (c) => {
+    const { ws } = await requireAdminWorkspace(c);
+    const parsedId = MailboxItemIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid domain ID.");
+    const body = await readJson(c, ByocPatchDomainInputSchema, AUTH_JSON_CAP);
+    const domain = await patchByocDomain(c.env.DB, ws.id, parsedId.data, body);
+    return c.json({ domain });
+  })
+
+  .delete("/api/saas/cloudflare/domains/:id", async (c) => {
+    const { ws } = await requireAdminWorkspace(c);
+    const parsedId = MailboxItemIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid domain ID.");
+    return c.json(await deleteByocDomain(c.env.DB, ws.id, parsedId.data));
+  })
+
   .get("/api/saas/cloudflare/events", async (c) => {
     const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
     const limitRaw = Number(c.req.query("limit") || 30);
@@ -959,10 +1092,41 @@ export const saasRoute = new Hono<AppEnv>()
       : "inbox";
     const q = c.req.query("q") || undefined;
     const cursor = c.req.query("cursor") || undefined;
+    const domain = c.req.query("domain") || undefined;
+    const alias = c.req.query("alias") || undefined;
+    const threadedRaw = (c.req.query("threaded") ?? "").toLowerCase();
+    const threaded = threadedRaw === "1" || threadedRaw === "true";
     const limitRaw = Number(c.req.query("limit") || 50);
     const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
-    const data = await listByocMessages(c.env, ws.id, { folder, q, limit, cursor });
+    const data = await listByocMessages(c.env, ws.id, {
+      folder,
+      q,
+      limit,
+      cursor,
+      domain,
+      alias,
+      threaded,
+    });
     return c.json(data);
+  })
+
+  .get("/api/saas/mailbox/counters", async (c) => {
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const domain = c.req.query("domain") || undefined;
+    const alias = c.req.query("alias") || undefined;
+    return c.json(await getByocCounters(c.env, ws.id, { domain, alias }));
+  })
+
+  .post("/api/saas/mailbox/mark-all-read", async (c) => {
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const body = await readOptionalJson(c, ByocMarkAllReadInputSchema, AUTH_JSON_CAP);
+    return c.json(await markAllByocRead(c.env, ws.id, body));
+  })
+
+  .get("/api/saas/mailbox/correspondents", async (c) => {
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const q = c.req.query("q") || undefined;
+    return c.json(await listByocCorrespondents(c.env, ws.id, { q }));
   })
 
   .get("/api/saas/mailbox/messages/:id/raw", async (c) => {
@@ -978,7 +1142,68 @@ export const saasRoute = new Hono<AppEnv>()
     if (!parsedId.success) throw badRequest("Invalid message ID.");
     const parsedAttId = MailboxItemIdSchema.safeParse(c.req.param("attId"));
     if (!parsedAttId.success) throw badRequest("Invalid attachment ID.");
-    return proxyByocAttachment(c.env, ws.id, parsedId.data, parsedAttId.data);
+    const inlineRaw = (c.req.query("inline") ?? "").toLowerCase();
+    const inline = inlineRaw === "1" || inlineRaw === "true";
+    return proxyByocAttachment(c.env, ws.id, parsedId.data, parsedAttId.data, fetch, { inline });
+  })
+
+  .get("/api/saas/mailbox/messages/:id/assignment", async (c) => {
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await assertFeatureEntitlement(c.env, ws.id, actor, "sharedInbox");
+    const parsedId = MailboxItemIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid message ID.");
+    return c.json(await getByocAssignment(c.env, ws.id, parsedId.data));
+  })
+
+  .put("/api/saas/mailbox/messages/:id/assignment", async (c) => {
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await assertFeatureEntitlement(c.env, ws.id, actor, "sharedInbox");
+    const parsedId = MailboxItemIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid message ID.");
+    const body = await readJson(c, PutAssignmentBodySchema, AUTH_JSON_CAP);
+    return c.json(await putByocAssignment(c.env, ws.id, parsedId.data, body, actor.email));
+  })
+
+  .get("/api/saas/mailbox/messages/:id/notes", async (c) => {
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await assertFeatureEntitlement(c.env, ws.id, actor, "sharedInbox");
+    const parsedId = MailboxItemIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid message ID.");
+    return c.json(await listByocNotes(c.env, ws.id, parsedId.data));
+  })
+
+  .post("/api/saas/mailbox/messages/:id/notes", async (c) => {
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await assertFeatureEntitlement(c.env, ws.id, actor, "sharedInbox");
+    const parsedId = MailboxItemIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid message ID.");
+    const body = await readJson(c, CreateNoteBodySchema, AUTH_JSON_CAP);
+    const profile = await findSaasUserByEmail(c.env.DB, actor.email).catch(() => null);
+    const out = await addByocNote(c.env, ws.id, parsedId.data, body.body, {
+      email: actor.email,
+      displayName: profile?.displayName ?? null,
+    });
+    return c.json(out, 201);
+  })
+
+  .delete("/api/saas/mailbox/messages/:id/notes/:noteId", async (c) => {
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await assertFeatureEntitlement(c.env, ws.id, actor, "sharedInbox");
+    const parsedId = MailboxItemIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid message ID.");
+    const parsedNoteId = MailboxItemIdSchema.safeParse(c.req.param("noteId"));
+    if (!parsedNoteId.success) throw badRequest("Invalid note ID.");
+    return c.json(
+      await deleteByocNote(c.env, ws.id, parsedId.data, parsedNoteId.data, {
+        email: actor.email,
+        isAdminOrOwner: ws.role === "owner" || ws.role === "admin",
+      }),
+    );
   })
 
   .get("/api/saas/mailbox/messages/:id", async (c) => {
@@ -1047,6 +1272,47 @@ export const saasRoute = new Hono<AppEnv>()
     const langParam = c.req.query("lang");
     const lang = langParam === "en" || langParam === "ja" ? langParam : "vi";
     const out = await summarizeByocMessage(c.env, ws.id, c.req.param("id"), lang, fetch, {
+      allowHostWorkersAi: isOwner,
+    });
+    await incrementDailyUsage(c.env.DB, ws.id, "ai_requests", 1);
+    return c.json(out);
+  })
+
+  .post("/api/saas/mailbox/messages/:id/smart-reply", async (c) => {
+    const actor = actorOf(c);
+    const isOwner = isDataPlaneOwner(c.env, actor);
+    if (!isOwner && !actor.emailVerified) {
+      throw forbidden("Verify your email address before running AI smart reply.");
+    }
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await enforceAuthRateLimit(c, `byoc:ai:${ws.id}`, 10, 60);
+    await assertDailyQuota(c.env, ws.id, actor, "ai_requests", 1);
+    const body = await readOptionalJson(c, SmartReplyBodySchema, AUTH_JSON_CAP);
+    const queryLang = c.req.query("lang");
+    const lang: "vi" | "en" | "ja" =
+      body.lang ?? (queryLang === "en" || queryLang === "ja" ? queryLang : "vi");
+    const out = await smartReplyByocMessage(
+      c.env,
+      ws.id,
+      c.req.param("id"),
+      { lang, instruction: body.instruction },
+      fetch,
+      { allowHostWorkersAi: isOwner },
+    );
+    await incrementDailyUsage(c.env.DB, ws.id, "ai_requests", 1);
+    return c.json(out);
+  })
+
+  .post("/api/saas/mailbox/messages/:id/analyze", async (c) => {
+    const actor = actorOf(c);
+    const isOwner = isDataPlaneOwner(c.env, actor);
+    if (!isOwner && !actor.emailVerified) {
+      throw forbidden("Verify your email address before running AI triage analysis.");
+    }
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await enforceAuthRateLimit(c, `byoc:ai:${ws.id}`, 10, 60);
+    await assertDailyQuota(c.env, ws.id, actor, "ai_requests", 1);
+    const out = await analyzeByocMessage(c.env, ws.id, c.req.param("id"), fetch, {
       allowHostWorkersAi: isOwner,
     });
     await incrementDailyUsage(c.env.DB, ws.id, "ai_requests", 1);

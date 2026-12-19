@@ -136,7 +136,15 @@ export const MessageCountersSchema = z.object({
   sent: CountSchema,
   starred: CountSchema,
   filed: CountSchema,
-  mailboxes: z.array(z.object({ domainId: z.string(), unread: z.number().int().nonnegative() })).default([]),
+  mailboxes: z
+    .array(
+      z.object({
+        domainId: z.string(),
+        total: z.number().int().nonnegative().optional(),
+        unread: z.number().int().nonnegative(),
+      }),
+    )
+    .default([]),
   /** Phase 3 optional counters for Trash, Spam, Snoozed, Follow-up Nudges, and 5 Jev tabs. */
   trash: CountSchema.optional(),
   spam: CountSchema.optional(),

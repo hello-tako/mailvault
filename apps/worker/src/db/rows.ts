@@ -29,6 +29,8 @@ export interface DomainRow {
   sending_via: string | null;
   sending_tag: string | null;
   sending_checked_at: string | null;
+  accent_color?: string | null;
+  display_label?: string | null;
   last_checked_at: string | null;
   created_at: string;
   updated_at: string;

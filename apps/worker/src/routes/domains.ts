@@ -6,17 +6,20 @@ import {
   ConfirmationTokenSchema,
   DomainIdsBodySchema,
   PreflightClassification,
+  UpdateDomainMetadataSchema,
   isValidLocalPart,
   type DiscoveredZone,
 } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
 import { deliveryEventsQueue, domainDenylist } from "../env";
 import {
+  getDomainById,
   getDomainByZoneId,
   listDomains,
   listProvisioningEvents,
   recordProvisioningEvent,
   setDomainAuthPolicy,
+  updateDomainMetadata,
   upsertDiscoveredZones,
 } from "../db/domains";
 import { preflightMany, provisionMany, provisionDomain } from "../provisioning/provisioner";
@@ -663,6 +666,26 @@ export const domainsRoute = new Hono<AppEnv>()
     await setDomainAuthPolicy(c.env.DB, domain.id, body.policy);
     log.info("domain_auth_policy_set", { actor: actorOf(c).email, zoneId, policy: body.policy });
     return c.json({ zoneId, authPolicy: body.policy });
+  })
+
+  /**
+   * Owner customizes visual metadata (accent color & display label) for a domain.
+   * Accepts either the internal domain ID or Cloudflare zone ID.
+   */
+  .patch("/api/domains/:id", async (c) => {
+    const { id } = ZoneIdParam.parse({ id: c.req.param("id") });
+    const body = await readJson(c, UpdateDomainMetadataSchema);
+    const domain = (await getDomainById(c.env.DB, id)) ?? (await getDomainByZoneId(c.env.DB, id));
+    if (!domain) throw notFound("Domain not found");
+    const updated = await updateDomainMetadata(c.env.DB, domain.id, body);
+    if (!updated) throw notFound("Domain not found");
+    log.info("domain_metadata_updated", {
+      actor: actorOf(c).email,
+      domainId: domain.id,
+      accentColor: updated.accentColor ?? null,
+      displayLabel: updated.displayLabel ?? null,
+    });
+    return c.json(updated);
   })
 
   /**

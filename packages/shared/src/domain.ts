@@ -61,11 +61,33 @@ export const DomainSchema = z.object({
   /** Cloudflare's sending-subdomain tag, kept so the state can be re-read and undone. */
   sendingTag: z.string().nullable().default(null),
   sendingCheckedAt: z.string().nullable().default(null),
+  accentColor: z.string().nullable().optional(),
+  displayLabel: z.string().nullable().optional(),
   lastCheckedAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
 export type Domain = z.infer<typeof DomainSchema>;
+
+export const UpdateDomainMetadataSchema = z.object({
+  accentColor: z
+    .union([
+      z.null(),
+      z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, "Expected a #rrggbb hex color"),
+    ])
+    .optional(),
+  displayLabel: z
+    .union([
+      z.null(),
+      z
+        .string()
+        .trim()
+        .max(48, "Display label must be 48 characters or fewer")
+        .transform((v) => (v.length === 0 ? null : v)),
+    ])
+    .optional(),
+});
+export type UpdateDomainMetadataInput = z.infer<typeof UpdateDomainMetadataSchema>;
 
 /** Outcome of one drift sweep over the domains MailVault already trusts. */
 export const DriftReportSchema = z.object({

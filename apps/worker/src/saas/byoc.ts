@@ -49,7 +49,7 @@ import { deployWorkerBundleToCustomer } from "./fleet";
 const CF_API_BASE = "https://api.cloudflare.com/client/v4";
 const D1_DB_NAME = "mail-vault-db";
 const R2_STORAGE_BUCKET = "mail-vault-storage";
-const BYOC_SCHEMA_VERSION = 2;
+const BYOC_SCHEMA_VERSION = 3;
 const DEPLOYMENT_LOCK_WINDOW_MS = 2 * 60_000;
 
 const FREE_PERMS = [
@@ -679,7 +679,7 @@ export async function listByocDomains(
     .prepare(
       `SELECT id, cf_zone_id, name, zone_status, worker_name, custom_domain, workers_dev_url,
               mail_status, sending_domain, sending_status, event_subscription_id,
-              tls_status, primary_alias, updated_at
+              tls_status, primary_alias, accent_color, display_label, updated_at
          FROM byoc_domains
         WHERE workspace_id = ?1
         ORDER BY updated_at DESC`,
@@ -699,6 +699,8 @@ export async function listByocDomains(
       event_subscription_id: string | null;
       tls_status: string;
       primary_alias: string | null;
+      accent_color: string | null;
+      display_label: string | null;
       updated_at: string;
     }>();
 
@@ -716,8 +718,239 @@ export async function listByocDomains(
     eventSubscriptionId: r.event_subscription_id ?? null,
     tlsStatus: r.tls_status,
     primaryAlias: r.primary_alias ?? null,
+    accentColor: r.accent_color ?? null,
+    displayLabel: r.display_label ?? null,
     updatedAt: r.updated_at,
   }));
+}
+
+export async function patchByocDomain(
+  db: D1Database,
+  workspaceId: string,
+  idOrZoneId: string,
+  patch: {
+    accentColor?: string | null;
+    displayLabel?: string | null;
+    setPrimary?: boolean;
+  },
+): Promise<ByocDomainSummary> {
+  const lookup = idOrZoneId.trim();
+  const row = await db
+    .prepare(
+      `SELECT id, cf_zone_id, name, zone_status, worker_name, custom_domain, workers_dev_url,
+              mail_status, sending_domain, sending_status, event_subscription_id,
+              tls_status, primary_alias, accent_color, display_label, updated_at
+         FROM byoc_domains
+        WHERE workspace_id = ?1
+          AND (id = ?2 OR cf_zone_id = ?2 OR LOWER(name) = LOWER(?2))
+        LIMIT 1`,
+    )
+    .bind(workspaceId, lookup)
+    .first<{
+      id: string;
+      cf_zone_id: string;
+      name: string;
+      zone_status: string;
+      worker_name: string;
+      custom_domain: string | null;
+      workers_dev_url: string | null;
+      mail_status: string;
+      sending_domain: string | null;
+      sending_status: string;
+      event_subscription_id: string | null;
+      tls_status: string;
+      primary_alias: string | null;
+      accent_color: string | null;
+      display_label: string | null;
+      updated_at: string;
+    }>();
+
+  if (!row) {
+    throw notFound("BYOC domain not found.");
+  }
+
+  const now = nowIso();
+  const sets: string[] = [];
+  const binds: unknown[] = [];
+  const push = (col: string, val: unknown) => {
+    sets.push(`${col} = ?${binds.length + 1}`);
+    binds.push(val);
+  };
+  if (patch.accentColor !== undefined) push("accent_color", patch.accentColor);
+  if (patch.displayLabel !== undefined) push("display_label", patch.displayLabel);
+
+  if (sets.length > 0) {
+    push("updated_at", now);
+    binds.push(row.id, workspaceId);
+    await db
+      .prepare(
+        `UPDATE byoc_domains
+            SET ${sets.join(", ")}
+          WHERE id = ?${binds.length - 1} AND workspace_id = ?${binds.length}`,
+      )
+      .bind(...binds)
+      .run();
+  }
+
+  if (patch.setPrimary) {
+    const nextPrimaryAlias = row.primary_alias || `hello@${row.name}`;
+    await db
+      .prepare(
+        `UPDATE byoc_connections
+            SET zone_id = ?2,
+                primary_domain = ?3,
+                primary_alias = ?4,
+                custom_domain = COALESCE(?5, custom_domain),
+                sending_domain = COALESCE(?6, sending_domain),
+                sending_status = CASE WHEN ?7 IS NOT NULL AND ?7 <> 'UNKNOWN' THEN ?7 ELSE sending_status END,
+                updated_at = ?8
+          WHERE workspace_id = ?1`,
+      )
+      .bind(
+        workspaceId,
+        row.cf_zone_id,
+        row.name,
+        nextPrimaryAlias,
+        row.custom_domain ?? null,
+        row.sending_domain ?? null,
+        row.sending_status ?? null,
+        now,
+      )
+      .run();
+  }
+
+  const updated = await db
+    .prepare(
+      `SELECT id, cf_zone_id, name, zone_status, worker_name, custom_domain, workers_dev_url,
+              mail_status, sending_domain, sending_status, event_subscription_id,
+              tls_status, primary_alias, accent_color, display_label, updated_at
+         FROM byoc_domains
+        WHERE id = ?1 AND workspace_id = ?2
+        LIMIT 1`,
+    )
+    .bind(row.id, workspaceId)
+    .first<typeof row>();
+
+  const out = updated ?? row;
+  return {
+    id: out.id,
+    cfZoneId: out.cf_zone_id,
+    name: out.name,
+    zoneStatus: out.zone_status,
+    workerName: out.worker_name,
+    customDomain: out.custom_domain ?? null,
+    workersDevUrl: out.workers_dev_url ?? null,
+    mailStatus: out.mail_status,
+    sendingDomain: out.sending_domain ?? null,
+    sendingStatus: out.sending_status,
+    eventSubscriptionId: out.event_subscription_id ?? null,
+    tlsStatus: out.tls_status,
+    primaryAlias: out.primary_alias ?? null,
+    accentColor: out.accent_color ?? null,
+    displayLabel: out.display_label ?? null,
+    updatedAt: out.updated_at,
+  };
+}
+
+export async function deleteByocDomain(
+  db: D1Database,
+  workspaceId: string,
+  idOrZoneId: string,
+): Promise<{ removed: true; id: string; name: string }> {
+  const lookup = idOrZoneId.trim();
+  const row = await db
+    .prepare(
+      `SELECT id, cf_zone_id, name
+         FROM byoc_domains
+        WHERE workspace_id = ?1
+          AND (id = ?2 OR cf_zone_id = ?2 OR LOWER(name) = LOWER(?2))
+        LIMIT 1`,
+    )
+    .bind(workspaceId, lookup)
+    .first<{ id: string; cf_zone_id: string; name: string }>();
+
+  if (!row) {
+    throw notFound("BYOC domain not found.");
+  }
+
+  await db
+    .prepare(`DELETE FROM byoc_domains WHERE id = ?1 AND workspace_id = ?2`)
+    .bind(row.id, workspaceId)
+    .run();
+
+  // If the deleted domain was the connection's primary, promote the next remaining domain (or clear primary fields).
+  const conn = await db
+    .prepare(`SELECT primary_domain, zone_id FROM byoc_connections WHERE workspace_id = ?1 LIMIT 1`)
+    .bind(workspaceId)
+    .first<{ primary_domain: string | null; zone_id: string | null }>();
+
+  if (
+    conn &&
+    (conn.zone_id === row.cf_zone_id ||
+      (conn.primary_domain ?? "").toLowerCase() === row.name.toLowerCase())
+  ) {
+    const replacement = await db
+      .prepare(
+        `SELECT cf_zone_id, name, primary_alias, custom_domain, sending_domain, sending_status
+           FROM byoc_domains
+          WHERE workspace_id = ?1
+          ORDER BY updated_at DESC
+          LIMIT 1`,
+      )
+      .bind(workspaceId)
+      .first<{
+        cf_zone_id: string;
+        name: string;
+        primary_alias: string | null;
+        custom_domain: string | null;
+        sending_domain: string | null;
+        sending_status: string | null;
+      }>();
+
+    const now = nowIso();
+    if (replacement) {
+      await db
+        .prepare(
+          `UPDATE byoc_connections
+              SET zone_id = ?2,
+                  primary_domain = ?3,
+                  primary_alias = ?4,
+                  custom_domain = COALESCE(?5, custom_domain),
+                  sending_domain = ?6,
+                  sending_status = ?7,
+                  updated_at = ?8
+            WHERE workspace_id = ?1`,
+        )
+        .bind(
+          workspaceId,
+          replacement.cf_zone_id,
+          replacement.name,
+          replacement.primary_alias ?? `hello@${replacement.name}`,
+          replacement.custom_domain ?? null,
+          replacement.sending_domain ?? null,
+          replacement.sending_status ?? null,
+          now,
+        )
+        .run();
+    } else {
+      await db
+        .prepare(
+          `UPDATE byoc_connections
+              SET zone_id = NULL,
+                  primary_domain = NULL,
+                  primary_alias = NULL,
+                  custom_domain = NULL,
+                  sending_domain = NULL,
+                  sending_status = NULL,
+                  updated_at = ?2
+            WHERE workspace_id = ?1`,
+        )
+        .bind(workspaceId, now)
+        .run();
+    }
+  }
+
+  return { removed: true, id: row.id, name: row.name };
 }
 
 export async function listByocProvisioningEvents(
@@ -1551,6 +1784,8 @@ async function ensureCustomerR2(
 const BYOC_MESSAGES_MIGRATION_COLS: Array<{ name: string; ddl: string }> = [
   { name: "dedupe_key", ddl: "ALTER TABLE byoc_messages ADD COLUMN dedupe_key TEXT;" },
   { name: "sender_name", ddl: "ALTER TABLE byoc_messages ADD COLUMN sender_name TEXT;" },
+  { name: "mailbox_domain", ddl: "ALTER TABLE byoc_messages ADD COLUMN mailbox_domain TEXT;" },
+  { name: "mailbox_address", ddl: "ALTER TABLE byoc_messages ADD COLUMN mailbox_address TEXT;" },
   { name: "text_body", ddl: "ALTER TABLE byoc_messages ADD COLUMN text_body TEXT;" },
   { name: "html_body", ddl: "ALTER TABLE byoc_messages ADD COLUMN html_body TEXT;" },
   { name: "otp_code", ddl: "ALTER TABLE byoc_messages ADD COLUMN otp_code TEXT;" },
@@ -1558,6 +1793,8 @@ const BYOC_MESSAGES_MIGRATION_COLS: Array<{ name: string; ddl: string }> = [
   { name: "direction", ddl: "ALTER TABLE byoc_messages ADD COLUMN direction TEXT NOT NULL DEFAULT 'IN';" },
   { name: "thread_key", ddl: "ALTER TABLE byoc_messages ADD COLUMN thread_key TEXT;" },
   { name: "auth_verdict", ddl: "ALTER TABLE byoc_messages ADD COLUMN auth_verdict TEXT;" },
+  { name: "auth_results_json", ddl: "ALTER TABLE byoc_messages ADD COLUMN auth_results_json TEXT;" },
+  { name: "ai_decision_json", ddl: "ALTER TABLE byoc_messages ADD COLUMN ai_decision_json TEXT;" },
   { name: "in_reply_to", ddl: "ALTER TABLE byoc_messages ADD COLUMN in_reply_to TEXT;" },
   { name: "message_id_header", ddl: "ALTER TABLE byoc_messages ADD COLUMN message_id_header TEXT;" },
   { name: "is_read", ddl: "ALTER TABLE byoc_messages ADD COLUMN is_read INTEGER NOT NULL DEFAULT 0;" },
@@ -1570,6 +1807,8 @@ const BYOC_MESSAGES_MIGRATION_COLS: Array<{ name: string; ddl: string }> = [
 
 const BYOC_ALIASES_MIGRATION_COLS: Array<{ name: string; ddl: string }> = [
   { name: "label", ddl: "ALTER TABLE byoc_aliases ADD COLUMN label TEXT;" },
+  { name: "from_name", ddl: "ALTER TABLE byoc_aliases ADD COLUMN from_name TEXT;" },
+  { name: "signature_html", ddl: "ALTER TABLE byoc_aliases ADD COLUMN signature_html TEXT;" },
 ];
 
 async function seedCustomerD1Alias(
@@ -1652,6 +1891,8 @@ async function bootstrapCustomerD1Schema(
        sender TEXT NOT NULL,
        sender_name TEXT,
        recipient TEXT NOT NULL,
+       mailbox_domain TEXT,
+       mailbox_address TEXT,
        subject TEXT NOT NULL,
        preview TEXT NOT NULL,
        text_body TEXT,
@@ -1661,6 +1902,8 @@ async function bootstrapCustomerD1Schema(
        direction TEXT NOT NULL DEFAULT 'IN',
        thread_key TEXT,
        auth_verdict TEXT,
+       auth_results_json TEXT,
+       ai_decision_json TEXT,
        in_reply_to TEXT,
        message_id_header TEXT,
        is_read INTEGER NOT NULL DEFAULT 0,
@@ -1685,7 +1928,24 @@ async function bootstrapCustomerD1Schema(
     `CREATE TABLE IF NOT EXISTS byoc_aliases (
        address TEXT PRIMARY KEY,
        label TEXT,
+       from_name TEXT,
+       signature_html TEXT,
        status TEXT NOT NULL DEFAULT 'ACTIVE',
+       created_at TEXT NOT NULL
+     );`,
+    `CREATE TABLE IF NOT EXISTS byoc_assignments (
+       message_id TEXT PRIMARY KEY,
+       assignee_email TEXT,
+       status TEXT NOT NULL DEFAULT 'OPEN',
+       updated_by TEXT,
+       updated_at TEXT NOT NULL
+     );`,
+    `CREATE TABLE IF NOT EXISTS byoc_internal_notes (
+       id TEXT PRIMARY KEY,
+       message_id TEXT NOT NULL,
+       author_email TEXT NOT NULL,
+       author_name TEXT,
+       body TEXT NOT NULL,
        created_at TEXT NOT NULL
      );`,
   ].join("\n");
@@ -1724,13 +1984,39 @@ async function bootstrapCustomerD1Schema(
         }
       }
     }
+    const backfillSql = [
+      `UPDATE byoc_messages
+          SET mailbox_address = LOWER(TRIM(
+            CASE
+              WHEN INSTR(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END, '<') > 0
+               AND INSTR(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END, '>') > INSTR(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END, '<')
+              THEN SUBSTR(
+                CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END,
+                INSTR(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END, '<') + 1,
+                INSTR(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END, '>') - INSTR(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END, '<') - 1
+              )
+              ELSE CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END
+            END
+          ))
+        WHERE mailbox_address IS NULL;`,
+      `UPDATE byoc_messages
+          SET mailbox_domain = LOWER(TRIM(SUBSTR(mailbox_address, INSTR(mailbox_address, '@') + 1)))
+        WHERE mailbox_domain IS NULL
+          AND mailbox_address IS NOT NULL
+          AND INSTR(mailbox_address, '@') > 0;`,
+    ].join("\n");
+    await queryCustomerD1Raw(token, accountId, d1DatabaseId, backfillSql, [], fetchImpl);
   }
 
   const indexSql = [
     `CREATE INDEX IF NOT EXISTS idx_byoc_messages_received ON byoc_messages(received_at DESC);`,
     `CREATE INDEX IF NOT EXISTS idx_byoc_messages_thread ON byoc_messages(thread_key, received_at ASC);`,
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_byoc_messages_dedupe ON byoc_messages(dedupe_key) WHERE dedupe_key IS NOT NULL;`,
+    `CREATE INDEX IF NOT EXISTS idx_byoc_messages_domain_folder_rec ON byoc_messages(mailbox_domain, direction, archived, trashed, is_spam, received_at DESC, id DESC);`,
+    `CREATE INDEX IF NOT EXISTS idx_byoc_messages_domain_unread ON byoc_messages(mailbox_domain, is_read) WHERE archived = 0 AND trashed = 0 AND is_spam = 0 AND direction = 'IN';`,
+    `CREATE INDEX IF NOT EXISTS idx_byoc_messages_addr_rec ON byoc_messages(mailbox_address, received_at DESC, id DESC);`,
     `CREATE INDEX IF NOT EXISTS idx_byoc_attachments_msg ON byoc_attachments(message_id);`,
+    `CREATE INDEX IF NOT EXISTS idx_byoc_notes_msg ON byoc_internal_notes(message_id, created_at ASC);`,
   ].join("\n");
   await queryCustomerD1Raw(token, accountId, d1DatabaseId, indexSql, [], fetchImpl);
 
@@ -2919,7 +3205,7 @@ export async function runByocDeploymentStep(
           : await encryptSecret(env, ownerAccessKey, byocNodeKeyAad(workspaceId));
         await env.DB.prepare(
           `UPDATE byoc_connections
-              SET worker_name = ?2,
+              SET worker_name = COALESCE(worker_name, ?2),
                   workers_dev_url = COALESCE(?3, workers_dev_url),
                   encrypted_node_key = CASE WHEN ?4 = 1 THEN NULL ELSE COALESCE(?5, encrypted_node_key) END,
                   updated_at = ?6
@@ -3036,13 +3322,13 @@ export async function runByocDeploymentStep(
             delete resources.customDomainConflicts;
             const now = nowIso();
             await env.DB.prepare(
-              `UPDATE byoc_connections SET custom_domain = ?2, updated_at = ?3 WHERE workspace_id = ?1`,
+              `UPDATE byoc_connections SET custom_domain = COALESCE(custom_domain, ?2), updated_at = ?3 WHERE workspace_id = ?1`,
             )
               .bind(workspaceId, customHostname, now)
               .run()
               .catch(() => null);
             await env.DB.prepare(
-              `UPDATE fleet_nodes SET custom_domain = ?2, updated_at = ?3 WHERE workspace_id = ?1`,
+              `UPDATE fleet_nodes SET custom_domain = COALESCE(custom_domain, ?2), updated_at = ?3 WHERE workspace_id = ?1`,
             )
               .bind(workspaceId, customHostname, now)
               .run()
@@ -3126,9 +3412,9 @@ export async function runByocDeploymentStep(
           resources.primaryAlias = primaryAlias;
           await env.DB.prepare(
             `UPDATE byoc_connections
-                SET zone_id = COALESCE(?2, zone_id),
-                    primary_domain = COALESCE(?3, primary_domain),
-                    primary_alias = COALESCE(?4, primary_alias),
+                SET zone_id = COALESCE(zone_id, ?2),
+                    primary_domain = COALESCE(primary_domain, ?3),
+                    primary_alias = COALESCE(primary_alias, ?4),
                     updated_at = ?5
               WHERE workspace_id = ?1`,
           )

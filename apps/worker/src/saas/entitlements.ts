@@ -293,7 +293,9 @@ export async function assertFeatureEntitlement(
   const eff = await getEffectiveWorkspaceEntitlements(env, workspaceId, actor);
   if (!eff.entitlements[feature]) {
     const reqPlan = requiredPlanFor((e) => e[feature]);
-    throw planLimitError(
+    throw new AppError(
+      402,
+      "FEATURE_NOT_IN_PLAN",
       `This feature requires the ${reqPlan} plan or higher.`,
       { feature, currentPlan: eff.effectivePlan, requiredPlan: reqPlan },
     );

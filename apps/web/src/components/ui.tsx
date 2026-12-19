@@ -3,32 +3,76 @@ import { createPortal } from "react-dom";
 import { MailStatus } from "@mailvault/shared/constants";
 import { t } from "../lib/i18n";
 import { copyText } from "../lib/clipboard";
-import { ArtMailbox, ArtSearch, ArtAlias, ArtDomain } from "./Icons";
+import { domainHueClass, domainMonogram, isHexColor } from "../lib/domainIdentity";
+import { parseEntitlementError } from "../lib/entitlementError";
+import { Link } from "../lib/router";
+import {
+  ArtAlias,
+  ArtDomain,
+  ArtMailbox,
+  ArtSearch,
+  IconClose,
+  IconMoreHorizontal,
+  IconSparkles,
+} from "./Icons";
 
-/** Stable tint choices for `Monogram`, so one sender always wears one colour. */
-const TINTS = [12, 20, 28, 36];
-
-/** A sender's initials on a tinted disc — identity at a glance without any address shown. */
+/** A sender's initials on a 10-hue Vault Atelier disc — vibrant, distinct identity at a glance. */
 export function Monogram({ name, large }: { name: string; large?: boolean }) {
   const clean = name.trim().replace(/^"+|"+$/g, "");
-  const words = clean.split(/[\s._@-]+/).filter(Boolean);
-  const initials = ((words[0]?.[0] ?? "?") + (words[1]?.[0] ?? "")).toUpperCase();
-  let hash = 0;
-  for (let i = 0; i < clean.length; i++) hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
-  const tint = TINTS[hash % TINTS.length] as number;
+  const initials = domainMonogram(clean);
+  const hueClass = domainHueClass(clean);
   return (
     <span
-      className={`mono-avatar ${large ? "mono-avatar--lg" : ""}`}
+      className={`mono-avatar ${hueClass} ${large ? "mono-avatar--lg" : ""}`.trim()}
       aria-hidden="true"
-      style={
-        {
-          "--av-bg": `color-mix(in oklab, var(--accent) ${tint}%, var(--surface-2))`,
-          "--av-line": `color-mix(in oklab, var(--accent) ${tint + 14}%, var(--border))`,
-        } as React.CSSProperties
-      }
     >
       {initials}
     </span>
+  );
+}
+
+/** Crisp rounded-square domain monogram badge with optional custom `#rrggbb` accent override. */
+export function DomainBadge({
+  name,
+  accentColor,
+  size = "md",
+  className = "",
+}: {
+  name: string;
+  accentColor?: string | null;
+  size?: "sm" | "md";
+  className?: string;
+}) {
+  const monogram = domainMonogram(name);
+  const hasCustom = isHexColor(accentColor);
+  const sizeClass = size === "sm" ? "domain-badge--sm" : "domain-badge--md";
+  const hueClass = domainHueClass(name);
+  return (
+    <span
+      className={`domain-badge ${sizeClass} ${hasCustom ? "domain-badge--custom" : hueClass} ${className}`.trim()}
+      aria-hidden="true"
+      style={
+        hasCustom
+          ? ({ "--domain-accent": accentColor.trim() } as React.CSSProperties)
+          : undefined
+      }
+    >
+      {monogram}
+    </span>
+  );
+}
+
+/** Violet-emerald Dual-Brain AI action button primitive. */
+export function AiButton({
+  className = "",
+  type = "button",
+  children,
+  ...rest
+}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button type={type} className={`btn btn-ai ${className}`.trim()} {...rest}>
+      {children}
+    </button>
   );
 }
 
@@ -69,6 +113,91 @@ export function ErrorBanner({ message }: { message: string }) {
   return <div className="banner error" role="alert">{message}</div>;
 }
 
+/**
+ * Renders a contextual commercial upgrade card when given a 402 entitlement error
+ * (`PLAN_LIMIT_EXCEEDED` / `FEATURE_NOT_IN_PLAN`), or falls back cleanly to `ErrorBanner`.
+ */
+export function EntitlementErrorBanner({
+  error,
+  fallbackMessage,
+}: {
+  error: unknown;
+  fallbackMessage?: string;
+}) {
+  if (error === null || error === undefined || error === "") return null;
+  const parsed = parseEntitlementError(error);
+  if (!parsed) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : typeof error === "string"
+          ? error
+          : (fallbackMessage ?? t("common.error"));
+    return <ErrorBanner message={message} />;
+  }
+  const hasUsage = parsed.current !== undefined && parsed.limit !== undefined;
+  return (
+    <div className="entitlement-banner" role="alert">
+      <div className="entitlement-banner-body">
+        <div className="entitlement-banner-title">
+          <IconSparkles size={16} />
+          <span>{t("entitlement.limitTitle", { plan: parsed.currentPlan })}</span>
+        </div>
+        <div className="entitlement-banner-meta">
+          {parsed.message}
+          {hasUsage
+            ? ` · ${t("entitlement.usageMeta", { current: parsed.current!, limit: parsed.limit! })}`
+            : ""}
+        </div>
+      </div>
+      <Link to={parsed.upgradeUrl} className="btn primary small">
+        {t("entitlement.upgradeTo", { plan: parsed.requiredPlan })}
+      </Link>
+    </div>
+  );
+}
+
+/** Accessible quota/usage meter with automatic ok / warn (>=80%) / danger (>=100%) tone. */
+export function ProgressBar({
+  label,
+  value,
+  limit,
+  unit,
+  tone,
+}: {
+  label: string;
+  value: number;
+  limit: number;
+  unit?: string;
+  tone?: "ok" | "warn" | "danger";
+}) {
+  const safeVal = Math.max(0, value);
+  const safeLimit = Math.max(0, limit);
+  const pct = safeLimit > 0 ? Math.min(100, Math.round((safeVal / safeLimit) * 100)) : 0;
+  const effectiveTone = tone ?? (pct >= 100 ? "danger" : pct >= 80 ? "warn" : "ok");
+  const fillTone =
+    effectiveTone === "danger" ? "is-danger" : effectiveTone === "warn" ? "is-warn" : "is-ok";
+  const summary = `${safeVal} / ${safeLimit}${unit ? ` ${unit}` : ""} (${pct}%)`;
+  return (
+    <div className="progress-wrap">
+      <div className="progress-head">
+        <span className="progress-label">{label}</span>
+        <span className="progress-meta">{summary}</span>
+      </div>
+      <div
+        className="progress-track"
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={safeLimit}
+        aria-valuenow={safeVal}
+        aria-valuetext={summary}
+      >
+        <div className={`progress-fill ${fillTone}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
 
 const ART = { mailbox: ArtMailbox, search: ArtSearch, alias: ArtAlias, domain: ArtDomain };
 
@@ -105,9 +234,40 @@ const STATUS_PILL: Record<string, { cls: string; key: string }> = {
   [MailStatus.Discovered]: { cls: "neutral", key: "status.discovered" },
 };
 
-export function StatusPill({ status }: { status: string }) {
+export type StatusPillTone = "ok" | "warn" | "danger" | "accent" | "ai" | "info" | "neutral";
+
+export function StatusPill({
+  status,
+  tone,
+  label,
+}: {
+  status: string;
+  tone?: StatusPillTone;
+  label?: string;
+}) {
   const s = STATUS_PILL[status];
-  return <span className={`pill ${s?.cls ?? "neutral"}`}>{s ? t(s.key) : status}</span>;
+  const cls =
+    tone === "ai"
+      ? "ai"
+      : tone === "info"
+        ? "info"
+        : tone === "ok"
+          ? "ok"
+          : tone === "warn"
+            ? "warn"
+            : tone === "danger"
+              ? "danger"
+              : tone === "accent"
+                ? "accent"
+                : tone === "neutral"
+                  ? "neutral"
+                  : (s?.cls ?? "neutral");
+  return (
+    <span className={`pill ${cls}`}>
+      <span className="pill-dot" aria-hidden="true" />
+      {label ?? (s ? t(s.key) : status)}
+    </span>
+  );
 }
 
 /**
@@ -170,7 +330,7 @@ export function Row({
             aria-label={t("common.showActions")}
             onClick={() => onToggle(id)}
           >
-            ⋯
+            <IconMoreHorizontal size={16} />
           </button>
         ) : null}
       </div>
@@ -209,20 +369,17 @@ export function CopyButton({ text, label, small }: { text: string; label?: strin
   );
 }
 
-/**
- * The one overlay that is not a child of the screen it was opened from.
- *
- * A dialog covers the whole window, so living inside a view's DOM makes it inherit that view's
- * stacking and layout — and any ancestor that animates, transforms or filters quietly becomes
- * the containing block of its `position: fixed` backdrop. Mounting on `document.body` removes
- * the whole class of problem, and keeps a sheet above the bottom navigation instead of under it.
- */
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  const dialogRef = useRef<HTMLDivElement>(null);
+/** Shared focus-trap, Escape-to-close, scroll-lock, and focus-restore hook for dialogs & sheets. */
+function useDialogFocusTrap(
+  dialogRef: React.RefObject<HTMLDivElement | null>,
+  active: boolean,
+  onClose: () => void,
+) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   useEffect(() => {
+    if (!active) return;
     const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -271,7 +428,20 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
       document.body.style.overflow = prevOverflow;
       prevFocus?.focus({ preventScroll: true });
     };
-  }, []);
+  }, [active, dialogRef]);
+}
+
+/**
+ * The one overlay that is not a child of the screen it was opened from.
+ *
+ * A dialog covers the whole window, so living inside a view's DOM makes it inherit that view's
+ * stacking and layout — and any ancestor that animates, transforms or filters quietly becomes
+ * the containing block of its `position: fixed` backdrop. Mounting on `document.body` removes
+ * the whole class of problem, and keeps a sheet above the bottom navigation instead of under it.
+ */
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocusTrap(dialogRef, true, onClose);
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
@@ -286,11 +456,61 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
       >
         <div className="row spread">
           <h2>{title}</h2>
-          <button type="button" className="ghost small" onClick={onClose} aria-label={t("common.close")}>
-            ✕
+          <button type="button" className="icon-btn" onClick={onClose} aria-label={t("common.close")}>
+            <IconClose size={16} />
           </button>
         </div>
         <div className="mt">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * Portal-mounted, focus-trapped bottom sheet (on phones < 640px) / centered dialog (tablet & desktop)
+ * with a mobile drag handle and scrollable body.
+ */
+export function BottomSheet({
+  open = true,
+  title,
+  subtitle,
+  onClose,
+  children,
+}: {
+  open?: boolean;
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDialogFocusTrap(panelRef, open, onClose);
+
+  if (!open) return null;
+
+  return createPortal(
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        className="sheet-panel"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
+        <div className="sheet-handle" aria-hidden="true" />
+        <div className="sheet-head">
+          <div>
+            <h2 className="sheet-title">{title}</h2>
+            {subtitle ? <p className="sheet-sub">{subtitle}</p> : null}
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label={t("common.close")}>
+            <IconClose size={16} />
+          </button>
+        </div>
+        <div className="sheet-body">{children}</div>
       </div>
     </div>,
     document.body,
@@ -472,6 +692,8 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   danger = true,
+  busy = false,
+  error = null,
   onConfirm,
   onClose,
 }: {
@@ -479,17 +701,29 @@ export function ConfirmDialog({
   description: React.ReactNode;
   confirmLabel: string;
   danger?: boolean;
+  busy?: boolean;
+  error?: string | null;
   onConfirm: () => void;
   onClose: () => void;
 }) {
   return (
     <Modal title={title} onClose={onClose}>
-      <div className="muted" style={{ marginBottom: 18 }}>{description}</div>
-      <div className="row-end">
-        <button type="button" onClick={onClose}>{t("common.cancel")}</button>
-        <button type="button" className={danger ? "danger" : "primary"} onClick={onConfirm}>
-          {confirmLabel}
-        </button>
+      <div className="stack">
+        <div className="muted">{description}</div>
+        {error ? <ErrorBanner message={error} /> : null}
+        <div className="row-end">
+          <button type="button" onClick={onClose} disabled={busy}>
+            {t("common.cancel")}
+          </button>
+          <button
+            type="button"
+            className={danger ? "danger" : "primary"}
+            onClick={onConfirm}
+            disabled={busy}
+          >
+            {busy ? t("common.working") : confirmLabel}
+          </button>
+        </div>
       </div>
     </Modal>
   );

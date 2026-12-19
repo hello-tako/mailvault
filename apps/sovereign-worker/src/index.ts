@@ -9,6 +9,8 @@ import {
 import {
   buildContentDisposition,
   computeThreadKey,
+  escapeHtml,
+  extractAddressAndDomain,
   htmlToPlainText,
   normalizeMessageIds,
   parseInboundEmail,
@@ -21,18 +23,26 @@ import {
   SOVEREIGN_VERSION,
   type AliasRow,
   type AliasStatus,
+  type AssignmentRow,
+  type AssignmentStatus,
   type AttachmentRow,
+  type AuthResults,
   type D1Database,
   type D1PreparedStatement,
   type ExecutionContext,
   type FolderCounts,
   type ForwardableEmailMessage,
+  type InternalNoteRow,
+  type MailboxDomainCount,
   type MessageDirection,
   type MessageFolder,
   type MessageRow,
   type SovereignAliasDto,
+  type SovereignAssignmentDto,
   type SovereignAttachmentDto,
+  type SovereignCorrespondentDto,
   type SovereignEnv,
+  type SovereignInternalNoteDto,
   type SovereignMessageDetail,
   type SovereignMessageSummary,
   type SovereignThreadItem,
@@ -59,6 +69,16 @@ const VALID_FOLDERS = new Set<MessageFolder>([
 ]);
 
 const VALID_ALIAS_STATUSES = new Set<AliasStatus>(["ACTIVE", "PAUSED", "DISABLED"]);
+const VALID_ASSIGNMENT_STATUSES = new Set<AssignmentStatus>(["OPEN", "PENDING", "RESOLVED"]);
+const SAFE_INLINE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "application/pdf",
+  "text/plain",
+]);
 
 const VALID_BULK_ACTIONS = new Set([
   "read",
@@ -165,14 +185,78 @@ function mapDirection(raw: string | null | undefined): MessageDirection {
   return raw === "OUT" ? "OUT" : "IN";
 }
 
-function mapMessageSummary(row: MessageRow): SovereignMessageSummary {
+function parseJsonRecord(raw: string | null | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseAuthResultsJson(raw: string | null | undefined): AuthResults | null {
+  const obj = parseJsonRecord(raw);
+  if (!obj) return null;
+  const validStatus = (v: unknown): AuthResults["spf"] =>
+    v === "pass" ||
+    v === "fail" ||
+    v === "softfail" ||
+    v === "neutral" ||
+    v === "none" ||
+    v === "temperror" ||
+    v === "permerror"
+      ? v
+      : "none";
+  return {
+    spf: validStatus(obj.spf),
+    dkim: validStatus(obj.dkim),
+    dmarc: validStatus(obj.dmarc),
+    raw: typeof obj.raw === "string" ? obj.raw : null,
+  };
+}
+
+function mapAssignment(row: AssignmentRow): SovereignAssignmentDto {
+  const status: AssignmentStatus = VALID_ASSIGNMENT_STATUSES.has(row.status as AssignmentStatus)
+    ? (row.status as AssignmentStatus)
+    : "OPEN";
+  return {
+    messageId: row.message_id,
+    assigneeEmail: row.assignee_email ?? null,
+    status,
+    updatedBy: row.updated_by ?? null,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapInternalNote(row: InternalNoteRow): SovereignInternalNoteDto {
   return {
     id: row.id,
-    direction: mapDirection(row.direction),
+    messageId: row.message_id,
+    authorEmail: row.author_email,
+    authorName: row.author_name ?? null,
+    body: row.body,
+    createdAt: row.created_at,
+  };
+}
+
+function mapMessageSummary(row: MessageRow): SovereignMessageSummary {
+  const direction = mapDirection(row.direction);
+  const derived =
+    row.mailbox_address || row.mailbox_domain
+      ? null
+      : extractAddressAndDomain(direction === "OUT" ? row.sender : row.recipient);
+  return {
+    id: row.id,
+    direction,
     threadKey: row.thread_key ?? null,
     messageIdHeader: row.message_id_header ?? null,
     inReplyTo: row.in_reply_to ?? null,
     authVerdict: row.auth_verdict ?? null,
+    authResults: parseAuthResultsJson(row.auth_results_json),
+    aiDecision: parseJsonRecord(row.ai_decision_json),
+    mailboxDomain: row.mailbox_domain ?? derived?.domain ?? null,
+    mailboxAddress: row.mailbox_address ?? derived?.address ?? null,
     sender: row.sender,
     senderName: row.sender_name ?? null,
     recipient: row.recipient,
@@ -227,6 +311,8 @@ function mapAlias(row: AliasRow): SovereignAliasDto {
     address: row.address,
     label: row.label ?? null,
     status,
+    fromName: row.from_name ?? null,
+    signatureHtml: row.signature_html ?? null,
     createdAt: row.created_at,
   };
 }
@@ -263,7 +349,7 @@ function folderWhereClause(folder: MessageFolder): string {
     case "inbox":
       return "COALESCE(direction, 'IN') = 'IN' AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0";
     case "unread":
-      return "COALESCE(is_read, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0";
+      return "COALESCE(is_read, 0) = 0 AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0";
     case "starred":
       return "COALESCE(starred, 0) = 1 AND COALESCE(trashed, 0) = 0";
     case "sent":
@@ -292,8 +378,34 @@ async function handleListMessages(req: Request, url: URL, env: SovereignEnv): Pr
   const parsedLimit = limitParam ? Number.parseInt(limitParam, 10) : 50;
   const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 100) : 50;
 
+  const domainFilter = (url.searchParams.get("domain") ?? "").trim().toLowerCase();
+  const aliasFilter = (url.searchParams.get("alias") ?? "").trim().toLowerCase();
+
   const where: string[] = [folderWhereClause(folderRaw)];
   const params: Array<string | number> = [];
+
+  const scopeWhere: string[] = [];
+  const scopeParams: Array<string | number> = [];
+
+  if (domainFilter) {
+    const pList = params.length + 1;
+    where.push(`mailbox_domain = ?${pList}`);
+    params.push(domainFilter);
+
+    const pScope = scopeParams.length + 1;
+    scopeWhere.push(`mailbox_domain = ?${pScope}`);
+    scopeParams.push(domainFilter);
+  }
+
+  if (aliasFilter) {
+    const pList = params.length + 1;
+    where.push(`mailbox_address = ?${pList}`);
+    params.push(aliasFilter);
+
+    const pScope = scopeParams.length + 1;
+    scopeWhere.push(`mailbox_address = ?${pScope}`);
+    scopeParams.push(aliasFilter);
+  }
 
   const q = (url.searchParams.get("q") ?? "").trim();
   if (q) {
@@ -320,10 +432,26 @@ async function handleListMessages(req: Request, url: URL, env: SovereignEnv): Pr
   const pLimit = params.length + 1;
   params.push(limit + 1);
 
-  const [listRes, countRow] = await Promise.all([
+  const countWhereSql = scopeWhere.length > 0 ? `WHERE ${scopeWhere.join(" AND ")}` : "";
+  const countStmt = db.prepare(
+    `SELECT
+       COALESCE(SUM(CASE WHEN COALESCE(direction, 'IN') = 'IN' AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 THEN 1 ELSE 0 END), 0) AS inbox,
+       COALESCE(SUM(CASE WHEN COALESCE(is_read, 0) = 0 AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 THEN 1 ELSE 0 END), 0) AS unread,
+       COALESCE(SUM(CASE WHEN COALESCE(starred, 0) = 1 AND COALESCE(trashed, 0) = 0 THEN 1 ELSE 0 END), 0) AS starred,
+       COALESCE(SUM(CASE WHEN COALESCE(direction, 'IN') = 'OUT' AND COALESCE(trashed, 0) = 0 THEN 1 ELSE 0 END), 0) AS sent,
+       COALESCE(SUM(CASE WHEN COALESCE(archived, 0) = 1 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 THEN 1 ELSE 0 END), 0) AS archived,
+       COALESCE(SUM(CASE WHEN COALESCE(is_spam, 0) = 1 AND COALESCE(trashed, 0) = 0 THEN 1 ELSE 0 END), 0) AS spam,
+       COALESCE(SUM(CASE WHEN COALESCE(trashed, 0) = 1 THEN 1 ELSE 0 END), 0) AS trash,
+       COALESCE(SUM(CASE WHEN COALESCE(trashed, 0) = 0 THEN 1 ELSE 0 END), 0) AS all_count
+     FROM byoc_messages
+     ${countWhereSql}`,
+  );
+
+  const [listRes, countRow, mailboxRes] = await Promise.all([
     db
       .prepare(
         `SELECT id, direction, thread_key, message_id_header, in_reply_to, auth_verdict,
+                auth_results_json, ai_decision_json, mailbox_domain, mailbox_address,
                 sender, sender_name, recipient, subject, preview, otp_code, raw_key,
                 has_attachments, is_read, starred, archived, trashed, is_spam, received_at
            FROM byoc_messages
@@ -333,29 +461,38 @@ async function handleListMessages(req: Request, url: URL, env: SovereignEnv): Pr
       )
       .bind(...params)
       .all<MessageRow>(),
+    (scopeParams.length > 0 ? countStmt.bind(...scopeParams) : countStmt).first<{
+      inbox?: number;
+      unread?: number;
+      starred?: number;
+      sent?: number;
+      archived?: number;
+      spam?: number;
+      trash?: number;
+      all_count?: number;
+    }>(),
     db
       .prepare(
         `SELECT
-           COALESCE(SUM(CASE WHEN COALESCE(direction, 'IN') = 'IN' AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 THEN 1 ELSE 0 END), 0) AS inbox,
-           COALESCE(SUM(CASE WHEN COALESCE(is_read, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 THEN 1 ELSE 0 END), 0) AS unread,
-           COALESCE(SUM(CASE WHEN COALESCE(starred, 0) = 1 AND COALESCE(trashed, 0) = 0 THEN 1 ELSE 0 END), 0) AS starred,
-           COALESCE(SUM(CASE WHEN COALESCE(direction, 'IN') = 'OUT' AND COALESCE(trashed, 0) = 0 THEN 1 ELSE 0 END), 0) AS sent,
-           COALESCE(SUM(CASE WHEN COALESCE(archived, 0) = 1 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 THEN 1 ELSE 0 END), 0) AS archived,
-           COALESCE(SUM(CASE WHEN COALESCE(is_spam, 0) = 1 AND COALESCE(trashed, 0) = 0 THEN 1 ELSE 0 END), 0) AS spam,
-           COALESCE(SUM(CASE WHEN COALESCE(trashed, 0) = 1 THEN 1 ELSE 0 END), 0) AS trash,
-           COALESCE(SUM(CASE WHEN COALESCE(trashed, 0) = 0 THEN 1 ELSE 0 END), 0) AS all_count
-         FROM byoc_messages`,
+           COALESCE(
+             NULLIF(mailbox_domain, ''),
+             CASE
+               WHEN INSTR(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END, '@') > 0
+               THEN LOWER(TRIM(SUBSTR(
+                 CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END,
+                 INSTR(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END, '@') + 1
+               )))
+               ELSE NULL
+             END
+           ) AS domain,
+           COALESCE(SUM(CASE WHEN COALESCE(direction, 'IN') = 'IN' AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 THEN 1 ELSE 0 END), 0) AS total,
+           COALESCE(SUM(CASE WHEN COALESCE(direction, 'IN') = 'IN' AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 AND COALESCE(is_read, 0) = 0 THEN 1 ELSE 0 END), 0) AS unread
+         FROM byoc_messages
+         GROUP BY 1
+         HAVING domain IS NOT NULL AND domain != ''
+         ORDER BY domain ASC`,
       )
-      .first<{
-        inbox?: number;
-        unread?: number;
-        starred?: number;
-        sent?: number;
-        archived?: number;
-        spam?: number;
-        trash?: number;
-        all_count?: number;
-      }>(),
+      .all<{ domain: string; total?: number; unread?: number }>(),
   ]);
 
   const rows = listRes.results ?? [];
@@ -379,7 +516,13 @@ async function handleListMessages(req: Request, url: URL, env: SovereignEnv): Pr
     all: Number(countRow?.all_count ?? 0),
   };
 
-  return jsonResponse({ items: rows.map(mapMessageSummary), nextCursor, counts }, req);
+  const mailboxes: MailboxDomainCount[] = (mailboxRes.results ?? []).map((r) => ({
+    domain: r.domain,
+    total: Number(r.total ?? 0),
+    unread: Number(r.unread ?? 0),
+  }));
+
+  return jsonResponse({ items: rows.map(mapMessageSummary), nextCursor, counts, mailboxes }, req);
 }
 
 async function handleGetMessage(req: Request, url: URL, env: SovereignEnv, id: string): Promise<Response> {
@@ -389,6 +532,7 @@ async function handleGetMessage(req: Request, url: URL, env: SovereignEnv, id: s
   const row = await db
     .prepare(
       `SELECT id, direction, thread_key, message_id_header, in_reply_to, auth_verdict,
+              auth_results_json, ai_decision_json, mailbox_domain, mailbox_address,
               sender, sender_name, recipient, subject, preview, text_body, html_body,
               otp_code, raw_key, has_attachments, is_read, starred, archived, trashed,
               is_spam, received_at
@@ -408,15 +552,35 @@ async function handleGetMessage(req: Request, url: URL, env: SovereignEnv, id: s
     row.is_read = 1;
   }
 
-  const attRes = await db
-    .prepare(
-      `SELECT id, message_id, filename, content_type, size_bytes, r2_key, content_id, is_inline, created_at
-         FROM byoc_attachments
-        WHERE message_id = ?1
-        ORDER BY created_at ASC`,
-    )
-    .bind(id)
-    .all<AttachmentRow>();
+  const [attRes, assignmentRow, notesRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT id, message_id, filename, content_type, size_bytes, r2_key, content_id, is_inline, created_at
+           FROM byoc_attachments
+          WHERE message_id = ?1
+          ORDER BY created_at ASC`,
+      )
+      .bind(id)
+      .all<AttachmentRow>(),
+    db
+      .prepare(
+        `SELECT message_id, assignee_email, status, updated_by, updated_at
+           FROM byoc_assignments
+          WHERE message_id = ?1
+          LIMIT 1`,
+      )
+      .bind(id)
+      .first<AssignmentRow>(),
+    db
+      .prepare(
+        `SELECT id, message_id, author_email, author_name, body, created_at
+           FROM byoc_internal_notes
+          WHERE message_id = ?1
+          ORDER BY created_at ASC`,
+      )
+      .bind(id)
+      .all<InternalNoteRow>(),
+  ]);
 
   let threadRows: MessageRow[] = [];
   if (row.thread_key) {
@@ -440,6 +604,8 @@ async function handleGetMessage(req: Request, url: URL, env: SovereignEnv, id: s
     htmlBody: row.html_body ? sanitizeEmailHtmlBasic(row.html_body) : null,
     attachments: (attRes.results ?? []).map(mapAttachment),
     thread: threadRows.map(mapThreadItem),
+    assignment: assignmentRow ? mapAssignment(assignmentRow) : null,
+    notes: (notesRes.results ?? []).map(mapInternalNote),
   };
 
   return jsonResponse(detail, req);
@@ -525,6 +691,12 @@ async function deleteMessagesAndObjects(
     await db.batch([
       db
         .prepare(`DELETE FROM byoc_attachments WHERE message_id IN (${foundPlaceholders})`)
+        .bind(...foundIds),
+      db
+        .prepare(`DELETE FROM byoc_assignments WHERE message_id IN (${foundPlaceholders})`)
+        .bind(...foundIds),
+      db
+        .prepare(`DELETE FROM byoc_internal_notes WHERE message_id IN (${foundPlaceholders})`)
         .bind(...foundIds),
       db
         .prepare(`DELETE FROM byoc_messages WHERE id IN (${foundPlaceholders})`)
@@ -681,12 +853,19 @@ async function handleGetAttachment(
   if (!obj) {
     return jsonResponse({ error: "Attachment object not found" }, req, 404);
   }
+  const url = new URL(req.url);
+  const wantInline = ["1", "true"].includes((url.searchParams.get("inline") ?? "").toLowerCase());
+  const rawMime = (row.content_type || "application/octet-stream").split(";")[0]?.trim().toLowerCase() ?? "";
+  const safeInline = wantInline && SAFE_INLINE_MIMES.has(rawMime);
+  const disposition = safeInline
+    ? buildContentDisposition(row.filename).replace(/^attachment;/, "inline;")
+    : buildContentDisposition(row.filename);
   return withSecurityHeaders(
     new Response(obj.body, {
       status: 200,
       headers: {
-        "content-type": row.content_type || "application/octet-stream",
-        "content-disposition": buildContentDisposition(row.filename),
+        "content-type": safeInline ? rawMime : row.content_type || "application/octet-stream",
+        "content-disposition": disposition,
       },
     }),
     req,
@@ -698,9 +877,18 @@ async function handleListAliases(req: Request, env: SovereignEnv): Promise<Respo
   const db = await requireDb(env, req);
   if (db instanceof Response) return db;
   const res = await db
-    .prepare("SELECT address, label, status, created_at FROM byoc_aliases ORDER BY created_at DESC LIMIT 200")
+    .prepare(
+      "SELECT address, label, status, from_name, signature_html, created_at FROM byoc_aliases ORDER BY created_at DESC LIMIT 200",
+    )
     .all<AliasRow>();
   return jsonResponse({ items: (res.results ?? []).map(mapAlias) }, req);
+}
+
+function normalizeSignatureHtml(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = sanitizeEmailHtmlBasic(raw).trim();
+  if (!cleaned) return null;
+  return truncateCharsSafe(cleaned, 8000);
 }
 
 async function handleCreateAlias(req: Request, env: SovereignEnv): Promise<Response> {
@@ -718,6 +906,11 @@ async function handleCreateAlias(req: Request, env: SovereignEnv): Promise<Respo
     typeof body.label === "string" && body.label.trim()
       ? truncateCharsSafe(body.label.trim(), 120)
       : null;
+  const fromName =
+    typeof body.fromName === "string" && body.fromName.trim()
+      ? truncateCharsSafe(body.fromName.replace(/[\r\n]+/g, " ").trim(), 120)
+      : null;
+  const signatureHtml = normalizeSignatureHtml(body.signatureHtml);
   const statusRaw =
     typeof body.status === "string" ? (body.status.trim().toUpperCase() as AliasStatus) : "ACTIVE";
   if (!VALID_ALIAS_STATUSES.has(statusRaw)) {
@@ -726,15 +919,17 @@ async function handleCreateAlias(req: Request, env: SovereignEnv): Promise<Respo
   const createdAt = new Date().toISOString();
   await db
     .prepare(
-      `INSERT INTO byoc_aliases (address, label, status, created_at)
-       VALUES (?1, ?2, ?3, ?4)
+      `INSERT INTO byoc_aliases (address, label, status, from_name, signature_html, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6)
        ON CONFLICT(address) DO UPDATE SET
          label = excluded.label,
-         status = excluded.status`,
+         status = excluded.status,
+         from_name = excluded.from_name,
+         signature_html = excluded.signature_html`,
     )
-    .bind(address, label, statusRaw, createdAt)
+    .bind(address, label, statusRaw, fromName, signatureHtml, createdAt)
     .run();
-  return jsonResponse({ address, label, status: statusRaw, createdAt }, req, 201);
+  return jsonResponse({ address, label, status: statusRaw, fromName, signatureHtml, createdAt }, req, 201);
 }
 
 async function handlePatchAlias(req: Request, env: SovereignEnv, rawAddress: string): Promise<Response> {
@@ -746,7 +941,9 @@ async function handlePatchAlias(req: Request, env: SovereignEnv, rawAddress: str
     return jsonResponse({ error: "Invalid JSON body" }, req, 400);
   }
   const existing = await db
-    .prepare("SELECT address, label, status, created_at FROM byoc_aliases WHERE LOWER(address) = ?1 LIMIT 1")
+    .prepare(
+      "SELECT address, label, status, from_name, signature_html, created_at FROM byoc_aliases WHERE LOWER(address) = ?1 LIMIT 1",
+    )
     .bind(address)
     .first<AliasRow>();
   if (!existing) {
@@ -760,6 +957,17 @@ async function handlePatchAlias(req: Request, env: SovereignEnv, rawAddress: str
         ? truncateCharsSafe(body.label.trim(), 120)
         : null;
   }
+  let nextFromName = existing.from_name ?? null;
+  if (body.fromName !== undefined) {
+    nextFromName =
+      typeof body.fromName === "string" && body.fromName.trim()
+        ? truncateCharsSafe(body.fromName.replace(/[\r\n]+/g, " ").trim(), 120)
+        : null;
+  }
+  let nextSignatureHtml = existing.signature_html ?? null;
+  if (body.signatureHtml !== undefined) {
+    nextSignatureHtml = normalizeSignatureHtml(body.signatureHtml);
+  }
   let nextStatus: AliasStatus =
     existing.status === "PAUSED" || existing.status === "DISABLED" ? existing.status : "ACTIVE";
   if (body.status !== undefined) {
@@ -771,11 +979,20 @@ async function handlePatchAlias(req: Request, env: SovereignEnv, rawAddress: str
   }
 
   await db
-    .prepare("UPDATE byoc_aliases SET label = ?1, status = ?2 WHERE LOWER(address) = ?3")
-    .bind(nextLabel, nextStatus, address)
+    .prepare(
+      "UPDATE byoc_aliases SET label = ?1, status = ?2, from_name = ?3, signature_html = ?4 WHERE LOWER(address) = ?5",
+    )
+    .bind(nextLabel, nextStatus, nextFromName, nextSignatureHtml, address)
     .run();
   return jsonResponse(
-    { address: existing.address, label: nextLabel, status: nextStatus, createdAt: existing.created_at },
+    {
+      address: existing.address,
+      label: nextLabel,
+      status: nextStatus,
+      fromName: nextFromName,
+      signatureHtml: nextSignatureHtml,
+      createdAt: existing.created_at,
+    },
     req,
   );
 }
@@ -807,10 +1024,12 @@ async function handleSendEmail(req: Request, env: SovereignEnv): Promise<Respons
   if (!from || /[\r\n]/.test(from) || !EMAIL_RE.test(from)) {
     return jsonResponse({ error: "Valid sender email is required" }, req, 400);
   }
-  const fromName =
+  let fromName =
     typeof body.fromName === "string"
       ? truncateCharsSafe(body.fromName.replace(/[\r\n]+/g, " ").trim(), 120)
       : "";
+  const explicitSigHtml = normalizeSignatureHtml(body.signatureHtml);
+  const appendSignature = body.appendSignature !== false;
   const to = normalizeEmailList(body.to);
   if (!to || to.length === 0) {
     return jsonResponse({ error: "At least one valid recipient is required" }, req, 400);
@@ -833,11 +1052,43 @@ async function handleSendEmail(req: Request, env: SovereignEnv): Promise<Respons
   if (!subject) {
     return jsonResponse({ error: "Subject is required" }, req, 400);
   }
-  const text = typeof body.text === "string" ? body.text : undefined;
-  const html = typeof body.html === "string" ? body.html : undefined;
+  let text = typeof body.text === "string" ? body.text : undefined;
+  let html = typeof body.html === "string" ? body.html : undefined;
   if (!text?.trim() && !html?.trim()) {
     return jsonResponse({ error: "Message text or html body is required" }, req, 400);
   }
+
+  let aliasSigHtml: string | null = null;
+  if (env.DB) {
+    await ensureSchema(env.DB);
+    const aliasRow = await env.DB
+      .prepare("SELECT from_name, signature_html FROM byoc_aliases WHERE LOWER(address) = ?1 LIMIT 1")
+      .bind(from.toLowerCase())
+      .first<{ from_name?: string | null; signature_html?: string | null }>();
+    if (!fromName && aliasRow?.from_name?.trim()) {
+      fromName = truncateCharsSafe(aliasRow.from_name.replace(/[\r\n]+/g, " ").trim(), 120);
+    }
+    if (aliasRow?.signature_html) {
+      aliasSigHtml = normalizeSignatureHtml(aliasRow.signature_html);
+    }
+  }
+
+  const effectiveSigHtml = appendSignature ? (explicitSigHtml ?? aliasSigHtml) : null;
+  if (effectiveSigHtml) {
+    const plainSig = htmlToPlainText(effectiveSigHtml);
+    if (text !== undefined && plainSig && !text.includes(plainSig)) {
+      text = `${text}\n\n-- \n${plainSig}`;
+    }
+    if (html !== undefined && html.length > 0) {
+      if (!html.includes(effectiveSigHtml)) {
+        html = `${html}<br><br><div class="mv-signature">${effectiveSigHtml}</div>`;
+      }
+    } else if (text !== undefined && text.length > 0) {
+      const baseText = typeof body.text === "string" ? body.text : text;
+      html = `<p>${escapeHtml(baseText).replace(/\r?\n/g, "<br>")}</p><div class="mv-signature">${effectiveSigHtml}</div>`;
+    }
+  }
+
   const inReplyToRaw = typeof body.inReplyTo === "string" ? body.inReplyTo.trim() : "";
   const referencesRaw = Array.isArray(body.references)
     ? body.references
@@ -875,7 +1126,9 @@ async function handleSendEmail(req: Request, env: SovereignEnv): Promise<Respons
   });
 
   const id = crypto.randomUUID();
-  const domain = from.split("@")[1] ?? "mailvault.local";
+  const fromParsed = extractAddressAndDomain(from);
+  const domain = fromParsed.domain ?? from.split("@")[1]?.toLowerCase() ?? "mailvault.local";
+  const mailboxAddress = fromParsed.address ?? from.toLowerCase();
   const rawMessageId =
     isRecord(sendResult) && typeof sendResult.messageId === "string" && sendResult.messageId.trim()
       ? sendResult.messageId.trim()
@@ -890,7 +1143,6 @@ async function handleSendEmail(req: Request, env: SovereignEnv): Promise<Respons
   });
 
   if (env.DB) {
-    await ensureSchema(env.DB);
     if (inReplyToBare) {
       const parent = await env.DB
         .prepare(
@@ -909,15 +1161,18 @@ async function handleSendEmail(req: Request, env: SovereignEnv): Promise<Respons
       .prepare(
         `INSERT INTO byoc_messages (
            id, dedupe_key, direction, thread_key, message_id_header, in_reply_to, auth_verdict,
+           auth_results_json, mailbox_domain, mailbox_address,
            sender, sender_name, recipient, subject, preview, text_body, html_body, otp_code,
            raw_key, has_attachments, is_read, starred, archived, trashed, is_spam, received_at
-         ) VALUES (?1, NULL, 'OUT', ?2, ?3, ?4, 'PASS', ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, '', 0, 1, 0, 0, 0, 0, ?12)`,
+         ) VALUES (?1, NULL, 'OUT', ?2, ?3, ?4, 'PASS', NULL, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, '', 0, 1, 0, 0, 0, 0, ?14)`,
       )
       .bind(
         id,
         threadKey,
         bareMessageId,
         inReplyToBare,
+        domain,
+        mailboxAddress,
         from,
         fromName || null,
         to.join(", "),
@@ -982,6 +1237,248 @@ function parseAiSummaryResponse(raw: unknown): {
     keyPoints: [],
     actionItems: [],
   };
+}
+
+async function handleGetAssignment(req: Request, env: SovereignEnv, messageId: string): Promise<Response> {
+  const db = await requireDb(env, req);
+  if (db instanceof Response) return db;
+  const msg = await db
+    .prepare("SELECT id FROM byoc_messages WHERE id = ?1 LIMIT 1")
+    .bind(messageId)
+    .first<{ id: string }>();
+  if (!msg) return jsonResponse({ error: "Message not found" }, req, 404);
+  const row = await db
+    .prepare(
+      "SELECT message_id, assignee_email, status, updated_by, updated_at FROM byoc_assignments WHERE message_id = ?1 LIMIT 1",
+    )
+    .bind(messageId)
+    .first<AssignmentRow>();
+  return jsonResponse({ assignment: row ? mapAssignment(row) : null }, req);
+}
+
+async function handlePutAssignment(req: Request, env: SovereignEnv, messageId: string): Promise<Response> {
+  const db = await requireDb(env, req);
+  if (db instanceof Response) return db;
+  const body = await readJsonBody(req);
+  if (!body) return jsonResponse({ error: "Invalid JSON body" }, req, 400);
+
+  const msg = await db
+    .prepare("SELECT id FROM byoc_messages WHERE id = ?1 LIMIT 1")
+    .bind(messageId)
+    .first<{ id: string }>();
+  if (!msg) return jsonResponse({ error: "Message not found" }, req, 404);
+
+  const existing = await db
+    .prepare(
+      "SELECT message_id, assignee_email, status, updated_by, updated_at FROM byoc_assignments WHERE message_id = ?1 LIMIT 1",
+    )
+    .bind(messageId)
+    .first<AssignmentRow>();
+
+  let assigneeEmail = existing?.assignee_email ?? null;
+  if (body.assigneeEmail !== undefined) {
+    if (body.assigneeEmail === null || body.assigneeEmail === "") {
+      assigneeEmail = null;
+    } else if (typeof body.assigneeEmail === "string") {
+      const cleaned = body.assigneeEmail.trim().toLowerCase();
+      if (!EMAIL_RE.test(cleaned)) {
+        return jsonResponse({ error: "Invalid assignee email" }, req, 400);
+      }
+      assigneeEmail = cleaned;
+    } else {
+      return jsonResponse({ error: "Invalid assignee email" }, req, 400);
+    }
+  }
+
+  let status: AssignmentStatus =
+    existing && VALID_ASSIGNMENT_STATUSES.has(existing.status as AssignmentStatus)
+      ? (existing.status as AssignmentStatus)
+      : "OPEN";
+  if (body.status !== undefined) {
+    const raw = typeof body.status === "string" ? body.status.trim().toUpperCase() : "";
+    if (!VALID_ASSIGNMENT_STATUSES.has(raw as AssignmentStatus)) {
+      return jsonResponse({ error: "Invalid assignment status" }, req, 400);
+    }
+    status = raw as AssignmentStatus;
+  }
+
+  const updatedBy =
+    typeof body.updatedBy === "string" && body.updatedBy.trim()
+      ? truncateCharsSafe(body.updatedBy.trim().toLowerCase(), 160)
+      : null;
+  const updatedAt = new Date().toISOString();
+
+  await db
+    .prepare(
+      `INSERT INTO byoc_assignments (message_id, assignee_email, status, updated_by, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT(message_id) DO UPDATE SET
+         assignee_email = excluded.assignee_email,
+         status = excluded.status,
+         updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(messageId, assigneeEmail, status, updatedBy, updatedAt)
+    .run();
+
+  return jsonResponse(
+    {
+      assignment: {
+        messageId,
+        assigneeEmail,
+        status,
+        updatedBy,
+        updatedAt,
+      } satisfies SovereignAssignmentDto,
+    },
+    req,
+  );
+}
+
+async function handleListNotes(req: Request, env: SovereignEnv, messageId: string): Promise<Response> {
+  const db = await requireDb(env, req);
+  if (db instanceof Response) return db;
+  const msg = await db
+    .prepare("SELECT id FROM byoc_messages WHERE id = ?1 LIMIT 1")
+    .bind(messageId)
+    .first<{ id: string }>();
+  if (!msg) return jsonResponse({ error: "Message not found" }, req, 404);
+  const res = await db
+    .prepare(
+      `SELECT id, message_id, author_email, author_name, body, created_at
+         FROM byoc_internal_notes
+        WHERE message_id = ?1
+        ORDER BY created_at ASC`,
+    )
+    .bind(messageId)
+    .all<InternalNoteRow>();
+  return jsonResponse({ items: (res.results ?? []).map(mapInternalNote) }, req);
+}
+
+async function handleCreateNote(req: Request, env: SovereignEnv, messageId: string): Promise<Response> {
+  const db = await requireDb(env, req);
+  if (db instanceof Response) return db;
+  const body = await readJsonBody(req);
+  if (!body) return jsonResponse({ error: "Invalid JSON body" }, req, 400);
+
+  const msg = await db
+    .prepare("SELECT id FROM byoc_messages WHERE id = ?1 LIMIT 1")
+    .bind(messageId)
+    .first<{ id: string }>();
+  if (!msg) return jsonResponse({ error: "Message not found" }, req, 404);
+
+  const noteBody = typeof body.body === "string" ? body.body.trim() : "";
+  if (!noteBody) return jsonResponse({ error: "Note body is required" }, req, 400);
+  const clippedBody = truncateCharsSafe(noteBody, 4000);
+
+  const authorEmail =
+    typeof body.authorEmail === "string" && EMAIL_RE.test(body.authorEmail.trim())
+      ? body.authorEmail.trim().toLowerCase()
+      : "owner@sovereign.local";
+  const authorName =
+    typeof body.authorName === "string" && body.authorName.trim()
+      ? truncateCharsSafe(body.authorName.trim(), 120)
+      : null;
+
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT INTO byoc_internal_notes (id, message_id, author_email, author_name, body, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+    )
+    .bind(id, messageId, authorEmail, authorName, clippedBody, createdAt)
+    .run();
+
+  return jsonResponse(
+    {
+      note: {
+        id,
+        messageId,
+        authorEmail,
+        authorName,
+        body: clippedBody,
+        createdAt,
+      } satisfies SovereignInternalNoteDto,
+    },
+    req,
+    201,
+  );
+}
+
+async function handleDeleteNote(
+  req: Request,
+  env: SovereignEnv,
+  messageId: string,
+  noteId: string,
+): Promise<Response> {
+  const db = await requireDb(env, req);
+  if (db instanceof Response) return db;
+  const existing = await db
+    .prepare("SELECT id FROM byoc_internal_notes WHERE id = ?1 AND message_id = ?2 LIMIT 1")
+    .bind(noteId, messageId)
+    .first<{ id: string }>();
+  if (!existing) return jsonResponse({ error: "Note not found" }, req, 404);
+  await db
+    .prepare("DELETE FROM byoc_internal_notes WHERE id = ?1 AND message_id = ?2")
+    .bind(noteId, messageId)
+    .run();
+  return jsonResponse({ ok: true, deleted: true, id: noteId }, req);
+}
+
+async function handleListCorrespondents(req: Request, url: URL, env: SovereignEnv): Promise<Response> {
+  const db = await requireDb(env, req);
+  if (db instanceof Response) return db;
+  const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+  const rowsRes = await db
+    .prepare(
+      `SELECT direction, sender, sender_name, recipient, received_at
+         FROM byoc_messages
+        WHERE COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0
+        ORDER BY received_at DESC
+        LIMIT 500`,
+    )
+    .all<{
+      direction?: string | null;
+      sender: string;
+      sender_name?: string | null;
+      recipient: string;
+      received_at: string;
+    }>();
+
+  const map = new Map<string, SovereignCorrespondentDto & { count: number }>();
+  const addAddress = (addrRaw: string, name: string | null, at: string, outgoing: boolean): void => {
+    const parsed = extractAddressAndDomain(addrRaw);
+    const address = parsed.address;
+    if (!address || !EMAIL_RE.test(address)) return;
+    if (q && !address.includes(q) && !(name ?? "").toLowerCase().includes(q)) return;
+    const prev = map.get(address);
+    if (!prev) {
+      map.set(address, { address, name: name || null, lastSeen: at, outgoing, count: 1 });
+    } else {
+      prev.count += 1;
+      if (!prev.name && name) prev.name = name;
+      if (outgoing) prev.outgoing = true;
+      if (at > prev.lastSeen) prev.lastSeen = at;
+    }
+  };
+
+  for (const r of rowsRes.results ?? []) {
+    if (r.direction === "OUT") {
+      for (const part of r.recipient.split(",")) {
+        addAddress(part, null, r.received_at, true);
+      }
+    } else {
+      addAddress(r.sender, r.sender_name ?? null, r.received_at, false);
+    }
+  }
+
+  const items: SovereignCorrespondentDto[] = [...map.values()]
+    .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen) || b.count - a.count)
+    .slice(0, 50)
+    .map(({ address, name, lastSeen, outgoing }) => ({ address, name, lastSeen, outgoing }));
+
+  return jsonResponse({ items }, req);
 }
 
 async function handleAiSummarize(req: Request, env: SovereignEnv): Promise<Response> {
@@ -1151,14 +1648,18 @@ async function handleEmail(
     }
 
     if (env.DB) {
+      const recipientStr = (message.to || "").trim() || "unknown";
+      const rcptParsed = extractAddressAndDomain(recipientStr);
+      const authResultsJson = JSON.stringify(parsed.authResults);
       const statements: D1PreparedStatement[] = [
         env.DB
           .prepare(
             `INSERT INTO byoc_messages (
                id, dedupe_key, direction, thread_key, message_id_header, in_reply_to, auth_verdict,
+               auth_results_json, mailbox_domain, mailbox_address,
                sender, sender_name, recipient, subject, preview, text_body, html_body, otp_code,
                raw_key, has_attachments, is_read, starred, archived, trashed, is_spam, received_at
-             ) VALUES (?1, ?2, 'IN', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0, 0, 0, 0, 0, ?17)`,
+             ) VALUES (?1, ?2, 'IN', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, 0, 0, 0, 0, 0, ?20)`,
           )
           .bind(
             id,
@@ -1167,9 +1668,12 @@ async function handleEmail(
             parsed.messageIdHeader,
             parsed.inReplyTo,
             parsed.authVerdict,
+            authResultsJson,
+            rcptParsed.domain,
+            rcptParsed.address,
             parsed.sender,
             parsed.senderName,
-            (message.to || "").trim() || "unknown",
+            recipientStr,
             parsed.subject,
             parsed.preview,
             parsed.textBody,
@@ -1302,6 +1806,30 @@ async function handleFetch(
       return handleGetRawMessage(request, env, msgId);
     }
 
+    const assignMatch = /^\/api\/messages\/([^/]+)\/assignment$/.exec(pathname);
+    if (assignMatch) {
+      const msgId = safeDecodeSegment(assignMatch[1] ?? "");
+      if (!msgId) return jsonResponse({ error: "Invalid identifier" }, request, 400);
+      if (method === "GET") return handleGetAssignment(request, env, msgId);
+      if (method === "PUT") return handlePutAssignment(request, env, msgId);
+    }
+
+    const noteDelMatch = /^\/api\/messages\/([^/]+)\/notes\/([^/]+)$/.exec(pathname);
+    if (noteDelMatch && method === "DELETE") {
+      const msgId = safeDecodeSegment(noteDelMatch[1] ?? "");
+      const noteId = safeDecodeSegment(noteDelMatch[2] ?? "");
+      if (!msgId || !noteId) return jsonResponse({ error: "Invalid identifier" }, request, 400);
+      return handleDeleteNote(request, env, msgId, noteId);
+    }
+
+    const notesMatch = /^\/api\/messages\/([^/]+)\/notes$/.exec(pathname);
+    if (notesMatch) {
+      const msgId = safeDecodeSegment(notesMatch[1] ?? "");
+      if (!msgId) return jsonResponse({ error: "Invalid identifier" }, request, 400);
+      if (method === "GET") return handleListNotes(request, env, msgId);
+      if (method === "POST") return handleCreateNote(request, env, msgId);
+    }
+
     const msgMatch = /^\/api\/messages\/([^/]+)$/.exec(pathname);
     if (msgMatch) {
       const msgId = safeDecodeSegment(msgMatch[1] ?? "");
@@ -1309,6 +1837,10 @@ async function handleFetch(
       if (method === "GET") return handleGetMessage(request, url, env, msgId);
       if (method === "PATCH") return handlePatchMessage(request, env, msgId);
       if (method === "DELETE") return handleDeleteMessage(request, env, msgId);
+    }
+
+    if (pathname === "/api/correspondents" && method === "GET") {
+      return handleListCorrespondents(request, url, env);
     }
 
     if (pathname === "/api/aliases" && method === "GET") {

@@ -1141,3 +1141,133 @@ export async function upsertGoogleSaasUser(
     workspace: created.workspace,
   };
 }
+
+export interface UserWorkspaceRowSummary {
+  id: string;
+  slug: string;
+  name: string;
+  plan: WorkspacePlan;
+  role: WorkspaceRole;
+  mode: "BYOC" | "SELF_HOSTED";
+  domainsCount: number;
+  active: boolean;
+}
+
+/**
+ * List every workspace a user belongs to, ordered with the active workspace first,
+ * then by role priority (`owner` -> `admin` -> `member`), then oldest membership first.
+ */
+export async function listUserWorkspaces(
+  db: D1Database,
+  userId: string,
+  activeWorkspaceId?: string | null,
+): Promise<UserWorkspaceRowSummary[]> {
+  const [{ results }, selfHostedDomainsRow] = await Promise.all([
+    db
+      .prepare(
+        `SELECT w.id, w.slug, w.name, w.plan, w.mode, m.role,
+                (SELECT COUNT(*) FROM byoc_domains bd WHERE bd.workspace_id = w.id) AS byoc_domains_count,
+                CASE WHEN bc.primary_domain IS NOT NULL AND bc.primary_domain <> '' THEN 1 ELSE 0 END AS has_primary_domain
+           FROM workspace_members m
+           JOIN workspaces w ON w.id = m.workspace_id
+           LEFT JOIN byoc_connections bc ON bc.workspace_id = w.id
+          WHERE m.user_id = ?1
+          ORDER BY
+            CASE WHEN w.id = ?2 THEN 0 ELSE 1 END,
+            CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+            m.created_at ASC`,
+      )
+      .bind(userId, activeWorkspaceId ?? "")
+      .all<{
+        id: string;
+        slug: string;
+        name: string;
+        plan: WorkspacePlan;
+        mode: "BYOC" | "SELF_HOSTED";
+        role: WorkspaceRole;
+        byoc_domains_count: number | null;
+        has_primary_domain: number | null;
+      }>(),
+    db
+      .prepare(`SELECT COUNT(*) AS c FROM domains`)
+      .first<{ c: number }>()
+      .catch(() => ({ c: 0 })),
+  ]);
+
+  const ownerDomainsCount = Number(selfHostedDomainsRow?.c ?? 0);
+  return (results ?? []).map((r) => ({
+    id: r.id,
+    slug: r.slug,
+    name: r.name,
+    plan: r.plan,
+    role: r.role,
+    mode: r.mode,
+    domainsCount:
+      r.mode === "SELF_HOSTED"
+        ? ownerDomainsCount
+        : Math.max(Number(r.byoc_domains_count ?? 0), Number(r.has_primary_domain ?? 0)),
+    active: Boolean(activeWorkspaceId && r.id === activeWorkspaceId),
+  }));
+}
+
+/**
+ * Switch the active workspace on the caller's live SaaS session after verifying membership.
+ */
+export async function switchUserSessionWorkspace(
+  db: D1Database,
+  input: {
+    userId: string;
+    sessionId: string | null | undefined;
+    targetWorkspaceId: string;
+  },
+): Promise<SaasWorkspaceRecord> {
+  const membership = await db
+    .prepare(
+      `SELECT w.id, w.slug, w.name, w.owner_user_id, w.plan, w.mode, m.role
+         FROM workspace_members m
+         JOIN workspaces w ON w.id = m.workspace_id
+        WHERE m.user_id = ?1 AND m.workspace_id = ?2
+        LIMIT 1`,
+    )
+    .bind(input.userId, input.targetWorkspaceId)
+    .first<{
+      id: string;
+      slug: string;
+      name: string;
+      owner_user_id: string;
+      plan: WorkspacePlan;
+      mode: "BYOC" | "SELF_HOSTED";
+      role: WorkspaceRole;
+    }>();
+
+  if (!membership) {
+    throw forbidden("You are not a member of the requested workspace.");
+  }
+
+  if (!input.sessionId) {
+    throw badRequest("Workspace switching requires an active MailVault session.");
+  }
+
+  const res = await db
+    .prepare(
+      `UPDATE user_sessions
+          SET workspace_id = ?1, last_seen_at = ?2
+        WHERE id = ?3 AND user_id = ?4 AND revoked_at IS NULL`,
+    )
+    .bind(membership.id, nowIso(), input.sessionId, input.userId)
+    .run();
+
+  if (Number(res.meta.changes ?? 0) === 0) {
+    throw unauthorized("Session is no longer active.");
+  }
+
+  return {
+    id: membership.id,
+    slug: membership.slug,
+    name: membership.name,
+    ownerUserId: membership.owner_user_id,
+    plan: membership.plan,
+    mode: membership.mode,
+    role: membership.role,
+  };
+}

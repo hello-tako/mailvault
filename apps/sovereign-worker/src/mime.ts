@@ -1,5 +1,11 @@
 import PostalMime, { type Address, type Attachment as PmAttachment } from "postal-mime";
-import { type AuthVerdict, type ParsedAttachment, type ParsedInboundEmail } from "./types";
+import {
+  type AuthResults,
+  type AuthResultStatus,
+  type AuthVerdict,
+  type ParsedAttachment,
+  type ParsedInboundEmail,
+} from "./types";
 
 export const MAX_TEXT_BYTES = 512 * 1024;
 export const MAX_HTML_BYTES = 1024 * 1024;
@@ -165,6 +171,108 @@ export function computeThreadKey(opts: {
   if (mid) return mid.toLowerCase();
   const subj = normalizeSubjectForThread(opts.subject);
   return subj ? `subj:${subj}` : "subj:untitled";
+}
+
+function normalizeAuthToken(raw: string | undefined): AuthResultStatus {
+  const token = (raw ?? "").trim().toLowerCase();
+  switch (token) {
+    case "pass":
+    case "bestguesspass":
+      return "pass";
+    case "fail":
+    case "hardfail":
+    case "policy":
+      return "fail";
+    case "softfail":
+      return "softfail";
+    case "neutral":
+      return "neutral";
+    case "temperror":
+      return "temperror";
+    case "permerror":
+      return "permerror";
+    case "none":
+    default:
+      return "none";
+  }
+}
+
+export function parseAuthenticationResults(
+  headers: ReadonlyArray<{ key: string; value: string }>,
+): AuthResults {
+  const rawValues = headers
+    .filter((h) => h.key.toLowerCase() === "authentication-results")
+    .map((h) => stripControlChars(h.value).replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+
+  if (rawValues.length === 0) {
+    return { spf: "none", dkim: "none", dmarc: "none", raw: null };
+  }
+
+  let spf: AuthResultStatus = "none";
+  let dkim: AuthResultStatus = "none";
+  let dmarc: AuthResultStatus = "none";
+
+  let foundSpf = false;
+  let foundDkim = false;
+  let foundDmarc = false;
+
+  const TOKEN_VALUES = "pass|fail|softfail|neutral|none|temperror|permerror|hardfail|policy|bestguesspass";
+  const spfRe = new RegExp(`\\bspf\\s*=\\s*(${TOKEN_VALUES})\\b`, "i");
+  const dmarcRe = new RegExp(`\\bdmarc\\s*=\\s*(${TOKEN_VALUES})\\b`, "i");
+  const dkimRe = new RegExp(`\\bdkim\\s*=\\s*(${TOKEN_VALUES})\\b`, "gi");
+
+  for (const val of rawValues) {
+    if (!foundSpf) {
+      const m = spfRe.exec(val);
+      if (m?.[1]) {
+        spf = normalizeAuthToken(m[1]);
+        foundSpf = true;
+      }
+    }
+    if (!foundDmarc) {
+      const m = dmarcRe.exec(val);
+      if (m?.[1]) {
+        dmarc = normalizeAuthToken(m[1]);
+        foundDmarc = true;
+      }
+    }
+    if (!foundDkim) {
+      const matches = [...val.matchAll(dkimRe)].map((m) => normalizeAuthToken(m[1]));
+      if (matches.length > 0) {
+        dkim = matches.includes("pass") ? "pass" : (matches[0] ?? "none");
+        foundDkim = true;
+      }
+    }
+  }
+
+  return {
+    spf,
+    dkim,
+    dmarc,
+    raw: truncateCharsSafe(rawValues.join(" ; "), 2000),
+  };
+}
+
+export function extractAddressAndDomain(raw: string | null | undefined): {
+  address: string | null;
+  domain: string | null;
+} {
+  const text = (raw ?? "").trim();
+  if (!text) return { address: null, domain: null };
+  const firstSegment = text.split(",")[0]?.trim() ?? "";
+  if (!firstSegment) return { address: null, domain: null };
+  const bracketMatch = /<\s*([^<>\s]+@[^<>\s]+)\s*>/.exec(firstSegment);
+  const candidate = (bracketMatch?.[1] ?? firstSegment).trim().toLowerCase();
+  const atIdx = candidate.lastIndexOf("@");
+  if (atIdx <= 0 || atIdx >= candidate.length - 1) {
+    return { address: candidate || null, domain: null };
+  }
+  const domain = candidate.slice(atIdx + 1).trim();
+  return {
+    address: candidate,
+    domain: domain || null,
+  };
 }
 
 export function extractAuthVerdict(
@@ -345,6 +453,7 @@ export async function parseInboundEmail(
     subject,
   });
   const authVerdict = extractAuthVerdict(parsed.headers ?? []);
+  const authResults = parseAuthenticationResults(parsed.headers ?? []);
   const otpCode = extractOtpCode(subject, plainSource);
   const dedupeKey = await buildDedupeKey(envelopeTo, messageIdHeader, rawBuf);
 
@@ -378,6 +487,7 @@ export async function parseInboundEmail(
     references,
     threadKey,
     authVerdict,
+    authResults,
     dedupeKey,
     attachments,
   };

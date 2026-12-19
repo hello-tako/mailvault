@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { MessageAiDecision } from "./ai";
 
 export const CF_HEX_ID_RE = /^[a-f0-9]{32}$/i;
 export const CfHexIdSchema = z
@@ -305,11 +306,70 @@ export interface ByocMailboxCounts {
   trash: number;
 }
 
+export type ByocAuthStatus =
+  | "pass"
+  | "fail"
+  | "softfail"
+  | "neutral"
+  | "none"
+  | "temperror"
+  | "permerror";
+
+export interface ByocAuthResults {
+  spf: ByocAuthStatus;
+  dkim: ByocAuthStatus;
+  dmarc: ByocAuthStatus;
+  raw: string | null;
+}
+
+export interface ByocMailboxDomainStat {
+  domain: string;
+  mailStatus: string;
+  sendingStatus: string;
+  primaryAlias: string | null;
+  customDomain: string | null;
+  accentColor: string | null;
+  displayLabel: string | null;
+  total: number;
+  unread: number;
+}
+
+export interface ByocAliasCount {
+  address: string;
+  unread: number;
+}
+
+export interface ByocAssignment {
+  messageId: string;
+  assigneeEmail: string | null;
+  status: "OPEN" | "PENDING" | "RESOLVED";
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface ByocInternalNote {
+  id: string;
+  messageId: string;
+  authorEmail: string;
+  authorName: string | null;
+  body: string;
+  createdAt: string;
+}
+
+export interface ByocCorrespondent {
+  address: string;
+  name: string | null;
+  lastSeen: string;
+  outgoing: boolean;
+}
+
 export interface ByocMailboxMessage {
   id: string;
   sender: string;
   senderName: string | null;
   recipient: string;
+  mailboxDomain?: string | null;
+  mailboxAddress?: string | null;
   subject: string;
   preview: string;
   textBody?: string | null;
@@ -318,7 +378,12 @@ export interface ByocMailboxMessage {
   rawKey?: string | null;
   direction?: "IN" | "OUT";
   threadKey?: string | null;
+  threadCount?: number;
   authVerdict?: string | null;
+  authResults?: ByocAuthResults | null;
+  aiDecision?: MessageAiDecision | null;
+  assignment?: ByocAssignment | null;
+  notes?: ByocInternalNote[];
   hasAttachments?: boolean;
   isRead: boolean;
   starred: boolean;
@@ -335,6 +400,8 @@ export interface ByocMailboxMessage {
 export interface ByocMailboxAlias {
   address: string;
   label: string | null;
+  fromName?: string | null;
+  signatureHtml?: string | null;
   status: string;
   createdAt: string;
 }
@@ -349,14 +416,49 @@ export const ByocCreateAliasInputSchema = z.object({
     .regex(/^[a-z0-9][a-z0-9._-]{0,62}$/, "Letters, numbers, dots, underscores, or hyphens"),
   domain: z.string().trim().toLowerCase().max(253).optional(),
   label: z.string().trim().max(80).optional(),
+  fromName: z.string().trim().max(120).nullable().optional(),
+  signatureHtml: z.string().max(16_000).nullable().optional(),
 });
 export type ByocCreateAliasInput = z.infer<typeof ByocCreateAliasInputSchema>;
 
 export const ByocPatchAliasInputSchema = z.object({
   label: z.string().trim().max(80).nullable().optional(),
+  fromName: z.string().trim().max(120).nullable().optional(),
+  signatureHtml: z.string().max(16_000).nullable().optional(),
   status: z.enum(["ACTIVE", "PAUSED"]).optional(),
 });
 export type ByocPatchAliasInput = z.infer<typeof ByocPatchAliasInputSchema>;
+
+export const ByocPatchDomainInputSchema = z.object({
+  accentColor: z
+    .union([
+      z.null(),
+      z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, "Expected a #rrggbb hex color"),
+    ])
+    .optional(),
+  displayLabel: z
+    .union([
+      z.null(),
+      z
+        .string()
+        .trim()
+        .max(48, "Display label must be 48 characters or fewer")
+        .transform((v) => (v.length === 0 ? null : v)),
+    ])
+    .optional(),
+  setPrimary: z.boolean().optional(),
+});
+export type ByocPatchDomainInput = z.infer<typeof ByocPatchDomainInputSchema>;
+
+export const ByocMarkAllReadInputSchema = z.object({
+  folder: z
+    .enum(["inbox", "unread", "starred", "sent", "archived", "spam", "trash", "all"])
+    .default("inbox"),
+  domain: z.string().trim().toLowerCase().max(253).optional(),
+  alias: z.string().trim().toLowerCase().max(320).optional(),
+  q: z.string().trim().max(200).optional(),
+});
+export type ByocMarkAllReadInput = z.infer<typeof ByocMarkAllReadInputSchema>;
 
 export const ByocPatchMessageInputSchema = z.object({
   isRead: z.boolean().optional(),
@@ -435,6 +537,8 @@ export interface ByocDomainSummary {
   eventSubscriptionId: string | null;
   tlsStatus: string;
   primaryAlias: string | null;
+  accentColor?: string | null;
+  displayLabel?: string | null;
   updatedAt: string;
 }
 
@@ -477,6 +581,18 @@ export interface ByocConnectionSummary {
   lastVerifiedAt: string | null;
 }
 
+export interface WorkspaceListItem {
+  id: string;
+  slug: string;
+  name: string;
+  plan: WorkspacePlan;
+  effectivePlan: WorkspacePlan;
+  role: WorkspaceRole;
+  mode: "BYOC" | "SELF_HOSTED";
+  domainsCount: number;
+  active: boolean;
+}
+
 export interface SaasSessionView {
   authenticated: boolean;
   authMode: "cloudflare-access" | "saas-session" | "dev-bypass" | "unauthenticated";
@@ -503,5 +619,6 @@ export interface SaasSessionView {
     role: WorkspaceRole;
     mode: "BYOC" | "SELF_HOSTED";
   } | null;
+  workspaces?: WorkspaceListItem[];
   byoc: ByocConnectionSummary | null;
 }

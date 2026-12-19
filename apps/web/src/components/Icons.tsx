@@ -148,13 +148,60 @@ export function IconSearch(p: IconProps) {
   );
 }
 
-/* ── Gmail / Outlook Mail Actions & Commercial SaaS Icons ───────────────── */
+export function IconBuilding(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M4 20h16" />
+      <path d="M6 20V5.5A1.5 1.5 0 0 1 7.5 4h9A1.5 1.5 0 0 1 18 5.5V20" />
+      <path d="M9.5 8h1M13.5 8h1M9.5 12h1M13.5 12h1M10.5 20v-3.5a1.5 1.5 0 0 1 3 0V20" />
+    </Icon>
+  );
+}
+
+export function IconSwitch(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="m7 9 5-5 5 5" />
+      <path d="m7 15 5 5 5-5" />
+    </Icon>
+  );
+}
+
+/* ── Mail Actions & Commercial SaaS Icons ───────────────────────────────── */
 
 export function IconCompose(p: IconProps) {
   return (
     <Icon {...p}>
       <path d="M12 20h9" />
       <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+    </Icon>
+  );
+}
+
+export function IconReply(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M20 20v-5a6 6 0 0 0-6-6H4" />
+    </Icon>
+  );
+}
+
+export function IconReplyAll(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M7 14 2 9l5-5" />
+      <path d="M12 14 7 9l5-5" />
+      <path d="M22 20v-5a6 6 0 0 0-6-6H7" />
+    </Icon>
+  );
+}
+
+export function IconForward(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="m15 14 5-5-5-5" />
+      <path d="M4 20v-5a6 6 0 0 1 6-6h10" />
     </Icon>
   );
 }
@@ -255,11 +302,46 @@ export function IconGoogle({ size = 18, ...rest }: IconProps) {
   );
 }
 
+export function IconCheck(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </Icon>
+  );
+}
+
 export function IconCheckCircle(p: IconProps) {
   return (
     <Icon {...p}>
       <circle cx="12" cy="12" r="8.5" />
       <path d="m8.6 12.2 2.3 2.3 4.6-4.8" />
+    </Icon>
+  );
+}
+
+export function IconClose(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="m6 6 12 12M18 6 6 18" />
+    </Icon>
+  );
+}
+
+export function IconCopy(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" />
+    </Icon>
+  );
+}
+
+export function IconExternal(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M14.5 4.5h5v5" />
+      <path d="M10.5 13.5 19.5 4.5" />
+      <path d="M18.5 13.5v4.2a1.8 1.8 0 0 1-1.8 1.8H6.3a1.8 1.8 0 0 1-1.8-1.8V7.3a1.8 1.8 0 0 1 1.8-1.8h4.2" />
     </Icon>
   );
 }
@@ -302,11 +384,98 @@ export function IconChevronDown(p: IconProps) {
   );
 }
 
+export function IconChevronRight(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="m9.5 6.5 5.5 5.5-5.5 5.5" />
+    </Icon>
+  );
+}
+
+export function IconFilter(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M3.5 5.5h17l-6.6 7.4v5.3l-3.8 1.8v-7.1L3.5 5.5Z" />
+    </Icon>
+  );
+}
+
+export function IconMoreHorizontal(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <circle cx="5.5" cy="12" r="1.35" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.35" fill="currentColor" stroke="none" />
+      <circle cx="18.5" cy="12" r="1.35" fill="currentColor" stroke="none" />
+    </Icon>
+  );
+}
+
+export function IconBell(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M6.5 16.5h11l-1.4-2.2V10a4.1 4.1 0 0 0-8.2 0v4.3l-1.4 2.2Z" />
+      <path d="M10 19a2 2 0 0 0 4 0" />
+    </Icon>
+  );
+}
+
+export function IconPlus(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M12 5v14M5 12h14" />
+    </Icon>
+  );
+}
+
+export function IconHeartPulse(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M19.5 12.6 12 20l-7.5-7.4a4.9 4.9 0 0 1 7-6.8l.5.5.5-.5a4.9 4.9 0 0 1 7 6.8Z" />
+      <path d="M7.5 12h2.2l1.2-2.4 2.1 4.6 1.3-2.2h2.2" />
+    </Icon>
+  );
+}
+
+export function IconWrench(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M14.7 6.3a4.5 4.5 0 0 0-5.8 5.8L4 17a2 2 0 1 0 2.8 2.8l4.9-4.9a4.5 4.5 0 0 0 5.8-5.8l-2.6 2.6-2.8-2.8 2.6-2.6Z" />
+    </Icon>
+  );
+}
+
 export function IconTag(p: IconProps) {
   return (
     <Icon {...p}>
       <path d="M3.8 11.4V5.5A1.7 1.7 0 0 1 5.5 3.8h5.9a1.7 1.7 0 0 1 1.2.5l7.2 7.2a1.7 1.7 0 0 1 0 2.4l-5.9 5.9a1.7 1.7 0 0 1-2.4 0l-7.2-7.2a1.7 1.7 0 0 1-.5-1.2Z" />
       <circle cx="8.2" cy="8.2" r="1.1" fill="currentColor" stroke="none" />
+    </Icon>
+  );
+}
+
+export function IconPaperclip(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="m19.5 10.5-7.9 7.9a4.5 4.5 0 0 1-6.4-6.4l8.6-8.6a3 3 0 0 1 4.2 4.2l-8.6 8.6a1.5 1.5 0 0 1-2.1-2.1l7.9-7.9" />
+    </Icon>
+  );
+}
+
+export function IconPin(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="m15 4 5 5-3.5 3.5.5 4-4-4-4.5 4.5-1.5-1.5L11.5 11l-4-4 4 .5L15 4Z" />
+      <path d="m4.5 19.5 4-4" />
+    </Icon>
+  );
+}
+
+export function IconMailCheck(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M20.5 11.5V7.3a1.8 1.8 0 0 0-1.8-1.8H5.3a1.8 1.8 0 0 0-1.8 1.8v9.4a1.8 1.8 0 0 0 1.8 1.8H12" />
+      <path d="m4.5 7 7.5 5.2L19.5 7" />
+      <path d="m15 18 2 2 4-4" />
     </Icon>
   );
 }
