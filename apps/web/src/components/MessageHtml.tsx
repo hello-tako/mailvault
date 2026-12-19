@@ -8,9 +8,16 @@ import { t } from "../lib/i18n";
  * cannot measure `contentDocument.scrollHeight` directly; this deterministic heuristic keeps
  * zero scripts and zero same-origin privilege intact.
  */
-function estimateFrameHeight(html: string, fontSize: number): number {
+function estimateFrameHeight(html: string, fontSize: number, allowRemoteImages: boolean): number {
   const blocks = (html.match(/<(p|div|tr|li|h[1-6]|br|hr|blockquote|pre)\b/gi) ?? []).length;
-  const images = (html.match(/<img\b/gi) ?? []).length;
+  // Broken or blocked images are hidden by the iframe CSS. Count only images with a
+  // non-empty `src` so they do not reserve a 140px gap in short messages.
+  const images = [...html.matchAll(/<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)]
+    .map(([, doubleQuoted, singleQuoted, unquoted]) =>
+      (doubleQuoted ?? singleQuoted ?? unquoted ?? "").trim().toLowerCase(),
+    )
+    .filter((src) => src.startsWith("data:") || src.startsWith("blob:") || (allowRemoteImages && src.startsWith("https:")))
+    .length;
   const tables = (html.match(/<table\b/gi) ?? []).length;
   const plainText = html
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
@@ -74,7 +81,7 @@ html{margin:0;padding:0;overflow-x:hidden;}
 body{margin:0;padding:16px 18px;font:400 ${fontSize}px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;overflow-wrap:anywhere;word-break:break-word;overflow-x:hidden;-webkit-text-size-adjust:100%;}
 ${canvasCss}
 img{max-width:100%!important;height:auto!important;}
-img:not([src]){display:none!important;}
+img:not([src]),img[src=""]{display:none!important;}
 table{max-width:100%!important;border-collapse:collapse;}
 table[width],td[width],th[width],div[style*="width"]{max-width:100%!important;}
 td,th{overflow-wrap:anywhere;word-break:break-word;}
@@ -91,7 +98,7 @@ blockquote{margin:10px 0;padding-left:12px;border-left:3px solid #d0d7de;color:#
 </html>`;
   }, [allowRemoteImages, darkCanvas, fontSize, html]);
 
-  const estimatedHeight = useMemo(() => estimateFrameHeight(html, fontSize), [fontSize, html]);
+  const estimatedHeight = useMemo(() => estimateFrameHeight(html, fontSize, allowRemoteImages), [allowRemoteImages, fontSize, html]);
 
   return (
     <iframe

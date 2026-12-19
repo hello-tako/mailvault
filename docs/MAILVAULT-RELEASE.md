@@ -12,7 +12,7 @@ Chưa có staging Cloudflare/BYOC thật, thiết bị iOS/Android thật hoặc
 
 ## A. Đối chiếu môi trường
 
-- Wrangler dùng hồ sơ riêng `mailvault`. Bản trước `f283958b-fa66-4feb-ae6c-bd8cbed2d2e6` được lưu để quay lui. Bản production hiện tại là Worker `3352113f-7328-4cff-8252-d404a8024414`, 100% traffic, triển khai lúc `2026-12-19T12:21:41Z`. D1 `mail-vault-db` đã ở 0039. [0039](../apps/worker/migrations/0039_commercial_reliability.sql) đã áp dụng.
+- Wrangler dùng hồ sơ riêng `mailvault`. Bản trước `f283958b-fa66-4feb-ae6c-bd8cbed2d2e6` được lưu để quay lui. Bản production hiện tại là Worker `c2537ce2-39e9-42fa-867e-0cd489ef7b6b`, 100% traffic, triển khai lúc `2026-12-19T18:42:23Z`. D1 `mail-vault-db` đã ở 0039. [0039](../apps/worker/migrations/0039_commercial_reliability.sql) đã áp dụng.
 - Đối chiếu lại lúc 09:04 UTC thấy **4 hóa đơn Dodo PENDING trên 2 workspace**, tăng từ 3 ở lần kiểm tra đầu. Ba hóa đơn không có hạn. Cả hai workspace có ít nhất một hóa đơn thiếu hạn. Một workspace có nhiều hóa đơn chờ. Mỗi hóa đơn có mã tham chiếu. Có 0 dòng trong `byoc_domains`. Kết nối đời cũ có thể chỉ lưu miền chính.
 - Có binding DB, R2, Email, hàng đợi nhận và hẹn giờ, Durable Object, Vectorize, Analytics và Assets. Hai hàng đợi nhận và hẹn giờ có đầu ghi và đầu đọc. Hàng đợi sự kiện giao thư có đầu đọc, 3 đăng ký `email.sending` đang bật, mỗi đăng ký theo dõi sáu loại sự kiện. Chưa kiểm tra tỷ lệ giao hay số thư chờ.
 - Production có tên khóa mã hóa, API và webhook Dodo. Chưa xác định được hồ sơ sandbox. Chỉ đối chiếu tên binding, không đưa giá trị bí mật hoặc nội dung thư vào báo cáo. Chủ dự án loại SePay khỏi đợt này. Staging vô hiệu hóa SePay, kể cả khi tồn tại binding cũ.
@@ -115,8 +115,8 @@ FROM billing_invoices WHERE workspace_id=?1 AND status='PENDING';
 
 | Hạng mục | Kết quả ngày 19/12 |
 | --- | --- |
-| Web | 141/141 ca Vitest trong 23 tệp. Playwright 73/73, gồm 44 ca Chromium máy tính và 29 ca giả lập điện thoại, 4,7 phút. Ca đổi miền kiểm tra cả sự biến mất của thư miền trước. Ca thu gọn đợi đúng chiều rộng 68 px sau hiệu ứng |
-| Worker | 723/723 ca Vitest trong 72 tệp, 485 giây |
+| Web | 146/146 ca Vitest trong 24 tệp. Playwright 86/86, gồm các ca Chromium máy tính và giả lập điện thoại. Ca đổi miền kiểm tra cả sự biến mất của thư miền trước. Ca thu gọn đợi đúng chiều rộng 68 px sau hiệu ứng |
+| Worker | 736/736 ca Vitest trong 73 tệp |
 | D1 | 39 migration trên SQLite trống tạo 70 bảng thường, 1 bảng ảo FTS5 và 6 trigger, không tính sổ migration và bảng nội bộ. Kiểm tra toàn vẹn và khóa ngoại đạt. Khôi phục dữ liệu mẫu 0038 gồm 3 bí danh và một tệp R2 khớp từng byte trong 11,567 giây |
 | Biên dịch | TypeScript, ESLint, quy ước CSS, build web, đóng gói Worker dry-run và kiểm tra khoảng trắng đạt. Quét phụ thuộc production không báo lỗi đã biết. Các bước này không chứng minh không còn lỗi bảo mật |
 
