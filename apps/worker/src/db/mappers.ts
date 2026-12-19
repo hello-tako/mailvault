@@ -42,6 +42,8 @@ export function toDomain(row: DomainRow): Domain {
     sendingVia: row.sending_via ?? null,
     sendingTag: row.sending_tag ?? null,
     sendingCheckedAt: row.sending_checked_at ?? null,
+    accentColor: row.accent_color ?? null,
+    displayLabel: row.display_label ?? null,
     lastCheckedAt: row.last_checked_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,

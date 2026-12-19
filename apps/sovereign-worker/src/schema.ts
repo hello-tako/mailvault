@@ -1,6 +1,6 @@
 import { type D1Database } from "./types";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 let schemaReady = false;
 let schemaInFlight: Promise<void> | null = null;
@@ -33,11 +33,17 @@ const MESSAGES_MIGRATION_COLS: readonly ColumnMigration[] = [
   { name: "archived", ddl: "ALTER TABLE byoc_messages ADD COLUMN archived INTEGER NOT NULL DEFAULT 0" },
   { name: "trashed", ddl: "ALTER TABLE byoc_messages ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0" },
   { name: "is_spam", ddl: "ALTER TABLE byoc_messages ADD COLUMN is_spam INTEGER NOT NULL DEFAULT 0" },
+  { name: "mailbox_domain", ddl: "ALTER TABLE byoc_messages ADD COLUMN mailbox_domain TEXT" },
+  { name: "mailbox_address", ddl: "ALTER TABLE byoc_messages ADD COLUMN mailbox_address TEXT" },
+  { name: "auth_results_json", ddl: "ALTER TABLE byoc_messages ADD COLUMN auth_results_json TEXT" },
+  { name: "ai_decision_json", ddl: "ALTER TABLE byoc_messages ADD COLUMN ai_decision_json TEXT" },
 ];
 
 const ALIASES_MIGRATION_COLS: readonly ColumnMigration[] = [
   { name: "label", ddl: "ALTER TABLE byoc_aliases ADD COLUMN label TEXT" },
   { name: "status", ddl: "ALTER TABLE byoc_aliases ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'" },
+  { name: "from_name", ddl: "ALTER TABLE byoc_aliases ADD COLUMN from_name TEXT" },
+  { name: "signature_html", ddl: "ALTER TABLE byoc_aliases ADD COLUMN signature_html TEXT" },
 ];
 
 // Kept aligned with control-plane `bootstrapCustomerD1Schema` in apps/worker/src/saas/byoc.ts.
@@ -110,6 +116,10 @@ async function runEnsureSchema(db: D1Database): Promise<void> {
         archived INTEGER NOT NULL DEFAULT 0,
         trashed INTEGER NOT NULL DEFAULT 0,
         is_spam INTEGER NOT NULL DEFAULT 0,
+        mailbox_domain TEXT,
+        mailbox_address TEXT,
+        auth_results_json TEXT,
+        ai_decision_json TEXT,
         received_at TEXT NOT NULL
       )`,
     ),
@@ -131,6 +141,27 @@ async function runEnsureSchema(db: D1Database): Promise<void> {
         address TEXT PRIMARY KEY,
         label TEXT,
         status TEXT NOT NULL DEFAULT 'ACTIVE',
+        from_name TEXT,
+        signature_html TEXT,
+        created_at TEXT NOT NULL
+      )`,
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS byoc_assignments (
+        message_id TEXT PRIMARY KEY,
+        assignee_email TEXT,
+        status TEXT NOT NULL DEFAULT 'OPEN',
+        updated_by TEXT,
+        updated_at TEXT NOT NULL
+      )`,
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS byoc_internal_notes (
+        id TEXT PRIMARY KEY,
+        message_id TEXT NOT NULL,
+        author_email TEXT NOT NULL,
+        author_name TEXT,
+        body TEXT NOT NULL,
         created_at TEXT NOT NULL
       )`,
     ),
@@ -146,6 +177,47 @@ async function runEnsureSchema(db: D1Database): Promise<void> {
     await addMissingColumns(db, "byoc_attachments", ATTACHMENTS_MIGRATION_COLS);
   }
 
+  // One-time idempotent v3 backfill for mailbox_address & mailbox_domain on pre-existing rows.
+  if (existingTables.has("byoc_messages")) {
+    await db
+      .prepare(
+        `UPDATE byoc_messages
+            SET mailbox_address = LOWER(TRIM(
+                  CASE
+                    WHEN INSTR(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END, ',') > 0
+                    THEN SUBSTR(
+                      CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END,
+                      1,
+                      INSTR(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END, ',') - 1
+                    )
+                    ELSE CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END
+                  END
+                ))
+          WHERE mailbox_address IS NULL`,
+      )
+      .run();
+    await db
+      .prepare(
+        `UPDATE byoc_messages
+            SET mailbox_address = LOWER(TRIM(
+                  SUBSTR(mailbox_address, INSTR(mailbox_address, '<') + 1, INSTR(mailbox_address, '>') - INSTR(mailbox_address, '<') - 1)
+                ))
+          WHERE mailbox_address IS NOT NULL
+            AND INSTR(mailbox_address, '<') > 0
+            AND INSTR(mailbox_address, '>') > INSTR(mailbox_address, '<')`,
+      )
+      .run();
+    await db
+      .prepare(
+        `UPDATE byoc_messages
+            SET mailbox_domain = LOWER(TRIM(SUBSTR(mailbox_address, INSTR(mailbox_address, '@') + 1)))
+          WHERE mailbox_domain IS NULL
+            AND mailbox_address IS NOT NULL
+            AND INSTR(mailbox_address, '@') > 0`,
+      )
+      .run();
+  }
+
   await db.batch([
     db.prepare("CREATE INDEX IF NOT EXISTS idx_byoc_messages_received ON byoc_messages(received_at DESC)"),
     db.prepare(
@@ -153,6 +225,18 @@ async function runEnsureSchema(db: D1Database): Promise<void> {
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS idx_byoc_messages_thread ON byoc_messages(thread_key, received_at ASC)"),
     db.prepare("CREATE INDEX IF NOT EXISTS idx_byoc_attachments_msg ON byoc_attachments(message_id)"),
+    db.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_byoc_messages_domain_folder_rec ON byoc_messages(mailbox_domain, direction, archived, trashed, is_spam, received_at DESC, id DESC)",
+    ),
+    db.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_byoc_messages_domain_unread ON byoc_messages(mailbox_domain, is_read) WHERE archived = 0 AND trashed = 0 AND is_spam = 0 AND direction = 'IN'",
+    ),
+    db.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_byoc_messages_addr_rec ON byoc_messages(mailbox_address, received_at DESC, id DESC)",
+    ),
+    db.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_byoc_notes_msg ON byoc_internal_notes(message_id, created_at ASC)",
+    ),
     db
       .prepare("INSERT OR REPLACE INTO byoc_meta (key, value) VALUES ('schema_version', ?1)")
       .bind(String(SCHEMA_VERSION)),

@@ -175,7 +175,8 @@ export const messagesRoute = new Hono<AppEnv>()
    */
   .get("/api/messages/counters", async (c) => {
     const domainId = c.req.query("domainId") || undefined;
-    return c.json(await messageCounters(c.env.DB, domainId));
+    const aliasId = c.req.query("aliasId") || undefined;
+    return c.json(await messageCounters(c.env.DB, domainId, aliasId));
   })
 
   /** Phase 3: Follow-up Nudges (mounted above `/api/messages/:id` to avoid route shadowing). */

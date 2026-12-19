@@ -1,16 +1,18 @@
 import type {
   FleetDeployInput,
   FleetNode,
+  FleetNodeHealthResult,
   FleetRelease,
   FleetRolloutInput,
+  FleetRotateKeyInput,
   PublishFleetReleaseInput,
 } from "@mailvault/shared";
 import type { Env } from "../env";
 import { AppError, badRequest, notFound } from "../lib/errors";
 import { log } from "../lib/logging";
-import { newId, nowIso, sha256Hex } from "../lib/util";
+import { newId, nowIso, randomToken, sha256Hex } from "../lib/util";
 import { byocNodeKeyAad, getValidByocToken } from "./cf-oauth";
-import { decryptSecret } from "./crypto";
+import { decryptSecret, encryptSecret } from "./crypto";
 import { BYOC_SOVEREIGN_WORKER_MJS, SOVEREIGN_WORKER_VERSION } from "./generated-sovereign-worker";
 
 export { BYOC_SOVEREIGN_WORKER_MJS, SOVEREIGN_WORKER_VERSION };
@@ -156,7 +158,7 @@ async function loadReleaseBundle(
       ).first<ReleaseRow>();
 
   if (!row) {
-    if (requestedVersion) {
+    if (requestedVersion && requestedVersion !== SOVEREIGN_WORKER_VERSION) {
       throw notFound(`Fleet release ${requestedVersion} not found.`);
     }
     const bytes = new TextEncoder().encode(BYOC_SOVEREIGN_WORKER_MJS);
@@ -208,16 +210,20 @@ export async function deployWorkerBundleToCustomer(
   scriptUploaded: boolean;
   customDomainAttached: boolean;
   customDomainError: string | null;
+  oneTimeAccessKey?: string | null;
 }> {
   const conn = await env.DB.prepare(
-    `SELECT cf_account_id, encrypted_token, d1_database_id, r2_ready FROM byoc_connections WHERE workspace_id = ?1`,
+    `SELECT cf_account_id, storage_mode, encrypted_token, d1_database_id, r2_ready, custom_domain, zone_id FROM byoc_connections WHERE workspace_id = ?1`,
   )
     .bind(workspaceId)
     .first<{
       cf_account_id: string;
+      storage_mode?: string | null;
       encrypted_token: string | null;
       d1_database_id?: string | null;
       r2_ready?: number | null;
+      custom_domain?: string | null;
+      zone_id?: string | null;
     }>();
 
   let token = input.apiToken?.trim() ?? "";
@@ -290,8 +296,11 @@ export async function deployWorkerBundleToCustomer(
   if (effectiveD1Id) {
     bindings.push({ type: "d1", name: "DB", id: effectiveD1Id });
   }
-  if (input.ownerAccessKey?.trim()) {
-    bindings.push({ type: "secret_text", name: "OWNER_ACCESS_KEY", text: input.ownerAccessKey.trim() });
+  const rotatedNewKey =
+    input.rotateAccessKey && !input.ownerAccessKey?.trim() ? randomToken(24) : null;
+  const effectiveOwnerAccessKey = input.ownerAccessKey?.trim() || rotatedNewKey || null;
+  if (effectiveOwnerAccessKey) {
+    bindings.push({ type: "secret_text", name: "OWNER_ACCESS_KEY", text: effectiveOwnerAccessKey });
   }
 
   const metadata: Record<string, unknown> = {
@@ -306,7 +315,7 @@ export async function deployWorkerBundleToCustomer(
       traces: { enabled: true },
     },
   };
-  if (!input.ownerAccessKey?.trim()) {
+  if (!effectiveOwnerAccessKey) {
     // Preserve existing OWNER_ACCESS_KEY secret_text bindings when re-deploying without rotation.
     metadata.keep_bindings = ["secret_text"];
   }
@@ -384,6 +393,19 @@ export async function deployWorkerBundleToCustomer(
     }
   }
 
+  if (input.rotateAccessKey && effectiveOwnerAccessKey && conn && conn.storage_mode !== "EPHEMERAL") {
+    const encryptedKey = await encryptSecret(
+      env,
+      effectiveOwnerAccessKey,
+      byocNodeKeyAad(workspaceId),
+    );
+    await env.DB.prepare(
+      `UPDATE byoc_connections SET encrypted_node_key = ?2, updated_at = ?3 WHERE workspace_id = ?1`,
+    )
+      .bind(workspaceId, encryptedKey, nowIso())
+      .run();
+  }
+
   const finished = nowIso();
   const domainFailed = Boolean(input.customDomain?.trim() && !customDomainAttached);
   await env.DB.prepare(
@@ -409,6 +431,7 @@ export async function deployWorkerBundleToCustomer(
     version: bundle.version,
     customDomainAttached,
     customDomainError,
+    rotatedAccessKey: Boolean(input.rotateAccessKey && effectiveOwnerAccessKey),
   });
   return {
     node,
@@ -417,6 +440,199 @@ export async function deployWorkerBundleToCustomer(
     scriptUploaded: true,
     customDomainAttached,
     customDomainError,
+    ...(input.rotateAccessKey && effectiveOwnerAccessKey
+      ? { oneTimeAccessKey: effectiveOwnerAccessKey }
+      : {}),
+  };
+}
+
+/**
+ * Live health probe against the workspace's deployed Sovereign Worker (`GET https://<node>/api/health`).
+ */
+export async function checkFleetNodeHealth(
+  env: Env,
+  workspaceId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<FleetNodeHealthResult> {
+  const [node, conn, latestStable] = await Promise.all([
+    getWorkspaceFleetNode(env.DB, workspaceId),
+    env.DB.prepare(
+      `SELECT custom_domain, workers_dev_url, worker_name FROM byoc_connections WHERE workspace_id = ?1 LIMIT 1`,
+    )
+      .bind(workspaceId)
+      .first<{
+        custom_domain: string | null;
+        workers_dev_url: string | null;
+        worker_name: string | null;
+      }>()
+      .catch(() => null),
+    env.DB.prepare(
+      `SELECT version, changelog FROM fleet_releases WHERE channel = 'stable' ORDER BY published_at DESC LIMIT 1`,
+    )
+      .first<{ version: string; changelog: string | null }>()
+      .catch(() => null),
+  ]);
+
+  const latestVersion = latestStable?.version ?? SOVEREIGN_WORKER_VERSION;
+  const changelog = latestStable?.changelog ?? null;
+  const customDomain = (node?.customDomain || conn?.custom_domain || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const workersDevUrl = (conn?.workers_dev_url || "").trim().replace(/\/+$/, "");
+
+  const primaryUrl = customDomain ? `https://${customDomain}` : workersDevUrl || null;
+  const fallbackUrl = customDomain && workersDevUrl && workersDevUrl !== primaryUrl ? workersDevUrl : null;
+
+  const emptyBindings = { d1: false, r2: false, ai: false, email: false };
+  if (!primaryUrl) {
+    return {
+      reachable: false,
+      tlsOk: false,
+      url: null,
+      version: node?.currentVersion ?? null,
+      latestVersion,
+      updateAvailable: Boolean(node?.currentVersion && node.currentVersion !== latestVersion),
+      changelog,
+      bindings: emptyBindings,
+      error: "No Sovereign Worker endpoint configured for this workspace.",
+    };
+  }
+
+  interface HealthPayload {
+    ok?: boolean;
+    version?: string;
+    d1?: boolean;
+    r2?: boolean;
+    ai?: boolean;
+    email?: boolean;
+    bindings?: {
+      d1?: boolean;
+      r2?: boolean;
+      ai?: boolean;
+      email?: boolean;
+    };
+  }
+
+  const probeOrigin = async (
+    origin: string,
+  ): Promise<{ ok: boolean; payload: HealthPayload | null; error: string | null }> => {
+    try {
+      const res = await fetchImpl(`${origin}/api/health`, {
+        method: "GET",
+        redirect: "manual",
+        signal: AbortSignal.timeout(4_000),
+      });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => null);
+        return { ok: false, payload: null, error: `HTTP ${res.status}` };
+      }
+      const payload = (await res.json().catch(() => null)) as HealthPayload | null;
+      return { ok: Boolean(payload?.ok !== false), payload, error: null };
+    } catch (err) {
+      return {
+        ok: false,
+        payload: null,
+        error: err instanceof Error ? err.message : "Unreachable",
+      };
+    }
+  };
+
+  const primary = await probeOrigin(primaryUrl);
+  let activeUrl = primaryUrl;
+  let reachable = primary.ok;
+  let tlsOk = primary.ok;
+  let payload = primary.payload;
+  let error = primary.error;
+
+  if (!primary.ok && fallbackUrl) {
+    const fallback = await probeOrigin(fallbackUrl);
+    if (fallback.ok) {
+      activeUrl = fallbackUrl;
+      reachable = true;
+      tlsOk = false; // Primary custom domain TLS failed; workers.dev fallback responded.
+      payload = fallback.payload;
+      error = primary.error;
+    }
+  }
+
+  const liveVersion = payload?.version ?? node?.currentVersion ?? null;
+  const updateAvailable = Boolean(liveVersion ? liveVersion !== latestVersion : Boolean(node));
+
+  return {
+    reachable,
+    tlsOk,
+    url: activeUrl,
+    version: liveVersion,
+    latestVersion,
+    updateAvailable,
+    changelog,
+    bindings: {
+      d1: Boolean(payload?.bindings?.d1 ?? payload?.d1),
+      r2: Boolean(payload?.bindings?.r2 ?? payload?.r2),
+      ai: Boolean(payload?.bindings?.ai ?? payload?.ai),
+      email: Boolean(payload?.bindings?.email ?? payload?.email),
+    },
+    ...(error ? { error } : {}),
+  };
+}
+
+/**
+ * Cleanly rotates OWNER_ACCESS_KEY on the customer's Sovereign Worker and updates the
+ * encrypted host secret so MailVault's live mailbox proxy continues working seamlessly.
+ */
+export async function rotateFleetNodeAccessKey(
+  env: Env,
+  workspaceId: string,
+  input: FleetRotateKeyInput & { isDataPlaneOwner?: boolean } = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<{
+  rotated: boolean;
+  workerName: string;
+  version: string;
+  oneTimeAccessKey: string;
+  node: FleetNode;
+}> {
+  const [node, conn] = await Promise.all([
+    getWorkspaceFleetNode(env.DB, workspaceId),
+    env.DB.prepare(
+      `SELECT cf_account_id, worker_name, d1_database_id, r2_ready, custom_domain, zone_id
+         FROM byoc_connections
+        WHERE workspace_id = ?1 LIMIT 1`,
+    )
+      .bind(workspaceId)
+      .first<{
+        cf_account_id: string;
+        worker_name: string | null;
+        d1_database_id: string | null;
+        r2_ready: number | null;
+        custom_domain: string | null;
+        zone_id: string | null;
+      }>(),
+  ]);
+
+  const workerName = input.workerName?.trim() || node?.workerName || conn?.worker_name || "mail-vault";
+  const newKey = randomToken(24);
+  const report = await deployWorkerBundleToCustomer(
+    env,
+    workspaceId,
+    {
+      workerName,
+      apiToken: input.apiToken,
+      accountId: node?.cfAccountId || conn?.cf_account_id || undefined,
+      d1DatabaseId: conn?.d1_database_id ?? undefined,
+      r2BucketName: "mail-vault-storage",
+      attachR2: Boolean(conn?.r2_ready),
+      rotateAccessKey: true,
+      ownerAccessKey: newKey,
+      isDataPlaneOwner: input.isDataPlaneOwner,
+    },
+    fetchImpl,
+  );
+
+  return {
+    rotated: true,
+    workerName,
+    version: report.version,
+    oneTimeAccessKey: report.oneTimeAccessKey ?? newKey,
+    node: report.node,
   };
 }
 

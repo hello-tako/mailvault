@@ -6,17 +6,22 @@ import {
   ConfirmationTokenSchema,
   DomainIdsBodySchema,
   PreflightClassification,
+  UpdateDomainMetadataSchema,
   isValidLocalPart,
   type DiscoveredZone,
+  type OwnerDomainHealResult,
+  type OwnerProbeAuthResults,
 } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
 import { deliveryEventsQueue, domainDenylist } from "../env";
 import {
+  getDomainById,
   getDomainByZoneId,
   listDomains,
   listProvisioningEvents,
   recordProvisioningEvent,
   setDomainAuthPolicy,
+  updateDomainMetadata,
   upsertDiscoveredZones,
 } from "../db/domains";
 import { preflightMany, provisionMany, provisionDomain } from "../provisioning/provisioner";
@@ -33,6 +38,8 @@ import { newId } from "../lib/util";
 import { sendOutbound } from "../mail/send";
 import { createAlias, deleteAlias } from "../db/aliases";
 import { drainDeletionJobs, requestAliasPurge } from "../db/deletions";
+import { assessEmailAuthAlignment } from "../mail/deliverability";
+import { getDomainSecurityPolicy } from "../mail/domain-suite";
 import { isApexDnsRecord } from "../provisioning/mx";
 import { CloudflareApiError } from "../cf/api-client";
 import type { CfDnsRecord, CfEventSubscription } from "../cf/types";
@@ -122,15 +129,41 @@ async function authorizeTakeovers(
 }
 
 
-/** The probe's sender: the first alias on a sending-enabled domain. */
-async function listSendingEnabledDomains(db: D1Database): Promise<Array<{ aliasAddress: string }>> {
+/** The probe's sender: prefer an active alias on targetDomainId when enabled, else any sending-enabled domain. */
+async function listSendingEnabledDomains(
+  db: D1Database,
+  preferDomainId?: string,
+): Promise<Array<{ aliasAddress: string; domainId: string }>> {
   const { results } = await db
     .prepare(
-      `SELECT a.address AS aliasAddress FROM aliases a JOIN domains d ON d.id = a.domain_id
-       WHERE d.sending_status = 'ENABLED' AND a.status = 'ACTIVE' ORDER BY a.created_at ASC LIMIT 1`,
+      `SELECT a.address AS aliasAddress, d.id AS domainId
+         FROM aliases a JOIN domains d ON d.id = a.domain_id
+        WHERE d.sending_status = 'ENABLED' AND a.status = 'ACTIVE'
+        ORDER BY CASE WHEN d.id = ?1 THEN 0 ELSE 1 END ASC, a.created_at ASC
+        LIMIT 5`,
     )
-    .all<{ aliasAddress: string }>();
-  return (results ?? []).map((r) => ({ aliasAddress: r.aliasAddress }));
+    .bind(preferDomainId ?? "")
+    .all<{ aliasAddress: string; domainId: string }>();
+  return (results ?? []).map((r) => ({ aliasAddress: r.aliasAddress, domainId: r.domainId }));
+}
+
+function parseOwnerAuthResults(authJson: string | null | undefined): OwnerProbeAuthResults | null {
+  if (!authJson) return null;
+  try {
+    const parsed = JSON.parse(authJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+    const norm = (val: unknown): string => {
+      if (typeof val === "string" && val.trim()) return val.trim().toLowerCase();
+      return "none";
+    };
+    return {
+      spf: norm(parsed.spf),
+      dkim: norm(parsed.dkim),
+      dmarc: norm(parsed.dmarc),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export const domainsRoute = new Hono<AppEnv>()
@@ -314,8 +347,215 @@ export const domainsRoute = new Hono<AppEnv>()
   })
 
   /**
-   * Send a probe — a real letter from a sending-enabled domain to a fresh alias on this
-   * one (plan W4/A8) — then let the wizard poll for its arrival.
+   * 1-Click Auto-Heal for owner-managed Cloudflare domains: idempotently repairs
+   * MX/catch-all (when clean), merges duplicate SPF (or creates baseline SPF),
+   * publishes _dmarc / _mta-sts / _smtp._tls TXT records, ensures the Email Sending
+   * Queue Event Subscription exists, and returns a fresh deliverability report.
+   */
+  .post("/api/domains/:id/heal", async (c) => {
+    const { id } = ZoneIdParam.parse({ id: c.req.param("id") });
+    const domain = (await getDomainByZoneId(c.env.DB, id)) ?? (await getDomainById(c.env.DB, id));
+    if (!domain) throw notFound("Domain not found");
+    const zoneId = domain.cloudflareZoneId;
+    const client = cfClient(c.env);
+    const workerName = requireWorkerName(c.env);
+    const repaired: string[] = [];
+    const skipped: string[] = [];
+    const errors: string[] = [];
+
+    // 1. Repair MX + catch-all when clean (preserve foreign MX / catch-all safely)
+    try {
+      const path = await verifyDeliveryPath(client, zoneId, workerName, domain.name);
+      const needsRoutingHeal = !path.routing || !path.catchAllOurs || path.mx.cloudflareRouting < 3;
+      if (!needsRoutingHeal) {
+        skipped.push("mx_and_catch_all");
+      } else if (path.mx.foreign.length > 0 || path.foreignCatchAll) {
+        skipped.push("mx_or_catch_all_conflict_preserved");
+      } else {
+        const outcome = await provisionDomain(c.env.DB, client, zoneId, workerName, {
+          denyDomains: domainDenylist(c.env),
+        });
+        if (outcome.ok) {
+          repaired.push("mx_and_catch_all");
+        } else {
+          errors.push(`mx_and_catch_all: ${outcome.error ?? "provision failed"}`);
+        }
+      }
+    } catch (err) {
+      errors.push(`mx_and_catch_all: ${err instanceof Error ? err.message : "failed"}`);
+    }
+
+    const normHost = (v: string) => v.trim().toLowerCase().replace(/\.+$/, "");
+    const domainHost = normHost(domain.name);
+    let allRecords = await client.listDnsRecords(zoneId).catch(() => [] as CfDnsRecord[]);
+
+    // 2. Merge duplicate apex SPF records or publish baseline SPF if missing
+    try {
+      const spf = allRecords.filter(
+        (r) =>
+          r.type.toUpperCase() === "TXT" &&
+          isApexDnsRecord(r.name, domainHost) &&
+          /^"?v=spf1(?:\s|"$|$)/i.test((r.content ?? "").trim()),
+      );
+      if (spf.length >= 2) {
+        const mergedRaw = mergeSpfRecords(spf.map((r) => r.content ?? ""));
+        const merged = mergedRaw
+          ? /include:_spf\.mx\.cloudflare\.net/i.test(mergedRaw)
+            ? mergedRaw
+            : mergedRaw.replace(/\s+([+\-~?]?all)\s*$/i, " include:_spf.mx.cloudflare.net $1")
+          : "v=spf1 include:_spf.mx.cloudflare.net ~all";
+        await recordProvisioningEvent(c.env.DB, domain.id, "provision:spf_merge", "RUNNING", {
+          removing: spf.map((r) => ({ id: r.id, name: r.name, content: r.content })),
+          creating: merged,
+          source: "auto_heal",
+        });
+        await client.createDnsRecord(zoneId, { type: "TXT", name: domainHost, content: merged });
+        for (const r of spf) {
+          if (r.id) await client.deleteDnsRecord(zoneId, r.id);
+        }
+        repaired.push("spf_merged");
+      } else if (spf.length === 0) {
+        await client.createDnsRecord(zoneId, {
+          type: "TXT",
+          name: domainHost,
+          content: "v=spf1 include:_spf.mx.cloudflare.net ~all",
+        });
+        repaired.push("spf_created");
+      } else {
+        skipped.push("spf");
+      }
+    } catch (err) {
+      errors.push(`spf: ${err instanceof Error ? err.message : "failed"}`);
+    }
+
+    // 3. Publish _dmarc, _mta-sts, and _smtp._tls TXT records if missing
+    try {
+      const policy = await getDomainSecurityPolicy(c.env.DB, domain.id);
+      const targets: Array<{ key: string; host: string; prefixRe: RegExp; content: string }> = [
+        {
+          key: "dmarc_txt",
+          host: `_dmarc.${domainHost}`,
+          prefixRe: /^"?v=DMARC1\b/i,
+          content:
+            policy.recommendedDns.find((d) => normHost(d.name) === `_dmarc.${domainHost}`)?.content ??
+            `v=DMARC1; p=quarantine; rua=mailto:dmarc@${domainHost}; adkim=s; aspf=r; pct=100`,
+        },
+        {
+          key: "mta_sts_txt",
+          host: `_mta-sts.${domainHost}`,
+          prefixRe: /^"?v=STSv1\b/i,
+          content:
+            policy.recommendedDns.find((d) => normHost(d.name) === `_mta-sts.${domainHost}`)?.content ??
+            `v=STSv1; id=${policy.mtaStsId}`,
+        },
+        {
+          key: "tls_rpt_txt",
+          host: `_smtp._tls.${domainHost}`,
+          prefixRe: /^"?v=TLSRPTv1\b/i,
+          content:
+            policy.recommendedDns.find((d) => normHost(d.name) === `_smtp._tls.${domainHost}`)?.content ??
+            `v=TLSRPTv1; rua=mailto:tls-rpt@${domainHost}`,
+        },
+      ];
+      for (const item of targets) {
+        const exists = allRecords.some(
+          (r) =>
+            r.type.toUpperCase() === "TXT" &&
+            normHost(r.name) === item.host &&
+            item.prefixRe.test((r.content ?? "").trim()),
+        );
+        if (!exists) {
+          await client.createDnsRecord(zoneId, { type: "TXT", name: item.host, content: item.content });
+          repaired.push(item.key);
+        } else {
+          skipped.push(item.key);
+        }
+      }
+    } catch (err) {
+      errors.push(`security_dns: ${err instanceof Error ? err.message : "failed"}`);
+    }
+
+    // 4. Ensure Email Sending Queue Event Subscription exists when sending & account are configured
+    const accountId = c.env.CF_ACCOUNT_ID?.trim() || "";
+    if (
+      domain.sendingStatus === "ENABLED" &&
+      accountId &&
+      client.listQueues &&
+      client.listEventSubscriptions &&
+      client.createEventSubscription
+    ) {
+      try {
+        const queueName = deliveryEventsQueue(c.env);
+        const targetDomain = domain.sendingVia ?? domain.name;
+        const [queues, existingSubs] = await Promise.all([
+          client.listQueues(accountId),
+          client.listEventSubscriptions(accountId),
+        ]);
+        const queue = queues.find((q) => q.queue_name === queueName);
+        const existing = findMatchingEventSubscription(existingSubs, zoneId, targetDomain);
+        if (existing) {
+          skipped.push("event_subscription");
+        } else if (queue) {
+          await client.createEventSubscription(accountId, {
+            name: `mailvault-delivery-${targetDomain}`.slice(0, 64),
+            zoneId,
+            domain: targetDomain,
+            queueId: queue.queue_id,
+          });
+          repaired.push("event_subscription");
+        } else {
+          skipped.push("event_subscription:queue_missing");
+        }
+      } catch (err) {
+        errors.push(`event_subscription: ${err instanceof Error ? err.message : "failed"}`);
+      }
+    } else {
+      skipped.push("event_subscription");
+    }
+
+    // 5. Re-read DNS records and score deliverability after healing
+    allRecords = await client.listDnsRecords(zoneId).catch(() => allRecords);
+    const deliverability = assessEmailAuthAlignment({
+      domain: domain.name,
+      sendingVia: domain.sendingVia,
+      records: allRecords.map((r) => ({
+        type: r.type,
+        name: r.name,
+        content: r.content,
+        priority: r.priority ?? null,
+      })),
+    });
+
+    await recordProvisioningEvent(
+      c.env.DB,
+      domain.id,
+      "provision:auto_heal",
+      errors.length === 0 ? "DONE" : "FAILED",
+      { repaired, skipped, errors, score: deliverability.score, grade: deliverability.grade },
+    );
+    log.info("domain_auto_healed", {
+      actor: actorOf(c).email,
+      zoneId,
+      repaired: repaired.length,
+      errors: errors.length,
+      score: deliverability.score,
+    });
+
+    const body: OwnerDomainHealResult = {
+      ok: errors.length === 0,
+      domain: domain.name,
+      zoneId,
+      repaired,
+      skipped,
+      errors,
+      deliverability,
+    };
+    return c.json(body);
+  })
+
+  /**
+   * Send a probe — prefer sending directly from target domain :id when sending is enabled
+   * (true outbound + inbound self-test), falling back to another sending-enabled domain if :id is receive-only.
    */
   .post("/api/domains/:id/probe", async (c) => {
     const { id: zoneId } = ZoneIdParam.parse({ id: c.req.param("id") });
@@ -324,15 +564,15 @@ export const domainsRoute = new Hono<AppEnv>()
     if (domain.mailStatus !== "READY") {
       throw new AppError(409, "NOT_READY", "Enable receiving on this domain first — the probe has nowhere to land.");
     }
-    const senders = await listSendingEnabledDomains(c.env.DB);
-    if (senders.length === 0) {
+    const senders = await listSendingEnabledDomains(c.env.DB, domain.id);
+    const targetSelfSending = domain.sendingStatus === "ENABLED";
+    if (senders.length === 0 && !targetSelfSending) {
       throw new AppError(
         409,
         "NO_SENDER",
         "No domain is enabled for sending yet. Enable Email Sending on one domain first, then the probe can travel.",
       );
     }
-    const sender = senders[0]!;
     const local = `setup-probe-${newId().slice(0, 8)}`;
     const alias = await createAlias(c.env.DB, {
       domainId: domain.id,
@@ -340,10 +580,16 @@ export const domainsRoute = new Hono<AppEnv>()
       localPart: local,
       label: "Setup probe",
     });
+    const preferredOwnSender = senders.find((s) => s.domainId === domain.id);
+    const senderAddress = targetSelfSending
+      ? (preferredOwnSender?.aliasAddress ?? alias.address)
+      : senders[0]!.aliasAddress;
+    const selfTest = targetSelfSending && (preferredOwnSender !== undefined || senderAddress === alias.address);
+
     const result = await sendOutbound(
       {
         idempotencyKey: `probe-${alias.id}`,
-        fromAddress: sender.aliasAddress,
+        fromAddress: senderAddress,
         to: [alias.address],
         subject: `MailVault setup probe — ${domain.name}`,
         text:
@@ -358,11 +604,20 @@ export const domainsRoute = new Hono<AppEnv>()
       await deleteAlias(c.env.DB, alias.id, false);
       throw new AppError(502, result.code, result.message);
     }
-    log.info("setup_probe_sent", { zoneId, aliasId: alias.id, from: sender.aliasAddress });
-    return c.json({ probeAddress: alias.address, aliasId: alias.id, sentAt: new Date().toISOString() }, 201);
+    log.info("setup_probe_sent", { zoneId, aliasId: alias.id, from: senderAddress, selfTest });
+    return c.json(
+      {
+        probeAddress: alias.address,
+        aliasId: alias.id,
+        sentFrom: senderAddress,
+        selfTest,
+        sentAt: new Date().toISOString(),
+      },
+      201,
+    );
   })
 
-  /** Did the probe arrive? When it does, the probe alias cleans itself up with it. */
+  /** Did the probe arrive? When it does, return parsed auth verdict/results and schedule cleanup. */
   .get("/api/domains/:id/probe", async (c) => {
     const { id: zoneId } = ZoneIdParam.parse({ id: c.req.param("id") });
     const domain = await getDomainByZoneId(c.env.DB, zoneId);
@@ -372,15 +627,22 @@ export const domainsRoute = new Hono<AppEnv>()
     const sinceIso = new Date(Date.now() - 15 * 60_000).toISOString();
     const arrived = await c.env.DB
       .prepare(
-        `SELECT m.id AS mid FROM messages m JOIN aliases a ON a.id = m.alias_id
-         WHERE a.id = ?1 AND a.domain_id = ?2
-           AND a.local_part LIKE 'setup-probe-%' AND a.label = 'Setup probe'
-           AND m.direction = 'IN' AND m.received_at >= ?3
-         LIMIT 1`,
+        `SELECT m.id AS mid, m.auth_verdict, m.auth_json, m.received_at
+           FROM messages m JOIN aliases a ON a.id = m.alias_id
+          WHERE a.id = ?1 AND a.domain_id = ?2
+            AND a.local_part LIKE 'setup-probe-%' AND a.label = 'Setup probe'
+            AND m.direction = 'IN' AND m.received_at >= ?3
+          LIMIT 1`,
       )
       .bind(aliasId, domain.id, sinceIso)
-      .first<{ mid: string }>();
+      .first<{
+        mid: string;
+        auth_verdict: string | null;
+        auth_json: string | null;
+        received_at: string | null;
+      }>();
     if (arrived) {
+      const authResults = parseOwnerAuthResults(arrived.auth_json);
       // The probe proved the road; schedule durable cleanup of the probe alias and its message.
       await requestAliasPurge(c.env.DB, aliasId);
       try {
@@ -388,7 +650,13 @@ export const domainsRoute = new Hono<AppEnv>()
       } catch {
         /* executionCtx may be absent in isolated unit tests */
       }
-      return c.json({ arrived: true, messageId: arrived.mid });
+      return c.json({
+        arrived: true,
+        messageId: arrived.mid,
+        receivedAt: arrived.received_at ?? null,
+        authVerdict: arrived.auth_verdict ?? null,
+        authResults,
+      });
     }
     return c.json({ arrived: false });
   })
@@ -663,6 +931,26 @@ export const domainsRoute = new Hono<AppEnv>()
     await setDomainAuthPolicy(c.env.DB, domain.id, body.policy);
     log.info("domain_auth_policy_set", { actor: actorOf(c).email, zoneId, policy: body.policy });
     return c.json({ zoneId, authPolicy: body.policy });
+  })
+
+  /**
+   * Owner customizes visual metadata (accent color & display label) for a domain.
+   * Accepts either the internal domain ID or Cloudflare zone ID.
+   */
+  .patch("/api/domains/:id", async (c) => {
+    const { id } = ZoneIdParam.parse({ id: c.req.param("id") });
+    const body = await readJson(c, UpdateDomainMetadataSchema);
+    const domain = (await getDomainById(c.env.DB, id)) ?? (await getDomainByZoneId(c.env.DB, id));
+    if (!domain) throw notFound("Domain not found");
+    const updated = await updateDomainMetadata(c.env.DB, domain.id, body);
+    if (!updated) throw notFound("Domain not found");
+    log.info("domain_metadata_updated", {
+      actor: actorOf(c).email,
+      domainId: domain.id,
+      accentColor: updated.accentColor ?? null,
+      displayLabel: updated.displayLabel ?? null,
+    });
+    return c.json(updated);
   })
 
   /**

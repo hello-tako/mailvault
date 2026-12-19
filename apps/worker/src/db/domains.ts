@@ -65,6 +65,32 @@ export async function setDomainAuthPolicy(db: D1Database, id: string, policy: Au
   return Number((res.meta as { changes?: number } | undefined)?.changes ?? 0);
 }
 
+/** Update owner-facing visual metadata (`accent_color`, `display_label`) on a domain row. */
+export async function updateDomainMetadata(
+  db: D1Database,
+  id: string,
+  patch: { accentColor?: string | null; displayLabel?: string | null },
+): Promise<Domain | null> {
+  const sets: string[] = [];
+  const binds: unknown[] = [];
+  const push = (col: string, val: unknown) => {
+    sets.push(`${col} = ?${binds.length + 1}`);
+    binds.push(val);
+  };
+  if (patch.accentColor !== undefined) push("accent_color", patch.accentColor);
+  if (patch.displayLabel !== undefined) push("display_label", patch.displayLabel);
+  if (sets.length === 0) {
+    return getDomainById(db, id);
+  }
+  push("updated_at", nowIso());
+  binds.push(id);
+  await db
+    .prepare(`UPDATE domains SET ${sets.join(", ")} WHERE id = ?${binds.length}`)
+    .bind(...binds)
+    .run();
+  return getDomainById(db, id);
+}
+
 /**
  * What MailVault currently believes about Email Sending for this domain, and when it last
  * asked Cloudflare. Kept apart from the receiving state machine on purpose: enabling sending

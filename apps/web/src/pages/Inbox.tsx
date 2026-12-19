@@ -14,19 +14,25 @@ import { MQ_BELOW_DESKTOP, MQ_SPLIT_PANE } from "../lib/breakpoints";
 import { NEW_MAIL_EVENT } from "../lib/live";
 import { t, lang } from "../lib/i18n";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading, SkeletonList } from "../components/ui";
-import { IconChevronDown, IconCompose, IconTag, IconTrash } from "../components/Icons";
+import { IconBell, IconChevronDown, IconCompose, IconCreditCard, IconInbox, IconSparkles, IconTag, IconTrash, IconUsers } from "../components/Icons";
 import { MsgItem } from "../components/MessageRow";
 import { BulkBar } from "../components/mail/BulkBar";
 import { InboxToolbar } from "../components/mail/InboxToolbar";
+import { MailboxSwitcherBar } from "../components/mail/MailboxSwitcherBar";
+import type { NormalizedMailboxItem } from "../lib/mail-adapter";
 import { BulkMessageAction } from "@mailvault/shared/constants";
-import type { InboxCategoryTab, MessageSummary } from "@mailvault/shared";
+import type { InboxCategoryTab, MessageCounters, MessageSummary, SaasSessionView } from "@mailvault/shared";
 
-const JEV_CATEGORIES: Array<{ key: InboxCategoryTab; label: string }> = [
-  { key: "primary", label: "inbox.catPrimary" },
-  { key: "updates", label: "inbox.catUpdates" },
-  { key: "finance", label: "inbox.catFinance" },
-  { key: "promotions", label: "inbox.catPromotions" },
-  { key: "social", label: "inbox.catSocialShort" },
+const JEV_CATEGORIES: Array<{
+  key: InboxCategoryTab;
+  label: string;
+  Icon: typeof IconInbox;
+}> = [
+  { key: "primary", label: "inbox.catPrimary", Icon: IconSparkles },
+  { key: "updates", label: "inbox.catUpdates", Icon: IconBell },
+  { key: "finance", label: "inbox.catFinance", Icon: IconCreditCard },
+  { key: "promotions", label: "inbox.catPromotions", Icon: IconTag },
+  { key: "social", label: "inbox.catSocialShort", Icon: IconUsers },
 ];
 
 const LABEL_COLORS = ["#4f46e5", "#047857", "#b45309", "#dc2626", "#0369a1", "#be185d", "#7c3aed"];
@@ -85,7 +91,21 @@ function daySeparator(prevIso: string | undefined, iso: string): React.ReactNode
   );
 }
 
-export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: string }) {
+export function Inbox({
+  aliasId,
+  domainId,
+  globalCounters,
+  mailboxes = [],
+  session,
+  onSwitchWorkspace,
+}: {
+  aliasId?: string;
+  domainId?: string;
+  globalCounters?: MessageCounters | null;
+  mailboxes?: NormalizedMailboxItem[];
+  session?: SaasSessionView | null;
+  onSwitchWorkspace?: (workspaceId: string) => Promise<void>;
+}) {
   const { query: route } = useRoute();
   const routeView = parseViewParam(route.get("view"));
   const routeQuery = route.get("q") ?? "";
@@ -226,23 +246,17 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
   );
 
   const { data, error, loading, reload } = useAsync(() => api.listMessages(query), [query], { live: true });
-  const { data: counters, reload: reloadCounters } = useAsync(() => api.messageCounters(domainId), [domainId]);
+  const isScoped = Boolean(domainId || aliasId);
+  const { data: scopedCounters, reload: reloadScopedCounters } = useAsync(
+    () => (isScoped || globalCounters === undefined ? api.messageCounters(domainId, aliasId) : Promise.resolve(null)),
+    [isScoped, domainId, aliasId, globalCounters === undefined],
+  );
+  const counters = isScoped || globalCounters === undefined ? scopedCounters : globalCounters;
   const { data: labelsData, reload: reloadLabels } = useAsync(() => api.listLabels(), []);
   const syncCounters = useCallback(() => {
-    reloadCounters();
+    if (isScoped || globalCounters === undefined) reloadScopedCounters();
     window.dispatchEvent(new Event("mailvault:counters-changed"));
-  }, [reloadCounters]);
-
-  useEffect(() => {
-    if (!counters) return;
-    const nav = navigator as Navigator & {
-      setAppBadge?: (count?: number) => Promise<void>;
-      clearAppBadge?: () => Promise<void>;
-    };
-    const op =
-      counters.inbox.unread > 0 ? nav.setAppBadge?.(counters.inbox.unread) : nav.clearAppBadge?.();
-    if (op && typeof op.catch === "function") op.catch(() => undefined);
-  }, [counters]);
+  }, [globalCounters, isScoped, reloadScopedCounters]);
 
   const outbox = useSharedOutbox() ?? EMPTY_OUTBOX;
 
@@ -699,11 +713,11 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
                   <div key={lbl.id} className="stack" style={{ gap: 6, padding: "4px 2px" }}>
                     <input
                       type="text"
+                      className="label-inline-input"
                       value={editLabelName}
                       onChange={(e) => setEditLabelName(e.target.value)}
                       placeholder={t("labels.namePlaceholder")}
                       maxLength={48}
-                      style={{ minHeight: 34, padding: "5px 8px", fontSize: 13 }}
                     />
                     <div className="row" style={{ gap: 4 }}>
                       {LABEL_COLORS.map((c) => (
@@ -818,11 +832,11 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
                   <div className="stack" style={{ gap: 6 }}>
                     <input
                       type="text"
+                      className="label-inline-input"
                       value={newLabelName}
                       onChange={(e) => setNewLabelName(e.target.value)}
                       placeholder={t("labels.namePlaceholder")}
                       maxLength={48}
-                      style={{ minHeight: 34, padding: "5px 8px", fontSize: 13 }}
                     />
                     <div className="row spread" style={{ gap: 6 }}>
                       <div className="row" style={{ gap: 4 }}>
@@ -1098,17 +1112,48 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
       ) : null}
 
       <InboxToolbar
+        switcher={
+          <MailboxSwitcherBar
+            mode="owner"
+            mailboxes={mailboxes}
+            totalUnread={globalCounters?.inbox?.unread ?? counters?.inbox?.unread ?? 0}
+            currentDomainKey={domainId}
+            currentAliasKey={aliasId}
+            currentSearch={route.toString()}
+            addDomainHref="/console/domains"
+            manageDomainsHref="/console/domains"
+            workspaces={session?.workspaces}
+            activeWorkspaceId={session?.workspace?.id}
+            onSwitchWorkspace={onSwitchWorkspace}
+            onNavigate={(href) => navigate(href)}
+          />
+        }
         view={view}
-        onView={selectView}
-        counters={counters}
-        grouped={grouped}
-        onGrouped={(next) => {
+        total={total}
+        unreadCount={counters?.inbox?.unread ?? 0}
+        loading={loading}
+        threaded={grouped}
+        hasActiveFilters={Boolean(search || category !== null || labelId !== null)}
+        onToggleUnread={() => selectView(view === "unread" ? "all" : "unread")}
+        onToggleThreaded={() => {
+          const next = !grouped;
           setGrouped(next);
           localStorage.setItem("mailvault-threaded", next ? "1" : "0");
         }}
         onRefresh={() => {
           reload();
           reloadLabels();
+          syncCounters();
+        }}
+        onClearFilters={() => {
+          setSearch("");
+          setCategory(null);
+          setLabelId(null);
+          const sp = new URLSearchParams();
+          if (domainId) sp.set("domain", domainId);
+          if (aliasId) sp.set("alias", aliasId);
+          const qs = sp.toString();
+          navigate(qs ? `/inbox?${qs}` : "/inbox");
         }}
         onMarkAllRead={() => {
           setBulkError(null);
@@ -1127,10 +1172,41 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
               setBulkError(e instanceof Error ? e.message : t("common.updateFail"));
             });
         }}
-        labelsSlot={labelsControl}
+        labelsMenu={labelsControl}
+        mobileLabelsContent={
+          (labelsData?.items?.length ?? 0) > 0 ? (
+            <div className="stack" style={{ gap: 6 }}>
+              <div className="mbx-switch-heading">{t("labels.manage")}</div>
+              <div className="row wrap" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className={`small${labelId === null ? " primary" : " ghost"}`}
+                  onClick={() => selectLabel(null)}
+                >
+                  {t("labels.all")}
+                </button>
+                {(labelsData?.items ?? []).map((lbl) => {
+                  const isSel = labelId === lbl.id;
+                  return (
+                    <button
+                      key={lbl.id}
+                      type="button"
+                      className={`small${isSel ? "" : " ghost"}`}
+                      style={isSel ? labelChipStyle(lbl.color) : undefined}
+                      onClick={() => selectLabel(isSel ? null : lbl.id)}
+                    >
+                      <span className="label-dot" aria-hidden="true" style={{ background: lbl.color }} />
+                      <span>{lbl.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null
+        }
       />
 
-      {/* Single sleek Gmail-style underlined Category Tab strip */}
+      {/* Single sleek Gmail-style underlined Category Tab strip with semantic micro-icons */}
       {view === "all" && !search ? (
         <div className="cat-tabs" role="tablist" aria-label={t("inbox.catAll")}>
           <button
@@ -1140,10 +1216,12 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
             className={`cat-tab${category === null ? " active" : ""}`}
             onClick={() => selectCategory(null)}
           >
+            <IconInbox size={14} />
             <span>{t("inbox.all")}</span>
           </button>
           {JEV_CATEGORIES.map((cat) => {
             const cUnread = counters?.categories?.[cat.key]?.unread ?? 0;
+            const CatIcon = cat.Icon;
             return (
               <button
                 key={cat.key}
@@ -1153,6 +1231,7 @@ export function Inbox({ aliasId, domainId }: { aliasId?: string; domainId?: stri
                 className={`cat-tab${category === cat.key ? " active" : ""}`}
                 onClick={() => selectCategory(cat.key)}
               >
+                <CatIcon size={14} />
                 <span>{t(cat.label)}</span>
                 {cUnread > 0 ? <span className="pill accent" style={{ marginLeft: 6 }}>{cUnread}</span> : null}
               </button>

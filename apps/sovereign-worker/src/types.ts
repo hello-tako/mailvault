@@ -116,7 +116,22 @@ export interface SovereignEnv {
 
 export type MessageDirection = "IN" | "OUT";
 export type AuthVerdict = "PASS" | "FAIL" | "UNVERIFIED";
+export type AuthResultStatus =
+  | "pass"
+  | "fail"
+  | "softfail"
+  | "neutral"
+  | "none"
+  | "temperror"
+  | "permerror";
+export interface AuthResults {
+  spf: AuthResultStatus;
+  dkim: AuthResultStatus;
+  dmarc: AuthResultStatus;
+  raw: string | null;
+}
 export type AliasStatus = "ACTIVE" | "PAUSED" | "DISABLED";
+export type AssignmentStatus = "OPEN" | "PENDING" | "RESOLVED";
 export type MessageFolder =
   | "inbox"
   | "unread"
@@ -149,6 +164,7 @@ export interface ParsedInboundEmail {
   references: string[];
   threadKey: string;
   authVerdict: AuthVerdict;
+  authResults: AuthResults;
   dedupeKey: string;
   attachments: ParsedAttachment[];
 }
@@ -161,6 +177,10 @@ export interface MessageRow {
   message_id_header?: string | null;
   in_reply_to?: string | null;
   auth_verdict?: string | null;
+  auth_results_json?: string | null;
+  ai_decision_json?: string | null;
+  mailbox_domain?: string | null;
+  mailbox_address?: string | null;
   sender: string;
   sender_name?: string | null;
   recipient: string;
@@ -195,7 +215,56 @@ export interface AliasRow {
   address: string;
   label?: string | null;
   status: string;
+  from_name?: string | null;
+  signature_html?: string | null;
   created_at: string;
+}
+
+export interface AssignmentRow {
+  message_id: string;
+  assignee_email?: string | null;
+  status: string;
+  updated_by?: string | null;
+  updated_at: string;
+}
+
+export interface InternalNoteRow {
+  id: string;
+  message_id: string;
+  author_email: string;
+  author_name?: string | null;
+  body: string;
+  created_at: string;
+}
+
+export interface SovereignAssignmentDto {
+  messageId: string;
+  assigneeEmail: string | null;
+  status: AssignmentStatus;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface SovereignInternalNoteDto {
+  id: string;
+  messageId: string;
+  authorEmail: string;
+  authorName: string | null;
+  body: string;
+  createdAt: string;
+}
+
+export interface SovereignCorrespondentDto {
+  address: string;
+  name: string | null;
+  lastSeen: string;
+  outgoing: boolean;
+}
+
+export interface MailboxDomainCount {
+  domain: string;
+  total: number;
+  unread: number;
 }
 
 export interface SovereignAttachmentDto {
@@ -216,6 +285,10 @@ export interface SovereignMessageSummary {
   messageIdHeader: string | null;
   inReplyTo: string | null;
   authVerdict: string | null;
+  authResults: AuthResults | null;
+  aiDecision: Record<string, unknown> | null;
+  mailboxDomain: string | null;
+  mailboxAddress: string | null;
   sender: string;
   senderName: string | null;
   recipient: string;
@@ -237,6 +310,8 @@ export interface SovereignMessageDetail extends SovereignMessageSummary {
   htmlBody: string | null;
   attachments: SovereignAttachmentDto[];
   thread: SovereignThreadItem[];
+  assignment: SovereignAssignmentDto | null;
+  notes: SovereignInternalNoteDto[];
 }
 
 export interface SovereignThreadItem {
@@ -257,6 +332,8 @@ export interface SovereignAliasDto {
   address: string;
   label: string | null;
   status: AliasStatus;
+  fromName: string | null;
+  signatureHtml: string | null;
   createdAt: string;
 }
 

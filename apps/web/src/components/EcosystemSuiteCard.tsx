@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { MtaStsMode } from "@mailvault/shared";
 import { api, ApiClientError } from "../lib/api";
 import { useAsync } from "../lib/useAsync";
-import { lang, t } from "../lib/i18n";
+import { t } from "../lib/i18n";
 import { generateE2eKeyPair } from "../lib/pgp";
 import { ConfirmDialog, CopyButton, ErrorBanner, Loading } from "./ui";
 
@@ -39,12 +39,15 @@ export function EcosystemSuiteCard() {
   const [xmlDraft, setXmlDraft] = useState("");
   const [pgpPassphrase, setPgpPassphrase] = useState("");
   const [busy, setBusy] = useState(false);
+  const [publishingDns, setPublishingDns] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<RemoveTarget | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
 
-  const activeDomainId = selectedDomainId || domains.data?.items[0]?.id || "";
+  const activeDomain =
+    domains.data?.items.find((d) => d.id === selectedDomainId) ?? domains.data?.items[0] ?? null;
+  const activeDomainId = activeDomain?.id || "";
   const reputation = useAsync(
     () => (activeDomainId ? api.getDomainReputation(activeDomainId) : Promise.resolve(null)),
     [activeDomainId],
@@ -109,6 +112,32 @@ export function EcosystemSuiteCard() {
     }
   }
 
+  async function publishDnsToCloudflare() {
+    if (!activeDomain) return;
+    setPublishingDns(true);
+    setErr(null);
+    setNotice(null);
+    try {
+      const res = await api.domainHeal(activeDomain.cloudflareZoneId);
+      setNotice(
+        res.repaired.length > 0
+          ? t("eco.publishedDnsOk", {
+              domain: activeDomain.name,
+              items: res.repaired.join(", "),
+            })
+          : t("eco.publishedDnsClean", { domain: activeDomain.name }),
+      );
+      if (res.errors.length > 0) {
+        setErr(res.errors.join("; "));
+      }
+      reputation.reload();
+    } catch (e) {
+      setErr(e instanceof ApiClientError ? e.message : t("common.error"));
+    } finally {
+      setPublishingDns(false);
+    }
+  }
+
   async function importDmarc() {
     if (!xmlDraft.trim()) return;
     setBusy(true);
@@ -145,11 +174,7 @@ export function EcosystemSuiteCard() {
         isPrimary: true,
       });
       setPgpPassphrase("");
-      setNotice(
-        lang() === "vi"
-          ? "Đã tạo và lưu cặp khóa MailVault E2E (RSA-OAEP-2048)."
-          : "MailVault E2E (RSA-OAEP-2048) keypair generated and saved.",
-      );
+      setNotice(t("eco.pgpGenerated"));
       pgpKeys.reload();
     } catch (e) {
       setErr(e instanceof Error ? e.message : t("common.error"));
@@ -162,14 +187,9 @@ export function EcosystemSuiteCard() {
     ? `MAILVAULT_URL=${window.location.origin} MAILVAULT_JMAP_TOKEN=${freshToken} node scripts/bridge/mailvault-bridge.mjs`
     : "";
 
-  const isVi = lang() === "vi";
   return (
     <div className="card mt stack" style={{ gap: 16 }}>
-      <h2 style={{ margin: 0 }}>
-        {isVi
-          ? "Hệ sinh thái Mở: JMAP, Uy tín Tên miền & MailVault E2E"
-          : "Open Ecosystem: JMAP, Domain Suite & MailVault E2E"}
-      </h2>
+      <h2 style={{ margin: 0 }}>{t("eco.cardTitle")}</h2>
       {notice ? <div className="banner ok" role="status">{notice}</div> : null}
       {err ? <ErrorBanner message={err} /> : null}
 
@@ -256,7 +276,7 @@ export function EcosystemSuiteCard() {
               ))}
             </select>
             <select
-              aria-label="MTA-STS mode"
+              aria-label={t("eco.mtaModeLabel")}
               value={mtaMode}
               onChange={(e) => setMtaMode(e.target.value as MtaStsMode)}
             >
@@ -264,9 +284,19 @@ export function EcosystemSuiteCard() {
               <option value="testing">MTA-STS: testing</option>
               <option value="enforce">MTA-STS: enforce</option>
             </select>
-            <button type="button" className="small" disabled={busy} onClick={() => void updatePolicy()}>
+            <button type="button" className="small" disabled={busy || publishingDns} onClick={() => void updatePolicy()}>
               {t("common.save")}
             </button>
+            {activeDomain ? (
+              <button
+                type="button"
+                className="small primary"
+                disabled={busy || publishingDns}
+                onClick={() => void publishDnsToCloudflare()}
+              >
+                {publishingDns ? t("eco.publishingDns") : t("eco.publishDnsBtn")}
+              </button>
+            ) : null}
           </div>
         ) : null}
         {activeDomainId && reputation.loading && !reputation.data ? <Loading /> : null}
@@ -295,7 +325,7 @@ export function EcosystemSuiteCard() {
             placeholder={t("eco.dmarcXmlPlaceholder")}
             value={xmlDraft}
             onChange={(e) => setXmlDraft(e.target.value)}
-            style={{ width: "100%", fontSize: 12 }}
+            style={{ width: "100%" }}
           />
           <div className="row-end">
             <button type="button" className="small" disabled={busy || !xmlDraft.trim()} onClick={() => void importDmarc()}>
@@ -313,7 +343,11 @@ export function EcosystemSuiteCard() {
                   <b>{rep.domain}</b> ({rep.orgName})
                 </span>
                 <span>
-                  Pass: {rep.passRatePct}% ({rep.passCount}/{rep.totalCount})
+                  {t("eco.dmarcPassRate", {
+                    pct: rep.passRatePct,
+                    pass: rep.passCount,
+                    total: rep.totalCount,
+                  })}
                 </span>
               </div>
             ))}
@@ -323,11 +357,9 @@ export function EcosystemSuiteCard() {
 
       {/* MailVault E2E Keyring */}
       <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }} className="stack">
-        <b>MailVault E2E (RSA-OAEP-2048)</b>
+        <b>{t("eco.e2eHeading")}</b>
         <div className="muted" style={{ fontSize: 13 }}>
-          {isVi
-            ? "Sử dụng phong bì WebCrypto riêng của MailVault trên trình duyệt (RSA-OAEP-2048 + AES-256-GCM, khóa riêng được bảo vệ bằng PBKDF2). Không tương thích chuẩn OpenPGP (RFC 4880) với GPG, Thunderbird hay ProtonMail."
-            : "Uses MailVault's browser WebCrypto envelope (RSA-OAEP-2048 + AES-256-GCM, with PBKDF2-encrypted private key backup). Not RFC 4880 OpenPGP interoperable with GPG, Thunderbird, or ProtonMail."}
+          {t("eco.e2eNote")}
         </div>
         <div className="row wrap" style={{ gap: 8 }}>
           <input
@@ -379,10 +411,8 @@ export function EcosystemSuiteCard() {
         <ConfirmDialog
           title={
             removeTarget.kind === "jmap"
-              ? "Revoke JMAP token?"
-              : isVi
-                ? "Xóa khóa MailVault E2E?"
-                : "Delete MailVault E2E key?"
+              ? t("eco.revokeJmapTitle")
+              : t("eco.deletePgpTitle")
           }
           confirmLabel={
             removeTarget.kind === "jmap" ? t("console.sessionRevoke") : t("common.remove")
@@ -391,8 +421,8 @@ export function EcosystemSuiteCard() {
             <>
               <div>
                 {removeTarget.kind === "jmap"
-                  ? `Revoke token "${removeTarget.label}"? Connected desktop mail clients using it will lose access.`
-                  : `Remove key "${removeTarget.label}" from your keyring?`}
+                  ? t("eco.revokeJmapDesc", { label: removeTarget.label })
+                  : t("eco.deletePgpDesc", { label: removeTarget.label })}
               </div>
               {removeError ? (
                 <div style={{ marginTop: 10 }}>

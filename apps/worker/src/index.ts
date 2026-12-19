@@ -32,7 +32,13 @@ import { sweepExpiredStagedAttachments } from "./db/staged-attachments";
 import { evaluateOpsGuardrails, sweepExpiredAuthArtifacts } from "./db/ops";
 import { resolveAutoTriageAiConfig } from "./db/ai";
 import { analyzeAndPersistMessageDecision } from "./ai/triage";
+import { handleInvitationPreviewRequest } from "./routes/saas";
 import { sweepExpiredBilling } from "./saas/billing";
+import {
+  SOVEREIGN_WORKER_VERSION,
+  listFleetReleases,
+  runRollingFleetUpgrade,
+} from "./saas/fleet";
 import { MailTimerWorkflow } from "./workflows/mail-timer";
 import { MailboxShard } from "./storage/mailbox-shard";
 
@@ -74,6 +80,10 @@ export default {
           headers: { "content-type": "text/plain; charset=utf-8", "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" },
         }),
       );
+    }
+    if (request.method === "GET" && url.pathname === "/api/saas/workspace/invitations/preview") {
+      const res = await handleInvitationPreviewRequest(request, env);
+      return decorateResponse(env, request.url, res);
     }
     if (
       url.pathname === "/api" ||
@@ -321,6 +331,40 @@ export default {
       }
     } catch (err) {
       log.warn("quiet_hours_digest_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
+    // Daily rolling fleet auto-upgrade for opted-in PRO/TEAM/AGENCY BYOC nodes (03:00 UTC window, once per 24h).
+    // Runs independent of host CLOUDFLARE_API_TOKEN because each customer node uses its own encrypted BYOC token.
+    try {
+      const rolloutNow = Number.isFinite(controller.scheduledTime)
+        ? new Date(controller.scheduledTime)
+        : new Date();
+      const utcDay = rolloutNow.toISOString().slice(0, 10);
+      const utcHour = rolloutNow.getUTCHours();
+      const lastRolloutDay = await getSetting(env.DB, "lastFleetRolloutDay");
+      if (utcHour >= 3 && lastRolloutDay !== utcDay) {
+        await setSetting(env.DB, "lastFleetRolloutDay", utcDay);
+        const releases = await listFleetReleases(env.DB);
+        const latestStable =
+          releases.find((r) => r.channel === "stable")?.version ?? SOVEREIGN_WORKER_VERSION;
+        const fleetReport = await runRollingFleetUpgrade(env, {
+          targetVersion: latestStable,
+          batchSize: 10,
+          dryRun: false,
+        });
+        if (fleetReport.candidates > 0 || fleetReport.failed.length > 0) {
+          log.info("fleet_daily_rollout", {
+            targetVersion: fleetReport.targetVersion,
+            candidates: fleetReport.candidates,
+            upgraded: fleetReport.upgraded.length,
+            failed: fleetReport.failed.length,
+          });
+        }
+      }
+    } catch (err) {
+      log.warn("fleet_daily_rollout_failed", {
+        error: err instanceof Error ? err.message : "error",
+      });
     }
 
     const token = env.CLOUDFLARE_API_TOKEN;

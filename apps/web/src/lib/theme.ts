@@ -44,7 +44,7 @@ function apply(): void {
   if (typeof document !== "undefined") {
     document.documentElement.dataset.theme = applied;
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", applied === "paper" ? "#e7eef8" : "#070b14");
+    if (meta) meta.setAttribute("content", applied === "paper" ? "#f6f7f5" : "#090b0f");
   }
 }
 

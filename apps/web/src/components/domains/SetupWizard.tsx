@@ -6,6 +6,7 @@ import { fullTime } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { Modal } from "../ui";
 import { MailStatus, PreflightClassification } from "@mailvault/shared/constants";
+import type { OwnerDomainHealResult, OwnerProbeAuthResults } from "@mailvault/shared";
 
 /**
  * The Mail Setup wizard (plan W2, docs/DOMAIN-SETUP-WIZARD-2026-10-25.md): one screen that
@@ -111,9 +112,14 @@ export function SetupWizard({
     aliasId: string;
     messageId?: string;
     startedAt: number;
+    authVerdict?: string | null;
+    authResults?: OwnerProbeAuthResults | null;
   } | null>(null);
   const [probeElapsed, setProbeElapsed] = useState(0);
   const [probeBusy, setProbeBusy] = useState(false);
+  const [deliv, setDeliv] = useState<OwnerDomainHealResult["deliverability"] | null>(null);
+  const [delivBusy, setDelivBusy] = useState(false);
+  const [healBusy, setHealBusy] = useState(false);
   const [events, setEvents] = useState<ProvisioningEventItem[] | null>(null);
   const [eventsBusy, setEventsBusy] = useState(false);
   const [eventsError, setEventsError] = useState<string | null>(null);
@@ -145,7 +151,14 @@ export function SetupWizard({
         setProbeElapsed(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
         if (r.arrived) {
           stopProbePolling();
-          setProbe({ arrived: true, aliasId, messageId: r.messageId, startedAt });
+          setProbe({
+            arrived: true,
+            aliasId,
+            messageId: r.messageId,
+            startedAt,
+            authVerdict: r.authVerdict ?? null,
+            authResults: r.authResults ?? null,
+          });
           setNotice(t("wiz.probeArrived"));
           onChanged();
         }
@@ -199,6 +212,7 @@ export function SetupWizard({
       setCopied(false);
       setProbe(null);
       setProbeElapsed(0);
+      setDeliv(null);
       setEvents(null);
       setEventsError(null);
       stopProbePolling();
@@ -207,7 +221,23 @@ export function SetupWizard({
     void api
       .domainSetup(zoneId)
       .then((r) => {
-        if (loadSeqRef.current === seq) setData(r as unknown as SetupResponse);
+        if (loadSeqRef.current !== seq) return;
+        const parsed = r as unknown as SetupResponse;
+        setData(parsed);
+        if (parsed.domain?.id) {
+          setDelivBusy(true);
+          void api
+            .domainDeliverability(parsed.domain.id)
+            .then((dRes) => {
+              if (loadSeqRef.current === seq) setDeliv(dRes);
+            })
+            .catch(() => {
+              /* non-blocking deliverability lookup */
+            })
+            .finally(() => {
+              if (loadSeqRef.current === seq) setDelivBusy(false);
+            });
+        }
       })
       .catch((e) => {
         if (loadSeqRef.current === seq) setError(e instanceof Error ? e.message : String(e));
@@ -235,6 +265,33 @@ export function SetupWizard({
       setEventsBusy(false);
     }
   }, [zoneId]);
+
+  async function runAutoHeal() {
+    setHealBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.domainHeal(zoneId, { allowTakeover: takeover });
+      setDeliv(res.deliverability);
+      setNotice(
+        res.repaired.length > 0
+          ? t("console.healedSummary", {
+              domain: res.domain,
+              items: res.repaired.join(", "),
+            })
+          : t("console.healedNoChanges", { domain: res.domain }),
+      );
+      if (res.errors.length > 0) {
+        setError(res.errors.join("; "));
+      }
+      onChanged();
+      load();
+    } catch (e) {
+      setError(e instanceof ApiClientError ? e.message : String(e));
+    } finally {
+      setHealBusy(false);
+    }
+  }
 
   async function enableEventSubscription() {
     setSubBusy(true);
@@ -310,6 +367,88 @@ export function SetupWizard({
 
       {data ? (
         <>
+          {/* Deliverability Health Score + 1-click Auto-Heal DNS & Subscriptions */}
+          <div className="card setup-step quiet stack" style={{ marginTop: 10, gap: 10 }}>
+            <div className="row spread wrap" style={{ gap: 10 }}>
+              <div className="deliv-head">
+                <div
+                  className={`deliv-score ${
+                    !deliv
+                      ? ""
+                      : deliv.score >= 85
+                        ? "is-ok"
+                        : deliv.score >= 60
+                          ? "is-warn"
+                          : "is-danger"
+                  }`}
+                >
+                  {deliv ? deliv.score : "—"}
+                </div>
+                <div className="stack" style={{ gap: 4 }}>
+                  <div className="row wrap" style={{ gap: 6 }}>
+                    <b>{t("deliverability.title")}</b>
+                    {deliv ? (
+                      <>
+                        <span className="pill accent">
+                          {t("deliverability.gradeLabel", { grade: deliv.grade })}
+                        </span>
+                        <span className={`pill ${deliv.spfLookups > 10 ? "error" : "neutral"}`}>
+                          {t("deliverability.checkSpfLookups", { n: deliv.spfLookups })}
+                        </span>
+                      </>
+                    ) : delivBusy ? (
+                      <span className="pill neutral">{t("common.loading")}</span>
+                    ) : null}
+                  </div>
+                  <span className="faint" style={{ fontSize: 12.5 }}>
+                    {deliv?.sendingIdentity ?? data.domain.name}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="primary small"
+                disabled={busy || healBusy || !data.token.readsZone}
+                onClick={() => void runAutoHeal()}
+              >
+                {healBusy ? t("deliverability.healing") : t("deliverability.healFullBtn")}
+              </button>
+            </div>
+            {deliv ? (
+              <>
+                <div className="deliv-checks">
+                  {deliv.checks.map((chk) => (
+                    <div key={chk.id} className="deliv-check">
+                      <span
+                        className={`pill ${
+                          chk.status === "pass"
+                            ? "ready"
+                            : chk.status === "fail"
+                              ? "error"
+                              : chk.status === "warn"
+                                ? "conflict"
+                                : "neutral"
+                        }`}
+                      >
+                        {chk.label}
+                      </span>
+                      <span className="faint" style={{ fontSize: 12.5 }}>
+                        {chk.summary}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {deliv.recommendations.length > 0 ? (
+                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }} className="muted">
+                    {deliv.recommendations.map((rec, idx) => (
+                      <li key={idx}>{rec}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+
           {/* The one button (W6): the whole clean-path chain, server-side. */}
           <div className="card setup-step quiet" style={{ marginTop: 10 }}>
             <div className="row spread wrap">
@@ -467,7 +606,7 @@ export function SetupWizard({
           ) : null}
 
           {next.includes("spf-merge") ? (
-            <StepCard tone="warn" title={t("wiz.spfTitle")} detail={data.spf.records.join("  ·  ")}>
+            <StepCard tone="warn" title={t("wiz.spfTitle")} detail={data.spf.records.join(" | ")}>
               <span className="row wrap" style={{ gap: 8, alignItems: "center" }}>
                 <span className="faint">{t("wiz.spfDetail")}</span>
                 <button
@@ -495,13 +634,57 @@ export function SetupWizard({
           ) : null}
 
           {receivingOk && data.sending.enabled ? (
-            <StepCard tone={probe ? (probe.arrived ? "ok" : "warn") : "quiet"} title={t("wiz.probeTitle")} detail={
-              probe
-                ? probe.arrived
-                  ? t("wiz.probeArrived")
-                  : t("wiz.probeWaiting")
-                : t("wiz.probeDetail")
-            }>
+            <StepCard
+              tone={probe ? (probe.arrived ? "ok" : "warn") : "quiet"}
+              title={t("wiz.probeTitle")}
+              detail={
+                probe ? (
+                  probe.arrived ? (
+                    <div className="stack" style={{ gap: 6 }}>
+                      <span>{t("wiz.probeArrived")}</span>
+                      {probe.authResults ? (
+                        <div className="row wrap" style={{ gap: 6 }}>
+                          {probe.authVerdict ? (
+                            <span
+                              className={`pill ${
+                                probe.authVerdict.toLowerCase() === "pass" ? "ready" : "conflict"
+                              }`}
+                            >
+                              {probe.authVerdict}
+                            </span>
+                          ) : null}
+                          <span
+                            className={`pill ${
+                              probe.authResults.spf.toLowerCase() === "pass" ? "ready" : "error"
+                            }`}
+                          >
+                            SPF: {probe.authResults.spf}
+                          </span>
+                          <span
+                            className={`pill ${
+                              probe.authResults.dkim.toLowerCase() === "pass" ? "ready" : "error"
+                            }`}
+                          >
+                            DKIM: {probe.authResults.dkim}
+                          </span>
+                          <span
+                            className={`pill ${
+                              probe.authResults.dmarc.toLowerCase() === "pass" ? "ready" : "error"
+                            }`}
+                          >
+                            DMARC: {probe.authResults.dmarc}
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    t("wiz.probeWaiting")
+                  )
+                ) : (
+                  t("wiz.probeDetail")
+                )
+              }
+            >
               {probe && !probe.arrived ? (
                 <span className="row" style={{ gap: 8 }}>
                   <span className="faint">{probeElapsed > 0 ? `${probeElapsed}s` : ""}</span>
@@ -564,7 +747,7 @@ export function SetupWizard({
               }
             }}
           >
-            <summary>Provisioning events</summary>
+            <summary>{t("wiz.eventsTitle")}</summary>
             <div className="fold-body">
               <div className="row spread wrap" style={{ gap: 8 }}>
                 <span className="faint">{data.domain.name}</span>

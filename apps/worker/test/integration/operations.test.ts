@@ -251,14 +251,15 @@ describe("the counts beside each view", () => {
     expect(counters.sent.total).toBe(1);
     // A starred row counts wherever it lives, which is why it is not inside `inbox`.
     expect(counters.starred.total).toBe(1);
-    expect(counters.mailboxes).toEqual([{ domainId, unread: 1 }]);
+    expect(counters.mailboxes).toEqual([{ domainId, total: 1, unread: 1 }]);
 
-    // Asked for one mailbox, the totals narrow to that mailbox alone.
+    // Asked for one mailbox, the folder totals narrow to that mailbox alone while
+    // `mailboxes` stays global so the sidebar switcher remains accurate in one request.
     const scoped = await j(await get(`/api/messages/counters?domainId=${domainId}`));
     expect(scoped.inbox.total).toBe(1);
     const other = await j(await get(`/api/messages/counters?domainId=${newId()}`));
     expect(other.inbox).toEqual({ total: 0, unread: 0 });
-    expect(other.mailboxes).toEqual([]);
+    expect(other.mailboxes).toEqual([{ domainId, total: 1, unread: 1 }]);
   });
 });
 

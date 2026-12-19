@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { SaasSessionView } from "@mailvault/shared";
+import type { SaasSessionView, WorkspaceInvitationPreview } from "@mailvault/shared";
 import { api, ApiClientError } from "../lib/api";
 import { lang, setLang, t } from "../lib/i18n";
 import { Link, navigate, useRoute } from "../lib/router";
 import { setTheme, theme } from "../lib/theme";
+import { DomainBadge } from "../components/ui";
 import {
   IconCheckCircle,
   IconEye,
   IconEyeOff,
+  IconGlobe,
   IconGoogle,
   IconMoon,
+  IconShieldCheck,
   IconSun,
   VaultMark,
 } from "../components/Icons";
@@ -120,6 +123,7 @@ export function AuthPortal({
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [busy, setBusy] = useState(false);
+  const [switchingAccount, setSwitchingAccount] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
   const [emailSent, setEmailSent] = useState(true);
@@ -134,6 +138,21 @@ export function AuthPortal({
   const [verifyState, setVerifyState] = useState<"idle" | "checking" | "ok" | "error">("idle");
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const verifiedTokenRef = useRef<string | null>(null);
+
+  const [invitePreview, setInvitePreview] = useState<WorkspaceInvitationPreview | null>(null);
+  const [invitePreviewLoading, setInvitePreviewLoading] = useState(false);
+  const [invitePreviewError, setInvitePreviewError] = useState<string | null>(null);
+  const [invitePreviewNonce, setInvitePreviewNonce] = useState(0);
+  const [fallbackSession, setFallbackSession] = useState<SaasSessionView | null>(null);
+  const [signedOutOverride, setSignedOutOverride] = useState(false);
+
+  const effectiveSession = signedOutOverride ? null : (session ?? fallbackSession);
+
+  useEffect(() => {
+    if (session?.authenticated) {
+      setSignedOutOverride(false);
+    }
+  }, [session?.authenticated, session?.user?.email]);
 
   useEffect(() => {
     if (mode !== "verify") return;
@@ -160,10 +179,112 @@ export function AuthPortal({
       });
   }, [mode, token]);
 
-  const googleEnabled = Boolean(session?.googleOAuthEnabled);
-  const signupOpen = session ? session.saasRegistrationOpen : true;
+  useEffect(() => {
+    if (mode !== "accept-invite") return;
+    setError(null);
+    if (!token) {
+      setInvitePreview(null);
+      setInvitePreviewLoading(false);
+      setInvitePreviewError(null);
+      return;
+    }
+    let cancelled = false;
+    setInvitePreviewLoading(true);
+    setInvitePreviewError(null);
+
+    const previewReq = api.previewWorkspaceInvitation(token);
+    const sessionReq =
+      session === null && !signedOutOverride
+        ? api.saasSession().catch(() => null)
+        : Promise.resolve(null);
+
+    void Promise.all([previewReq, sessionReq])
+      .then(([preview, loadedSession]) => {
+        if (cancelled) return;
+        setInvitePreview(preview);
+        if (loadedSession) setFallbackSession(loadedSession);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setInvitePreview(null);
+        setInvitePreviewError(
+          err instanceof ApiClientError ? err.message : t("common.error"),
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setInvitePreviewLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, token, session, signedOutOverride, invitePreviewNonce]);
+
+  const googleEnabled = Boolean(effectiveSession?.googleOAuthEnabled ?? session?.googleOAuthEnabled);
+  const signupOpen = effectiveSession ? effectiveSession.saasRegistrationOpen : true;
   const currentLang = lang();
+  const isVi = currentLang === "vi";
+  const emailLang: "en" | "vi" = isVi ? "vi" : "en";
   const currentTheme = theme();
+  const nextThemeLabel = currentTheme === "paper" ? t("theme.graphite") : t("theme.paper");
+
+  const copy = isVi
+    ? {
+        emailPlaceholder: "ban@congty.vn",
+        workspacePlaceholder: "VD: Acme Mail",
+        namePlaceholder: "Nguyễn Minh",
+        resendFailed: "Chưa thể gửi email xác minh lúc này. Vui lòng thử lại sau ít phút.",
+        registerNoMailBody: (target: string) =>
+          `${t("auth.registerSuccessTitle")}. Chúng tôi chưa thể gửi email xác minh tới ${target}. Hãy bấm “${t("auth.resendVerifyBtn")}” bên dưới để thử lại.`,
+        inviteWorkspaceLabel: "Lời mời tham gia workspace",
+        inviteEmailLabel: "Email được mời",
+        inviteLoading: "Đang kiểm tra liên kết lời mời…",
+        inviteExpiredTitle: "Liên kết lời mời đã hết hạn",
+        inviteExpiredDesc:
+          "Liên kết này đã hết hiệu lực. Hãy nhờ quản trị viên workspace gửi lại một liên kết mời mới.",
+        inviteInvalidTitle: "Liên kết lời mời không hợp lệ",
+        inviteInvalidDesc:
+          "Liên kết lời mời này không tồn tại, đã bị thu hồi hoặc đã được sử dụng trước đó.",
+        inviteSignedInMatch: (addr: string) =>
+          `Đang đăng nhập bằng ${addr}. Bấm nút bên dưới để tham gia ngay chỉ với 1 chạm.`,
+        inviteSignedInMismatch: (currentAddr: string, invitedAddr: string) =>
+          `Bạn đang đăng nhập bằng ${currentAddr}, nhưng lời mời này dành cho ${invitedAddr}.`,
+        inviteSwitchAccount: "Đăng xuất và đổi tài khoản",
+        inviteExistingHint: (addr: string) =>
+          `Tài khoản MailVault cho ${addr} đã tồn tại. Hãy đăng nhập trước để chấp nhận lời mời chỉ với 1 chạm.`,
+        inviteSignInToAccept: "Đăng nhập để chấp nhận lời mời",
+        inviteNewPasswordLabel: "Tạo mật khẩu cho tài khoản mới (tối thiểu 8 ký tự)",
+        inviteNewUserHint: (addr: string) =>
+          `Tài khoản mới sẽ được tạo cho ${addr} và tự động xác minh email.`,
+      }
+    : {
+        emailPlaceholder: "you@company.com",
+        workspacePlaceholder: "Acme Mail",
+        namePlaceholder: "Alex Rivera",
+        resendFailed: "Could not send the verification email yet. Please try again shortly.",
+        registerNoMailBody: (target: string) =>
+          `${t("auth.registerSuccessTitle")}. We could not send the verification email to ${target} yet. Click “${t("auth.resendVerifyBtn")}” below to try again.`,
+        inviteWorkspaceLabel: "Workspace invitation",
+        inviteEmailLabel: "Invited email",
+        inviteLoading: "Checking your invitation link…",
+        inviteExpiredTitle: "Invitation link expired",
+        inviteExpiredDesc:
+          "This invitation link has expired. Ask your workspace admin to resend a fresh link.",
+        inviteInvalidTitle: "Invalid invitation link",
+        inviteInvalidDesc:
+          "This invitation link is invalid, was revoked, or has already been used.",
+        inviteSignedInMatch: (addr: string) =>
+          `Signed in as ${addr}. Click below to join immediately with 1 click.`,
+        inviteSignedInMismatch: (currentAddr: string, invitedAddr: string) =>
+          `You are currently signed in as ${currentAddr}, but this invitation belongs to ${invitedAddr}.`,
+        inviteSwitchAccount: "Sign out and switch account",
+        inviteExistingHint: (addr: string) =>
+          `An account already exists for ${addr}. Sign in first to accept this invitation with 1 click.`,
+        inviteSignInToAccept: "Sign in to accept invitation",
+        inviteNewPasswordLabel: "Create password for your new account (min 8 chars)",
+        inviteNewUserHint: (addr: string) =>
+          `A new account will be created for ${addr} with verified access to this workspace.`,
+      };
 
   function authQuerySuffix(): string {
     const p = new URLSearchParams();
@@ -173,7 +294,7 @@ export function AuthPortal({
     return s ? `?${s}` : "";
   }
 
-  function switchMode(next: AuthMode) {
+  function switchMode(next: AuthMode, customSuffix?: string) {
     setMode(next);
     setError(null);
     setRegisteredEmail(null);
@@ -183,7 +304,7 @@ export function AuthPortal({
     setResetDone(false);
     setShowPassword(false);
     setShowConfirmPassword(false);
-    const suffix = authQuerySuffix();
+    const suffix = customSuffix !== undefined ? customSuffix : authQuerySuffix();
     if (next === "login") navigate(`/login${suffix}`);
     else if (next === "register") navigate(`/register${suffix}`);
     else if (next === "forgot") navigate("/forgot-password");
@@ -195,6 +316,10 @@ export function AuthPortal({
     setError(null);
     try {
       await api.saasLogin({ email: email.trim(), password });
+      if (nextIntent.startsWith("/accept-invite")) {
+        onAuthenticated(nextIntent);
+        return;
+      }
       const chosenPlan = consumePlanIntent();
       const dest = chosenPlan
         ? `/console/billing?plan=${chosenPlan}`
@@ -217,8 +342,9 @@ export function AuthPortal({
         email: cleanEmail,
         password,
         workspaceName: workspaceName.trim() || undefined,
+        lang: emailLang,
       });
-      setEmailSent((res as { verificationEmailSent?: boolean }).verificationEmailSent !== false);
+      setEmailSent(res.verificationEmailSent !== false);
       setResendFeedback(null);
       setRegisteredEmail(cleanEmail);
     } catch (err) {
@@ -245,7 +371,7 @@ export function AuthPortal({
       } else {
         setResendFeedback({
           tone: "error",
-          text: "Could not send the verification email yet. Please try again shortly.",
+          text: copy.resendFailed,
         });
       }
     } catch (err) {
@@ -264,7 +390,7 @@ export function AuthPortal({
     setBusy(true);
     setError(null);
     try {
-      await api.saasForgotPassword(email.trim());
+      await api.saasForgotPassword(email.trim(), emailLang);
       setForgotSentTo(email.trim());
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : t("common.error"));
@@ -318,6 +444,42 @@ export function AuthPortal({
     }
   }
 
+  async function handleSwitchInviteAccount() {
+    setSwitchingAccount(true);
+    setError(null);
+    try {
+      await api.saasLogout();
+      setSignedOutOverride(true);
+      setFallbackSession(null);
+      if (invitePreview?.existingAccount) {
+        if (invitePreview.invitedEmail) setEmail(invitePreview.invitedEmail);
+        const returnPath = `/accept-invite?token=${encodeURIComponent(token)}`;
+        switchMode("login", `?next=${encodeURIComponent(returnPath)}`);
+      }
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : t("common.error"));
+    } finally {
+      setSwitchingAccount(false);
+    }
+  }
+
+  function handleSignInForExistingInvite() {
+    if (invitePreview?.invitedEmail) {
+      setEmail(invitePreview.invitedEmail);
+    }
+    const returnPath = `/accept-invite?token=${encodeURIComponent(token)}`;
+    switchMode("login", `?next=${encodeURIComponent(returnPath)}`);
+  }
+
+  const isSignedIn = Boolean(effectiveSession?.authenticated);
+  const signedInEmail = effectiveSession?.user?.email?.trim().toLowerCase() ?? "";
+  const invitedEmailLower = invitePreview?.invitedEmail?.trim().toLowerCase() ?? "";
+  const isDifferentSignedInAccount =
+    isSignedIn && Boolean(invitedEmailLower) && Boolean(signedInEmail) && signedInEmail !== invitedEmailLower;
+  const canOneClickAccept = isSignedIn && !isDifferentSignedInAccount;
+  const invitedRoleLabel =
+    invitePreview?.role === "admin" ? t("console.roleAdmin") : t("console.roleMember");
+
   const titleKey =
     mode === "register"
       ? "auth.headingRegister"
@@ -338,36 +500,45 @@ export function AuthPortal({
           <VaultMark size={24} />
           <span>MailVault</span>
         </Link>
-        <div className="row" style={{ gap: 4 }}>
+        <div className="row" style={{ gap: 6 }}>
           <button
             type="button"
-            className="ghost small"
+            className="ghost small mkt-util-btn"
+            aria-label={t("set.langLabel")}
             onClick={() => setLang(currentLang === "vi" ? "en" : "vi")}
           >
-            {currentLang === "vi" ? "EN" : "VI"}
+            <IconGlobe size={15} />
+            <span>{currentLang === "vi" ? "EN" : "VI"}</span>
           </button>
           <button
             type="button"
-            className="icon-btn"
-            aria-label={t("set.themeLabel")}
+            className="ghost small mkt-util-btn"
+            aria-label={`${t("set.themeLabel")}: ${nextThemeLabel}`}
             onClick={() => setTheme(currentTheme === "paper" ? "graphite" : "paper")}
           >
-            {currentTheme === "paper" ? <IconMoon size={18} /> : <IconSun size={18} />}
+            {currentTheme === "paper" ? <IconMoon size={15} /> : <IconSun size={15} />}
+            <span>{nextThemeLabel}</span>
           </button>
         </div>
       </div>
 
       <main className="auth-box fade-in">
         <div className="auth-head">
-          <VaultMark size={38} />
+          <div className="auth-mark-wrap">
+            <VaultMark size={36} />
+          </div>
           <h1>{t(titleKey)}</h1>
           {mode === "login" || mode === "register" ? (
             <p>{t(mode === "register" ? "auth.subRegister" : "auth.subLogin")}</p>
           ) : mode === "accept-invite" ? (
             <p>{t("auth.acceptInviteSub")}</p>
+          ) : mode === "forgot" ? (
+            <p>{t("auth.forgotIntro")}</p>
+          ) : mode === "reset" ? (
+            <p>{t("auth.resetIntro")}</p>
           ) : null}
           {planIntent && (mode === "login" || mode === "register" || mode === "verify") ? (
-            <span className="pill accent" style={{ marginTop: 6 }}>
+            <span className="pill accent" style={{ marginTop: 4 }}>
               {t("auth.selectedPlan", { plan: planIntent })}
             </span>
           ) : null}
@@ -380,55 +551,200 @@ export function AuthPortal({
         ) : null}
 
         {mode === "accept-invite" ? (
-          <form onSubmit={(e) => void handleAcceptInvite(e)} className="stack">
+          <div className="stack">
             {!token ? (
               <div className="banner error" role="alert">
                 {t("auth.acceptInviteMissingToken")}
               </div>
-            ) : (
-              <>
-                <div className="field">
-                  <label htmlFor="auth-inv-name">{t("auth.acceptInviteDisplayName")}</label>
-                  <input
-                    id="auth-inv-name"
-                    type="text"
-                    autoComplete="name"
-                    value={inviteDisplayName}
-                    onChange={(e) => setInviteDisplayName(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="auth-inv-pw">{t("auth.acceptInvitePasswordHint")}</label>
-                  <div className="pw-wrap">
-                    <input
-                      id="auth-inv-pw"
-                      type={showPassword ? "text" : "password"}
-                      minLength={8}
-                      autoComplete="new-password"
-                      placeholder="••••••••"
-                      value={invitePassword}
-                      onChange={(e) => setInvitePassword(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="pw-toggle"
-                      aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
-                      onClick={() => setShowPassword((v) => !v)}
-                    >
-                      {showPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
-                    </button>
+            ) : invitePreviewLoading ? (
+              <div className="auth-invite-card" aria-busy="true" aria-label={copy.inviteLoading}>
+                <div className="auth-invite-skel-row">
+                  <div className="skeleton auth-invite-skel-badge" />
+                  <div className="stack" style={{ flex: 1, gap: 6 }}>
+                    <div className="skeleton auth-invite-skel-line" />
+                    <div className="skeleton auth-invite-skel-line is-short" />
                   </div>
                 </div>
-                {error ? <div className="banner error" role="alert">{error}</div> : null}
-                <button type="submit" className="primary block auth-submit-btn" disabled={busy}>
-                  {busy ? t("common.working") : t("auth.acceptInviteBtn")}
+                <div className="faint" style={{ fontSize: 13 }}>
+                  {copy.inviteLoading}
+                </div>
+              </div>
+            ) : invitePreviewError ? (
+              <div className="stack">
+                <div className="banner error" role="alert">
+                  {invitePreviewError}
+                </div>
+                <button
+                  type="button"
+                  className="primary block"
+                  onClick={() => setInvitePreviewNonce((n) => n + 1)}
+                >
+                  {t("common.retry")}
                 </button>
-              </>
-            )}
+              </div>
+            ) : invitePreview && !invitePreview.valid ? (
+              <div className="auth-invite-invalid" role="alert">
+                <strong>
+                  {invitePreview.expired ? copy.inviteExpiredTitle : copy.inviteInvalidTitle}
+                </strong>
+                <p>
+                  {invitePreview.expired ? copy.inviteExpiredDesc : copy.inviteInvalidDesc}
+                </p>
+              </div>
+            ) : invitePreview && invitePreview.valid ? (
+              <form onSubmit={(e) => void handleAcceptInvite(e)} className="stack">
+                <div className="auth-invite-card">
+                  <div className="auth-invite-head">
+                    <DomainBadge
+                      name={invitePreview.workspaceName ?? "MailVault"}
+                      size="md"
+                    />
+                    <div className="auth-invite-meta">
+                      <span className="auth-invite-kicker">{copy.inviteWorkspaceLabel}</span>
+                      <strong className="auth-invite-ws">
+                        {invitePreview.workspaceName ?? t("console.workspaceDefault")}
+                      </strong>
+                    </div>
+                    <span className="pill accent">{invitedRoleLabel}</span>
+                  </div>
+
+                  {invitePreview.invitedEmail ? (
+                    <div className="auth-invite-email-row">
+                      <IconShieldCheck size={15} />
+                      <span className="faint">{copy.inviteEmailLabel}:</span>
+                      <code className="auth-invite-email">{invitePreview.invitedEmail}</code>
+                    </div>
+                  ) : null}
+                </div>
+
+                {isDifferentSignedInAccount ? (
+                  <>
+                    <div className="banner warn" role="alert">
+                      {copy.inviteSignedInMismatch(
+                        effectiveSession?.user?.email ?? "",
+                        invitePreview.invitedEmail ?? "",
+                      )}
+                    </div>
+                    {error ? (
+                      <div className="banner error" role="alert">
+                        {error}
+                      </div>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="primary block auth-submit-btn"
+                      disabled={switchingAccount}
+                      onClick={() => void handleSwitchInviteAccount()}
+                    >
+                      {switchingAccount ? t("common.working") : copy.inviteSwitchAccount}
+                    </button>
+                  </>
+                ) : canOneClickAccept ? (
+                  <>
+                    <div className="banner ok" role="status">
+                      <span className="row" style={{ gap: 8 }}>
+                        <IconCheckCircle size={17} />
+                        <span>
+                          {copy.inviteSignedInMatch(
+                            effectiveSession?.user?.email ?? invitePreview.invitedEmail ?? "",
+                          )}
+                        </span>
+                      </span>
+                    </div>
+                    {error ? (
+                      <div className="banner error" role="alert">
+                        {error}
+                      </div>
+                    ) : null}
+                    <button
+                      type="submit"
+                      className="primary block auth-submit-btn"
+                      disabled={busy}
+                    >
+                      {busy ? t("common.working") : t("auth.acceptInviteBtn")}
+                    </button>
+                  </>
+                ) : invitePreview.existingAccount ? (
+                  <>
+                    <div className="auth-invite-hint">
+                      {copy.inviteExistingHint(invitePreview.invitedEmail ?? "")}
+                    </div>
+                    {error ? (
+                      <div className="banner error" role="alert">
+                        {error}
+                      </div>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="primary block auth-submit-btn"
+                      onClick={handleSignInForExistingInvite}
+                    >
+                      {copy.inviteSignInToAccept}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {invitePreview.invitedEmail ? (
+                      <div className="field-hint">
+                        {copy.inviteNewUserHint(invitePreview.invitedEmail)}
+                      </div>
+                    ) : null}
+                    <div className="field">
+                      <label htmlFor="auth-inv-name">{t("auth.acceptInviteDisplayName")}</label>
+                      <input
+                        id="auth-inv-name"
+                        type="text"
+                        autoComplete="name"
+                        placeholder={copy.namePlaceholder}
+                        value={inviteDisplayName}
+                        onChange={(e) => setInviteDisplayName(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="auth-inv-pw">{copy.inviteNewPasswordLabel}</label>
+                      <div className="pw-wrap">
+                        <input
+                          id="auth-inv-pw"
+                          type={showPassword ? "text" : "password"}
+                          required
+                          minLength={8}
+                          autoComplete="new-password"
+                          placeholder="••••••••"
+                          value={invitePassword}
+                          onChange={(e) => setInvitePassword(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="pw-toggle"
+                          aria-label={
+                            showPassword ? t("auth.hidePassword") : t("auth.showPassword")
+                          }
+                          onClick={() => setShowPassword((v) => !v)}
+                        >
+                          {showPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                        </button>
+                      </div>
+                    </div>
+                    {error ? (
+                      <div className="banner error" role="alert">
+                        {error}
+                      </div>
+                    ) : null}
+                    <button
+                      type="submit"
+                      className="primary block auth-submit-btn"
+                      disabled={busy || invitePassword.length < 8}
+                    >
+                      {busy ? t("common.working") : t("auth.acceptInviteBtn")}
+                    </button>
+                  </>
+                )}
+              </form>
+            ) : null}
             <button type="button" className="ghost small" onClick={() => switchMode("login")}>
               {t("auth.backToLogin")}
             </button>
-          </form>
+          </div>
         ) : mode === "verify" ? (
           <div className="stack">
             {verifyState === "checking" || verifyState === "idle" ? (
@@ -438,14 +754,16 @@ export function AuthPortal({
             ) : verifyState === "ok" ? (
               <>
                 <div className="banner ok">{t("auth.verifySuccess")}</div>
-                {session?.authenticated ? (
+                {effectiveSession?.authenticated ? (
                   <button
                     type="button"
                     className="primary block"
                     onClick={() => {
                       const chosenPlan = consumePlanIntent();
                       onAuthenticated(
-                        chosenPlan ? `/console/billing?plan=${chosenPlan}` : nextIntent || "/onboarding",
+                        chosenPlan
+                          ? `/console/billing?plan=${chosenPlan}`
+                          : nextIntent || "/onboarding",
                       );
                     }}
                   >
@@ -463,7 +781,9 @@ export function AuthPortal({
               </>
             ) : (
               <>
-                <div className="banner error" role="alert">{verifyError ?? t("auth.verifyFailed")}</div>
+                <div className="banner error" role="alert">
+                  {verifyError ?? t("auth.verifyFailed")}
+                </div>
                 <button
                   type="button"
                   className="primary block"
@@ -518,7 +838,9 @@ export function AuthPortal({
                     autoComplete="new-password"
                     placeholder="••••••••"
                     value={confirmPassword}
-                    aria-invalid={Boolean(confirmPassword && newPassword !== confirmPassword) || undefined}
+                    aria-invalid={
+                      Boolean(confirmPassword && newPassword !== confirmPassword) || undefined
+                    }
                     aria-describedby={
                       confirmPassword && newPassword !== confirmPassword
                         ? "auth-confirm-pw-err"
@@ -529,7 +851,9 @@ export function AuthPortal({
                   <button
                     type="button"
                     className="pw-toggle"
-                    aria-label={showConfirmPassword ? t("auth.hidePassword") : t("auth.showPassword")}
+                    aria-label={
+                      showConfirmPassword ? t("auth.hidePassword") : t("auth.showPassword")
+                    }
                     onClick={() => setShowConfirmPassword((v) => !v)}
                   >
                     {showConfirmPassword ? <IconEyeOff size={18} /> : <IconEye size={18} />}
@@ -541,10 +865,14 @@ export function AuthPortal({
                   </div>
                 ) : null}
               </div>
-              {error ? <div className="banner error" role="alert">{error}</div> : null}
+              {error ? (
+                <div className="banner error" role="alert">
+                  {error}
+                </div>
+              ) : null}
               <button
                 type="submit"
-                className="primary block"
+                className="primary block auth-submit-btn"
                 disabled={
                   busy ||
                   newPassword.length < 8 ||
@@ -567,10 +895,7 @@ export function AuthPortal({
               </div>
             ) : (
               <div className="banner warn" role="alert">
-                <span>
-                  {t("auth.registerSuccessTitle")}. We could not send the verification email to{" "}
-                  {registeredEmail} yet. Click “{t("auth.resendVerifyBtn")}” below to try again.
-                </span>
+                <span>{copy.registerNoMailBody(registeredEmail)}</span>
               </div>
             )}
             {resendFeedback ? (
@@ -583,7 +908,7 @@ export function AuthPortal({
             ) : null}
             <button
               type="button"
-              className="primary block"
+              className="primary block auth-submit-btn"
               onClick={() => {
                 const chosenPlan = consumePlanIntent();
                 onAuthenticated(
@@ -622,13 +947,21 @@ export function AuthPortal({
                   type="email"
                   required
                   autoComplete="email"
-                  placeholder="you@company.com"
+                  placeholder={copy.emailPlaceholder}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </div>
-              {error ? <div className="banner error" role="alert">{error}</div> : null}
-              <button type="submit" className="primary block" disabled={busy || !email.trim()}>
+              {error ? (
+                <div className="banner error" role="alert">
+                  {error}
+                </div>
+              ) : null}
+              <button
+                type="submit"
+                className="primary block auth-submit-btn"
+                disabled={busy || !email.trim()}
+              >
                 {busy ? t("common.working") : t("auth.forgotSubmit")}
               </button>
               <button type="button" className="ghost small" onClick={() => switchMode("login")}>
@@ -665,7 +998,7 @@ export function AuthPortal({
                     required
                     autoComplete="email"
                     enterKeyHint="next"
-                    placeholder="you@company.com"
+                    placeholder={copy.emailPlaceholder}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />
@@ -675,8 +1008,7 @@ export function AuthPortal({
                     <label htmlFor="auth-login-pw">{t("saas.password")}</label>
                     <button
                       type="button"
-                      className="ghost small"
-                      style={{ minHeight: 30, padding: "0 6px", fontSize: 13 }}
+                      className="ghost small auth-forgot-link"
                       onClick={() => switchMode("forgot")}
                     >
                       {t("auth.forgotLink")}
@@ -703,7 +1035,11 @@ export function AuthPortal({
                     </button>
                   </div>
                 </div>
-                {error ? <div className="banner error" role="alert">{error}</div> : null}
+                {error ? (
+                  <div className="banner error" role="alert">
+                    {error}
+                  </div>
+                ) : null}
                 <button
                   type="submit"
                   className="primary block auth-submit-btn"
@@ -722,7 +1058,7 @@ export function AuthPortal({
                     required
                     autoComplete="email"
                     enterKeyHint="next"
-                    placeholder="you@company.com"
+                    placeholder={copy.emailPlaceholder}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />
@@ -757,12 +1093,16 @@ export function AuthPortal({
                     id="auth-reg-ws"
                     type="text"
                     enterKeyHint="go"
-                    placeholder="Acme Mail"
+                    placeholder={copy.workspacePlaceholder}
                     value={workspaceName}
                     onChange={(e) => setWorkspaceName(e.target.value)}
                   />
                 </div>
-                {error ? <div className="banner error" role="alert">{error}</div> : null}
+                {error ? (
+                  <div className="banner error" role="alert">
+                    {error}
+                  </div>
+                ) : null}
                 <button
                   type="submit"
                   className="primary block auth-submit-btn"
@@ -774,7 +1114,7 @@ export function AuthPortal({
             )}
 
             {signupOpen ? (
-              <div style={{ textAlign: "center", fontSize: 13.5, color: "var(--muted)" }}>
+              <div className="auth-switch-row">
                 {mode === "login" ? (
                   <>
                     {t("auth.noAccount")}{" "}

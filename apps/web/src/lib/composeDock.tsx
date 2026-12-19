@@ -10,10 +10,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { SendOutcome } from "@mailvault/shared";
+import type { ByocMailboxAlias, SendOutcome } from "@mailvault/shared";
 import { Loading } from "../components/ui";
 import { t } from "./i18n";
-import { useOutbox, type Outbox } from "./useOutbox";
+import { useOutbox, type Outbox, type SendableAlias } from "./useOutbox";
 
 const MAX_DOCK_WINDOWS = 3;
 
@@ -21,13 +21,26 @@ const Composer = lazy(() =>
   import("../components/Composer").then((m) => ({ default: m.Composer })),
 );
 
+export interface ByocComposeContext {
+  aliases: ByocMailboxAlias[];
+  domains: string[];
+  canSend: boolean;
+  primaryAlias?: string | null;
+  onSent?: () => void;
+}
+
 export interface ComposeLaunchOptions {
+  initialFrom?: string;
+  initialFromName?: string;
   initialTo?: string;
   initialCc?: string;
   initialSubject?: string;
   initialBody?: string;
   initialBodyHtml?: string;
+  inReplyTo?: string;
+  references?: string[];
   onSent?: (outcome: SendOutcome) => void;
+  onByocSent?: (res: { id: string; messageId: string | null; sent: boolean }) => void;
   onScheduled?: (scheduled: { id: string; sendAt: string }) => void;
 }
 
@@ -42,12 +55,14 @@ interface ComposeDockContextValue {
   openCompose: (opts?: ComposeLaunchOptions) => void;
   windowCount: number;
   outbox: Outbox | null;
+  mode: "owner" | "byoc";
 }
 
 const ComposeDockContext = createContext<ComposeDockContextValue>({
   openCompose: () => {},
   windowCount: 0,
   outbox: null,
+  mode: "owner",
 });
 
 export function useComposeDock(): ComposeDockContextValue {
@@ -59,30 +74,25 @@ export function useSharedOutbox(): Outbox | null {
   return useContext(ComposeDockContext).outbox;
 }
 
-/**
- * Phase 4: Persistent Multi-Window Docked Composer Tray (bottom-right Gmail/Outlook style).
- * Allows opening multiple concurrent draft windows, minimizing/maximizing them, and keeping
- * drafts open while switching between Inbox, Contacts, Aliases, and Settings.
- */
-export function ComposeDockProvider({ children }: { children: ReactNode }) {
+function ComposeDockCore({
+  children,
+  mode,
+  sharedOutbox,
+  byocAliasFromNames,
+  onByocGlobalSent,
+}: {
+  children: ReactNode;
+  mode: "owner" | "byoc";
+  sharedOutbox: Outbox;
+  byocAliasFromNames?: Record<string, string | null>;
+  onByocGlobalSent?: () => void;
+}) {
   const [dock, setDock] = useState<{ windows: DockWindow[]; capHitCount: number }>({
     windows: [],
     capHitCount: 0,
   });
   const [capNotice, setCapNotice] = useState<string | null>(null);
   const { windows, capHitCount } = dock;
-  const outbox = useOutbox();
-
-  const outboxReloadRef = useRef(outbox.reload);
-  outboxReloadRef.current = outbox.reload;
-  const sharedOutbox = useMemo<Outbox>(
-    () => ({
-      capabilities: outbox.capabilities,
-      aliases: outbox.aliases,
-      reload: () => outboxReloadRef.current(),
-    }),
-    [outbox.capabilities, outbox.aliases],
-  );
 
   useEffect(() => {
     if (capHitCount === 0) return;
@@ -93,7 +103,6 @@ export function ComposeDockProvider({ children }: { children: ReactNode }) {
 
   const openCompose = useCallback((opts: ComposeLaunchOptions = {}) => {
     setDock((prev) => {
-      // Cap at 3 simultaneous docked windows without dropping an existing draft.
       if (prev.windows.length >= MAX_DOCK_WINDOWS) {
         return { windows: prev.windows, capHitCount: prev.capHitCount + 1 };
       }
@@ -150,8 +159,8 @@ export function ComposeDockProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ openCompose, windowCount: windows.length, outbox: sharedOutbox }),
-    [openCompose, windows.length, sharedOutbox],
+    () => ({ openCompose, windowCount: windows.length, outbox: sharedOutbox, mode }),
+    [openCompose, windows.length, sharedOutbox, mode],
   );
 
   return (
@@ -250,12 +259,21 @@ export function ComposeDockProvider({ children }: { children: ReactNode }) {
                   <Suspense fallback={<Loading />}>
                     <Composer
                       docked
+                      mode={mode}
                       draftSlot={win.id}
+                      initialFrom={win.initialFrom}
+                      initialFromName={win.initialFromName}
                       initialTo={win.initialTo}
                       initialCc={win.initialCc}
                       initialSubject={win.initialSubject}
                       initialBody={win.initialBody}
                       initialBodyHtml={win.initialBodyHtml}
+                      byocAliasFromNames={byocAliasFromNames}
+                      byocReplyHeaders={
+                        win.inReplyTo || win.references?.length
+                          ? { inReplyTo: win.inReplyTo, references: win.references }
+                          : undefined
+                      }
                       sendableAliases={sharedOutbox.aliases}
                       remaining={sharedOutbox.capabilities?.remaining ?? 0}
                       bindingMissing={sharedOutbox.capabilities?.bindingMissing}
@@ -267,6 +285,10 @@ export function ComposeDockProvider({ children }: { children: ReactNode }) {
                           window.dispatchEvent(new CustomEvent("mailvault:scheduled-changed"));
                         }
                         closeWindow(win.id);
+                      }}
+                      onByocSent={(res) => {
+                        win.onByocSent?.(res);
+                        onByocGlobalSent?.();
                       }}
                       onSent={(outcome) => {
                         win.onSent?.(outcome);
@@ -283,4 +305,126 @@ export function ComposeDockProvider({ children }: { children: ReactNode }) {
       ) : null}
     </ComposeDockContext.Provider>
   );
+}
+
+function OwnerComposeDockProvider({ children }: { children: ReactNode }) {
+  const outbox = useOutbox();
+  const outboxReloadRef = useRef(outbox.reload);
+  outboxReloadRef.current = outbox.reload;
+  const sharedOutbox = useMemo<Outbox>(
+    () => ({
+      capabilities: outbox.capabilities,
+      aliases: outbox.aliases,
+      reload: () => outboxReloadRef.current(),
+    }),
+    [outbox.capabilities, outbox.aliases],
+  );
+  return (
+    <ComposeDockCore mode="owner" sharedOutbox={sharedOutbox}>
+      {children}
+    </ComposeDockCore>
+  );
+}
+
+function ByocComposeDockProvider({
+  children,
+  byocContext,
+}: {
+  children: ReactNode;
+  byocContext: ByocComposeContext;
+}) {
+  const onSentRef = useRef(byocContext.onSent);
+  onSentRef.current = byocContext.onSent;
+
+  const { aliases, fromNames } = useMemo(() => {
+    const active = byocContext.aliases.filter((a) => a.status !== "PAUSED");
+    const list: SendableAlias[] = active.map((a) => ({
+      id: a.address,
+      address: a.address,
+      label: a.fromName || a.label || null,
+      signatureHtml: a.signatureHtml ?? null,
+      sendingAddress: a.address,
+    }));
+    if (list.length === 0 && byocContext.primaryAlias) {
+      list.push({
+        id: byocContext.primaryAlias,
+        address: byocContext.primaryAlias,
+        label: null,
+        signatureHtml: null,
+        sendingAddress: byocContext.primaryAlias,
+      });
+    }
+    const map: Record<string, string | null> = {};
+    for (const a of active) {
+      map[a.address.toLowerCase()] = a.fromName ?? null;
+    }
+    return { aliases: list, fromNames: map };
+  }, [byocContext.aliases, byocContext.primaryAlias]);
+
+  const sharedOutbox = useMemo<Outbox>(
+    () => ({
+      capabilities: {
+        canCompose: byocContext.canSend && aliases.length > 0,
+        bindingMissing: !byocContext.canSend,
+        limit: 1000,
+        sent: 0,
+        remaining: 1000,
+        maxRecipients: 50,
+        domains: byocContext.domains.map((name) => ({
+          domainId: name,
+          name,
+          mailStatus: "READY",
+          sendingStatus: byocContext.canSend ? "READY" : "UNCONFIGURED",
+          sendingVia: null,
+          canSend: byocContext.canSend,
+        })),
+      },
+      aliases,
+      reload: () => onSentRef.current?.(),
+    }),
+    [aliases, byocContext.canSend, byocContext.domains],
+  );
+
+  return (
+    <ComposeDockCore
+      mode="byoc"
+      sharedOutbox={sharedOutbox}
+      byocAliasFromNames={fromNames}
+      onByocGlobalSent={() => onSentRef.current?.()}
+    >
+      {children}
+    </ComposeDockCore>
+  );
+}
+
+/**
+ * Persistent Multi-Window Docked Composer Tray (bottom-right Gmail/Outlook style)
+ * unified across both Owner (self-hosted D1) and BYOC (customer sovereign D1) modes.
+ */
+export function ComposeDockProvider({
+  children,
+  mode = "owner",
+  byocContext,
+}: {
+  children: ReactNode;
+  mode?: "owner" | "byoc";
+  byocContext?: ByocComposeContext;
+}) {
+  if (mode === "byoc") {
+    return (
+      <ByocComposeDockProvider
+        byocContext={
+          byocContext ?? {
+            aliases: [],
+            domains: [],
+            canSend: false,
+            primaryAlias: null,
+          }
+        }
+      >
+        {children}
+      </ByocComposeDockProvider>
+    );
+  }
+  return <OwnerComposeDockProvider>{children}</OwnerComposeDockProvider>;
 }

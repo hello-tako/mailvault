@@ -264,7 +264,7 @@ export function Contacts() {
       {tab === "contacts" ? (
         <div className="stack" style={{ gap: 16 }}>
           <form className="card stack" style={{ gap: 10 }} onSubmit={(e) => void submitContact(e)}>
-            <b>{editingContactId ? "Edit contact" : t("hub.addContact")}</b>
+            <b>{editingContactId ? t("hub.editContact") : t("hub.addContact")}</b>
             <div className="row wrap" style={{ gap: 8 }}>
               <label htmlFor={`${fieldId}-c-addr`} className="sr-only">
                 {t("hub.contactEmail")}
@@ -418,7 +418,7 @@ export function Contacts() {
                       disabled={savingContact || busyRowId === ct.id}
                       onClick={() => startEditContact(ct)}
                     >
-                      Edit
+                      {t("hub.editBtn")}
                     </button>
                     <button
                       type="button"
@@ -450,7 +450,7 @@ export function Contacts() {
       {tab === "templates" ? (
         <div className="stack" style={{ gap: 16 }}>
           <form className="card stack" style={{ gap: 10 }} onSubmit={(e) => void submitTemplate(e)}>
-            <b>{editingTemplateId ? "Edit template" : t("hub.addTemplate")}</b>
+            <b>{editingTemplateId ? t("hub.editTemplate") : t("hub.addTemplate")}</b>
             <div className="row wrap" style={{ gap: 8 }}>
               <label htmlFor={`${fieldId}-t-name`} className="sr-only">
                 {t("hub.templateName")}
@@ -537,7 +537,7 @@ export function Contacts() {
                         disabled={savingTemplate}
                         onClick={() => startEditTemplate(tpl)}
                       >
-                        Edit
+                        {t("hub.editBtn")}
                       </button>
                       <button
                         type="button"
@@ -613,7 +613,11 @@ export function Contacts() {
 
       {deleteTarget ? (
         <ConfirmDialog
-          title={deleteTarget.kind === "contact" ? "Delete contact?" : "Delete template?"}
+          title={
+            deleteTarget.kind === "contact"
+              ? t("hub.deleteContactTitle")
+              : t("hub.deleteTemplateTitle")
+          }
           confirmLabel={t("common.delete")}
           description={
             <>

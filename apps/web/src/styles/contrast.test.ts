@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 /*
  * Contrast is a design constraint, not a review comment. These pairs are the combinations a
  * screen actually paints — meta text on a card, a link on a card, a status word on its own
- * tint, inks on solid accent/status/toast fills, and BYOC avatar discs — measured using
- * WCAG's relative-luminance ratio.
+ * tint, inks on solid accent/status/AI/info/toast fills, 10-hue domain identities, and BYOC
+ * avatar discs — measured using WCAG's relative-luminance ratio.
  */
 
 // jsdom gives import.meta.url an http form, so resolve from the workspace root instead.
@@ -68,6 +68,12 @@ const pairs: Array<[string, string, string, number]> = [
   ["--faint", "--surface-2", "meta text on a raised strip", 4.5],
   ["--accent", "--surface", "a link on a card", 4.5],
   ["--accent", "--accent-tint", "the accent on its own tint", 4.5],
+  ["--ai", "--surface", "AI label on a card", 4.5],
+  ["--ai", "--ai-tint", "AI text on its own tint", 4.5],
+  ["--ai-ink", "--ai", "ink on solid AI fill", 4.5],
+  ["--info", "--surface", "info label on a card", 4.5],
+  ["--info", "--info-tint", "info text on its own tint", 4.5],
+  ["--info-ink", "--info", "ink on solid info fill", 4.5],
   ["--ok", "--surface", "a verified status word", 4.5],
   ["--warn", "--surface", "a warning word", 4.5],
   ["--danger", "--surface", "a danger word", 4.5],
@@ -75,6 +81,7 @@ const pairs: Array<[string, string, string, number]> = [
   ["--warn", "--warn-tint", "warning text on its own tint", 4.5],
   ["--danger", "--danger-tint", "danger text on its own tint", 4.5],
   ["--primary-ink", "--primary", "the label on a primary button", 4.5],
+  ["--primary-ink", "--primary-press", "the label on a pressed primary button", 4.5],
   ["--fab-ink", "--fab-bg", "the label on a compose FAB", 4.5],
   ["--accent-ink", "--accent", "ink on solid accent fill", 4.5],
   ["--on-accent", "--accent", "on-accent alias on solid accent fill", 4.5],
@@ -97,6 +104,16 @@ describe("colour tokens stay readable", () => {
         const f = resolveHex(tokens, fg);
         const b = resolveHex(tokens, bg);
         expect(ratio(f, b), `${label}: ${name} (${fg}=${f} on ${bg}=${b})`).toBeGreaterThanOrEqual(min);
+      }
+    });
+
+    it(`${label}: 10-hue domain identity tokens (--mbx-0..9) clear 4.5:1 on their bg and surface`, () => {
+      const surface = resolveHex(tokens, "--surface");
+      for (let i = 0; i <= 9; i += 1) {
+        const fg = resolveHex(tokens, `--mbx-${i}`);
+        const bg = resolveHex(tokens, `--mbx-${i}-bg`);
+        expect(ratio(fg, bg), `${label}: --mbx-${i} (${fg}) on --mbx-${i}-bg (${bg})`).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(fg, surface), `${label}: --mbx-${i} (${fg}) on --surface (${surface})`).toBeGreaterThanOrEqual(4.5);
       }
     });
 

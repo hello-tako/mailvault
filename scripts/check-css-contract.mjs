@@ -17,8 +17,27 @@ import ts from "typescript";
 const ROOT = process.cwd();
 const WEB_SRC = path.join(ROOT, "apps/web/src");
 const STYLES_DIR = path.join(WEB_SRC, "styles");
-const ALLOW_DEAD = new Set(["c0", "c1", "c2", "c3", "c4", "c5", "sr-only", "is-rail-collapsed"]);
-const ALLOW_DYNAMIC_PREFIX = /^c[0-5]$/;
+const ALLOW_DEAD = new Set([
+  "c0",
+  "c1",
+  "c2",
+  "c3",
+  "c4",
+  "c5",
+  "mbx-c0",
+  "mbx-c1",
+  "mbx-c2",
+  "mbx-c3",
+  "mbx-c4",
+  "mbx-c5",
+  "mbx-c6",
+  "mbx-c7",
+  "mbx-c8",
+  "mbx-c9",
+  "sr-only",
+  "is-rail-collapsed",
+]);
+const ALLOW_DYNAMIC_PREFIX = /^(c[0-5]|mbx-c[0-9])$/;
 const BTN_MODIFIERS = new Set(["primary", "tonal", "ghost", "danger", "small"]);
 const BTN_BASES = new Set(["btn", "button", "icon-btn", "rail-link", "mobile-bottom-link", "mkt-cta"]);
 

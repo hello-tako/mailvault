@@ -149,13 +149,20 @@ describe("v5 Phase 4 — BYOC Engine v3, Token Guide, Cloudflare OAuth PKCE & Re
       "account_settings:read",
       "d1:edit",
       "workers_scripts:edit",
-      "zone:read",
+      "zone:edit",
       "zone_settings:edit",
       "dns:edit",
       "email_routing:edit",
+      "email_routing_addresses:edit",
     ]);
     expect(fullPerms.map((p) => `${p.key}:${p.type}`)).toEqual(
-      expect.arrayContaining(["workers_r2:edit", "email_sending:edit", "queues:edit"]),
+      expect.arrayContaining([
+        "workers_r2:edit",
+        "email_sending:edit",
+        "queues:edit",
+        "notifications:edit",
+        "event_subscriptions:edit",
+      ]),
     );
 
     expect(enGuide.zonePermissions.some((p) => p.includes("Zone -> Zone Settings -> Edit"))).toBe(true);

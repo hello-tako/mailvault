@@ -1,24 +1,42 @@
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import type {
-  AiGenerationOutcome,
-  ByocBulkMessagesInput,
-  ByocCreateAliasInput,
-  ByocMailboxAlias,
-  ByocMailboxAttachment,
-  ByocMailboxCounts,
-  ByocMailboxMessage,
-  ByocMailboxThreadItem,
-  ByocPatchAliasInput,
-  ByocPatchMessageInput,
-  ByocSendEmailInput,
+import {
+  AuthVerdict,
+  MessageAiDecisionSchema,
+  MessageDirection,
+  type AiGenerationOutcome,
+  type ByocAliasCount,
+  type ByocAssignment,
+  type ByocAuthResults,
+  type ByocBulkMessagesInput,
+  type ByocCorrespondent,
+  type ByocCreateAliasInput,
+  type ByocInternalNote,
+  type ByocMailboxAlias,
+  type ByocMailboxAttachment,
+  type ByocMailboxCounts,
+  type ByocMailboxDomainStat,
+  type ByocMailboxMessage,
+  type ByocMailboxThreadItem,
+  type ByocMarkAllReadInput,
+  type ByocPatchAliasInput,
+  type ByocPatchMessageInput,
+  type ByocSendEmailInput,
+  type MessageAiDecision,
+  type MessageAuth,
+  type SmartReplyOption,
 } from "@mailvault/shared";
-import { summarizeMessageContent, type EmailSummaryResult } from "../ai/router";
+import {
+  generateSmartReplyOptions,
+  summarizeMessageContent,
+  type EmailSummaryResult,
+} from "../ai/router";
+import { evaluateEmailDecisions } from "../ai/typesafe-jev";
 import { resolveWorkspaceAiConfig } from "../db/ai";
-import type { Env } from "../env";
-import { AppError, badRequest, notFound } from "../lib/errors";
+import { isDevelopment, type Env } from "../env";
+import { AppError, badRequest, forbidden, notFound } from "../lib/errors";
 import { sanitizeFilename } from "../lib/filename";
 import { log, safeErrorMessage } from "../lib/logging";
-import { base64UrlToBytes, bytesToBase64Url, nowIso } from "../lib/util";
+import { base64UrlToBytes, bytesToBase64Url, newId, nowIso } from "../lib/util";
 import { sanitizeEmailHtmlAsync } from "../security/sanitize-html";
 import { sendByocWelcomeTestEmail } from "./auth-mail";
 import { byocNodeKeyAad, getValidByocToken } from "./cf-oauth";
@@ -28,6 +46,21 @@ const CF_API_BASE = "https://api.cloudflare.com/client/v4";
 const BULK_CHUNK_SIZE = 50;
 const NODE_REQUEST_TIMEOUT_MS = 15_000;
 const EXECUTABLE_MIME_RE = /(?:javascript|ecmascript|html|svg|xml|xhtml)/i;
+const SAFE_INLINE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "application/pdf",
+  "text/plain",
+]);
+const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const VALID_ASSIGNMENT_STATUSES = new Set<ByocAssignment["status"]>([
+  "OPEN",
+  "PENDING",
+  "RESOLVED",
+]);
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -42,6 +75,22 @@ export type ByocMailboxFolder =
   | "trash"
   | "all";
 
+interface ByocDomainRowMeta {
+  id: string;
+  cfZoneId: string;
+  name: string;
+  zoneStatus: string;
+  mailStatus: string;
+  sendingStatus: string;
+  sendingDomain: string | null;
+  primaryAlias: string | null;
+  workerName: string | null;
+  customDomain: string | null;
+  workersDevUrl: string | null;
+  accentColor: string | null;
+  displayLabel: string | null;
+}
+
 interface ByocD1Context {
   workspaceId: string;
   cfAccountId: string;
@@ -54,6 +103,8 @@ interface ByocD1Context {
   workerName: string | null;
   nodeUrl: string | null;
   domains: string[];
+  domainRows: ByocDomainRowMeta[];
+  domainRowByName: Map<string, ByocDomainRowMeta>;
   activeDomains: Set<string>;
   primaryZoneActive: boolean;
   r2Ready: boolean;
@@ -77,6 +128,10 @@ interface RawByocMsgRow {
   direction?: string | null;
   thread_key?: string | null;
   auth_verdict?: string | null;
+  auth_results_json?: string | null;
+  ai_decision_json?: string | null;
+  mailbox_domain?: string | null;
+  mailbox_address?: string | null;
   has_attachments?: number | null;
   is_read?: number | null;
   starred?: number | null;
@@ -86,6 +141,7 @@ interface RawByocMsgRow {
   message_id_header?: string | null;
   in_reply_to?: string | null;
   received_at: string;
+  thread_count?: number | null;
 }
 
 interface RawByocAttachmentRow {
@@ -121,6 +177,25 @@ interface RawByocAliasRow {
   address: string;
   label?: string | null;
   status: string;
+  from_name?: string | null;
+  signature_html?: string | null;
+  created_at: string;
+}
+
+interface RawByocAssignmentRow {
+  message_id: string;
+  assignee_email?: string | null;
+  status: string;
+  updated_by?: string | null;
+  updated_at: string;
+}
+
+interface RawByocNoteRow {
+  id: string;
+  message_id: string;
+  author_email: string;
+  author_name?: string | null;
+  body: string;
   created_at: string;
 }
 
@@ -132,12 +207,21 @@ interface ByocCursor {
 const EPHEMERAL_NO_TOKEN_MSG =
   "Kết nối Cloudflare đang ở chế độ Không lưu Token (Zero-Retention). Hãy mở trực tiếp Node độc lập hoặc chuyển sang chế độ Managed.";
 
+const V3_LIST_COLUMNS = `id, sender, sender_name, recipient, subject, preview, otp_code, raw_key,
+  direction, thread_key, auth_verdict, auth_results_json, ai_decision_json, mailbox_domain, mailbox_address,
+  has_attachments, is_read, starred, archived, trashed, is_spam, message_id_header, in_reply_to, received_at`;
+
 const V2_LIST_COLUMNS = `id, sender, sender_name, recipient, subject, preview, otp_code, raw_key,
   direction, thread_key, auth_verdict, has_attachments,
   is_read, starred, archived, trashed, is_spam, message_id_header, in_reply_to, received_at`;
 
 const V1_LIST_COLUMNS = `id, sender, sender_name, recipient, subject, preview, otp_code, raw_key,
   is_read, starred, archived, trashed, received_at`;
+
+const V3_DETAIL_COLUMNS = `id, sender, sender_name, recipient, subject, preview, text_body, html_body,
+  otp_code, raw_key, direction, thread_key, auth_verdict, auth_results_json, ai_decision_json,
+  mailbox_domain, mailbox_address, has_attachments, is_read, starred, archived, trashed, is_spam,
+  message_id_header, in_reply_to, received_at`;
 
 const V2_DETAIL_COLUMNS = `id, sender, sender_name, recipient, subject, preview, text_body, html_body,
   otp_code, raw_key, direction, thread_key, auth_verdict, has_attachments,
@@ -200,11 +284,78 @@ function redactSecret(text: string, secret: string): string {
   return text.split(secret).join("[redacted]");
 }
 
+function extractEmailAddress(raw: string | null | undefined): string | null {
+  const text = (raw ?? "").trim();
+  if (!text) return null;
+  const first = text.split(",")[0]?.trim() ?? "";
+  if (!first) return null;
+  const bracket = /<\s*([^<>\s]+@[^<>\s]+)\s*>/.exec(first);
+  const candidate = (bracket?.[1] ?? first).trim().toLowerCase();
+  return candidate.includes("@") ? candidate : null;
+}
+
 function extractEmailDomain(address: string): string | null {
-  const clean = address.trim().toLowerCase();
+  const clean = extractEmailAddress(address) ?? address.trim().toLowerCase();
   const at = clean.lastIndexOf("@");
   if (at <= 0 || at === clean.length - 1) return null;
   return clean.slice(at + 1);
+}
+
+function parseJsonRecord(raw: string | null | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseAuthResultsJson(raw: string | null | undefined): ByocAuthResults | null {
+  const obj = parseJsonRecord(raw);
+  if (!obj) return null;
+  const norm = (v: unknown): ByocAuthResults["spf"] =>
+    v === "pass" ||
+    v === "fail" ||
+    v === "softfail" ||
+    v === "neutral" ||
+    v === "none" ||
+    v === "temperror" ||
+    v === "permerror"
+      ? v
+      : "none";
+  return {
+    spf: norm(obj.spf),
+    dkim: norm(obj.dkim),
+    dmarc: norm(obj.dmarc),
+    raw: typeof obj.raw === "string" ? obj.raw : null,
+  };
+}
+
+function mapAssignmentRow(row: RawByocAssignmentRow): ByocAssignment {
+  const status = VALID_ASSIGNMENT_STATUSES.has(row.status as ByocAssignment["status"])
+    ? (row.status as ByocAssignment["status"])
+    : "OPEN";
+  return {
+    messageId: row.message_id,
+    assigneeEmail: row.assignee_email ?? null,
+    status,
+    updatedBy: row.updated_by ?? null,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapNoteRow(row: RawByocNoteRow): ByocInternalNote {
+  return {
+    id: row.id,
+    messageId: row.message_id,
+    authorEmail: row.author_email,
+    authorName: row.author_name ?? null,
+    body: row.body,
+    createdAt: row.created_at,
+  };
 }
 
 function tryHttpsOrigin(raw: string): string | null {
@@ -320,9 +471,30 @@ async function resolveByocD1Context(
         r2_ready: number | null;
         sending_status: string | null;
       }>(),
-    env.DB.prepare(`SELECT name, zone_status FROM byoc_domains WHERE workspace_id = ?1`)
+    env.DB.prepare(
+      `SELECT id, cf_zone_id, name, zone_status, mail_status, sending_status,
+              sending_domain, primary_alias, worker_name, custom_domain, workers_dev_url,
+              accent_color, display_label
+         FROM byoc_domains
+        WHERE workspace_id = ?1
+        ORDER BY created_at ASC`,
+    )
       .bind(workspaceId)
-      .all<{ name: string; zone_status: string | null }>(),
+      .all<{
+        id: string;
+        cf_zone_id: string;
+        name: string;
+        zone_status: string | null;
+        mail_status: string | null;
+        sending_status: string | null;
+        sending_domain: string | null;
+        primary_alias: string | null;
+        worker_name: string | null;
+        custom_domain: string | null;
+        workers_dev_url: string | null;
+        accent_color: string | null;
+        display_label: string | null;
+      }>(),
   ]);
 
   if (!row || !row.d1_database_id) {
@@ -354,12 +526,31 @@ async function resolveByocD1Context(
   const primaryLower = primaryDomain?.toLowerCase() ?? null;
   const domainSet = new Set<string>();
   const domainRowStatus = new Map<string, string>();
+  const domainRows: ByocDomainRowMeta[] = [];
+  const domainRowByName = new Map<string, ByocDomainRowMeta>();
   if (primaryLower) domainSet.add(primaryLower);
   for (const d of domainRes.results ?? []) {
     const clean = d.name?.trim().toLowerCase();
     if (!clean) continue;
     domainSet.add(clean);
     if (d.zone_status) domainRowStatus.set(clean, d.zone_status.toLowerCase());
+    const metaRow: ByocDomainRowMeta = {
+      id: d.id,
+      cfZoneId: d.cf_zone_id,
+      name: clean,
+      zoneStatus: d.zone_status ?? "active",
+      mailStatus: d.mail_status ?? "READY",
+      sendingStatus: d.sending_status ?? "UNKNOWN",
+      sendingDomain: d.sending_domain ?? null,
+      primaryAlias: d.primary_alias ?? null,
+      workerName: d.worker_name ?? null,
+      customDomain: d.custom_domain ?? null,
+      workersDevUrl: d.workers_dev_url ?? null,
+      accentColor: d.accent_color ?? null,
+      displayLabel: d.display_label ?? null,
+    };
+    domainRows.push(metaRow);
+    domainRowByName.set(clean, metaRow);
   }
   const domains = Array.from(domainSet).sort();
 
@@ -401,6 +592,8 @@ async function resolveByocD1Context(
     workerName: row.worker_name ?? null,
     nodeUrl,
     domains,
+    domainRows,
+    domainRowByName,
     activeDomains,
     primaryZoneActive,
     r2Ready: Boolean(row.r2_ready),
@@ -533,7 +726,18 @@ async function queryCustomerD1<T = Record<string, unknown>>(
   return out.results;
 }
 
+function parseAiDecisionJson(raw: string | null | undefined): MessageAiDecision | null {
+  const obj = parseJsonRecord(raw);
+  if (!obj) return null;
+  const parsed = MessageAiDecisionSchema.safeParse(obj);
+  return parsed.success ? parsed.data : null;
+}
+
 function mapMessageRow(row: RawByocMsgRow): ByocMailboxMessage {
+  const direction = row.direction === "OUT" ? "OUT" : "IN";
+  const addrSource = direction === "OUT" ? row.sender : row.recipient;
+  const mailboxAddress = row.mailbox_address?.trim().toLowerCase() || extractEmailAddress(addrSource);
+  const mailboxDomain = row.mailbox_domain?.trim().toLowerCase() || extractEmailDomain(addrSource);
   return {
     id: row.id,
     sender: row.sender,
@@ -545,9 +749,13 @@ function mapMessageRow(row: RawByocMsgRow): ByocMailboxMessage {
     htmlBody: row.html_body ?? null,
     otpCode: row.otp_code ?? null,
     rawKey: row.raw_key || null,
-    direction: row.direction === "OUT" ? "OUT" : "IN",
+    direction,
     threadKey: row.thread_key ?? null,
     authVerdict: row.auth_verdict ?? null,
+    authResults: parseAuthResultsJson(row.auth_results_json),
+    aiDecision: parseAiDecisionJson(row.ai_decision_json),
+    mailboxDomain,
+    mailboxAddress,
     hasAttachments: Boolean(row.has_attachments),
     isRead: Boolean(row.is_read),
     starred: Boolean(row.starred),
@@ -557,18 +765,291 @@ function mapMessageRow(row: RawByocMsgRow): ByocMailboxMessage {
     messageIdHeader: row.message_id_header ?? null,
     inReplyTo: row.in_reply_to ?? null,
     receivedAt: row.received_at,
+    ...(typeof row.thread_count === "number" && row.thread_count > 0
+      ? { threadCount: row.thread_count }
+      : {}),
   };
+}
+
+type SchemaTier = "v3" | "v2" | "v1";
+
+function buildScopeClauses(
+  tier: SchemaTier,
+  domain: string,
+  alias: string,
+): { clauses: string[]; params: Array<string | number | null> } {
+  const clauses: string[] = [];
+  const params: Array<string | number | null> = [];
+  if (domain) {
+    if (tier === "v3") {
+      clauses.push("mailbox_domain = ?");
+      params.push(domain);
+    } else if (tier === "v2") {
+      const escaped = domain.replace(/[\\%_]/g, "\\$&");
+      clauses.push(
+        "LOWER(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END) LIKE ? ESCAPE '\\'",
+      );
+      params.push(`%@${escaped}%`);
+    } else {
+      const escaped = domain.replace(/[\\%_]/g, "\\$&");
+      clauses.push("LOWER(recipient) LIKE ? ESCAPE '\\'");
+      params.push(`%@${escaped}%`);
+    }
+  }
+  if (alias) {
+    if (tier === "v3") {
+      clauses.push("mailbox_address = ?");
+      params.push(alias);
+    } else if (tier === "v2") {
+      clauses.push("LOWER(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END) = ?");
+      params.push(alias);
+    } else {
+      clauses.push("LOWER(recipient) = ?");
+      params.push(alias);
+    }
+  }
+  return { clauses, params };
+}
+
+async function queryScopedCounts(
+  ctx: ByocD1Context,
+  domain: string,
+  alias: string,
+  fetchImpl: typeof fetch,
+): Promise<ByocMailboxCounts> {
+  const runForTier = async (tier: SchemaTier): Promise<RawByocCountsRow[]> => {
+    const scope = buildScopeClauses(tier, domain, alias);
+    const whereSql = scope.clauses.length > 0 ? ` WHERE ${scope.clauses.join(" AND ")}` : "";
+    const baseSql = tier === "v1" ? COUNTS_SQL_V1 : COUNTS_SQL_V2;
+    return queryCustomerD1<RawByocCountsRow>(ctx, `${baseSql}${whereSql}`, scope.params, fetchImpl);
+  };
+
+  let countRows: RawByocCountsRow[] = [];
+  try {
+    countRows = await runForTier(domain || alias ? "v3" : "v2");
+  } catch (err) {
+    if (isMissingColumnError(err)) {
+      try {
+        countRows = await runForTier(domain || alias ? "v2" : "v1");
+      } catch (err2) {
+        if (isMissingColumnError(err2)) {
+          countRows = await runForTier("v1").catch(() => []);
+        }
+      }
+    }
+  }
+
+  const c = countRows[0] ?? {};
+  return {
+    inbox: Number(c.inbox_count ?? 0),
+    unread: Number(c.unread_count ?? 0),
+    starred: Number(c.starred_count ?? 0),
+    sent: Number(c.sent_count ?? 0),
+    archived: Number(c.archived_count ?? 0),
+    spam: Number(c.spam_count ?? 0),
+    trash: Number(c.trash_count ?? 0),
+  };
+}
+
+async function queryGlobalMailboxStats(
+  ctx: ByocD1Context,
+  fetchImpl: typeof fetch,
+): Promise<ByocMailboxDomainStat[]> {
+  type DomainAggRow = { domain?: string | null; total?: number; unread?: number };
+
+  const sqlV3 = `SELECT
+      LOWER(COALESCE(
+        NULLIF(mailbox_domain, ''),
+        CASE
+          WHEN INSTR(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END, '@') > 0
+          THEN SUBSTR(
+            CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END,
+            INSTR(CASE WHEN COALESCE(direction, 'IN') = 'OUT' THEN sender ELSE recipient END, '@') + 1
+          )
+          ELSE ''
+        END
+      )) AS domain,
+      COUNT(CASE WHEN COALESCE(direction, 'IN') = 'IN' AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 THEN 1 END) AS total,
+      COUNT(CASE WHEN COALESCE(direction, 'IN') = 'IN' AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 AND COALESCE(is_read, 0) = 0 THEN 1 END) AS unread
+    FROM byoc_messages
+    GROUP BY 1`;
+
+  const sqlV2 = `SELECT
+      LOWER(CASE
+        WHEN INSTR(recipient, '@') > 0 THEN SUBSTR(recipient, INSTR(recipient, '@') + 1)
+        ELSE ''
+      END) AS domain,
+      COUNT(CASE WHEN COALESCE(direction, 'IN') = 'IN' AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 THEN 1 END) AS total,
+      COUNT(CASE WHEN COALESCE(direction, 'IN') = 'IN' AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 AND COALESCE(is_read, 0) = 0 THEN 1 END) AS unread
+    FROM byoc_messages
+    GROUP BY 1`;
+
+  const sqlV1 = `SELECT
+      LOWER(CASE
+        WHEN INSTR(recipient, '@') > 0 THEN SUBSTR(recipient, INSTR(recipient, '@') + 1)
+        ELSE ''
+      END) AS domain,
+      COUNT(CASE WHEN COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 THEN 1 END) AS total,
+      COUNT(CASE WHEN COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_read, 0) = 0 THEN 1 END) AS unread
+    FROM byoc_messages
+    GROUP BY 1`;
+
+  let aggRows: DomainAggRow[] = [];
+  try {
+    aggRows = await queryCustomerD1<DomainAggRow>(ctx, sqlV3, [], fetchImpl);
+  } catch (err) {
+    if (isMissingColumnError(err)) {
+      try {
+        aggRows = await queryCustomerD1<DomainAggRow>(ctx, sqlV2, [], fetchImpl);
+      } catch (err2) {
+        if (isMissingColumnError(err2)) {
+          aggRows = await queryCustomerD1<DomainAggRow>(ctx, sqlV1, [], fetchImpl).catch(() => []);
+        }
+      }
+    }
+  }
+
+  const countsByDomain = new Map<string, { total: number; unread: number }>();
+  for (const r of aggRows) {
+    if (typeof r.domain !== "string") continue;
+    const dom = r.domain.trim().toLowerCase();
+    if (!dom || dom.includes(" ") || dom.includes(",")) continue;
+    const prev = countsByDomain.get(dom) ?? { total: 0, unread: 0 };
+    countsByDomain.set(dom, {
+      total: prev.total + Number(r.total ?? 0),
+      unread: prev.unread + Number(r.unread ?? 0),
+    });
+  }
+
+  const seen = new Set<string>();
+  const out: ByocMailboxDomainStat[] = [];
+
+  for (const d of ctx.domainRows) {
+    const key = d.name.toLowerCase();
+    seen.add(key);
+    const stat = countsByDomain.get(key) ?? { total: 0, unread: 0 };
+    out.push({
+      domain: key,
+      mailStatus: d.mailStatus,
+      sendingStatus: d.sendingStatus,
+      primaryAlias: d.primaryAlias,
+      customDomain: d.customDomain,
+      accentColor: d.accentColor,
+      displayLabel: d.displayLabel,
+      total: stat.total,
+      unread: stat.unread,
+    });
+  }
+
+  for (const dom of ctx.domains) {
+    const key = dom.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const stat = countsByDomain.get(key) ?? { total: 0, unread: 0 };
+    out.push({
+      domain: key,
+      mailStatus: "READY",
+      sendingStatus: ctx.sendingStatus ?? "UNKNOWN",
+      primaryAlias: key === ctx.primaryDomain?.toLowerCase() ? ctx.primaryAlias : null,
+      customDomain: key === ctx.primaryDomain?.toLowerCase() ? ctx.customDomain : null,
+      accentColor: null,
+      displayLabel: null,
+      total: stat.total,
+      unread: stat.unread,
+    });
+  }
+
+  return out;
+}
+
+async function queryGlobalAliasCounts(
+  ctx: ByocD1Context,
+  fetchImpl: typeof fetch,
+): Promise<ByocAliasCount[]> {
+  type AliasAggRow = { address?: string | null; unread?: number };
+
+  const sqlV3 = `SELECT
+      LOWER(COALESCE(NULLIF(mailbox_address, ''), recipient)) AS address,
+      COUNT(*) AS unread
+    FROM byoc_messages
+    WHERE COALESCE(direction, 'IN') = 'IN'
+      AND COALESCE(archived, 0) = 0
+      AND COALESCE(trashed, 0) = 0
+      AND COALESCE(is_spam, 0) = 0
+      AND COALESCE(is_read, 0) = 0
+    GROUP BY 1
+    ORDER BY unread DESC, address ASC
+    LIMIT 200`;
+
+  const sqlV2 = `SELECT
+      LOWER(recipient) AS address,
+      COUNT(*) AS unread
+    FROM byoc_messages
+    WHERE COALESCE(direction, 'IN') = 'IN'
+      AND COALESCE(archived, 0) = 0
+      AND COALESCE(trashed, 0) = 0
+      AND COALESCE(is_spam, 0) = 0
+      AND COALESCE(is_read, 0) = 0
+    GROUP BY 1
+    ORDER BY unread DESC, address ASC
+    LIMIT 200`;
+
+  const sqlV1 = `SELECT
+      LOWER(recipient) AS address,
+      COUNT(*) AS unread
+    FROM byoc_messages
+    WHERE COALESCE(archived, 0) = 0
+      AND COALESCE(trashed, 0) = 0
+      AND COALESCE(is_read, 0) = 0
+    GROUP BY 1
+    ORDER BY unread DESC, address ASC
+    LIMIT 200`;
+
+  let rows: AliasAggRow[] = [];
+  try {
+    rows = await queryCustomerD1<AliasAggRow>(ctx, sqlV3, [], fetchImpl);
+  } catch (err) {
+    if (isMissingColumnError(err)) {
+      try {
+        rows = await queryCustomerD1<AliasAggRow>(ctx, sqlV2, [], fetchImpl);
+      } catch (err2) {
+        if (isMissingColumnError(err2)) {
+          rows = await queryCustomerD1<AliasAggRow>(ctx, sqlV1, [], fetchImpl).catch(() => []);
+        }
+      }
+    }
+  }
+
+  const out: ByocAliasCount[] = [];
+  for (const r of rows) {
+    if (typeof r.address !== "string") continue;
+    const addr = extractEmailAddress(r.address);
+    const unread = Number(r.unread ?? 0);
+    if (!addr || !Number.isFinite(unread) || unread <= 0) continue;
+    out.push({ address: addr, unread });
+  }
+  return out;
 }
 
 export async function listByocMessages(
   env: Env,
   workspaceId: string,
-  opts: { folder?: ByocMailboxFolder; q?: string; limit?: number; cursor?: string } = {},
+  opts: {
+    folder?: ByocMailboxFolder;
+    q?: string;
+    limit?: number;
+    cursor?: string;
+    domain?: string;
+    alias?: string;
+    threaded?: boolean;
+  } = {},
   fetchImpl: typeof fetch = fetch,
 ): Promise<{
   items: ByocMailboxMessage[];
   nextCursor: string | null;
   counts: ByocMailboxCounts;
+  mailboxes: ByocMailboxDomainStat[];
+  aliasCounts: ByocAliasCount[];
   meta: {
     primaryDomain: string | null;
     primaryAlias: string | null;
@@ -584,13 +1065,21 @@ export async function listByocMessages(
   const limit = Math.min(Math.max(Math.floor(opts.limit ?? 50), 1), 100);
   const cursor = decodeCursor(opts.cursor);
   const q = opts.q?.trim().toLowerCase() ?? "";
+  const domain = opts.domain?.trim().toLowerCase() ?? "";
+  const alias = opts.alias?.trim().toLowerCase() ?? "";
+  const threaded = Boolean(opts.threaded);
 
-  const runListQuery = async (legacyV1: boolean): Promise<RawByocMsgRow[]> => {
+  const runListQuery = async (tier: SchemaTier): Promise<RawByocMsgRow[]> => {
+    const legacyV1 = tier === "v1";
     if (legacyV1 && (folder === "sent" || folder === "spam")) {
       return [];
     }
     const whereClauses: string[] = [folderWhereClause(folder, legacyV1)];
     const params: Array<string | number | null> = [];
+
+    const scope = buildScopeClauses(tier, domain, alias);
+    whereClauses.push(...scope.clauses);
+    params.push(...scope.params);
 
     if (q) {
       const escaped = q.replace(/[\\%_]/g, "\\$&");
@@ -601,15 +1090,48 @@ export async function listByocMessages(
       params.push(like, like, like, like, like, like);
     }
 
+    const whereNoCursorSql = whereClauses.join(" AND ");
+    const noCursorParams = [...params];
+
     if (cursor) {
       whereClauses.push("(received_at < ? OR (received_at = ? AND id < ?))");
       params.push(cursor.receivedAt, cursor.receivedAt, cursor.id);
     }
 
     const whereSql = `WHERE ${whereClauses.join(" AND ")}`;
-    const columns = legacyV1 ? V1_LIST_COLUMNS : V2_LIST_COLUMNS;
-    params.push(limit + 1);
+    const columns =
+      tier === "v3" ? V3_LIST_COLUMNS : tier === "v2" ? V2_LIST_COLUMNS : V1_LIST_COLUMNS;
 
+    if (threaded && !legacyV1) {
+      const threadParams = [...params, ...noCursorParams, limit + 1];
+      return queryCustomerD1<RawByocMsgRow>(
+        ctx,
+        `SELECT ${columns},
+                (SELECT COUNT(*)
+                   FROM byoc_messages t
+                  WHERE COALESCE(t.trashed, 0) = 0
+                    AND COALESCE(NULLIF(t.thread_key, ''), t.id) = COALESCE(NULLIF(byoc_messages.thread_key, ''), byoc_messages.id)) AS thread_count
+           FROM byoc_messages
+           ${whereSql}
+            AND id IN (
+              SELECT id FROM (
+                SELECT id,
+                       ROW_NUMBER() OVER (
+                         PARTITION BY COALESCE(NULLIF(thread_key, ''), id)
+                         ORDER BY received_at DESC, id DESC
+                       ) AS rn
+                  FROM byoc_messages
+                 WHERE ${whereNoCursorSql}
+              ) WHERE rn = 1
+            )
+          ORDER BY received_at DESC, id DESC
+          LIMIT ?`,
+        threadParams,
+        fetchImpl,
+      );
+    }
+
+    params.push(limit + 1);
     return queryCustomerD1<RawByocMsgRow>(
       ctx,
       `SELECT ${columns}
@@ -622,45 +1144,55 @@ export async function listByocMessages(
     );
   };
 
-  const runCountsQuery = async (): Promise<RawByocCountsRow[]> => {
-    try {
-      return await queryCustomerD1<RawByocCountsRow>(ctx, COUNTS_SQL_V2, [], fetchImpl);
-    } catch (err) {
+  const [rawRows, counts, mailboxes, aliasCounts] = await Promise.all([
+    runListQuery("v3").catch((err) => {
       if (isMissingColumnError(err)) {
-        return queryCustomerD1<RawByocCountsRow>(ctx, COUNTS_SQL_V1, [], fetchImpl).catch(() => []);
-      }
-      return [];
-    }
-  };
-
-  const [rows, countRows] = await Promise.all([
-    runListQuery(false).catch((err) => {
-      if (isMissingColumnError(err)) {
-        return runListQuery(true);
+        return runListQuery("v2").catch((err2) => {
+          if (isMissingColumnError(err2)) {
+            return runListQuery("v1");
+          }
+          throw err2;
+        });
       }
       throw err;
     }),
-    runCountsQuery(),
+    queryScopedCounts(ctx, domain, alias, fetchImpl),
+    queryGlobalMailboxStats(ctx, fetchImpl),
+    queryGlobalAliasCounts(ctx, fetchImpl),
   ]);
+
+  let rows = rawRows;
+  if (threaded) {
+    // Defensive dedup in case a v1 DB or mock returned ungrouped thread rows.
+    const seenThreads = new Map<string, RawByocMsgRow>();
+    const threadTotals = new Map<string, number>();
+    for (const r of rawRows) {
+      const key = r.thread_key?.trim() || r.id;
+      threadTotals.set(key, (threadTotals.get(key) ?? 0) + 1);
+      if (!seenThreads.has(key)) {
+        seenThreads.set(key, r);
+      }
+    }
+    rows = Array.from(seenThreads.entries()).map(([key, r]) => ({
+      ...r,
+      thread_count:
+        typeof r.thread_count === "number" && r.thread_count > 0
+          ? r.thread_count
+          : (threadTotals.get(key) ?? 1),
+    }));
+  }
 
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
   const lastRow = pageRows[pageRows.length - 1];
   const nextCursor = hasMore && lastRow ? encodeCursor(lastRow.received_at, lastRow.id) : null;
 
-  const c = countRows[0] ?? {};
   return {
     items: pageRows.map(mapMessageRow),
     nextCursor,
-    counts: {
-      inbox: Number(c.inbox_count ?? 0),
-      unread: Number(c.unread_count ?? 0),
-      starred: Number(c.starred_count ?? 0),
-      sent: Number(c.sent_count ?? 0),
-      archived: Number(c.archived_count ?? 0),
-      spam: Number(c.spam_count ?? 0),
-      trash: Number(c.trash_count ?? 0),
-    },
+    counts,
+    mailboxes,
+    aliasCounts,
     meta: {
       primaryDomain: ctx.primaryDomain,
       primaryAlias: ctx.primaryAlias,
@@ -673,6 +1205,162 @@ export async function listByocMessages(
   };
 }
 
+export async function getByocCounters(
+  env: Env,
+  workspaceId: string,
+  opts: { domain?: string; alias?: string } = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<{
+  counts: ByocMailboxCounts;
+  mailboxes: ByocMailboxDomainStat[];
+  aliasCounts: ByocAliasCount[];
+}> {
+  const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
+  const domain = opts.domain?.trim().toLowerCase() ?? "";
+  const alias = opts.alias?.trim().toLowerCase() ?? "";
+  const [counts, mailboxes, aliasCounts] = await Promise.all([
+    queryScopedCounts(ctx, domain, alias, fetchImpl),
+    queryGlobalMailboxStats(ctx, fetchImpl),
+    queryGlobalAliasCounts(ctx, fetchImpl),
+  ]);
+  return { counts, mailboxes, aliasCounts };
+}
+
+export async function markAllByocRead(
+  env: Env,
+  workspaceId: string,
+  input: ByocMarkAllReadInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ affected: number }> {
+  const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
+  const folder = (input.folder ?? "inbox") as ByocMailboxFolder;
+  const domain = input.domain?.trim().toLowerCase() ?? "";
+  const alias = input.alias?.trim().toLowerCase() ?? "";
+  const q = input.q?.trim().toLowerCase() ?? "";
+
+  const runUpdate = async (tier: SchemaTier): Promise<number> => {
+    const legacyV1 = tier === "v1";
+    if (legacyV1 && (folder === "sent" || folder === "spam")) return 0;
+    const whereClauses: string[] = [folderWhereClause(folder, legacyV1), "COALESCE(is_read, 0) = 0"];
+    const params: Array<string | number | null> = [];
+    const scope = buildScopeClauses(tier, domain, alias);
+    whereClauses.push(...scope.clauses);
+    params.push(...scope.params);
+    if (q) {
+      const escaped = q.replace(/[\\%_]/g, "\\$&");
+      const like = `%${escaped}%`;
+      whereClauses.push(
+        "(LOWER(subject) LIKE ? ESCAPE '\\' OR LOWER(sender) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(sender_name, '')) LIKE ? ESCAPE '\\' OR LOWER(recipient) LIKE ? ESCAPE '\\' OR LOWER(preview) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(text_body, '')) LIKE ? ESCAPE '\\')",
+      );
+      params.push(like, like, like, like, like, like);
+    }
+    const out = await queryCustomerD1WithMeta(
+      ctx,
+      `UPDATE byoc_messages SET is_read = 1 WHERE ${whereClauses.join(" AND ")}`,
+      params,
+      fetchImpl,
+    );
+    return Number(out.changes ?? 0);
+  };
+
+  try {
+    const affected = await runUpdate("v3");
+    return { affected };
+  } catch (err) {
+    if (isMissingColumnError(err)) {
+      try {
+        const affected = await runUpdate("v2");
+        return { affected };
+      } catch (err2) {
+        if (isMissingColumnError(err2)) {
+          const affected = await runUpdate("v1");
+          return { affected };
+        }
+        throw err2;
+      }
+    }
+    throw err;
+  }
+}
+
+export async function listByocCorrespondents(
+  env: Env,
+  workspaceId: string,
+  opts: { q?: string; limit?: number } = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ items: ByocCorrespondent[] }> {
+  const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
+  const q = opts.q?.trim().toLowerCase() ?? "";
+  const limit = Math.min(Math.max(Math.floor(opts.limit ?? 50), 1), 100);
+
+  type RawRow = {
+    direction?: string | null;
+    sender: string;
+    sender_name?: string | null;
+    recipient: string;
+    received_at: string;
+  };
+
+  let rows: RawRow[];
+  try {
+    rows = await queryCustomerD1<RawRow>(
+      ctx,
+      `SELECT direction, sender, sender_name, recipient, received_at
+         FROM byoc_messages
+        WHERE COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0
+        ORDER BY received_at DESC
+        LIMIT 500`,
+      [],
+      fetchImpl,
+    );
+  } catch (err) {
+    if (!isMissingColumnError(err)) throw err;
+    rows = await queryCustomerD1<RawRow>(
+      ctx,
+      `SELECT sender, sender_name, recipient, received_at
+         FROM byoc_messages
+        WHERE COALESCE(trashed, 0) = 0
+        ORDER BY received_at DESC
+        LIMIT 500`,
+      [],
+      fetchImpl,
+    );
+  }
+
+  const map = new Map<string, ByocCorrespondent & { count: number }>();
+  const record = (rawAddr: string, name: string | null, at: string, outgoing: boolean) => {
+    const addr = extractEmailAddress(rawAddr);
+    if (!addr || !EMAIL_RE.test(addr)) return;
+    if (q && !addr.includes(q) && !(name ?? "").toLowerCase().includes(q)) return;
+    const prev = map.get(addr);
+    if (!prev) {
+      map.set(addr, { address: addr, name: name || null, lastSeen: at, outgoing, count: 1 });
+    } else {
+      prev.count += 1;
+      if (!prev.name && name) prev.name = name;
+      if (outgoing) prev.outgoing = true;
+      if (at > prev.lastSeen) prev.lastSeen = at;
+    }
+  };
+
+  for (const r of rows) {
+    if (r.direction === "OUT") {
+      for (const part of r.recipient.split(",")) {
+        record(part, null, r.received_at, true);
+      }
+    } else {
+      record(r.sender, r.sender_name ?? null, r.received_at, false);
+    }
+  }
+
+  const items: ByocCorrespondent[] = Array.from(map.values())
+    .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen) || b.count - a.count)
+    .slice(0, limit)
+    .map(({ address, name, lastSeen, outgoing }) => ({ address, name, lastSeen, outgoing }));
+
+  return { items };
+}
+
 async function getByocMessageWithCtx(
   ctx: ByocD1Context,
   messageId: string,
@@ -683,7 +1371,7 @@ async function getByocMessageWithCtx(
   try {
     rows = await queryCustomerD1<RawByocMsgRow>(
       ctx,
-      `SELECT ${V2_DETAIL_COLUMNS}
+      `SELECT ${V3_DETAIL_COLUMNS}
          FROM byoc_messages
         WHERE id = ?
         LIMIT 1`,
@@ -692,15 +1380,28 @@ async function getByocMessageWithCtx(
     );
   } catch (err) {
     if (!isMissingColumnError(err)) throw err;
-    rows = await queryCustomerD1<RawByocMsgRow>(
-      ctx,
-      `SELECT ${V1_DETAIL_COLUMNS}
-         FROM byoc_messages
-        WHERE id = ?
-        LIMIT 1`,
-      [messageId],
-      fetchImpl,
-    );
+    try {
+      rows = await queryCustomerD1<RawByocMsgRow>(
+        ctx,
+        `SELECT ${V2_DETAIL_COLUMNS}
+           FROM byoc_messages
+          WHERE id = ?
+          LIMIT 1`,
+        [messageId],
+        fetchImpl,
+      );
+    } catch (err2) {
+      if (!isMissingColumnError(err2)) throw err2;
+      rows = await queryCustomerD1<RawByocMsgRow>(
+        ctx,
+        `SELECT ${V1_DETAIL_COLUMNS}
+           FROM byoc_messages
+          WHERE id = ?
+          LIMIT 1`,
+        [messageId],
+        fetchImpl,
+      );
+    }
   }
 
   const row = rows[0];
@@ -709,7 +1410,7 @@ async function getByocMessageWithCtx(
   const shouldMarkRead = !row.is_read && opts.markRead !== false;
   const threadKey = row.thread_key?.trim() || null;
 
-  const [, attachmentRows, threadRows] = await Promise.all([
+  const [, attachmentRows, threadRows, assignmentRows, noteRows] = await Promise.all([
     shouldMarkRead
       ? queryCustomerD1(
           ctx,
@@ -745,6 +1446,30 @@ async function getByocMessageWithCtx(
           throw err;
         })
       : Promise.resolve<RawByocThreadRow[]>([]),
+    queryCustomerD1<RawByocAssignmentRow>(
+      ctx,
+      `SELECT message_id, assignee_email, status, updated_by, updated_at
+         FROM byoc_assignments
+        WHERE message_id = ?
+        LIMIT 1`,
+      [messageId],
+      fetchImpl,
+    ).catch((err) => {
+      if (isMissingTableError(err) || isMissingColumnError(err)) return [];
+      return [];
+    }),
+    queryCustomerD1<RawByocNoteRow>(
+      ctx,
+      `SELECT id, message_id, author_email, author_name, body, created_at
+         FROM byoc_internal_notes
+        WHERE message_id = ?
+        ORDER BY created_at ASC`,
+      [messageId],
+      fetchImpl,
+    ).catch((err) => {
+      if (isMissingTableError(err) || isMissingColumnError(err)) return [];
+      return [];
+    }),
   ]);
 
   if (shouldMarkRead) {
@@ -775,6 +1500,12 @@ async function getByocMessageWithCtx(
     isRead: t.id === messageId && shouldMarkRead ? true : Boolean(t.is_read),
     receivedAt: t.received_at,
   }));
+
+  const validAssignment = assignmentRows.find((a) => typeof a.message_id === "string" && a.message_id);
+  mapped.assignment = validAssignment ? mapAssignmentRow(validAssignment) : null;
+  mapped.notes = noteRows
+    .filter((n) => typeof n.id === "string" && typeof n.body === "string")
+    .map(mapNoteRow);
 
   return mapped;
 }
@@ -1089,6 +1820,20 @@ export async function sendByocEmail(
       `Sender address must belong to one of your configured domains (${ctx.domains.join(", ") || "none"}).`,
     );
   }
+  const domainMeta = ctx.domainRowByName.get(fromDomain);
+  const domainSendStatus = (domainMeta?.sendingStatus ?? "UNKNOWN").toUpperCase();
+  const connSendStatus = (ctx.sendingStatus ?? "UNKNOWN").toUpperCase();
+  const domainSendingAllowed =
+    domainSendStatus === "ENABLED" ||
+    domainSendStatus === "READY" ||
+    (domainSendStatus === "UNKNOWN" && (connSendStatus === "READY" || connSendStatus === "ENABLED"));
+  if (!domainSendingAllowed) {
+    throw new AppError(
+      400,
+      "BYOC_SENDING_NOT_ENABLED",
+      `Outbound email sending is not enabled for domain ${fromDomain} (status: ${domainSendStatus}).`,
+    );
+  }
   if (!ctx.nodeUrl || !ctx.hasNodeKey) {
     throw new AppError(
       400,
@@ -1193,6 +1938,7 @@ async function proxyCustomerDownload(
   kind: "raw" | "attachment",
   fallbackFilename: string,
   fetchImpl: typeof fetch = fetch,
+  opts: { inline?: boolean } = {},
 ): Promise<Response> {
   const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
   if (!ctx.nodeUrl || !ctx.hasNodeKey) {
@@ -1225,20 +1971,23 @@ async function proxyCustomerDownload(
   }
 
   let contentType = "message/rfc822";
+  let dispositionType: "attachment" | "inline" = "attachment";
   if (kind === "attachment") {
     const upstreamType = (res.headers.get("content-type") ?? "application/octet-stream")
       .replace(/[\r\n]/g, "")
       .trim();
     const baseType = (upstreamType.split(";")[0] ?? "").trim().toLowerCase();
-    contentType =
-      !baseType || EXECUTABLE_MIME_RE.test(baseType)
-        ? "application/octet-stream"
-        : upstreamType;
+    const isExecutable = !baseType || EXECUTABLE_MIME_RE.test(baseType);
+    contentType = isExecutable ? "application/octet-stream" : upstreamType;
+    if (opts.inline && !isExecutable && SAFE_INLINE_MIMES.has(baseType)) {
+      dispositionType = "inline";
+      contentType = baseType;
+    }
   }
 
   const headers = new Headers({
     "Content-Type": contentType,
-    "Content-Disposition": `attachment; filename="${safeName}"`,
+    "Content-Disposition": `${dispositionType}; filename="${safeName}"`,
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'; sandbox",
     "Cache-Control": "private, no-store",
@@ -1273,6 +2022,7 @@ export async function proxyByocAttachment(
   messageId: string,
   attachmentId: string,
   fetchImpl: typeof fetch = fetch,
+  opts: { inline?: boolean } = {},
 ): Promise<Response> {
   return proxyCustomerDownload(
     env,
@@ -1281,6 +2031,7 @@ export async function proxyByocAttachment(
     "attachment",
     sanitizeFilename(attachmentId) || "attachment",
     fetchImpl,
+    opts,
   );
 }
 
@@ -1406,23 +2157,444 @@ export async function summarizeByocMessage(
   );
 }
 
+export async function smartReplyByocMessage(
+  env: Env,
+  workspaceId: string,
+  messageId: string,
+  input: { lang?: "vi" | "en" | "ja"; instruction?: string } = {},
+  fetchImpl: typeof fetch = fetch,
+  opts: { allowHostWorkersAi?: boolean } = {},
+): Promise<AiGenerationOutcome<{ replies: SmartReplyOption[] }>> {
+  const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
+  const msg = await getByocMessageWithCtx(ctx, messageId, { markRead: false }, fetchImpl);
+  const plainBody =
+    msg.textBody?.trim() ||
+    (msg.htmlBody ? msg.htmlBody.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : "") ||
+    msg.preview;
+  const senderLabel = msg.senderName ? `${msg.senderName} <${msg.sender}>` : msg.sender;
+
+  const aiConfig = await resolveWorkspaceAiConfig(env, workspaceId, {
+    allowHostFallback: Boolean(opts.allowHostWorkersAi),
+  });
+  if (!opts.allowHostWorkersAi) {
+    aiConfig.workersAiAvailable = false;
+    if (!aiConfig.fptApiKey) {
+      throw new AppError(
+        400,
+        "BYOC_AI_KEY_REQUIRED",
+        "Configure your own FPT AI API key in Console -> AI to generate smart replies for BYOC mail.",
+      );
+    }
+  }
+
+  return generateSmartReplyOptions(
+    env,
+    aiConfig,
+    {
+      subject: msg.subject,
+      sender: senderLabel,
+      recipientAlias: msg.recipient,
+      body: plainBody,
+      lang: input.lang ?? "vi",
+      instruction: input.instruction,
+    },
+    fetchImpl,
+  );
+}
+
+function mapByocAuthToMessageAuth(
+  authResults: ByocAuthResults | null | undefined,
+  verdict: AuthVerdict,
+): MessageAuth | null {
+  if (!authResults) return null;
+  return {
+    verdict,
+    spf: authResults.spf === "none" ? null : authResults.spf,
+    dkim: authResults.dkim === "none" ? null : authResults.dkim,
+    dmarc: authResults.dmarc === "none" ? null : authResults.dmarc,
+    alignedPass: {
+      spf: authResults.spf === "pass",
+      dkim: authResults.dkim === "pass",
+      dmarc: authResults.dmarc === "pass",
+    },
+    envelopeMismatch: false,
+    observed: Boolean(authResults.raw),
+    reasons: [],
+    evidence: [],
+  };
+}
+
+export async function analyzeByocMessage(
+  env: Env,
+  workspaceId: string,
+  messageId: string,
+  fetchImpl: typeof fetch = fetch,
+  opts: { allowHostWorkersAi?: boolean } = {},
+): Promise<{ decision: MessageAiDecision; persisted: boolean }> {
+  const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
+  const msg = await getByocMessageWithCtx(ctx, messageId, { markRead: false }, fetchImpl);
+  const plainBody =
+    msg.textBody?.trim() ||
+    (msg.htmlBody ? msg.htmlBody.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : "") ||
+    msg.preview;
+
+  const aiConfig = await resolveWorkspaceAiConfig(env, workspaceId, {
+    allowHostFallback: Boolean(opts.allowHostWorkersAi),
+  });
+
+  const verdict: AuthVerdict =
+    msg.authVerdict === "PASS"
+      ? AuthVerdict.Trusted
+      : msg.authVerdict === "FAIL"
+        ? AuthVerdict.Spoofed
+        : AuthVerdict.Unverified;
+
+  const decision = await evaluateEmailDecisions(
+    {
+      subject: msg.subject,
+      envelopeFrom: msg.sender,
+      headerFrom: msg.senderName ? `${msg.senderName} <${msg.sender}>` : msg.sender,
+      replyTo: null,
+      aliasAddress: msg.mailboxAddress ?? msg.recipient,
+      direction: msg.direction === "OUT" ? MessageDirection.Out : MessageDirection.In,
+      authVerdict: verdict,
+      auth: mapByocAuthToMessageAuth(msg.authResults, verdict),
+      hasAttachments: Boolean(msg.hasAttachments),
+      attachmentNames: (msg.attachments ?? []).map((a) => a.filename),
+      codeCount: msg.otpCode ? 1 : 0,
+      textExcerpt: plainBody.slice(0, 2000),
+    },
+    aiConfig,
+    {
+      fetchImpl,
+      allowLocalDev: isDevelopment(env),
+      allowFallback: true,
+    },
+  );
+
+  let persisted = false;
+  try {
+    await queryCustomerD1(
+      ctx,
+      `UPDATE byoc_messages SET ai_decision_json = ? WHERE id = ?`,
+      [JSON.stringify(decision), messageId],
+      fetchImpl,
+    );
+    persisted = true;
+  } catch (err) {
+    if (!isMissingColumnError(err)) throw err;
+  }
+
+  return { decision, persisted };
+}
+
+async function ensureCustomerSharedInboxTables(
+  ctx: ByocD1Context,
+  fetchImpl: typeof fetch,
+): Promise<void> {
+  await queryCustomerD1(
+    ctx,
+    `CREATE TABLE IF NOT EXISTS byoc_assignments (
+      message_id TEXT PRIMARY KEY,
+      assignee_email TEXT,
+      status TEXT NOT NULL DEFAULT 'OPEN',
+      updated_by TEXT,
+      updated_at TEXT NOT NULL
+    )`,
+    [],
+    fetchImpl,
+  );
+  await queryCustomerD1(
+    ctx,
+    `CREATE TABLE IF NOT EXISTS byoc_internal_notes (
+      id TEXT PRIMARY KEY,
+      message_id TEXT NOT NULL,
+      author_email TEXT NOT NULL,
+      author_name TEXT,
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )`,
+    [],
+    fetchImpl,
+  );
+}
+
+async function assertCustomerMessageExists(
+  ctx: ByocD1Context,
+  messageId: string,
+  fetchImpl: typeof fetch,
+): Promise<void> {
+  const existing = await queryCustomerD1<{ id: string }>(
+    ctx,
+    `SELECT id FROM byoc_messages WHERE id = ? LIMIT 1`,
+    [messageId],
+    fetchImpl,
+  );
+  if (existing.length === 0) {
+    throw notFound("Email message not found in your Cloudflare D1.");
+  }
+}
+
+export async function getByocAssignment(
+  env: Env,
+  workspaceId: string,
+  messageId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ assignment: ByocAssignment | null }> {
+  const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
+  await assertCustomerMessageExists(ctx, messageId, fetchImpl);
+  try {
+    const rows = await queryCustomerD1<RawByocAssignmentRow>(
+      ctx,
+      `SELECT message_id, assignee_email, status, updated_by, updated_at
+         FROM byoc_assignments
+        WHERE message_id = ?
+        LIMIT 1`,
+      [messageId],
+      fetchImpl,
+    );
+    const valid = rows.find((r) => typeof r.message_id === "string" && r.message_id);
+    return { assignment: valid ? mapAssignmentRow(valid) : null };
+  } catch (err) {
+    if (isMissingTableError(err)) return { assignment: null };
+    throw err;
+  }
+}
+
+export async function putByocAssignment(
+  env: Env,
+  workspaceId: string,
+  messageId: string,
+  input: { assigneeEmail?: string | null; status?: ByocAssignment["status"] },
+  actorEmail: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ assignment: ByocAssignment }> {
+  const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
+  await assertCustomerMessageExists(ctx, messageId, fetchImpl);
+
+  const loadExisting = async (): Promise<RawByocAssignmentRow | null> => {
+    const rows = await queryCustomerD1<RawByocAssignmentRow>(
+      ctx,
+      `SELECT message_id, assignee_email, status, updated_by, updated_at
+         FROM byoc_assignments
+        WHERE message_id = ?
+        LIMIT 1`,
+      [messageId],
+      fetchImpl,
+    );
+    return rows.find((r) => typeof r.message_id === "string" && r.message_id) ?? null;
+  };
+
+  let existing: RawByocAssignmentRow | null = null;
+  try {
+    existing = await loadExisting();
+  } catch (err) {
+    if (isMissingTableError(err)) {
+      await ensureCustomerSharedInboxTables(ctx, fetchImpl);
+    } else {
+      throw err;
+    }
+  }
+
+  let assigneeEmail = existing?.assignee_email ?? null;
+  if (input.assigneeEmail !== undefined) {
+    if (input.assigneeEmail === null || input.assigneeEmail.trim() === "") {
+      assigneeEmail = null;
+    } else {
+      const cleaned = input.assigneeEmail.trim().toLowerCase();
+      if (!EMAIL_RE.test(cleaned)) throw badRequest("Invalid assignee email.");
+      assigneeEmail = cleaned;
+    }
+  }
+
+  const status: ByocAssignment["status"] =
+    input.status ??
+    (existing && VALID_ASSIGNMENT_STATUSES.has(existing.status as ByocAssignment["status"])
+      ? (existing.status as ByocAssignment["status"])
+      : "OPEN");
+  const updatedBy = actorEmail.trim().toLowerCase();
+  const updatedAt = nowIso();
+
+  await queryCustomerD1(
+    ctx,
+    `INSERT INTO byoc_assignments (message_id, assignee_email, status, updated_by, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(message_id) DO UPDATE SET
+       assignee_email = excluded.assignee_email,
+       status = excluded.status,
+       updated_by = excluded.updated_by,
+       updated_at = excluded.updated_at`,
+    [messageId, assigneeEmail, status, updatedBy, updatedAt],
+    fetchImpl,
+  );
+
+  return {
+    assignment: {
+      messageId,
+      assigneeEmail,
+      status,
+      updatedBy,
+      updatedAt,
+    },
+  };
+}
+
+export async function listByocNotes(
+  env: Env,
+  workspaceId: string,
+  messageId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ items: ByocInternalNote[] }> {
+  const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
+  await assertCustomerMessageExists(ctx, messageId, fetchImpl);
+  try {
+    const rows = await queryCustomerD1<RawByocNoteRow>(
+      ctx,
+      `SELECT id, message_id, author_email, author_name, body, created_at
+         FROM byoc_internal_notes
+        WHERE message_id = ?
+        ORDER BY created_at ASC`,
+      [messageId],
+      fetchImpl,
+    );
+    return {
+      items: rows
+        .filter((r) => typeof r.id === "string" && typeof r.body === "string")
+        .map(mapNoteRow),
+    };
+  } catch (err) {
+    if (isMissingTableError(err)) return { items: [] };
+    throw err;
+  }
+}
+
+export async function addByocNote(
+  env: Env,
+  workspaceId: string,
+  messageId: string,
+  body: string,
+  actor: { email: string; displayName?: string | null },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ note: ByocInternalNote }> {
+  const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
+  await assertCustomerMessageExists(ctx, messageId, fetchImpl);
+
+  const trimmed = body.trim();
+  if (!trimmed) throw badRequest("Note body is required.");
+  const clipped = trimmed.slice(0, 4000);
+  const id = newId();
+  const createdAt = nowIso();
+  const authorEmail = actor.email.trim().toLowerCase();
+  const authorName = actor.displayName?.trim().slice(0, 120) || null;
+
+  const insertSql = `INSERT INTO byoc_internal_notes (id, message_id, author_email, author_name, body, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`;
+  try {
+    await queryCustomerD1(
+      ctx,
+      insertSql,
+      [id, messageId, authorEmail, authorName, clipped, createdAt],
+      fetchImpl,
+    );
+  } catch (err) {
+    if (isMissingTableError(err)) {
+      await ensureCustomerSharedInboxTables(ctx, fetchImpl);
+      await queryCustomerD1(
+        ctx,
+        insertSql,
+        [id, messageId, authorEmail, authorName, clipped, createdAt],
+        fetchImpl,
+      );
+    } else {
+      throw err;
+    }
+  }
+
+  return {
+    note: {
+      id,
+      messageId,
+      authorEmail,
+      authorName,
+      body: clipped,
+      createdAt,
+    },
+  };
+}
+
+export async function deleteByocNote(
+  env: Env,
+  workspaceId: string,
+  messageId: string,
+  noteId: string,
+  actor: { email: string; isAdminOrOwner: boolean },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ deleted: true; id: string }> {
+  const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
+  let rows: RawByocNoteRow[];
+  try {
+    rows = await queryCustomerD1<RawByocNoteRow>(
+      ctx,
+      `SELECT id, message_id, author_email, author_name, body, created_at
+         FROM byoc_internal_notes
+        WHERE id = ? AND message_id = ?
+        LIMIT 1`,
+      [noteId, messageId],
+      fetchImpl,
+    );
+  } catch (err) {
+    if (isMissingTableError(err)) throw notFound("Note not found.");
+    throw err;
+  }
+
+  const existing = rows[0];
+  if (!existing) throw notFound("Note not found.");
+  if (
+    !actor.isAdminOrOwner &&
+    existing.author_email.trim().toLowerCase() !== actor.email.trim().toLowerCase()
+  ) {
+    throw forbidden("You can only delete your own internal notes.");
+  }
+
+  await queryCustomerD1(
+    ctx,
+    `DELETE FROM byoc_internal_notes WHERE id = ? AND message_id = ?`,
+    [noteId, messageId],
+    fetchImpl,
+  );
+  return { deleted: true, id: noteId };
+}
+
 export async function listByocAliases(
   env: Env,
   workspaceId: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ items: ByocMailboxAlias[]; primaryDomain: string | null; domains: string[] }> {
   const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
-  const rows = await queryCustomerD1<RawByocAliasRow>(
-    ctx,
-    `SELECT address, label, status, created_at FROM byoc_aliases ORDER BY created_at DESC LIMIT 100`,
-    [],
-    fetchImpl,
-  );
+  let rows: RawByocAliasRow[];
+  try {
+    rows = await queryCustomerD1<RawByocAliasRow>(
+      ctx,
+      `SELECT address, label, status, from_name, signature_html, created_at FROM byoc_aliases ORDER BY created_at DESC LIMIT 100`,
+      [],
+      fetchImpl,
+    );
+  } catch (err) {
+    if (!isMissingColumnError(err)) throw err;
+    rows = await queryCustomerD1<RawByocAliasRow>(
+      ctx,
+      `SELECT address, label, status, created_at FROM byoc_aliases ORDER BY created_at DESC LIMIT 100`,
+      [],
+      fetchImpl,
+    );
+  }
   return {
     items: rows.map((r) => ({
       address: r.address,
       label: r.label ?? null,
       status: r.status || "ACTIVE",
+      fromName: r.from_name ?? null,
+      signatureHtml: r.signature_html ?? null,
       createdAt: r.created_at,
     })),
     primaryDomain: ctx.primaryDomain,
@@ -1446,16 +2618,42 @@ export async function createByocAlias(
   }
   const address = `${input.localPart.trim().toLowerCase()}@${targetDomain}`;
   const createdAt = nowIso();
-  await queryCustomerD1(
-    ctx,
-    `INSERT OR REPLACE INTO byoc_aliases (address, label, status, created_at) VALUES (?, ?, 'ACTIVE', ?)`,
-    [address, input.label ?? null, createdAt],
-    fetchImpl,
-  );
+  const fromName = input.fromName?.trim() || null;
+  const signatureHtml = input.signatureHtml?.trim()
+    ? (await sanitizeEmailHtmlAsync(input.signatureHtml.trim(), { allowRemoteImages: false })).slice(0, 8000)
+    : null;
+
+  if (fromName !== null || signatureHtml !== null) {
+    try {
+      await queryCustomerD1(
+        ctx,
+        `INSERT OR REPLACE INTO byoc_aliases (address, label, status, created_at, from_name, signature_html) VALUES (?, ?, 'ACTIVE', ?, ?, ?)`,
+        [address, input.label ?? null, createdAt, fromName, signatureHtml],
+        fetchImpl,
+      );
+    } catch (err) {
+      if (!isMissingColumnError(err)) throw err;
+      await queryCustomerD1(
+        ctx,
+        `INSERT OR REPLACE INTO byoc_aliases (address, label, status, created_at) VALUES (?, ?, 'ACTIVE', ?)`,
+        [address, input.label ?? null, createdAt],
+        fetchImpl,
+      );
+    }
+  } else {
+    await queryCustomerD1(
+      ctx,
+      `INSERT OR REPLACE INTO byoc_aliases (address, label, status, created_at) VALUES (?, ?, 'ACTIVE', ?)`,
+      [address, input.label ?? null, createdAt],
+      fetchImpl,
+    );
+  }
   return {
     address,
     label: input.label ?? null,
     status: "ACTIVE",
+    fromName,
+    signatureHtml,
     createdAt,
   };
 }
@@ -1481,6 +2679,21 @@ export async function patchByocAlias(
     sets.push("status = ?");
     params.push(input.status);
   }
+  if (input.fromName !== undefined) {
+    sets.push("from_name = ?");
+    params.push(input.fromName === null ? null : input.fromName.trim() || null);
+  }
+  if (input.signatureHtml !== undefined) {
+    sets.push("signature_html = ?");
+    const sig =
+      input.signatureHtml === null || !input.signatureHtml.trim()
+        ? null
+        : (await sanitizeEmailHtmlAsync(input.signatureHtml.trim(), { allowRemoteImages: false })).slice(
+            0,
+            8000,
+          );
+    params.push(sig);
+  }
   if (sets.length === 0) {
     throw badRequest("At least one field to update is required.");
   }
@@ -1497,12 +2710,23 @@ export async function patchByocAlias(
   }
 
   params.push(cleanAddress);
-  await queryCustomerD1(
-    ctx,
-    `UPDATE byoc_aliases SET ${sets.join(", ")} WHERE LOWER(address) = ?`,
-    params,
-    fetchImpl,
-  );
+  try {
+    await queryCustomerD1(
+      ctx,
+      `UPDATE byoc_aliases SET ${sets.join(", ")} WHERE LOWER(address) = ?`,
+      params,
+      fetchImpl,
+    );
+  } catch (err) {
+    if (isMissingColumnError(err)) {
+      throw new AppError(
+        400,
+        "BYOC_SCHEMA_OUTDATED",
+        "Your sovereign mailbox database needs a schema v3 update before saving sender identity or signature.",
+      );
+    }
+    throw err;
+  }
   return { updated: true };
 }
 

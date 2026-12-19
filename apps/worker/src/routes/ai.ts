@@ -28,6 +28,7 @@ import { isDevelopment } from "../env";
 import { AppError, badRequest, forbidden, notFound, rateLimited } from "../lib/errors";
 import { log } from "../lib/logging";
 import { checkRateLimit, rateLimitHeaders } from "../lib/rate-limit";
+import { assertDailyQuota, incrementWorkspaceAiUsage } from "../saas/entitlements";
 import { actorOf, readJson } from "./_helpers";
 
 const IdParam = z.object({ id: z.string().min(1) });
@@ -271,9 +272,11 @@ export const aiRoute = new Hono<AppEnv>()
     const { id } = IdParam.parse({ id: c.req.param("id") });
     const actor = actorOf(c);
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await assertDailyQuota(c.env, ws.id, actor, "ai_requests", 1);
     const { decision } = await analyzeAndPersistMessageDecision(c.env, id, ws.id, undefined, {
       allowHostFallback: isDataPlaneOwner(c.env, actor),
     });
+    await incrementWorkspaceAiUsage(c.env.DB, ws.id, 1);
     return c.json({ messageId: id, decision });
   })
 
@@ -284,6 +287,7 @@ export const aiRoute = new Hono<AppEnv>()
 
     const actor = actorOf(c);
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await assertDailyQuota(c.env, ws.id, actor, "ai_requests", 1);
     const cfg = await resolveWorkspaceAiConfig(c.env, ws.id, {
       allowHostFallback: isDataPlaneOwner(c.env, actor),
     });
@@ -331,6 +335,7 @@ export const aiRoute = new Hono<AppEnv>()
       items,
       lang: body.lang,
     });
+    await incrementWorkspaceAiUsage(c.env.DB, ws.id, 1);
     return c.json(outcome);
   })
 
@@ -341,6 +346,7 @@ export const aiRoute = new Hono<AppEnv>()
 
     const actor = actorOf(c);
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await assertDailyQuota(c.env, ws.id, actor, "ai_requests", 1);
     const cfg = await resolveWorkspaceAiConfig(c.env, ws.id, {
       allowHostFallback: isDataPlaneOwner(c.env, actor),
     });
@@ -364,5 +370,6 @@ export const aiRoute = new Hono<AppEnv>()
       lang: body.lang,
       instruction: body.instruction,
     });
+    await incrementWorkspaceAiUsage(c.env.DB, ws.id, 1);
     return c.json(outcome);
   });

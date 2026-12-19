@@ -1,77 +1,105 @@
 import { useMemo } from "react";
 import { t } from "../lib/i18n";
-import { useTheme } from "../lib/theme";
 
 /**
- * Renders sanitized email HTML inside a sandboxed `srcDoc` iframe.
+ * Estimate a sensible initial height for a sandboxed email iframe so short 1-line alerts do
+ * not sit inside a 560px blank white void while long newsletters still open generously.
+ * Because `sandbox` intentionally omits `allow-scripts` and `allow-same-origin`, the parent
+ * cannot measure `contentDocument.scrollHeight` directly; this deterministic heuristic keeps
+ * zero scripts and zero same-origin privilege intact.
+ */
+function estimateFrameHeight(html: string, fontSize: number): number {
+  const blocks = (html.match(/<(p|div|tr|li|h[1-6]|br|hr|blockquote|pre)\b/gi) ?? []).length;
+  const images = (html.match(/<img\b/gi) ?? []).length;
+  const tables = (html.match(/<table\b/gi) ?? []).length;
+  const plainText = html
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const textLines = Math.ceil(plainText.length / 72);
+  const lineH = Math.round(fontSize * 1.65);
+  const estimated =
+    96 +
+    Math.max(textLines, Math.round(blocks * 0.85)) * lineH +
+    images * 140 +
+    tables * 48;
+  return Math.max(240, Math.min(720, estimated));
+}
+
+/**
+ * Renders sanitized HTML inside a strict, script-less, origin-less sandboxed iframe.
  *
- * Why `srcDoc` instead of `blob:` URLs:
- * iOS Safari / WKWebView blocks parent-origin `blob:` URLs inside opaque-origin sandboxed
- * iframes (`sandbox` without `allow-same-origin`), painting a blank white box. `srcDoc`
- * keeps the exact same opaque-origin isolation (`allow-popups allow-popups-to-escape-sandbox`,
- * zero scripts, zero same-origin DOM/cookie access) while rendering reliably on iOS Safari,
- * iOS PWA, Android Chrome, and every desktop browser with zero async flicker.
- *
- * Why no `html { filter: invert(1) }` hack in dark mode:
- * On iOS WebKit, root-level CSS `filter: invert(1)` on a composited scrolling iframe triggers
- * blank GPU tiles and breaks dark-logo / inline-color emails. Rendering on soft neutral paper
- * (`#f8fafc` in graphite mode, `#ffffff` in paper mode) keeps every email crisp and readable.
+ * Security & iOS WebKit Compatibility guarantees:
+ *   1. `sandbox="allow-popups allow-popups-to-escape-sandbox"` (NO `allow-scripts`, NO `allow-same-origin`).
+ *   2. Uses `srcDoc` instead of `blob:` URL (iOS Safari WebKit aggressively drops or blanks
+ *      nested `blob:` iframes inside sandboxed documents).
+ *   3. No `filter: invert()` on `html` (breaks WebKit GPU rasterization on tall tables);
+ *      when `darkCanvas` is enabled, paints an accessible dark email canvas via native colors.
+ *   4. Forces responsive table/image/media containment (`max-width: 100%`) so 600px HTML
+ *      newsletters never overflow a 360px phone viewport horizontally.
  */
 export function MessageHtml({
   html,
-  fontSize = 14,
   allowRemoteImages = false,
+  fontSize = 15,
+  darkCanvas = false,
 }: {
   html: string;
-  fontSize?: number;
   allowRemoteImages?: boolean;
+  fontSize?: number;
+  darkCanvas?: boolean;
 }) {
-  const { theme } = useTheme();
-  const dark = theme === "graphite";
+  const srcDoc = useMemo(() => {
+    const imgSrc = allowRemoteImages ? "data: blob: https:;" : "data: blob:;";
+    const csp = `default-src 'none'; img-src ${imgSrc} style-src 'unsafe-inline'; font-src data:;`;
+    const canvasCss = darkCanvas
+      ? `html,body{background:#14171c !important;color:#e6ebf2 !important;}
+a{color:#6cb6ff !important;}
+table,td,th,div,p,span{border-color:#2c333f !important;}
+blockquote{border-left-color:#3a4354 !important;color:#b4bfd0 !important;}
+pre,code{background:#1d222a !important;color:#e6ebf2 !important;}`
+      : `html,body{background:#ffffff;color:#1b1f24;}
+a{color:#0b66c3;}`;
 
-  const doc = useMemo(() => {
-    const csp = [
-      "default-src 'none'",
-      `img-src ${allowRemoteImages ? "data: blob: https:" : "data: blob:"}`,
-      "style-src 'unsafe-inline'",
-      "font-src data:",
-    ].join("; ");
-    const paperBg = dark ? "#f4f6f9" : "#ffffff";
-    return `<!doctype html><html><head><meta charset="utf-8">
+    return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
-<meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-*,*::before,*::after{box-sizing:border-box}
-html{color-scheme:light;max-width:100%;overflow-x:hidden;-webkit-text-size-adjust:100%}
-body{margin:0;padding:14px;max-width:100%;overflow-x:hidden;font:${fontSize}px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;color:#111827;background:${paperBg};overflow-wrap:break-word;word-wrap:break-word}
-img,table,pre,video,figure,div,section,center,header,footer,article,main{max-width:100%!important}
-img{height:auto!important}
-table{border-collapse:collapse;max-width:100%!important;min-width:0!important}
-/* Legacy mail layout uses width="600" attributes and inline min-width/width styles that push
-   commercial newsletters off a 360px-390px phone viewport unless reset to fluid width. */
-table[width],td[width],th[width]{width:auto!important;min-width:0!important}
-td,th{min-width:0!important;max-width:100%!important;overflow-wrap:anywhere;word-break:break-word}
-pre,code{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}
-blockquote{margin:8px 0;padding-left:10px;border-left:3px solid #cbd5e1;color:#475569}
-a{color:#0a58ca;overflow-wrap:anywhere}
-@media (max-width:520px){
-  body{padding:12px}
-  table[style*="width"],td[style*="width"],th[style*="width"],div[style*="width"]{width:auto!important;min-width:0!important;max-width:100%!important}
+*,*::before,*::after{box-sizing:border-box;}
+html{margin:0;padding:0;overflow-x:hidden;}
+body{margin:0;padding:16px 18px;font:400 ${fontSize}px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;overflow-wrap:anywhere;word-break:break-word;overflow-x:hidden;-webkit-text-size-adjust:100%;}
+${canvasCss}
+img{max-width:100%!important;height:auto!important;}
+table{max-width:100%!important;border-collapse:collapse;}
+table[width],td[width],th[width],div[style*="width"]{max-width:100%!important;}
+td,th{overflow-wrap:anywhere;word-break:break-word;}
+pre,code{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;}
+blockquote{margin:10px 0;padding-left:12px;border-left:3px solid #d0d7de;color:#57606a;}
+@media (max-width: 520px){
+  body{padding:12px;}
+  table,table[width]{width:100%!important;max-width:100%!important;table-layout:fixed!important;}
+  tbody,tr,td,th{width:auto!important;min-width:0!important;max-width:100%!important;}
 }
 </style>
-</head><body>${html}</body></html>`;
-  }, [html, dark, fontSize, allowRemoteImages]);
+</head>
+<body>${html}</body>
+</html>`;
+  }, [allowRemoteImages, darkCanvas, fontSize, html]);
 
-  // sandbox="allow-popups allow-popups-to-escape-sandbox" keeps scripts, same-origin, and forms
-  // completely disabled while letting sanitized <a target="_blank"> links open in a new tab.
+  const estimatedHeight = useMemo(() => estimateFrameHeight(html, fontSize), [fontSize, html]);
+
   return (
     <iframe
-      className="email-frame"
-      title={t("msg.frameTitle")}
+      className={`email-frame${darkCanvas ? " is-dark" : ""}`}
       sandbox="allow-popups allow-popups-to-escape-sandbox"
-      srcDoc={doc}
       referrerPolicy="no-referrer"
+      srcDoc={srcDoc}
+      style={{ height: `${estimatedHeight}px` }}
+      title={t("msg.frameTitle")}
     />
   );
 }

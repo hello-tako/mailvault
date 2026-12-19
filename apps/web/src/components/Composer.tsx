@@ -6,7 +6,8 @@ import type { MailTemplate, MessageDetail, RecipientSuggestion, SendOutcome } fr
 import { t } from "../lib/i18n";
 import { clearDraft, draftIsBlank, readDraft, saveDraft } from "../lib/drafts";
 import type { SendableAlias } from "../lib/useOutbox";
-import { Modal } from "./ui";
+import { Modal, EntitlementErrorBanner } from "./ui";
+import { isEntitlementError } from "../lib/entitlementError";
 
 /** A reason to refuse the send button, phrased in the interface language. */
 const ERROR_KEYS: Record<string, string> = {
@@ -208,6 +209,7 @@ function RecipientField({
   value,
   onPick,
   inputRef,
+  mode = "owner",
 }: {
   /** Stable because it is what the label points at: derived from a translated string, two
    *  Vietnamese labels could collapse to the same id and unlatch both fields. */
@@ -217,6 +219,7 @@ function RecipientField({
   value: string;
   onPick: (next: string) => void;
   inputRef?: React.RefObject<HTMLInputElement>;
+  mode?: "owner" | "byoc";
 }) {
   const [items, setItems] = useState<RecipientSuggestion[]>([]);
   const [open, setOpen] = useState(false);
@@ -235,13 +238,25 @@ function RecipientField({
     }
     let stale = false;
     const timer = setTimeout(() => {
-      api
-        .recipients(token)
-        .then((r) => {
+      const fetchList =
+        mode === "byoc"
+          ? api.byocCorrespondents(token, 12).then((r) =>
+              r.items.map(
+                (c): RecipientSuggestion => ({
+                  address: c.address,
+                  name: c.name,
+                  lastSeen: c.lastSeen,
+                  outgoing: c.outgoing,
+                }),
+              ),
+            )
+          : api.recipients(token).then((r) => r.items);
+      fetchList
+        .then((nextItems) => {
           if (stale) return;
-          setItems(r.items);
+          setItems(nextItems);
           setActive(0);
-          setOpen(r.items.length > 0);
+          setOpen(nextItems.length > 0);
         })
         .catch(() => {
           if (stale) return;
@@ -253,7 +268,7 @@ function RecipientField({
       stale = true;
       clearTimeout(timer);
     };
-  }, [token]);
+  }, [mode, token]);
 
   function complete(suggestion: RecipientSuggestion) {
     onPick(`${value.slice(0, tailStart)}${suggestion.address}, `);
@@ -353,12 +368,18 @@ export function Composer({
   onScheduled,
   onSubjectChange,
   draftSlot: draftSlotProp,
+  initialFrom,
+  initialFromName,
   initialCc,
   initialBody,
   initialBodyHtml,
   initialTo,
   initialSubject,
   docked = false,
+  mode = "owner",
+  byocAliasFromNames,
+  byocReplyHeaders,
+  onByocSent,
 }: {
   replyTo?: MessageDetail | null;
   /** Forwarding one stored message: compose fields plus the original, quoted or attached. */
@@ -375,6 +396,10 @@ export function Composer({
   onSubjectChange?: (subject: string) => void;
   /** Explicit server/local autosave slot (e.g. docked window ID). Pass `null` to disable drafts. */
   draftSlot?: string | null;
+  /** Optional prefilled sender address. */
+  initialFrom?: string;
+  /** Optional prefilled sender display name. */
+  initialFromName?: string;
   /** Reply-all's copy line, prefilled (C8). */
   initialCc?: string;
   /** Optional AI Smart Reply draft body to prefill above the quoted message. */
@@ -387,7 +412,16 @@ export function Composer({
   initialSubject?: string;
   /** Render inside a floating bottom-right docked window instead of a blocking modal. */
   docked?: boolean;
+  /** Owner D1 outbox or BYOC customer sovereign outbox. */
+  mode?: "owner" | "byoc";
+  /** Optional map of BYOC alias address -> default sender display name. */
+  byocAliasFromNames?: Record<string, string | null>;
+  /** Optional threading headers for BYOC replies. */
+  byocReplyHeaders?: { inReplyTo?: string; references?: string[] };
+  /** Callback invoked when BYOC send succeeds. */
+  onByocSent?: (res: { id: string; messageId: string | null; sent: boolean }) => void;
 }) {
+  const isByoc = mode === "byoc";
   const uid = useId();
   const replyCcId = `${uid}-reply-cc`;
   const replySubjectId = `${uid}-reply-subject`;
@@ -466,7 +500,9 @@ export function Composer({
       ? `${initialRichBody}${plainToSimpleHtml(initialQuote)}`
       : initialRichBody
     : "";
-  const [from, setFrom] = useState(replyTo?.aliasAddress ?? restoredDraft?.from ?? sendableAliases[0]?.address ?? "");
+  const [from, setFrom] = useState(
+    replyTo?.aliasAddress ?? initialFrom ?? restoredDraft?.from ?? sendableAliases[0]?.address ?? "",
+  );
   const [to, setTo] = useState(initialTo ?? restoredDraft?.to ?? "");
   const [cc, setCc] = useState(initialCc ?? restoredDraft?.cc ?? "");
   const [bcc, setBcc] = useState("");
@@ -476,7 +512,13 @@ export function Composer({
     initialSubject ??
       (defaultForwardSubject || (replyTo?.subject ?? restoredDraft?.subject ?? "")),
   );
-  const [fromName, setFromName] = useState("");
+  const [fromName, setFromName] = useState(
+    () =>
+      initialFromName ??
+      (initialFrom ? byocAliasFromNames?.[initialFrom.toLowerCase()] ?? "" : "") ??
+      "",
+  );
+  const fromNameTouchedRef = useRef(Boolean(initialFromName));
   const [attachOriginal, setAttachOriginal] = useState(true);
   // B6 + Phase 3: send now, delay via queue, or schedule custom date up to 365 days (`delaySec === -1`).
   const [delaySec, setDelaySec] = useState(0);
@@ -527,6 +569,7 @@ export function Composer({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [rawError, setRawError] = useState<unknown>(null);
   const dirtyRef = useRef(
     Boolean(initialBody || initialBodyHtml || initialTo || initialCc || initialSubject),
   );
@@ -538,6 +581,13 @@ export function Composer({
       setFrom(sendableAliases[0]!.address);
     }
   }, [isReply, sendableAliases, from]);
+
+  // Auto-populate BYOC alias `fromName` whenever `from` changes unless manually edited.
+  useEffect(() => {
+    if (!isByoc || fromNameTouchedRef.current || !from) return;
+    const defaultName = byocAliasFromNames?.[from.toLowerCase()];
+    setFromName(defaultName ?? "");
+  }, [byocAliasFromNames, from, isByoc]);
 
   // Notify parent (e.g. ComposeDockProvider) whenever the subject changes.
   const onSubjectChangeRef = useRef(onSubjectChange);
@@ -575,6 +625,7 @@ export function Composer({
   }, [sendableAliases, isReply, replyTo, from]);
 
   useEffect(() => {
+    if (isByoc) return;
     let cancelled = false;
     void api
       .listTemplates()
@@ -591,7 +642,7 @@ export function Composer({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isByoc]);
 
   const refreshFmtState = useCallback(() => {
     try {
@@ -760,7 +811,7 @@ export function Composer({
   // so it can never overwrite a word the owner has already changed here.
   const hydratedRef = useRef(false);
   useEffect(() => {
-    if (hydratedRef.current || !draftSlot) return;
+    if (isByoc || hydratedRef.current || !draftSlot) return;
     hydratedRef.current = true;
     void api.getDraft(draftSlot).then(({ draft }) => {
       if (!draft || dirtyRef.current) return;
@@ -796,22 +847,24 @@ export function Composer({
           : subject;
       const blank = !to.trim() && !cc.trim() && !bcc.trim() && !effectiveSubject.trim() && !effectiveText.trim();
       if (blank) {
-        void api.deleteDraft(draftSlot).catch(() => undefined);
+        if (!isByoc) void api.deleteDraft(draftSlot).catch(() => undefined);
         if (localDraftKey) clearDraft(localDraftKey);
         return;
       }
       // Draft persistence is best-effort; localStorage holds the local copy when available.
-      void api
-        .saveDraft(draftSlot, {
-          fromAddress: from || null,
-          to: to || null,
-          cc: cc || null,
-          bcc: bcc || null,
-          subject: subject || null,
-          text: text || null,
-          replyToMessageId: isReply ? replyTo!.id : null,
-        })
-        .catch(() => undefined);
+      if (!isByoc) {
+        void api
+          .saveDraft(draftSlot, {
+            fromAddress: from || null,
+            to: to || null,
+            cc: cc || null,
+            bcc: bcc || null,
+            subject: subject || null,
+            text: text || null,
+            replyToMessageId: isReply ? replyTo!.id : null,
+          })
+          .catch(() => undefined);
+      }
       if (localDraftKey && !draftIsBlank({ from, to, cc, subject, text })) {
         saveDraft({ from, to, cc, subject, text }, localDraftKey);
       } else if (localDraftKey) {
@@ -1034,6 +1087,7 @@ export function Composer({
     if (!canSend || busy) return;
     setBusy(true);
     setError(null);
+    setRawError(null);
     const attachments = files
       .filter((f) => !f.stagedId)
       .map((f) => ({
@@ -1076,6 +1130,33 @@ export function Composer({
             ? `${baseHtml}<div class="mv-sig" style="margin-top:16px;padding-top:10px;border-top:1px solid #ddd">${sigHtml}</div>`
             : baseHtml
           : undefined;
+
+      if (isByoc) {
+        const res = await api.byocSendEmail({
+          from,
+          ...(fromName.trim() ? { fromName: fromName.trim() } : {}),
+          to: splitAddresses(to),
+          ...(ccList.length > 0 ? { cc: ccList } : {}),
+          ...(bccList.length > 0 ? { bcc: bccList } : {}),
+          subject,
+          text: finalText,
+          ...(finalHtml ? { html: finalHtml } : {}),
+          ...(byocReplyHeaders?.inReplyTo ? { inReplyTo: byocReplyHeaders.inReplyTo } : {}),
+          ...(byocReplyHeaders?.references?.length
+            ? { references: byocReplyHeaders.references }
+            : {}),
+        });
+        dirtyRef.current = false;
+        if (localDraftKey) clearDraft(localDraftKey);
+        onByocSent?.(res);
+        onSent({
+          messageId: res.id,
+          providerMessageId: res.messageId,
+          status: res.sent ? "SENT" : "FAILED",
+          threadRootId: res.id,
+        } as unknown as SendOutcome);
+        return;
+      }
       if (delaySec > 0 || delaySec === -1) {
         let customIso: string | undefined;
         if (delaySec === -1) {
@@ -1198,6 +1279,7 @@ export function Composer({
       if (draftSlot) void api.deleteDraft(draftSlot).catch(() => undefined);
       onSent(outcome);
     } catch (err) {
+      setRawError(err);
       const code = (err as ApiClientError).code ?? "";
       const key = ERROR_KEYS[code];
       setError(key ? t(key) : (err as Error).message);
@@ -1281,6 +1363,7 @@ export function Composer({
               label={t("composer.to")}
               hint="someone@example.com"
               value={to}
+              mode={mode}
               onPick={(next) => {
                 dirtyRef.current = true;
                 setTo(next);
@@ -1296,6 +1379,7 @@ export function Composer({
                 label={t("composer.cc")}
                 hint="someone-else@example.com"
                 value={cc}
+                mode={mode}
                 onPick={(next) => {
                   dirtyRef.current = true;
                   setCc(next);
@@ -1306,6 +1390,7 @@ export function Composer({
                 label={t("composer.bcc")}
                 hint="quiet-copy@example.com"
                 value={bcc}
+                mode={mode}
                 onPick={(next) => {
                   dirtyRef.current = true;
                   setBcc(next);
@@ -1344,6 +1429,7 @@ export function Composer({
                 value={fromName}
                 onChange={(e) => {
                   dirtyRef.current = true;
+                  fromNameTouchedRef.current = true;
                   setFromName(e.target.value);
                 }}
                 maxLength={120}
@@ -1357,12 +1443,12 @@ export function Composer({
           <div className="row spread wrap" style={{ marginBottom: 4, gap: 6 }}>
             <label htmlFor={bodyId} style={{ margin: 0 }}>{t("composer.body")}</label>
             <div className="row wrap" style={{ gap: 4 }}>
-              {templates.length > 0 ? (
+              {!isByoc && templates.length > 0 ? (
                 <select
                   id={templateId}
                   aria-label={t("composer.templates")}
                   defaultValue=""
-                  style={{ width: "auto", fontSize: 12, padding: "2px 6px" }}
+                  style={{ width: "auto", padding: "2px 6px" }}
                   onChange={(e) => {
                     const tpl = templates.find((x) => x.id === e.target.value);
                     if (tpl) applyTemplate(tpl);
@@ -1377,14 +1463,16 @@ export function Composer({
                   ))}
                 </select>
               ) : null}
-              <button
-                type="button"
-                className="ghost small"
-                aria-expanded={saveTplOpen}
-                onClick={toggleSaveTemplateRow}
-              >
-                {t("composer.saveTemplate")}
-              </button>
+              {!isByoc ? (
+                <button
+                  type="button"
+                  className="ghost small"
+                  aria-expanded={saveTplOpen}
+                  onClick={toggleSaveTemplateRow}
+                >
+                  {t("composer.saveTemplate")}
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="ghost small"
@@ -1416,7 +1504,7 @@ export function Composer({
                 }}
                 placeholder={t("composer.templateNamePrompt")}
                 aria-label={t("composer.templateNamePrompt")}
-                style={{ flex: "1 1 180px", minHeight: 32, padding: "4px 8px", fontSize: 13 }}
+                style={{ flex: "1 1 180px", padding: "4px 8px" }}
               />
               <button
                 type="button"
@@ -1582,7 +1670,7 @@ export function Composer({
                       placeholder={t("composer.linkPrompt")}
                       aria-label={t("composer.linkPrompt")}
                       aria-invalid={Boolean(linkError)}
-                      style={{ flex: "1 1 180px", minHeight: 32, padding: "4px 8px", fontSize: 13 }}
+                      style={{ flex: "1 1 180px", padding: "4px 8px" }}
                     />
                     <button
                       type="button"
@@ -1668,6 +1756,7 @@ export function Composer({
           ) : null}
         </div>
 
+        {!isByoc ? (
         <div className="field composer-files">
           {/* Left as the native control it is: the browser's own file picker is what brings
               "take a photo" and "browse files" on a phone, and restyling it as a button of ours
@@ -1760,6 +1849,7 @@ export function Composer({
             <div className="field-hint is-error">{t("composer.overBudget")}</div>
           ) : null}
         </div>
+        ) : null}
 
         {sourceAttachments.length > 0 ? (
           <div className="field">
@@ -1795,16 +1885,22 @@ export function Composer({
             {t("composer.unavailable")}
           </p>
         )}
-        {error && (
+        {rawError && isEntitlementError(rawError) ? (
+          <EntitlementErrorBanner error={rawError} fallbackMessage={error ?? undefined} />
+        ) : error ? (
           <p className="banner error" role="alert">
             {error}
           </p>
-        )}
+        ) : null}
 
         <div className="row spread wrap composer-foot">
-          <span className="faint" style={{ fontSize: 13 }}>
-            {t("composer.remaining", { n: remaining })}
-          </span>
+          {!isByoc ? (
+            <span className="faint" style={{ fontSize: 13 }}>
+              {t("composer.remaining", { n: remaining })}
+            </span>
+          ) : (
+            <span />
+          )}
           <div className="row-end">
             <button type="button" onClick={onClose}>
               {t("common.cancel")}
@@ -1817,29 +1913,33 @@ export function Composer({
             >
               {t(busy ? "composer.sending" : "composer.send")}
             </button>
-            <select
-              id={delayId}
-              aria-label={t("composer.sendDelay")}
-              value={delaySec}
-              style={{ width: "auto" }}
-              onChange={(e) => setDelaySec(Number(e.target.value))}
-            >
-              <option value={0}>{t("composer.delayNow")}</option>
-              <option value={10}>{t("composer.delay10")}</option>
-              <option value={60}>{t("composer.delay1m")}</option>
-              <option value={600}>{t("composer.delay10m")}</option>
-              <option value={3600}>{t("composer.delay1h")}</option>
-              <option value={-1}>{t("composer.delayCustom")}</option>
-            </select>
-            {delaySec === -1 ? (
-              <input
-                id={scheduleId}
-                type="datetime-local"
-                aria-label={t("composer.scheduleAtLabel")}
-                value={customSendAt}
-                onChange={(e) => setCustomSendAt(e.target.value)}
-                style={{ fontSize: 12, padding: "4px 6px" }}
-              />
+            {!isByoc ? (
+              <>
+                <select
+                  id={delayId}
+                  aria-label={t("composer.sendDelay")}
+                  value={delaySec}
+                  style={{ width: "auto" }}
+                  onChange={(e) => setDelaySec(Number(e.target.value))}
+                >
+                  <option value={0}>{t("composer.delayNow")}</option>
+                  <option value={10}>{t("composer.delay10")}</option>
+                  <option value={60}>{t("composer.delay1m")}</option>
+                  <option value={600}>{t("composer.delay10m")}</option>
+                  <option value={3600}>{t("composer.delay1h")}</option>
+                  <option value={-1}>{t("composer.delayCustom")}</option>
+                </select>
+                {delaySec === -1 ? (
+                  <input
+                    id={scheduleId}
+                    type="datetime-local"
+                    aria-label={t("composer.scheduleAtLabel")}
+                    value={customSendAt}
+                    onChange={(e) => setCustomSendAt(e.target.value)}
+                    style={{ padding: "4px 6px" }}
+                  />
+                ) : null}
+              </>
             ) : null}
           </div>
         </div>

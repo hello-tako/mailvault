@@ -982,81 +982,129 @@ export async function deleteMessages(
  * mean three unread messages, not three of the fifty currently listed, or the number is a
  * lie the moment anything is filtered.
  */
-export async function messageCounters(db: D1Database, domainId?: string): Promise<MessageCounters> {
+export async function messageCounters(
+  db: D1Database,
+  domainId?: string,
+  aliasId?: string,
+): Promise<MessageCounters> {
   const now = nowIso();
-  const scopeWithNow = domainId ? " AND m.domain_id = ?2" : "";
-  const bindWithNow = domainId ? [now, domainId] : [now];
-  const scopeNoNow = domainId ? " AND m.domain_id = ?1" : "";
-  const bindNoNow = domainId ? [domainId] : [];
+  const scopeClauses: string[] = [];
+  const scopeParams: unknown[] = [now];
+  if (domainId) {
+    scopeParams.push(domainId);
+    scopeClauses.push(`m.domain_id = ?${scopeParams.length}`);
+  }
+  if (aliasId) {
+    scopeParams.push(aliasId);
+    scopeClauses.push(`m.alias_id = ?${scopeParams.length}`);
+  }
+  const scopeSql = scopeClauses.length > 0 ? ` AND ${scopeClauses.join(" AND ")}` : "";
   const activeInbox = `m.direction = 'IN' AND m.archived = 0 AND m.trashed_at IS NULL AND m.is_spam = 0 AND (m.snoozed_until IS NULL OR m.snoozed_until <= ?1)`;
-  const count = (where: string, usesNow = false) => {
-    const stmt = db.prepare(
-      `SELECT COUNT(*) AS c FROM messages m WHERE ${visibleMessageSql()} AND (${where})${usesNow ? scopeWithNow : scopeNoNow}`,
-    );
-    const params = usesNow ? bindWithNow : bindNoNow;
-    return params.length > 0 ? stmt.bind(...params) : stmt;
-  };
 
-  const [
-    inboxTotal,
-    inboxUnread,
-    sentTotal,
-    sentUnread,
-    starredTotal,
-    starredUnread,
-    filedTotal,
-    filedUnread,
-    trashTotal,
-    trashUnread,
-    spamTotal,
-    spamUnread,
-    snoozedTotal,
-    snoozedUnread,
-    nudgesCount,
-    perMailbox,
-    perCategory,
-  ] = await db.batch([
-    count(activeInbox, true),
-    count(`${activeInbox} AND m.is_read = 0`, true),
-    count(`m.direction = 'OUT' AND m.trashed_at IS NULL`),
-    count(`m.direction = 'OUT' AND m.trashed_at IS NULL AND m.is_read = 0`),
-    count(`m.starred = 1 AND m.trashed_at IS NULL AND m.is_spam = 0`),
-    count(`m.starred = 1 AND m.trashed_at IS NULL AND m.is_spam = 0 AND m.is_read = 0`),
-    count(`m.archived = 1 AND m.trashed_at IS NULL AND m.is_spam = 0`),
-    count(`m.archived = 1 AND m.trashed_at IS NULL AND m.is_spam = 0 AND m.is_read = 0`),
-    count(`m.trashed_at IS NOT NULL`),
-    count(`m.trashed_at IS NOT NULL AND m.is_read = 0`),
-    count(`m.is_spam = 1 AND m.trashed_at IS NULL`),
-    count(`m.is_spam = 1 AND m.trashed_at IS NULL AND m.is_read = 0`),
-    count(`m.snoozed_until IS NOT NULL AND m.snoozed_until > ?1 AND m.trashed_at IS NULL`, true),
-    count(`m.snoozed_until IS NOT NULL AND m.snoozed_until > ?1 AND m.trashed_at IS NULL AND m.is_read = 0`, true),
-    count(
-      `${activeInbox} AND m.ai_needs_reply = 1 AND m.nudge_dismissed_at IS NULL AND NOT EXISTS (
-        SELECT 1 FROM messages r WHERE r.direction = 'OUT' AND r.trashed_at IS NULL
-          AND COALESCE(r.thread_root_id, r.id) = COALESCE(m.thread_root_id, m.id)
-          AND r.received_at > m.received_at
-      )`,
-      true,
-    ),
+  // 4-statement batch:
+  // 1. Single conditional-aggregation pass for all scoped folder totals & unreads
+  // 2. Scoped follow-up nudge count using index-friendly reply lookups (idx_messages_thread_dir_rec + PK)
+  // 3. Global (UNSCOPED) per-domain mailbox counts so left rail & switcher stay accurate in one call
+  // 4. Scoped AI category breakdown
+  const [aggRes, nudgesRes, perMailbox, perCategory] = await db.batch([
     db
       .prepare(
-        `SELECT domain_id, COUNT(*) AS unread FROM messages m
-         WHERE ${visibleMessageSql()} AND ${activeInbox} AND m.is_read = 0${scopeWithNow}
-         GROUP BY domain_id`,
+        `SELECT
+           COALESCE(SUM(CASE WHEN ${activeInbox} THEN 1 ELSE 0 END), 0) AS inbox_total,
+           COALESCE(SUM(CASE WHEN ${activeInbox} AND m.is_read = 0 THEN 1 ELSE 0 END), 0) AS inbox_unread,
+           COALESCE(SUM(CASE WHEN m.direction = 'OUT' AND m.trashed_at IS NULL THEN 1 ELSE 0 END), 0) AS sent_total,
+           COALESCE(SUM(CASE WHEN m.direction = 'OUT' AND m.trashed_at IS NULL AND m.is_read = 0 THEN 1 ELSE 0 END), 0) AS sent_unread,
+           COALESCE(SUM(CASE WHEN m.starred = 1 AND m.trashed_at IS NULL AND m.is_spam = 0 THEN 1 ELSE 0 END), 0) AS starred_total,
+           COALESCE(SUM(CASE WHEN m.starred = 1 AND m.trashed_at IS NULL AND m.is_spam = 0 AND m.is_read = 0 THEN 1 ELSE 0 END), 0) AS starred_unread,
+           COALESCE(SUM(CASE WHEN m.archived = 1 AND m.trashed_at IS NULL AND m.is_spam = 0 THEN 1 ELSE 0 END), 0) AS filed_total,
+           COALESCE(SUM(CASE WHEN m.archived = 1 AND m.trashed_at IS NULL AND m.is_spam = 0 AND m.is_read = 0 THEN 1 ELSE 0 END), 0) AS filed_unread,
+           COALESCE(SUM(CASE WHEN m.trashed_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS trash_total,
+           COALESCE(SUM(CASE WHEN m.trashed_at IS NOT NULL AND m.is_read = 0 THEN 1 ELSE 0 END), 0) AS trash_unread,
+           COALESCE(SUM(CASE WHEN m.is_spam = 1 AND m.trashed_at IS NULL THEN 1 ELSE 0 END), 0) AS spam_total,
+           COALESCE(SUM(CASE WHEN m.is_spam = 1 AND m.trashed_at IS NULL AND m.is_read = 0 THEN 1 ELSE 0 END), 0) AS spam_unread,
+           COALESCE(SUM(CASE WHEN m.snoozed_until IS NOT NULL AND m.snoozed_until > ?1 AND m.trashed_at IS NULL THEN 1 ELSE 0 END), 0) AS snoozed_total,
+           COALESCE(SUM(CASE WHEN m.snoozed_until IS NOT NULL AND m.snoozed_until > ?1 AND m.trashed_at IS NULL AND m.is_read = 0 THEN 1 ELSE 0 END), 0) AS snoozed_unread
+         FROM messages m
+        WHERE ${visibleMessageSql()}${scopeSql}`,
       )
-      .bind(...bindWithNow),
+      .bind(...scopeParams),
+    db
+      .prepare(
+        `SELECT COUNT(*) AS c
+           FROM messages m
+          WHERE ${visibleMessageSql()}
+            AND ${activeInbox}
+            AND m.ai_needs_reply = 1
+            AND m.nudge_dismissed_at IS NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM messages r
+               WHERE r.thread_root_id = COALESCE(m.thread_root_id, m.id)
+                 AND r.direction = 'OUT'
+                 AND r.trashed_at IS NULL
+                 AND r.deletion_pending = 0
+                 AND r.received_at > m.received_at
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM messages r
+               WHERE r.id = COALESCE(m.thread_root_id, m.id)
+                 AND r.thread_root_id IS NULL
+                 AND r.direction = 'OUT'
+                 AND r.trashed_at IS NULL
+                 AND r.deletion_pending = 0
+                 AND r.received_at > m.received_at
+            )${scopeSql}`,
+      )
+      .bind(...scopeParams),
+    db
+      .prepare(
+        `SELECT d.id AS domain_id,
+                COUNT(m.domain_id) AS total,
+                COALESCE(SUM(CASE WHEN m.domain_id IS NOT NULL AND m.is_read = 0 THEN 1 ELSE 0 END), 0) AS unread
+           FROM domains d
+           LEFT JOIN messages m
+             ON m.domain_id = d.id
+            AND ${visibleMessageSql()}
+            AND ${activeInbox}
+          GROUP BY d.id
+          ORDER BY d.name ASC`,
+      )
+      .bind(now),
     db
       .prepare(
         `SELECT CASE WHEN m.ai_category IS NULL OR m.ai_category IN ('primary', 'otp') THEN 'primary' ELSE m.ai_category END AS cat,
                 COUNT(*) AS total,
                 SUM(CASE WHEN m.is_read = 0 THEN 1 ELSE 0 END) AS unread
            FROM messages m
-          WHERE ${visibleMessageSql()} AND ${activeInbox}${scopeWithNow}
+          WHERE ${visibleMessageSql()} AND ${activeInbox}${scopeSql}
           GROUP BY cat`,
       )
-      .bind(...bindWithNow),
+      .bind(...scopeParams),
   ]);
-  const of = (r: unknown): number => Number((r as { results?: { c?: number }[] } | undefined)?.results?.[0]?.c ?? 0);
+
+  const agg = (
+    aggRes as {
+      results?: Array<{
+        inbox_total?: number;
+        inbox_unread?: number;
+        sent_total?: number;
+        sent_unread?: number;
+        starred_total?: number;
+        starred_unread?: number;
+        filed_total?: number;
+        filed_unread?: number;
+        trash_total?: number;
+        trash_unread?: number;
+        spam_total?: number;
+        spam_unread?: number;
+        snoozed_total?: number;
+        snoozed_unread?: number;
+      }>;
+    }
+  )?.results?.[0];
+  const n = (v: number | undefined) => Number(v ?? 0);
+  const nudges = Number(
+    (nudgesRes as { results?: Array<{ c?: number }> } | undefined)?.results?.[0]?.c ?? 0,
+  );
 
   const categories: Record<string, { total: number; unread: number }> = {
     primary: { total: 0, unread: 0 },
@@ -1072,18 +1120,21 @@ export async function messageCounters(db: D1Database, domainId?: string): Promis
   }
 
   return {
-    inbox: { total: of(inboxTotal), unread: of(inboxUnread) },
-    sent: { total: of(sentTotal), unread: of(sentUnread) },
-    starred: { total: of(starredTotal), unread: of(starredUnread) },
-    filed: { total: of(filedTotal), unread: of(filedUnread) },
-    trash: { total: of(trashTotal), unread: of(trashUnread) },
-    spam: { total: of(spamTotal), unread: of(spamUnread) },
-    snoozed: { total: of(snoozedTotal), unread: of(snoozedUnread) },
-    nudges: of(nudgesCount),
+    inbox: { total: n(agg?.inbox_total), unread: n(agg?.inbox_unread) },
+    sent: { total: n(agg?.sent_total), unread: n(agg?.sent_unread) },
+    starred: { total: n(agg?.starred_total), unread: n(agg?.starred_unread) },
+    filed: { total: n(agg?.filed_total), unread: n(agg?.filed_unread) },
+    trash: { total: n(agg?.trash_total), unread: n(agg?.trash_unread) },
+    spam: { total: n(agg?.spam_total), unread: n(agg?.spam_unread) },
+    snoozed: { total: n(agg?.snoozed_total), unread: n(agg?.snoozed_unread) },
+    nudges,
     categories,
-    mailboxes: ((perMailbox as { results?: { domain_id: string; unread: number }[] })?.results ?? []).map((r) => ({
+    mailboxes: (
+      (perMailbox as { results?: Array<{ domain_id: string; total: number; unread: number }> })?.results ?? []
+    ).map((r) => ({
       domainId: r.domain_id,
-      unread: Number(r.unread),
+      total: Number(r.total ?? 0),
+      unread: Number(r.unread ?? 0),
     })),
   };
 }

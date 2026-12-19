@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ByocConnectionSummary,
   ByocCreateZoneResult,
+  ByocDeliverabilityResult,
   ByocDiscoveredZoneSummary,
   ByocExpressSetupResult,
   ByocPreflightResult,
@@ -27,7 +28,7 @@ import {
   IconShieldCheck,
   IconSparkles,
 } from "../components/Icons";
-import { CopyButton, ErrorBanner, Loading } from "../components/ui";
+import { CopyButton, EntitlementErrorBanner, ErrorBanner, Loading } from "../components/ui";
 
 type WizardStep = 1 | 2 | 3 | 4;
 type TokenScope = "user" | "account";
@@ -146,6 +147,50 @@ function isStepBad(status: ByocProvisionStep["status"]): boolean {
   return status === "failed" || status === "blocked";
 }
 
+function isMissingPermStep(st: ByocProvisionStep): boolean {
+  return (
+    st.errorCode === "MISSING_PERMISSION" ||
+    st.remediation?.action === "update_token" ||
+    /\b403\b|permission|missing.*scope|unauthorized/i.test(st.detail)
+  );
+}
+
+function isTakeoverStep(st: ByocProvisionStep): boolean {
+  return (
+    st.errorCode === "MX_CONFLICT" ||
+    st.errorCode === "DMARC_CONFLICT" ||
+    Boolean(st.remediation?.takeoverField) ||
+    /MX_CONFLICT|CATCHALL_CONFLICT|DMARC_CONFLICT|CUSTOM_DOMAIN_CONFLICT|takeover|existing MX|catch-all/i.test(
+      `${st.errorCode ?? ""} ${st.detail}`,
+    )
+  );
+}
+
+function authPillTone(status: string | null | undefined): string {
+  const val = (status ?? "").trim().toLowerCase();
+  if (val === "pass" || val === "bestguesspass" || val === "trusted") return "ready";
+  if (val === "fail" || val === "permerror" || val === "spoofed") return "error";
+  if (val === "softfail" || val === "temperror" || val === "warn") return "conflict";
+  return "neutral";
+}
+
+function tlsPillTone(status: string | null | undefined): { cls: string; key: string } {
+  const val = (status ?? "").trim().toUpperCase();
+  if (val === "ACTIVE") return { cls: "ready", key: "onboard.tlsActive" };
+  if (val === "PROVISIONING") return { cls: "conflict", key: "onboard.tlsProvisioning" };
+  return { cls: "neutral", key: "onboard.tlsUnconfigured" };
+}
+
+function sanitizeSubdomain(raw: string): string {
+  return (
+    raw
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, "")
+      .replace(/^-+|-+$/g, "") || "mail"
+  );
+}
+
 function extractAccessKey(
   resultKey?: string | null,
   resources?: Record<string, unknown> | null,
@@ -172,6 +217,8 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
   const probeTimerRef = useRef<number | null>(null);
   const probeInFlightRef = useRef(false);
   const storageModeTouchedRef = useRef(false);
+  const deepLinkAppliedRef = useRef(false);
+  const resumeCheckedRef = useRef(false);
   const deployStartedAtRef = useRef(0);
 
   const clearProbeTimer = useCallback(() => {
@@ -198,7 +245,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
 
   // Step 1 state
   const [tokenScope, setTokenScope] = useState<TokenScope>("user");
-  const [tokenPreset, setTokenPreset] = useState<TokenPreset>("free");
+  const [tokenPreset, setTokenPreset] = useState<TokenPreset>("full");
   const [showGuidePerms, setShowGuidePerms] = useState(false);
   const [apiToken, setApiToken] = useState("");
   const [showToken, setShowToken] = useState(false);
@@ -210,18 +257,21 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
   // Step 2 state
   const [selectedZoneId, setSelectedZoneId] = useState("");
   const [primaryLocal, setPrimaryLocal] = useState("hello");
+  const [customSubPreset, setCustomSubPreset] = useState<"mail" | "webmail" | "custom">("mail");
+  const [customSubInput, setCustomSubInput] = useState("mail");
   const [showAddDomain, setShowAddDomain] = useState(false);
   const [newDomainName, setNewDomainName] = useState("");
   const [creatingZone, setCreatingZone] = useState(false);
   const [createdZone, setCreatedZone] = useState<ByocCreateZoneResult | null>(null);
   const [addedZones, setAddedZones] = useState<ByocDiscoveredZoneSummary[]>([]);
   const [zoneActionMsg, setZoneActionMsg] = useState<{ tone: "ok" | "warn" | "error"; text: string } | null>(null);
+  const [zoneActionErrObj, setZoneActionErrObj] = useState<unknown>(null);
   const [checkingZoneId, setCheckingZoneId] = useState<string | null>(null);
   const [refreshingZones, setRefreshingZones] = useState(false);
 
   const [preflight, setPreflight] = useState<ByocPreflightResult | null>(null);
   const [preflightLoading, setPreflightLoading] = useState(false);
-  const [preflightError, setPreflightError] = useState<string | null>(null);
+  const [preflightError, setPreflightError] = useState<unknown>(null);
   const [preflightNonce, setPreflightNonce] = useState(0);
   const [allowTakeover, setAllowTakeover] = useState(false);
   const [allowCustomDomainTakeover, setAllowCustomDomainTakeover] = useState(false);
@@ -236,19 +286,32 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
   const [deploymentSteps, setDeploymentSteps] = useState<ByocProvisionStep[]>([]);
   const [currentStepId, setCurrentStepId] = useState<string | null>(null);
   const [retryingStepId, setRetryingStepId] = useState<string | null>(null);
+  const [resumableBanner, setResumableBanner] = useState<{
+    id: string;
+    cfAccountId: string;
+    domain: string | null;
+    status: string;
+    steps: ByocProvisionStep[];
+    resources: Record<string, unknown>;
+  } | null>(null);
+  const [inlineTokenStepId, setInlineTokenStepId] = useState<string | null>(null);
+  const [inlineTokenInput, setInlineTokenInput] = useState("");
 
   // Step 4 state
   const [result, setResult] = useState<ByocExpressSetupResult | null>(null);
   const [oneTimeAccessKey, setOneTimeAccessKey] = useState<string | null>(null);
   const [showAccessKey, setShowAccessKey] = useState(false);
   const [openingInbox, setOpeningInbox] = useState(false);
+  const [step4Deliverability, setStep4Deliverability] = useState<ByocDeliverabilityResult | null>(null);
+  const [step4TlsLoading, setStep4TlsLoading] = useState(false);
   const [probe, setProbe] = useState<ByocProbeResult | null>(null);
+  const [probeAutoCleanup, setProbeAutoCleanup] = useState(true);
   const [probeSending, setProbeSending] = useState(false);
   const [probePolling, setProbePolling] = useState(false);
   const [probeTimedOut, setProbeTimedOut] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
 
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
   const rawCfError = useMemo(() => {
     const fromHash = query.get("cfError");
@@ -288,6 +351,15 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
     !hasSavedManagedToken && trimmedToken.length >= 20 ? trimmedToken : undefined;
   const effectiveAccountId = selectedAccountId || activeSummary?.cfAccountId || "";
 
+  const wantsStep2DeepLink = useMemo(() => {
+    const hashStep = query.get("step");
+    const hashAdd = query.get("addDomain");
+    if (hashStep === "2" || hashAdd === "1" || hashAdd === "true") return true;
+    if (typeof window === "undefined") return false;
+    const sp = new URLSearchParams(window.location.search);
+    return sp.get("step") === "2" || sp.get("addDomain") === "1" || sp.get("addDomain") === "true";
+  }, [path, query]);
+
   // Sync initial storage mode & account from loaded session unless user explicitly edited it.
   useEffect(() => {
     const byoc = session.data?.byoc;
@@ -299,6 +371,58 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
       setSelectedAccountId(byoc.cfAccountId);
     }
   }, [session.data, selectedAccountId]);
+
+  // Deep-link `/onboarding?step=2&addDomain=1`: jump straight to Step 2 when Cloudflare is connected.
+  useEffect(() => {
+    if (deepLinkAppliedRef.current || !wantsStep2DeepLink) return;
+    if (!activeSummary?.connected || !activeSummary.hasStoredToken || isSummaryBroken) return;
+    deepLinkAppliedRef.current = true;
+    setStep(2);
+    if (zones.length === 0) {
+      setShowAddDomain(true);
+    }
+  }, [wantsStep2DeepLink, activeSummary, isSummaryBroken, zones.length]);
+
+  // Hydrate unfinished RUNNING / PARTIAL deployment after F5/reload.
+  useEffect(() => {
+    if (resumeCheckedRef.current) return;
+    if (!session.data?.authenticated || !session.data.byoc?.connected) return;
+    resumeCheckedRef.current = true;
+    let cancelled = false;
+    api
+      .cloudflareDeployments()
+      .then((res) => {
+        if (cancelled || !mountedRef.current) return;
+        const latest = res.items?.[0];
+        if (!latest) return;
+        if (latest.status !== "RUNNING" && latest.status !== "PARTIAL") return;
+        const startedMs = Date.parse(latest.startedAt);
+        if (Number.isFinite(startedMs) && Date.now() - startedMs > 24 * 60 * 60 * 1000) return;
+        const entry = {
+          id: latest.id,
+          cfAccountId: latest.cfAccountId,
+          domain: latest.targetDomain ?? null,
+          status: latest.status,
+          steps: latest.steps ?? [],
+          resources: latest.resources ?? {},
+        };
+        setResumableBanner(entry);
+        // Auto-hydrate Step 3 for an actively running deployment unless user explicitly came to add another domain.
+        if (latest.status === "RUNNING" && !wantsStep2DeepLink) {
+          setDeploymentId(entry.id);
+          setDeploymentSteps(entry.steps);
+          const foundKey = extractAccessKey(null, entry.resources);
+          if (foundKey) setOneTimeAccessKey(foundKey);
+          setStep(3);
+        }
+      })
+      .catch(() => {
+        /* ignore optional hydration errors */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session.data, wantsStep2DeepLink]);
 
   // Auto-select the first active zone when zones appear.
   useEffect(() => {
@@ -327,7 +451,44 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
     [zones, selectedZoneId],
   );
 
-  // Automatically run DNS & Sending preflight whenever a zone is selected in Step 2.
+  const cleanSubdomain = useMemo(() => {
+    if (customSubPreset === "mail") return "mail";
+    if (customSubPreset === "webmail") return "webmail";
+    return sanitizeSubdomain(customSubInput);
+  }, [customSubPreset, customSubInput]);
+
+  const customHostname = selectedZone ? `${cleanSubdomain}.${selectedZone.name}` : undefined;
+
+  // Fetch live TLS & deliverability status when entering Step 4.
+  const resultZoneId = useMemo(() => {
+    const fromResources = typeof result?.resources?.zoneId === "string" ? result.resources.zoneId : null;
+    if (fromResources) return fromResources;
+    if (selectedZone?.id) return selectedZone.id;
+    const matched = activeSummary?.domains?.find((d) => d.name === result?.domain);
+    return matched?.cfZoneId ?? null;
+  }, [result, selectedZone, activeSummary]);
+
+  const refreshStep4Tls = useCallback(
+    async (zId: string) => {
+      setStep4TlsLoading(true);
+      try {
+        const res = await api.cloudflareDomainDeliverability(zId);
+        if (mountedRef.current) setStep4Deliverability(res);
+      } catch {
+        /* keep fallback TLS status from summary/resources */
+      } finally {
+        if (mountedRef.current) setStep4TlsLoading(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (step !== 4 || !resultZoneId || (result?.storageMode ?? storageMode) === "EPHEMERAL") return;
+    void refreshStep4Tls(resultZoneId);
+  }, [step, resultZoneId, result?.storageMode, storageMode, refreshStep4Tls]);
+
+  // Automatically run DNS & Sending preflight whenever a zone or custom hostname changes in Step 2.
   useEffect(() => {
     if (step !== 2 || !selectedZoneId) {
       setPreflight(null);
@@ -360,6 +521,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
         ...(effectiveAccountId ? { accountId: effectiveAccountId } : {}),
         ...(ephemeralOnlyToken ? { apiToken: ephemeralOnlyToken } : {}),
         workerName: "mail-vault",
+        ...(customHostname ? { customHostname } : {}),
       })
       .then((res) => {
         if (cancelled) return;
@@ -368,7 +530,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
       .catch((err: unknown) => {
         if (cancelled) return;
         setPreflight(null);
-        setPreflightError(err instanceof ApiClientError ? err.message : t("common.error"));
+        setPreflightError(err);
       })
       .finally(() => {
         if (!cancelled) setPreflightLoading(false);
@@ -377,12 +539,12 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
     return () => {
       cancelled = true;
     };
-  }, [step, selectedZoneId, effectiveAccountId, hasSavedManagedToken, ephemeralOnlyToken, preflightNonce, tr]);
+  }, [step, selectedZoneId, customHostname, effectiveAccountId, hasSavedManagedToken, ephemeralOnlyToken, preflightNonce, tr]);
 
   const cleanLocal =
     primaryLocal.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "") || "hello";
   const previewAddress = selectedZone ? `${cleanLocal}@${selectedZone.name}` : `${cleanLocal}@yourdomain.com`;
-  const previewNodeUrl = selectedZone ? `https://mail.${selectedZone.name}` : "https://mail.yourdomain.com";
+  const previewNodeUrl = customHostname ? `https://${customHostname}` : `https://${cleanSubdomain}.yourdomain.com`;
 
   const templateUrl = useMemo(() => {
     const candidate = guide.data?.templates?.[tokenScope]?.[tokenPreset];
@@ -390,6 +552,13 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
     if (isSafeHttpUrl(guide.data?.dashboardUrl)) return guide.data.dashboardUrl;
     return DEFAULT_CF_TOKENS_URL;
   }, [guide.data, tokenScope, tokenPreset]);
+
+  const fullTemplateUrl = useMemo(() => {
+    const candidate = guide.data?.templates?.[tokenScope]?.full ?? guide.data?.templates?.user?.full;
+    if (isSafeHttpUrl(candidate)) return candidate;
+    if (isSafeHttpUrl(guide.data?.dashboardUrl)) return guide.data.dashboardUrl;
+    return DEFAULT_CF_TOKENS_URL;
+  }, [guide.data, tokenScope]);
 
   const connectWithToken = useCallback(
     async (opts: { token: string; accountId?: string; mode: ByocStorageMode; autoAdvance: boolean }) => {
@@ -432,7 +601,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
         }
       } catch (err) {
         if (!mountedRef.current) return;
-        setError(err instanceof ApiClientError ? err.message : t("common.error"));
+        setError(err);
       } finally {
         if (mountedRef.current) setVerifying(false);
       }
@@ -454,13 +623,36 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
   async function handleAccountChange(nextAccountId: string) {
     setSelectedAccountId(nextAccountId);
     setError(null);
+    if (!nextAccountId) return;
     if (trimmedToken.length >= 20) {
       await connectWithToken({
         token: trimmedToken,
-        accountId: nextAccountId || undefined,
+        accountId: nextAccountId,
         mode: storageMode,
         autoAdvance: false,
       });
+      return;
+    }
+    if (activeSummary?.hasStoredToken) {
+      setVerifying(true);
+      try {
+        const updated = await api.cloudflareSelectAccount(nextAccountId);
+        if (!mountedRef.current) return;
+        setVerifiedSummary(updated);
+        setAddedZones([]);
+        setCreatedZone(null);
+        const firstActive =
+          updated.zones.find((z) => z.status === "active" && z.type === "full") ??
+          updated.zones.find((z) => z.status === "active") ??
+          updated.zones[0];
+        setSelectedZoneId(firstActive?.id ?? "");
+        session.reload();
+      } catch (err) {
+        if (!mountedRef.current) return;
+        setError(err);
+      } finally {
+        if (mountedRef.current) setVerifying(false);
+      }
     }
   }
 
@@ -508,6 +700,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
     if (!cleanDomain || !cleanDomain.includes(".")) return;
     setCreatingZone(true);
     setZoneActionMsg(null);
+    setZoneActionErrObj(null);
     setError(null);
     try {
       const created = await api.cloudflareCreateZone({
@@ -536,10 +729,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
       });
     } catch (err) {
       if (!mountedRef.current) return;
-      setZoneActionMsg({
-        tone: "error",
-        text: err instanceof ApiClientError ? err.message : t("common.error"),
-      });
+      setZoneActionErrObj(err);
     } finally {
       if (mountedRef.current) setCreatingZone(false);
     }
@@ -622,8 +812,15 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
   }
 
   const runDeploymentLoop = useCallback(
-    async (depId: string, tokenForRun: string | undefined, initialRetryIds: string[] = []) => {
+    async (
+      depId: string,
+      tokenForRun: string | undefined,
+      initialRetryIds: string[] = [],
+      overrides?: { allowTakeover?: boolean; allowCustomDomainTakeover?: boolean },
+    ) => {
       const retryQueue = [...initialRetryIds];
+      const useTakeover = overrides?.allowTakeover ?? allowTakeover;
+      const useCustomTakeover = overrides?.allowCustomDomainTakeover ?? allowCustomDomainTakeover;
       for (let i = 0; i < MAX_DEPLOY_LOOP; i += 1) {
         if (!mountedRef.current) return;
         const retryStepId = retryQueue.shift();
@@ -631,8 +828,8 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
 
         const stepRes = await api.cloudflareRunDeploymentStep(depId, {
           ...(tokenForRun ? { apiToken: tokenForRun } : {}),
-          allowTakeover,
-          allowCustomDomainTakeover,
+          allowTakeover: useTakeover,
+          allowCustomDomainTakeover: useCustomTakeover,
           ...(retryStepId ? { retryStepId } : {}),
         });
         if (!mountedRef.current) return;
@@ -661,8 +858,13 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             accountId: stepRes.cfAccountId,
             status: stepRes.status,
             durationMs: Math.max(0, Date.now() - deployStartedAtRef.current),
-            domain: selectedZone?.name ?? null,
-            primaryAlias: selectedZone ? `${cleanLocal}@${selectedZone.name}` : null,
+            domain: selectedZone?.name ?? (typeof stepRes.resources?.domain === "string" ? stepRes.resources.domain : null),
+            primaryAlias:
+              typeof stepRes.resources?.primaryAlias === "string"
+                ? stepRes.resources.primaryAlias
+                : selectedZone
+                  ? `${cleanLocal}@${selectedZone.name}`
+                  : null,
             mailboxUrl: typeof stepRes.resources?.mailboxUrl === "string" ? stepRes.resources.mailboxUrl : null,
             workersDevUrl:
               typeof stepRes.resources?.workersDevUrl === "string" ? stepRes.resources.workersDevUrl : null,
@@ -678,6 +880,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             setOneTimeAccessKey(finalKey);
           }
 
+          setResumableBanner(null);
           setResult(finalResult);
           if (finalResult.storageMode === "MANAGED") {
             setApiToken("");
@@ -710,12 +913,16 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
     clearProbeTimer();
     setError(null);
     setResult(null);
+    setResumableBanner(null);
     setDeploymentId(null);
     setDeploymentSteps([]);
     setCurrentStepId(null);
     setRetryingStepId(null);
+    setInlineTokenStepId(null);
+    setInlineTokenInput("");
     setOneTimeAccessKey(null);
     setShowAccessKey(false);
+    setStep4Deliverability(null);
     setProbe(null);
     setProbeError(null);
     setProbePolling(false);
@@ -738,10 +945,12 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
         storageMode,
         workerName: "mail-vault",
         attachCustomDomain: true,
+        ...(customHostname ? { customHostname } : {}),
         allowTakeover,
         allowCustomDomainTakeover,
         sendTestEmail: true,
         resumable: true,
+        lang: activeLang === "vi" ? "vi" : "en",
       });
       if (!mountedRef.current) return;
 
@@ -764,7 +973,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
       await runDeploymentLoop(init.deploymentId, tokenForRun);
     } catch (err) {
       if (!mountedRef.current) return;
-      setError(err instanceof ApiClientError ? err.message : t("common.error"));
+      setError(err);
     } finally {
       if (mountedRef.current) {
         setDeploying(false);
@@ -773,9 +982,13 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
     }
   }
 
-  async function handleRetrySteps(stepIds: string[]) {
+  async function handleRetrySteps(
+    stepIds: string[],
+    opts?: { allowTakeover?: boolean; allowCustomDomainTakeover?: boolean; tokenOverride?: string },
+  ) {
     if (!deploymentId || deploying || stepIds.length === 0) return;
-    if (!hasSavedManagedToken && !ephemeralOnlyToken) {
+    const tokenForRetry = opts?.tokenOverride ?? ephemeralOnlyToken;
+    if (!hasSavedManagedToken && !tokenForRetry) {
       setError(
         tr(
           "Your Zero-Retention token is not stored. Return to Step 1 and paste it again to retry.",
@@ -784,14 +997,75 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
       );
       return;
     }
+    if (opts?.allowTakeover) setAllowTakeover(true);
+    if (opts?.allowCustomDomainTakeover) setAllowCustomDomainTakeover(true);
     setError(null);
     setStep(3);
     setDeploying(true);
     try {
-      await runDeploymentLoop(deploymentId, ephemeralOnlyToken, stepIds);
+      await runDeploymentLoop(deploymentId, tokenForRetry, stepIds, {
+        ...(opts?.allowTakeover ? { allowTakeover: true } : {}),
+        ...(opts?.allowCustomDomainTakeover ? { allowCustomDomainTakeover: true } : {}),
+      });
     } catch (err) {
       if (!mountedRef.current) return;
-      setError(err instanceof ApiClientError ? err.message : t("common.error"));
+      setError(err);
+    } finally {
+      if (mountedRef.current) {
+        setDeploying(false);
+        setRetryingStepId(null);
+      }
+    }
+  }
+
+  async function handleResumeActiveDeployment() {
+    if (!resumableBanner || deploying) return;
+    setError(null);
+    setDeploymentId(resumableBanner.id);
+    setDeploymentSteps(resumableBanner.steps);
+    const foundKey = extractAccessKey(null, resumableBanner.resources);
+    if (foundKey) setOneTimeAccessKey(foundKey);
+    const badIds = resumableBanner.steps.filter((s) => isStepBad(s.status)).map((s) => s.id);
+    setStep(3);
+    setDeploying(true);
+    deployStartedAtRef.current = Date.now();
+    try {
+      await runDeploymentLoop(resumableBanner.id, ephemeralOnlyToken, badIds);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setError(err);
+    } finally {
+      if (mountedRef.current) {
+        setDeploying(false);
+        setRetryingStepId(null);
+      }
+    }
+  }
+
+  async function handleInlineTokenRetry(stepId: string) {
+    const freshTok = inlineTokenInput.trim();
+    if (freshTok.length < 20 || !deploymentId || deploying) return;
+    setError(null);
+    setDeploying(true);
+    try {
+      if (storageMode === "MANAGED") {
+        const updated = await api.cloudflareConnect({
+          apiToken: freshTok,
+          ...(effectiveAccountId ? { accountId: effectiveAccountId } : {}),
+          storageMode: "MANAGED",
+        });
+        if (!mountedRef.current) return;
+        setVerifiedSummary(updated);
+        session.reload();
+      } else {
+        setApiToken(freshTok);
+      }
+      setInlineTokenStepId(null);
+      setInlineTokenInput("");
+      await runDeploymentLoop(deploymentId, storageMode === "EPHEMERAL" ? freshTok : undefined, [stepId]);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setError(err);
     } finally {
       if (mountedRef.current) {
         setDeploying(false);
@@ -852,8 +1126,9 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
     setProbeError(null);
     setProbeTimedOut(false);
     setProbe(null);
+    const cleanupFlag = probeAutoCleanup;
     try {
-      const started = await api.cloudflareSendProbe(target);
+      const started = await api.cloudflareSendProbe({ to: target, mode: "bidirectional" });
       if (!mountedRef.current) return;
       setProbe(started);
       if (started.arrived || !started.sent || !started.probeId) {
@@ -880,7 +1155,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
         if (probeInFlightRef.current) return;
         probeInFlightRef.current = true;
         api
-          .cloudflareCheckProbe(probeId)
+          .cloudflareCheckProbe(probeId, { cleanup: cleanupFlag })
           .then((checked) => {
             if (!mountedRef.current) return;
             setProbe(checked);
@@ -948,9 +1223,103 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
   const canContinueStored =
     showStoredBanner && missingRequiredNames.length === 0 && !switchingManagedToEphemeral;
 
+  const liveTlsStatus =
+    step4Deliverability?.tlsStatus ??
+    (typeof result?.resources?.tlsStatus === "string" ? result.resources.tlsStatus : null) ??
+    activeSummary?.domains?.find((d) => d.name === result?.domain)?.tlsStatus ??
+    "UNCONFIGURED";
+  const tlsBadge = tlsPillTone(liveTlsStatus);
+
+  const topoNodes: Array<{ id: string; label: string; done: boolean; active: boolean }> = [
+    {
+      id: "domain",
+      label: selectedZone?.name ?? result?.domain ?? t("onboard.topoDomain"),
+      done: step > 2 || (step === 2 && Boolean(selectedZone)),
+      active: step === 1 || step === 2,
+    },
+    {
+      id: "routing",
+      label: t("onboard.topoRouting"),
+      done:
+        (step === 4 && !isPartial) ||
+        visibleSteps.some((s) => /routing|mx|catch/i.test(s.id) && isStepDone(s.status)),
+      active: step === 3 || (step === 2 && Boolean(preflight?.routingEnabled)),
+    },
+    {
+      id: "worker",
+      label: t("onboard.topoWorker"),
+      done:
+        (step === 4 && !isPartial) ||
+        visibleSteps.some((s) => /worker|deploy|domain/i.test(s.id) && isStepDone(s.status)),
+      active: step === 3,
+    },
+    {
+      id: "storage",
+      label: t("onboard.topoStorage"),
+      done:
+        (step === 4 && !isPartial) ||
+        Boolean(result?.d1DatabaseId) ||
+        visibleSteps.some((s) => /d1|r2|schema/i.test(s.id) && isStepDone(s.status)),
+      active: step === 3,
+    },
+  ];
+
   return (
     <div className="wizard-page">
       <div className="wizard-shell fade-in">
+        {/* Live Architecture Topology Banner */}
+        <div className="wizard-topo" role="region" aria-label={t("onboard.topoLabel")}>
+          {topoNodes.map((node, idx) => (
+            <div key={node.id} className="row" style={{ gap: 8 }}>
+              <span
+                className={`wizard-topo-node${node.done ? " is-done" : node.active ? " is-active" : ""}`}
+              >
+                <span className="wizard-topo-dot" aria-hidden="true" />
+                <span>{node.label}</span>
+              </span>
+              {idx < topoNodes.length - 1 ? (
+                <span className="wizard-topo-arrow" aria-hidden="true">→</span>
+              ) : null}
+            </div>
+          ))}
+        </div>
+
+        {/* Resumable deployment banner after F5/reload */}
+        {resumableBanner && !deploying && step !== 4 ? (
+          <div
+            className="banner warn"
+            role="status"
+            style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}
+          >
+            <div className="stack" style={{ gap: 2 }}>
+              <b>
+                {t("onboard.resumeBannerTitle", {
+                  domain: resumableBanner.domain ?? "Cloudflare BYOC",
+                })}
+              </b>
+              <span style={{ fontSize: 13 }}>
+                {t("onboard.resumeBannerDesc", { status: resumableBanner.status })}
+              </span>
+            </div>
+            <div className="row wrap" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="primary small"
+                onClick={() => void handleResumeActiveDeployment()}
+              >
+                {t("onboard.resumeBtn")}
+              </button>
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => setResumableBanner(null)}
+              >
+                {t("onboard.dismissResumeBtn")}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {/* 4-Step Visual Progress Rail */}
         <nav className="wizard-rail" aria-label={t("onboard.stepsLabel")}>
           {railSteps.map((rs) => {
@@ -1219,6 +1588,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                     {showToken ? <IconEyeOff size={18} /> : <IconEye size={18} />}
                   </button>
                 </div>
+                <span className="field-hint">{t("onboard.tokenAutoDetectHint")}</span>
               </div>
 
               {/* 2 Selectable Security Mode Cards */}
@@ -1319,7 +1689,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                 </div>
               ) : null}
 
-              {error ? <ErrorBanner message={error} /> : null}
+              {error ? <EntitlementErrorBanner error={error} /> : null}
 
               <div className="wizard-actions">
                 <Link to="/console/byoc" className="btn ghost">
@@ -1489,6 +1859,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               </div>
             ) : null}
 
+            {zoneActionErrObj ? <EntitlementErrorBanner error={zoneActionErrObj} /> : null}
             {zoneActionMsg ? (
               <div
                 className={`banner ${zoneActionMsg.tone}`}
@@ -1545,7 +1916,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                   <Loading label={tr("Inspecting existing DNS records...", "Đang kiểm tra bản ghi DNS hiện có...")} />
                 ) : preflightError ? (
                   <div className="stack" style={{ gap: 8 }}>
-                    <ErrorBanner message={preflightError} />
+                    <EntitlementErrorBanner error={preflightError} />
                     <div>
                       <button
                         type="button"
@@ -1772,6 +2143,64 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               </div>
             </div>
 
+            {/* Custom Hostname Selector */}
+            <div className="field">
+              <label htmlFor="wizard-custom-sub" style={{ fontWeight: 650, fontSize: 14 }}>
+                {t("onboard.customHostLabel")}
+              </label>
+              <div className="row wrap" style={{ gap: 8, marginBottom: 6 }}>
+                <div className="seg" role="group" aria-label={t("onboard.customHostLabel")}>
+                  <button
+                    type="button"
+                    className={customSubPreset === "mail" ? "active" : ""}
+                    aria-pressed={customSubPreset === "mail"}
+                    onClick={() => {
+                      setCustomSubPreset("mail");
+                      setCustomSubInput("mail");
+                    }}
+                  >
+                    mail.
+                  </button>
+                  <button
+                    type="button"
+                    className={customSubPreset === "webmail" ? "active" : ""}
+                    aria-pressed={customSubPreset === "webmail"}
+                    onClick={() => {
+                      setCustomSubPreset("webmail");
+                      setCustomSubInput("webmail");
+                    }}
+                  >
+                    webmail.
+                  </button>
+                  <button
+                    type="button"
+                    className={customSubPreset === "custom" ? "active" : ""}
+                    aria-pressed={customSubPreset === "custom"}
+                    onClick={() => setCustomSubPreset("custom")}
+                  >
+                    {t("onboard.customHostCustom")}
+                  </button>
+                </div>
+              </div>
+              {customSubPreset === "custom" ? (
+                <div className="prefix-input-group">
+                  <input
+                    id="wizard-custom-sub"
+                    type="text"
+                    placeholder="mail"
+                    value={customSubInput}
+                    onChange={(e) => setCustomSubInput(e.target.value)}
+                  />
+                  <span className="prefix-input-suffix">
+                    .{selectedZone?.name ?? "domain.com"}
+                  </span>
+                </div>
+              ) : null}
+              <span className="field-hint">
+                {t("onboard.customHostHint", { domain: selectedZone?.name ?? "yourdomain.com" })}
+              </span>
+            </div>
+
             {/* Live Preview Summary Card */}
             <div className="card-subtle stack" style={{ gap: 8 }}>
               <div className="row spread wrap" style={{ gap: 8 }}>
@@ -1786,7 +2215,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               </div>
             </div>
 
-            {error ? <ErrorBanner message={error} /> : null}
+            {error ? <EntitlementErrorBanner error={error} /> : null}
 
             <div className="wizard-actions">
               <button type="button" className="ghost" onClick={() => setStep(1)}>
@@ -1817,7 +2246,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               <p>{t("onboard.step3Sub")}</p>
             </div>
 
-            {error ? <ErrorBanner message={error} /> : null}
+            {error ? <EntitlementErrorBanner error={error} /> : null}
 
             {deploying && visibleSteps.length === 0 ? (
               <Loading label={tr("Creating deployment...", "Đang khởi tạo tiến trình triển khai...")} />
@@ -1826,6 +2255,8 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                 {visibleSteps.map((st, idx) => {
                   const done = isStepDone(st.status);
                   const bad = isStepBad(st.status);
+                  const needsPermFix = bad && isMissingPermStep(st);
+                  const needsTakeoverFix = bad && isTakeoverStep(st);
                   const running =
                     st.status === "running" ||
                     (deploying && (currentStepId === st.id || retryingStepId === st.id) && st.status === "pending");
@@ -1833,37 +2264,132 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                     <li
                       key={st.id}
                       className={`pipeline-item${done ? " is-done" : running ? " is-running" : ""}`}
+                      style={{ flexDirection: "column", alignItems: "stretch" }}
                     >
-                      <div className="row" style={{ gap: 10, minWidth: 0, alignItems: "flex-start" }}>
-                        <span className="wizard-rail-num" style={{ width: 24, height: 24, marginTop: 1 }}>
-                          {done ? "✓" : bad ? "!" : idx + 1}
-                        </span>
-                        <div className="stack" style={{ gap: 2, minWidth: 0 }}>
-                          <b style={{ fontSize: 13.5 }}>{st.label}</b>
-                          {st.detail ? (
-                            <span className="muted" style={{ fontSize: 12.5, wordBreak: "break-word" }}>
-                              {st.detail}
-                            </span>
+                      <div className="row spread wrap" style={{ gap: 12 }}>
+                        <div className="row" style={{ gap: 10, minWidth: 0, alignItems: "flex-start", flex: 1 }}>
+                          <span className="wizard-rail-num" style={{ width: 24, height: 24, marginTop: 1 }}>
+                            {done ? "✓" : bad ? "!" : idx + 1}
+                          </span>
+                          <div className="stack" style={{ gap: 2, minWidth: 0 }}>
+                            <b style={{ fontSize: 13.5 }}>{st.label}</b>
+                            {st.detail ? (
+                              <span className="muted" style={{ fontSize: 12.5, wordBreak: "break-word" }}>
+                                {st.detail}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="row wrap" style={{ gap: 6, flexShrink: 0 }}>
+                          <span className={`pill ${stepPillClass(st.status)}`}>{st.status}</span>
+                          {!deploying && bad && deploymentId ? (
+                            <button
+                              type="button"
+                              className="small"
+                              onClick={() => void handleRetrySteps([st.id])}
+                            >
+                              {tr("Retry step", "Thử lại bước")}
+                            </button>
                           ) : null}
                         </div>
                       </div>
-                      <div className="row wrap" style={{ gap: 6, flexShrink: 0 }}>
-                        <span className={`pill ${stepPillClass(st.status)}`}>{st.status}</span>
-                        {!deploying && bad && deploymentId ? (
+
+                      {!deploying && bad && deploymentId && (needsPermFix || needsTakeoverFix) ? (
+                        <div className="pipeline-remediate">
+                          {needsPermFix ? (
+                            <>
+                              <a
+                                href={fullTemplateUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn tonal small"
+                              >
+                                {t("onboard.fixPermOpenTemplate")} ↗
+                              </a>
+                              <button
+                                type="button"
+                                className="small primary"
+                                onClick={() =>
+                                  setInlineTokenStepId((cur) => (cur === st.id ? null : st.id))
+                                }
+                              >
+                                {t("onboard.fixPermUpdateRetry")}
+                              </button>
+                            </>
+                          ) : null}
+                          {needsTakeoverFix ? (
+                            <button
+                              type="button"
+                              className="small primary"
+                              onClick={() =>
+                                void handleRetrySteps([st.id], {
+                                  allowTakeover: true,
+                                  allowCustomDomainTakeover: true,
+                                })
+                              }
+                            >
+                              {st.remediation?.label || t("onboard.fixTakeoverRetry")}
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      {!deploying && inlineTokenStepId === st.id ? (
+                        <div className="row wrap" style={{ gap: 8, marginTop: 8 }}>
+                          <input
+                            type="password"
+                            autoComplete="off"
+                            aria-label={t("byoc.tokenLabel")}
+                            placeholder={t("onboard.tokenPlaceholder")}
+                            value={inlineTokenInput}
+                            onChange={(e) => setInlineTokenInput(e.target.value)}
+                            style={{ flex: "1 1 240px" }}
+                          />
                           <button
                             type="button"
-                            className="small"
-                            onClick={() => void handleRetrySteps([st.id])}
+                            className="primary small"
+                            disabled={inlineTokenInput.trim().length < 20}
+                            onClick={() => void handleInlineTokenRetry(st.id)}
                           >
-                            {tr("Retry step", "Thử lại bước")}
+                            {t("onboard.fixPermUpdateRetry")}
                           </button>
-                        ) : null}
-                      </div>
+                        </div>
+                      ) : null}
                     </li>
                   );
                 })}
               </ul>
             )}
+
+            {effectiveAccessKey && !deploying ? (
+              <div className="card-subtle stack" style={{ gap: 8 }}>
+                <div className="row" style={{ gap: 8 }}>
+                  <IconKey size={16} />
+                  <b style={{ fontSize: 13.5 }}>{t("byoc.accessKeyTitle")}</b>
+                </div>
+                <div className="row wrap" style={{ gap: 8 }}>
+                  <div className="pw-wrap" style={{ flex: "1 1 240px" }}>
+                    <input
+                      type={showAccessKey ? "text" : "password"}
+                      readOnly
+                      className="mono"
+                      aria-label={t("byoc.accessKeyTitle")}
+                      value={effectiveAccessKey}
+                    />
+                    <button
+                      type="button"
+                      className="pw-toggle"
+                      aria-label={showAccessKey ? t("auth.hidePassword") : t("auth.showPassword")}
+                      aria-pressed={showAccessKey}
+                      onClick={() => setShowAccessKey((v) => !v)}
+                    >
+                      {showAccessKey ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                    </button>
+                  </div>
+                  <CopyButton text={effectiveAccessKey} />
+                </div>
+              </div>
+            ) : null}
 
             {!deploying ? (
               <div className="wizard-actions">
@@ -1962,9 +2488,28 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               </div>
             ) : null}
 
-            {/* Custom domain & workers.dev fallback URLs */}
+            {/* Custom domain & workers.dev fallback URLs + live TLS badge */}
             {result.mailboxUrl || result.workersDevUrl ? (
               <div className="card-subtle stack" style={{ gap: 10 }}>
+                <div className="row spread wrap" style={{ gap: 8 }}>
+                  <span className="row wrap" style={{ gap: 8 }}>
+                    <span className="faint" style={{ fontSize: 12.5 }}>
+                      {t("onboard.tlsStatusLabel")}:
+                    </span>
+                    <span className={`pill ${tlsBadge.cls}`}>{t(tlsBadge.key)}</span>
+                  </span>
+                  {resultZoneId && effectiveStorageMode !== "EPHEMERAL" ? (
+                    <button
+                      type="button"
+                      className="ghost small"
+                      disabled={step4TlsLoading}
+                      onClick={() => void refreshStep4Tls(resultZoneId)}
+                    >
+                      <IconRefresh size={13} />
+                      <span>{step4TlsLoading ? t("common.working") : t("common.refresh")}</span>
+                    </button>
+                  ) : null}
+                </div>
                 {result.mailboxUrl ? (
                   <div className="row spread wrap" style={{ gap: 8 }}>
                     <div className="stack" style={{ gap: 2, minWidth: 0 }}>
@@ -2100,7 +2645,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               </Link>
             </div>
 
-            {/* Live test email probe (hidden in EPHEMERAL mode) */}
+            {/* Live bidirectional test email probe (hidden in EPHEMERAL mode) */}
             {effectiveStorageMode !== "EPHEMERAL" && result.primaryAlias ? (
               <div className="card-subtle stack" style={{ gap: 10 }}>
                 <div className="row spread wrap" style={{ gap: 8 }}>
@@ -2109,10 +2654,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                       {tr("Verify live delivery", "Xác minh nhận email trực tiếp")}
                     </b>
                     <span className="muted" style={{ fontSize: 12.5 }}>
-                      {tr(
-                        `Send a probe message to ${result.primaryAlias} and confirm it lands in your Cloudflare D1 database.`,
-                        `Gửi một email kiểm tra tới ${result.primaryAlias} và xác nhận email đã vào cơ sở dữ liệu Cloudflare D1 của bạn.`,
-                      )}
+                      {t("onboard.probeBidirectionalDesc", { address: result.primaryAlias })}
                     </span>
                   </div>
                   <button
@@ -2127,10 +2669,20 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                         ? tr("Sending...", "Đang gửi...")
                         : probePolling
                           ? tr("Waiting for arrival...", "Đang chờ email đến...")
-                          : tr("Send & verify live test email", "Gửi và xác minh email thử")}
+                          : t("deliverability.probeBtn")}
                     </span>
                   </button>
                 </div>
+
+                <label className="row" style={{ gap: 8, fontSize: 12.5, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={probeAutoCleanup}
+                    onChange={(e) => setProbeAutoCleanup(e.target.checked)}
+                    style={{ width: "auto", minHeight: 0 }}
+                  />
+                  <span className="muted">{t("onboard.probeAutoCleanup")}</span>
+                </label>
 
                 {probePolling ? (
                   <Loading
@@ -2141,11 +2693,40 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                   />
                 ) : null}
                 {probe?.arrived ? (
-                  <div className="banner ok" role="status">
-                    {tr(
-                      `Verified: test email arrived in your D1 inbox (${probe.to}).`,
-                      `Đã xác minh: email thử đã tới hộp thư D1 của bạn (${probe.to}).`,
-                    )}
+                  <div className="banner ok stack" role="status" style={{ alignItems: "stretch", gap: 8 }}>
+                    <div className="row spread wrap" style={{ gap: 8 }}>
+                      <b>
+                        {probe.latencyMs != null
+                          ? t("onboard.probeVerifiedLatency", { ms: probe.latencyMs, to: probe.to })
+                          : tr(
+                              `Verified: test email arrived in your D1 inbox (${probe.to}).`,
+                              `Đã xác minh: email thử đã tới hộp thư D1 của bạn (${probe.to}).`,
+                            )}
+                      </b>
+                      {probe.authVerdict ? (
+                        <span className={`pill ${authPillTone(probe.authVerdict)}`}>
+                          {probe.authVerdict}
+                        </span>
+                      ) : null}
+                    </div>
+                    {probe.authResults ? (
+                      <div className="row wrap" style={{ gap: 6 }}>
+                        <span className={`pill ${authPillTone(probe.authResults.spf)}`}>
+                          SPF: {probe.authResults.spf}
+                        </span>
+                        <span className={`pill ${authPillTone(probe.authResults.dkim)}`}>
+                          DKIM: {probe.authResults.dkim}
+                        </span>
+                        <span className={`pill ${authPillTone(probe.authResults.dmarc)}`}>
+                          DMARC: {probe.authResults.dmarc}
+                        </span>
+                      </div>
+                    ) : null}
+                    {probe.cleanedUp ? (
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        {t("onboard.probeCleanedUp")}
+                      </span>
+                    ) : null}
                   </div>
                 ) : probeTimedOut ? (
                   <div className="banner warn" role="status">

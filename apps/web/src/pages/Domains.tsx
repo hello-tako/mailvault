@@ -8,6 +8,7 @@ import { t } from "../lib/i18n";
 import { SetupWizard } from "../components/domains/SetupWizard";
 import {
   ConfirmDialog,
+  DomainBadge,
   EmptyState,
   ErrorBanner,
   Menu,
@@ -25,7 +26,7 @@ import {
   type Bucket,
 } from "../lib/domains";
 import { AuthPolicy, ConflictType, MailStatus, PreflightClassification } from "@mailvault/shared/constants";
-import type { Domain, PreflightResult, ProvisionOutcome } from "@mailvault/shared";
+import type { Domain, OwnerDomainHealResult, PreflightResult, ProvisionOutcome } from "@mailvault/shared";
 
 const CLASS_PILL: Record<string, { cls: string; key: string }> = {
   [PreflightClassification.ReadyToProvision]: { cls: "ready", key: "cls.readyToProvision" },
@@ -121,6 +122,86 @@ function Receipt({ o, d }: { o: ProvisionOutcome; d: Domain }) {
   );
 }
 
+function DeliverabilityDetail({
+  deliv,
+  healing,
+  onHeal,
+}: {
+  deliv: OwnerDomainHealResult["deliverability"];
+  healing: boolean;
+  onHeal: () => void;
+}) {
+  const scoreClass =
+    deliv.score >= 85 ? "is-ok" : deliv.score >= 60 ? "is-warn" : "is-danger";
+  return (
+    <div className="card-subtle stack" style={{ gap: 10 }}>
+      <div className="row spread wrap" style={{ gap: 10 }}>
+        <div className="deliv-head">
+          <div className={`deliv-score ${scoreClass}`}>{deliv.score}</div>
+          <div className="stack" style={{ gap: 4 }}>
+            <div className="row wrap" style={{ gap: 6 }}>
+              <b>{t("deliverability.title")}</b>
+              <span className="pill accent">
+                {t("deliverability.gradeLabel", { grade: deliv.grade })}
+              </span>
+              <span className={`pill ${deliv.spfLookups > 10 ? "error" : "neutral"}`}>
+                {t("deliverability.checkSpfLookups", { n: deliv.spfLookups })}
+              </span>
+            </div>
+            <span className="faint" style={{ fontSize: 12.5 }}>
+              {deliv.sendingIdentity}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="primary small"
+          disabled={healing}
+          onClick={onHeal}
+        >
+          {healing ? t("deliverability.healing") : t("deliverability.healFullBtn")}
+        </button>
+      </div>
+
+      <div className="deliv-checks">
+        {deliv.checks.map((chk) => (
+          <div key={chk.id} className="deliv-check">
+            <span
+              className={`pill ${
+                chk.status === "pass"
+                  ? "ready"
+                  : chk.status === "fail"
+                    ? "error"
+                    : chk.status === "warn"
+                      ? "conflict"
+                      : "neutral"
+              }`}
+            >
+              {chk.label}
+            </span>
+            <span className="faint" style={{ fontSize: 12.5 }}>
+              {chk.summary}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {deliv.recommendations.length > 0 ? (
+        <div className="stack" style={{ gap: 3 }}>
+          <span className="faint" style={{ fontSize: 12, fontWeight: 600 }}>
+            {t("deliverability.recommendations")}
+          </span>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }} className="muted">
+            {deliv.recommendations.map((rec, idx) => (
+              <li key={idx}>{rec}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function Domains() {
   const { data, error, loading, reload } = useAsync(() => api.listDomains(), []);
   const domains = useMemo(() => data?.items ?? [], [data]);
@@ -128,6 +209,11 @@ export function Domains() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [preflights, setPreflights] = useState<Record<string, PreflightResult>>({});
   const [outcomes, setOutcomes] = useState<Record<string, ProvisionOutcome>>({});
+  const [deliverabilities, setDeliverabilities] = useState<
+    Record<string, OwnerDomainHealResult["deliverability"]>
+  >({});
+  const [healingZoneId, setHealingZoneId] = useState<string | null>(null);
+  const [diagnosingZoneId, setDiagnosingZoneId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState<Bucket | "all">("all");
   const [busy, setBusy] = useState(false);
@@ -366,6 +452,44 @@ export function Domains() {
     }
   }
 
+  async function runDiagnose(d: Domain) {
+    setDiagnosingZoneId(d.cloudflareZoneId);
+    setActionError(null);
+    try {
+      const deliv = await api.domainDeliverability(d.id);
+      setDeliverabilities((prev) => ({ ...prev, [d.cloudflareZoneId]: deliv }));
+      setExpanded((prev) => new Set(prev).add(d.cloudflareZoneId));
+    } catch (e) {
+      setActionError(e instanceof ApiClientError ? e.message : t("common.error"));
+    } finally {
+      setDiagnosingZoneId(null);
+    }
+  }
+
+  async function runHeal(d: Domain) {
+    setHealingZoneId(d.cloudflareZoneId);
+    setActionError(null);
+    setNotice(null);
+    try {
+      const r = await api.domainHeal(d.cloudflareZoneId);
+      setDeliverabilities((prev) => ({ ...prev, [d.cloudflareZoneId]: r.deliverability }));
+      setExpanded((prev) => new Set(prev).add(d.cloudflareZoneId));
+      setNotice(
+        r.repaired.length > 0
+          ? t("console.healedSummary", { domain: d.name, items: r.repaired.join(", ") })
+          : t("console.healedNoChanges", { domain: d.name }),
+      );
+      if (r.errors.length > 0) {
+        setActionError(r.errors.join("; "));
+      }
+      reload();
+    } catch (e) {
+      setActionError(e instanceof ApiClientError ? e.message : t("common.error"));
+    } finally {
+      setHealingZoneId(null);
+    }
+  }
+
   async function confirmRemove() {
     if (!removing) return;
     setBusy(true);
@@ -525,8 +649,9 @@ export function Domains() {
                 const zoneId = d.cloudflareZoneId;
                 const pf = preflights[zoneId];
                 const oc = outcomes[zoneId];
+                const deliv = deliverabilities[zoneId];
                 const open = expanded.has(zoneId);
-                const hasEvidence = !!pf?.conflict || !!oc;
+                const hasEvidence = !!pf?.conflict || !!oc || !!deliv;
                 return (
                   <Row
                     key={d.id}
@@ -544,15 +669,29 @@ export function Domains() {
                               onChange={() => toggle(zoneId)}
                               aria-label={t("dom.selectN", { name: d.name })}
                             />
+                            <DomainBadge name={d.name} accentColor={d.accentColor} size="sm" />
                             <span className="entity-name">{d.name}</span>
                           </div>
                           <StatusPill status={d.mailStatus} />
                         </div>
                         <div className="entity-facts">
                           <span>
-                            {d.zoneStatus} · {d.zoneType === "full" ? t("dom.full") : d.zoneType}
+                            {d.zoneStatus} / {d.zoneType === "full" ? t("dom.full") : d.zoneType}
                           </span>
                           {pf ? <ClassPill c={pf.classification} /> : null}
+                          {deliv ? (
+                            <span
+                              className={`pill ${
+                                deliv.score >= 85
+                                  ? "ready"
+                                  : deliv.score >= 60
+                                    ? "conflict"
+                                    : "error"
+                              }`}
+                            >
+                              {deliv.score}/100 ({deliv.grade})
+                            </span>
+                          ) : null}
                           {/* Sending is its own capability: a domain can receive and still
                               not be allowed to sign outbound mail. */}
                           <span
@@ -636,6 +775,16 @@ export function Domains() {
                                 ]
                               : []),
                             {
+                              label: t("deliverability.diagnoseBtn"),
+                              disabled: busy || diagnosingZoneId === zoneId,
+                              onSelect: () => void runDiagnose(d),
+                            },
+                            {
+                              label: t("deliverability.healFullBtn"),
+                              disabled: busy || healingZoneId === zoneId,
+                              onSelect: () => void runHeal(d),
+                            },
+                            {
                               label: t("wiz.open"),
                               onSelect: () => setSetupZone(d.cloudflareZoneId),
                             },
@@ -650,9 +799,16 @@ export function Domains() {
                       </>
                     }
                   >
-                    {open && (pf?.conflict || oc) ? (
+                    {open && (pf?.conflict || oc || deliv) ? (
                       <div className="entity-details">
                         <div className="stack">
+                          {deliv ? (
+                            <DeliverabilityDetail
+                              deliv={deliv}
+                              healing={healingZoneId === zoneId}
+                              onHeal={() => void runHeal(d)}
+                            />
+                          ) : null}
                           {pf?.conflict ? <ConflictDetail result={pf} /> : null}
                           {oc ? <Receipt o={oc} d={d} /> : null}
                         </div>
