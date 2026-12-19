@@ -2,7 +2,7 @@
 
 **19/12/2026 · Nhánh cục bộ `codex/mailvault-audit` · Gốc `505a45c`**
 
-**Đã phát hành nền tảng production, chưa mở bán rộng.** Ngày 19/12/2026, migration `0039` và Worker `3352113f-7328-4cff-8252-d404a8024414` đã lên production ở 100%. Không thay DNS, không chạy thanh toán hoặc gửi thư thật. [Đặc tả ban đầu](./MAILVAULT-SPEC.md) định nghĩa các ca ở mục 9. [Phương án ngoài Cloudflare](./PORTABILITY-PLAN.md) vẫn ở bước nghiên cứu.
+**Đã phát hành nền tảng production, chưa mở bán rộng.** Ngày 19/12/2026, migration `0039` và Worker `3de13ffa-7986-40cb-91dc-311e3e27ae72` đã lên production ở 100%. Không thay DNS, không chạy thanh toán hoặc gửi thư thật. [Đặc tả ban đầu](./MAILVAULT-SPEC.md) định nghĩa các ca ở mục 9. [Phương án ngoài Cloudflare](./PORTABILITY-PLAN.md) vẫn ở bước nghiên cứu.
 
 **Cập nhật sau deploy.** Ngày `2026-12-19T17:33:49Z`, Worker `48c74771-4fba-4920-a85c-dfd6ce7512bc` được deploy production từ nhánh `codex/mailvault-audit`. Không chạy migration, không thay DNS. Smoke test `/api/health` đạt trên `mail.tung.codes`, `mail.tungjp.store` và `mail.omnipos.tech`. `pnpm ops:verify` đạt 9/9.
 
@@ -10,9 +10,11 @@
 
 Chưa có staging Cloudflare/BYOC thật, thiết bị iOS/Android thật hoặc Dodo sandbox. Mobile đã kiểm chứng bằng Chromium emulation ở 320/390/412 px. SePay vẫn bị loại theo quyết định trước đó. Chưa gửi thư thật trong đợt phát hành.
 
+**Cập nhật sửa khoảng trắng ảnh.** Ngày `2026-12-19T18:54:10Z`, Worker `3de13ffa-7986-40cb-91dc-311e3e27ae72` được deploy production ở cả ba custom domain. Heuristic chiều cao iframe chỉ tính ảnh có nguồn được CSP cho phép, ảnh bị chặn hoặc thiếu `src` không còn tạo khoảng trống 140px. Vitest web `147/147`, mobile regression Chromium `1/1`, WebKit `1/1`, `pnpm ops:verify` `9/9` đạt.
+
 ## A. Đối chiếu môi trường
 
-- Wrangler dùng hồ sơ riêng `mailvault`. Bản trước `f283958b-fa66-4feb-ae6c-bd8cbed2d2e6` được lưu để quay lui. Bản production hiện tại là Worker `c2537ce2-39e9-42fa-867e-0cd489ef7b6b`, 100% traffic, triển khai lúc `2026-12-19T18:42:23Z`. D1 `mail-vault-db` đã ở 0039. [0039](../apps/worker/migrations/0039_commercial_reliability.sql) đã áp dụng.
+- Wrangler dùng hồ sơ riêng `mailvault`. Bản trước `c2537ce2-39e9-42fa-867e-0cd489ef7b6b` được lưu để quay lui. Bản production hiện tại là Worker `3de13ffa-7986-40cb-91dc-311e3e27ae72`, 100% traffic, triển khai lúc `2026-12-19T18:54:10Z`. D1 `mail-vault-db` đã ở 0039. [0039](../apps/worker/migrations/0039_commercial_reliability.sql) đã áp dụng.
 - Đối chiếu lại lúc 09:04 UTC thấy **4 hóa đơn Dodo PENDING trên 2 workspace**, tăng từ 3 ở lần kiểm tra đầu. Ba hóa đơn không có hạn. Cả hai workspace có ít nhất một hóa đơn thiếu hạn. Một workspace có nhiều hóa đơn chờ. Mỗi hóa đơn có mã tham chiếu. Có 0 dòng trong `byoc_domains`. Kết nối đời cũ có thể chỉ lưu miền chính.
 - Có binding DB, R2, Email, hàng đợi nhận và hẹn giờ, Durable Object, Vectorize, Analytics và Assets. Hai hàng đợi nhận và hẹn giờ có đầu ghi và đầu đọc. Hàng đợi sự kiện giao thư có đầu đọc, 3 đăng ký `email.sending` đang bật, mỗi đăng ký theo dõi sáu loại sự kiện. Chưa kiểm tra tỷ lệ giao hay số thư chờ.
 - Production có tên khóa mã hóa, API và webhook Dodo. Chưa xác định được hồ sơ sandbox. Chỉ đối chiếu tên binding, không đưa giá trị bí mật hoặc nội dung thư vào báo cáo. Chủ dự án loại SePay khỏi đợt này. Staging vô hiệu hóa SePay, kể cả khi tồn tại binding cũ.
@@ -115,7 +117,7 @@ FROM billing_invoices WHERE workspace_id=?1 AND status='PENDING';
 
 | Hạng mục | Kết quả ngày 19/12 |
 | --- | --- |
-| Web | 146/146 ca Vitest trong 24 tệp. Playwright 86/86, gồm các ca Chromium máy tính và giả lập điện thoại. Ca đổi miền kiểm tra cả sự biến mất của thư miền trước. Ca thu gọn đợi đúng chiều rộng 68 px sau hiệu ứng |
+| Web | 147/147 ca Vitest trong 24 tệp. Playwright 86/86, thêm mobile regression Chromium và WebKit 1/1 mỗi engine. Ca đổi miền kiểm tra cả sự biến mất của thư miền trước. Ca thu gọn đợi đúng chiều rộng 68 px sau hiệu ứng |
 | Worker | 736/736 ca Vitest trong 73 tệp |
 | D1 | 39 migration trên SQLite trống tạo 70 bảng thường, 1 bảng ảo FTS5 và 6 trigger, không tính sổ migration và bảng nội bộ. Kiểm tra toàn vẹn và khóa ngoại đạt. Khôi phục dữ liệu mẫu 0038 gồm 3 bí danh và một tệp R2 khớp từng byte trong 11,567 giây |
 | Biên dịch | TypeScript, ESLint, quy ước CSS, build web, đóng gói Worker dry-run và kiểm tra khoảng trắng đạt. Quét phụ thuộc production không báo lỗi đã biết. Các bước này không chứng minh không còn lỗi bảo mật |
