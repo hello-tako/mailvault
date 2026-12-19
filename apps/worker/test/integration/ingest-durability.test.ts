@@ -9,7 +9,7 @@ import {
   requestMessageDeletion,
 } from "../../src/db/deletions";
 import { listInboundStagingCleanup } from "../../src/db/ingest";
-import { getTestBindings, type TestBindings } from "./_mf";
+import { createTestBindings, getTestBindings, type TestBindings } from "./_mf";
 
 let bindings: TestBindings;
 let DB: D1Database;
@@ -1052,6 +1052,42 @@ describe("ingest durability on real Miniflare D1/R2", () => {
     } finally {
       await cleanup(first.job, first.keys);
       await cleanup(second.job, second.keys);
+    }
+  });
+
+  it("restores a staged message into isolated D1 and R2 and replays the same job twice", async () => {
+    const to = "restore@durability.example";
+    await seedAlias(to);
+    const {job,keys} = await stage(to);
+    const target = await createTestBindings();
+    try {
+      for (const table of ["domains","aliases","inbound_staging","inbound_staging_objects"]) {
+        const {results} = await DB.prepare(`SELECT * FROM ${table}`).all();
+        for (const row of results) {
+          const fields = Object.keys(row);
+          await target.db.prepare(`INSERT INTO ${table}(${fields.join(",")}) VALUES(${fields.map(()=>"?").join(",")})`)
+            .bind(...Object.values(row)).run();
+        }
+      }
+      expect(keys).toHaveLength(3);
+      for (const key of keys) {
+        const source = await BUCKET.get(key);
+        const restored = await target.bucket.put(key,await source!.arrayBuffer());
+        expect(restored?.etag).toEqual(source?.etag);
+        expect(restored?.size).toBe(source?.size);
+      }
+      expect((await commitIngest(job,target.db,target.bucket)).status).toBe("stored");
+      expect((await commitIngest(job,target.db,target.bucket)).status).toBe("duplicate");
+      expect(await target.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE ingest_status='COMMITTED'").first("n")).toBe(1);
+      expect(await target.db.prepare("SELECT COUNT(*) AS n FROM messages_fts").first("n")).toBe(1);
+      const key = await target.db.prepare("SELECT r2_key FROM attachments WHERE message_id=?").bind(job.messageId).first<string>("r2_key");
+      expect(await (await target.bucket.get(key!))!.text()).toBe("proof");
+      expect((await target.db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+      expect(await storedRow(job)).toBeNull();
+      expect(target.queue.sent).toHaveLength(0);
+    } finally {
+      await target.dispose();
+      await cleanup(job,keys);
     }
   });
 

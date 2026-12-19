@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import type { Env } from "../../src/env";
 import worker from "../../src/index";
 import { resolveAutoTriageAiConfig, resolveWorkspaceAiConfig, updateWorkspaceAiConfig } from "../../src/db/ai";
 import { getDashboardStats } from "../../src/db/dashboard";
-import { evaluateBudgetStatus, sweepExpiredAuthArtifacts } from "../../src/db/ops";
+import { evaluateOpsGuardrails, evaluateBudgetStatus, sweepExpiredAuthArtifacts } from "../../src/db/ops";
 import { createSaasSession, registerSaasAccount, verifySaasSessionToken } from "../../src/db/saas";
 import { newId, nowIso } from "../../src/lib/util";
 import { sha256Buffer, verifyBackupFile } from "../../../../scripts/ops/d1-restore-verify.mjs";
@@ -63,11 +63,11 @@ beforeEach(async () => {
 });
 
 describe("observability, ops status, caching & cost guardrails", () => {
-  it("attaches X-Request-Id, private no-store default, and public cache headers on static endpoints", async () => {
+  it("attaches X-Request-Id, private no-store default, and fresh billing limits", async () => {
     const plansRes = await worker.fetch(req("/api/billing/plans"), env, CTX);
     expect(plansRes.status).toBe(200);
     expect(plansRes.headers.get("X-Request-Id")).toMatch(/^req_[0-9a-f]{16}$/);
-    expect(plansRes.headers.get("Cache-Control")).toContain("public, max-age=300");
+    expect(plansRes.headers.get("Cache-Control")).toBe("no-store");
 
     const customIdRes = await worker.fetch(
       req("/api/health", { headers: { "x-request-id": "trace-custom-12345" } }),
@@ -86,8 +86,50 @@ describe("observability, ops status, caching & cost guardrails", () => {
     expect(body.checks.d1.status).toBe("ok");
     expect(body.checks.r2.status).toBe("ok");
     expect(body.costGuardrails.status).toBe("ok");
-    expect(body.delivery.last24h.deliveryRatePct).toBe(100);
+    expect(body.delivery.last24h.deliveryRatePct).toBeNull();
     expect(typeof body.readiness.encryptionKeyConfigured).toBe("boolean");
+  });
+
+  it("reports queue age and independently alerts on stalls, REVIEW and UNKNOWN with cooldown", async () => {
+    const kinds:string[] = [];
+    const mock = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      expect(String(url)).toBe("https://ops.invalid/alert");
+      kinds.push(JSON.parse(String(init?.body)).kind);
+      return Response.json({});
+    });
+    try {
+      const {workspace} = await registerSaasAccount(db,{email:"ops@corp.test",password:"TestPassword!1"});
+      const metrics = async () => ({backlogCount:1,backlogBytes:40,oldestMessageTimestamp:new Date(Date.now()-960_000)});
+      const testEnv = {...env, OPS_ALERT_WEBHOOK_URL:"https://ops.invalid/alert", DELIVERY_METRICS:{metrics}};
+      const status = await worker.fetch(req("/api/ops/status"),testEnv,CTX);
+      const data = await status.json<{backlog:{queues:{delivery:{oldestSeconds:number}}}}>();
+      expect(data.backlog.queues.delivery.oldestSeconds).toBeGreaterThanOrEqual(960);
+      await db.prepare("INSERT INTO billing_inbox(provider,event_id,state,received_at,retry_at) VALUES('dodo','test','REVIEW','2000-01-01','2000-01-01')").run();
+      await db.prepare(`INSERT INTO byoc_sends(workspace_id,operation_id,actor,payload_hash,state,created_at,updated_at,last_checked_at)
+        VALUES(?,'test','dummy','dummy','UNKNOWN','2000-01-01','2000-01-01',?)`).bind(workspace.id,nowIso()).run();
+      const tick = {cron:"*/5 * * * *",scheduledTime:Date.parse("2026-01-01T01:15:00Z")} as ScheduledController;
+      for (let i=0;i<2;i++) {
+        await worker.scheduled(tick,testEnv,CTX);
+        await evaluateOpsGuardrails(testEnv);
+      }
+      expect(kinds.sort()).toEqual(["billing-review","queue-backlog","send-unknown"]);
+    } finally {
+      mock.mockRestore();
+      await db.prepare("DELETE FROM billing_inbox WHERE event_id='test'").run();
+    }
+  });
+
+  it("measures mailbox p95 on the local fixture without any outbound requests",async()=>{
+    const samples:number[]=[];
+    for (let i=0; i<42; i++) {
+      const start=performance.now();
+      const response=await worker.fetch(req("/api/messages?limit=20"),env,CTX);
+      expect(response.status).toBe(200);
+      await response.arrayBuffer();
+      if (i>=2) samples.push(performance.now()-start);
+    }
+    samples.sort((a,b)=>a-b);
+    console.log("empty_local_mailbox_p95_ms",samples[Math.ceil(samples.length*0.95)-1]);
   });
 
   it("evaluates cost guardrail thresholds accurately", () => {

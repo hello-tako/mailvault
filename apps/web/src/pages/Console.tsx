@@ -2,12 +2,14 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { SAAS_PLAN_CATALOG, SAAS_PLAN_ORDER } from "@mailvault/shared/constants";
 import type {
   BillingInvoice,
+  BillingReviewItem,
   ByocDeliverabilityResult,
   ByocDomainSummary,
   ByocProbeResult,
   ByocProvisioningEventView,
   FleetNodeHealthResult,
   PlanEntitlements,
+  PlanRevisionInput,
   SaasSessionView,
   WorkspaceRole,
 } from "@mailvault/shared";
@@ -335,7 +337,7 @@ function ConsoleOverview({
                     <div className="ops-stat">
                       <span className="faint" style={{ fontSize: 12 }}>{t("ops.delivery24h")}</span>
                       <b style={{ fontSize: 18 }}>
-                        {opsData.delivery.last24h.deliveryRatePct}%
+                        {opsData.delivery.last24h.deliveryRatePct == null ? "—" : opsData.delivery.last24h.deliveryRatePct + "%"}
                       </b>
                       <span className="faint" style={{ fontSize: 12 }}>
                         {t("ops.bounceRate", { pct: opsData.delivery.last24h.bounceRatePct })} ({opsData.delivery.last24h.total})
@@ -344,7 +346,7 @@ function ConsoleOverview({
                     <div className="ops-stat">
                       <span className="faint" style={{ fontSize: 12 }}>{t("ops.delivery7d")}</span>
                       <b style={{ fontSize: 18 }}>
-                        {opsData.delivery.last7d.deliveryRatePct}%
+                        {opsData.delivery.last7d.deliveryRatePct == null ? "—" : opsData.delivery.last7d.deliveryRatePct + "%"}
                       </b>
                       <span className="faint" style={{ fontSize: 12 }}>
                         {t("ops.bounceRate", { pct: opsData.delivery.last7d.bounceRatePct })} ({opsData.delivery.last7d.total})
@@ -592,6 +594,7 @@ function ConsoleByoc({
   const [releaseNotes, setReleaseNotes] = useState("Sovereign BYOC Worker update");
   const [releaseSource, setReleaseSource] = useState("");
   const [releaseFileName, setReleaseFileName] = useState("");
+  const [rolloutStage,setRolloutStage]=useState<0|5|25|100|-1>(0);
   const [rolloutVer, setRolloutVer] = useState("");
   const [confirmLiveRollout, setConfirmLiveRollout] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -611,6 +614,18 @@ function ConsoleByoc({
     } finally {
       if (mountedRef.current) setDomainBusyKey(null);
     }
+  }
+
+  async function enableEvents(dom:ByocDomainSummary) {
+    setDomainBusyKey(`events:${dom.id}`);
+    setErrObj(null);
+    setNotice(null);
+    try {
+      await api.enableDeliveryEvents(dom.cfZoneId);
+      setNotice(lang()==="vi" ? "Đã kết nối sự kiện giao thư." : "Delivery events connected.");
+      domains.reload();
+    } catch(e) { setErrObj(e); }
+    finally { setDomainBusyKey(null); }
   }
 
   async function handleHealDomain(dom: ByocDomainSummary) {
@@ -828,11 +843,12 @@ function ConsoleByoc({
     try {
       const rel = await api.fleetPublishRelease({
         version: releaseVer.trim(),
-        channel: "stable",
+        channel: "canary",
         scriptSource: releaseSource,
         changelog: releaseNotes.trim() || undefined,
       });
       setRolloutVer(rel.version);
+      setRolloutStage(0);
       setReleaseSource("");
       setReleaseFileName("");
       setNotice(t("cloud.publishedOk", { version: rel.version }));
@@ -850,9 +866,11 @@ function ConsoleByoc({
     setBusy(true);
     setErrObj(null);
     try {
-      const out = await api.fleetRollout({ targetVersion, batchSize: 20, dryRun });
-      setNotice(
-        t("cloud.rolloutDone", {
+      const out = await api.fleetRollout({ targetVersion, batchSize: 20, dryRun, stage:rolloutStage });
+      setNotice(out.dryRun
+        ? (lang()==="vi" ? `Xem trước v${out.targetVersion} · ${out.candidates} Worker trong lô. Chưa triển khai.`
+          : `Preview v${out.targetVersion} · ${out.candidates} Workers in this batch. No changes made.`)
+        : t("cloud.rolloutDone", {
           version: out.targetVersion,
           upgraded: out.upgraded.length,
           failed: out.failed.length,
@@ -949,6 +967,7 @@ function ConsoleByoc({
                         <span className={`pill ${statusPillTone(dom.sendingStatus)}`}>
                           {t("console.colSending")}: {dom.sendingStatus}
                         </span>
+                        {dom.eventSubscriptionId && <span className="pill neutral">{lang()==="vi" ? "Đã đăng ký sự kiện" : "Events registered"}</span>}
                         {tlsStatus ? (
                           <span className={`pill ${statusPillTone(tlsStatus)}`}>
                             TLS: {tlsStatus}
@@ -962,6 +981,11 @@ function ConsoleByoc({
                       </div>
 
                       <div className="row wrap" style={{ gap: 6 }}>
+                        {session?.workspace?.role && session.workspace.role !== "member" && dom.sendingDomain &&
+                          <button type="button" className="small" disabled={rowBusy} onClick={()=>void enableEvents(dom)}>
+                            {dom.eventSubscriptionId ? (lang()==="vi" ? "Kiểm tra sự kiện" : "Check events")
+                              : (lang()==="vi" ? "Kết nối hàng đợi giao thư" : "Connect delivery queue")}
+                          </button>}
                         <button
                           type="button"
                           className="small"
@@ -1470,7 +1494,7 @@ function ConsoleByoc({
                 <select
                   aria-label={t("cloud.releaseVer")}
                   value={rolloutVer || fleet.data!.releases[0]!.version}
-                  onChange={(e) => setRolloutVer(e.target.value)}
+                  onChange={(e) => { setRolloutVer(e.target.value); setRolloutStage(0); }}
                   style={{ width: "auto", minWidth: 160 }}
                 >
                   {fleet.data!.releases.map((r) => (
@@ -1478,6 +1502,12 @@ function ConsoleByoc({
                       v{r.version} ({r.channel})
                     </option>
                   ))}
+                </select>
+                <select aria-label={lang()==="vi" ? "Đợt phát hành" : "Rollout stage"} value={rolloutStage}
+                  onChange={e=>setRolloutStage(Number(e.target.value) as typeof rolloutStage)}>
+                  <option value={0}>{lang()==="vi" ? "Nội bộ" : "Internal"}</option>
+                  {[5,25,100].map(n=><option key={n} value={n}>{n}%</option>)}
+                  <option value={-1}>{lang()==="vi" ? "Quay lui" : "Roll back"}</option>
                 </select>
                 <button type="button" className="small" disabled={busy} onClick={() => void runRollout(true)}>
                   {t("cloud.rolloutDryBtn")}
@@ -1521,9 +1551,17 @@ function ConsoleByoc({
       {confirmLiveRollout ? (
         <ConfirmDialog
           title={t("cloud.rolloutConfirmTitle")}
-          description={t("cloud.rolloutConfirmDesc", {
-            version: rolloutVer.trim() || fleet.data?.releases?.[0]?.version || "",
-          })}
+          description={<>
+            <strong>{rolloutStage===-1 ? (lang()==="vi" ? "Quay lui" : "Roll back")
+              : rolloutStage===0 ? (lang()==="vi" ? "Nội bộ" : "Internal") : `${rolloutStage}%`}</strong>
+            {" · "}{rolloutStage===-1
+              ? (lang()==="vi" ? `Khôi phục bản trước trên các Worker đã nâng lên v${rolloutVer || fleet.data?.releases?.[0]?.version}?`
+                : `Restore previous versions on Workers upgraded to v${rolloutVer || fleet.data?.releases?.[0]?.version}?`)
+              : t("cloud.rolloutConfirmDesc", {version: rolloutVer.trim() || fleet.data?.releases?.[0]?.version || ""})}
+            {rolloutStage===100 && <p>{lang()==="vi"
+              ? "Sau 24 giờ theo dõi đủ 100%, xác nhận lần nữa sẽ đặt phiên bản này làm mặc định."
+              : "Confirming again after 24 hours at 100% makes this version the default."}</p>}
+          </>}
           confirmLabel={t("cloud.rolloutConfirmBtn")}
           danger
           onClose={() => setConfirmLiveRollout(false)}
@@ -1535,6 +1573,142 @@ function ConsoleByoc({
       ) : null}
     </div>
   );
+}
+
+function PlanEditor({ plan, refresh }: { plan: PlanRevisionInput["plan"]; refresh: () => void }) {
+  const vi = lang() === "vi";
+  const history = useAsync(() => api.planHistory(plan), [plan]);
+  const [draft, setDraft] = useState<PlanRevisionInput | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const latest = history.data?.items[0];
+  const current = latest?.limits ?? SAAS_PLAN_CATALOG[plan];
+  const fields = {
+    seatsLimit: vi ? "Thành viên" : "Seats",
+    domainsLimit: vi ? "Tên miền" : "Domains",
+    aliasesLimit: vi ? "Bí danh" : "Aliases",
+    sendsPerDayLimit: vi ? "Thư mỗi ngày" : "Daily sends",
+    aiRequestsPerDay: vi ? "Lượt AI mỗi ngày" : "Daily AI requests",
+  };
+  const keys = Object.keys(fields) as (keyof typeof fields)[];
+  if (history.error) return <p role="alert">{history.error}</p>;
+  if (history.loading) return <p role="status">{t("common.working")}</p>;
+  return <form className="stack" key={latest?.version ?? "base"} onChange={() => setDraft(null)}
+    onSubmit={async event => {
+      event.preventDefault();
+      setError("");
+      if (!draft) {
+        const data = new FormData(event.currentTarget);
+        const limits = Object.fromEntries(keys.map(key => [key, Number(data.get(key))])) as PlanRevisionInput["limits"];
+        setDraft({ plan, limits, basedOn: latest?.version ?? null, reason: String(data.get("reason")) });
+        return;
+      }
+      setSaving(true);
+      try {
+        await api.publishPlan(draft);
+        setDraft(null);
+        history.reload();
+        refresh();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t("common.error"));
+      } finally {
+        setSaving(false);
+      }
+    }}>
+    <p>{vi ? "Chỉ áp dụng cho đơn mua mới. Giữ giá và quyền của thuê bao hiện tại." :
+      "New orders only. Existing subscriptions and prices stay unchanged."}</p>
+    <div className="usage-grid">
+      {keys.map(key => <label key={key}>{fields[key]}
+        <input required name={key} type="number" min={key.endsWith("Day") || key === "sendsPerDayLimit" ? 0 : 1}
+          defaultValue={current[key]} />
+      </label>)}
+    </div>
+    <label>{vi ? "Lý do thay đổi" : "Reason for change"}
+      <input required minLength={5} maxLength={240} name="reason" />
+    </label>
+    {draft && <ul aria-live="polite">{keys.filter(k => draft.limits[k] !== current[k]).map(k =>
+      <li key={k}>{fields[k]} · {current[k]} {vi ? "thành" : "to"} {draft.limits[k]}</li>)}</ul>}
+    {error && <p role="alert">{error}</p>}
+    <button type="submit" disabled={saving || !!draft && keys.every(k => draft.limits[k] === current[k])}>
+      {draft ? (vi ? "Công bố hạn mức" : "Publish limits") : (vi ? "Xem trước" : "Preview")}
+    </button>
+    {history.data?.items.map(r => <details key={r.version}>
+      <summary>{r.createdAt.slice(0, 10)} · {r.reason}</summary>
+      <p>{keys.map(k => `${fields[k]} ${r.limits[k]}`).join(" · ")}</p>
+    </details>)}
+  </form>;
+}
+
+function ReviewPanel() {
+  const vi = lang() === "vi";
+  const [after,setAfter] = useState(0);
+  const reviews = useAsync(() => api.billingReview(after),[after]);
+  const [busy,setBusy] = useState(false);
+  const [notice,setNotice] = useState("");
+  const [error,setError] = useState("");
+  const [closing,setClosing] = useState<{item:BillingReviewItem;ticket:string} | null>(null);
+  async function decide(item:BillingReviewItem, ticket:string, action:"retry"|"close") {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setClosing(null);
+    try {
+      const {provider,eventId,revision} = item;
+      await api.resolveReview({provider,eventId,revision,action,ticket});
+      setNotice(action === "retry"
+        ? vi ? "Đã xếp hàng để kiểm tra lại. Chưa xác nhận thanh toán." : "Queued for recheck. Payment remains unconfirmed."
+        : vi ? "Đã đóng sự kiện. Hóa đơn và gói giữ nguyên." : "Event closed. Invoice and plan unchanged.");
+      reviews.reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("common.error"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const money = (n: number | null, currency: string | null) => n == null ? "—"
+    : currency === "VND" ? formatVnd(n) : currency === "USD" ? `$${(n/100).toFixed(2)}` : `${n} ${currency ?? "?"}`;
+  return <section className="stack" style={{overflowWrap:"anywhere"}}>
+    <div className="row spread wrap">
+      <h2>{vi ? "Đối soát thanh toán" : "Payment review"}</h2>
+      <button type="button" disabled={busy || reviews.loading} onClick={reviews.reload}>{t("common.refresh")}</button>
+    </div>
+    <p>{vi ? "Đối chiếu mã sự kiện với nhà cung cấp. Chỉ nhập mã phiếu hỗ trợ, không nhập thông tin khách hoặc khóa." :
+      "Match the event with the provider. Enter only the support ticket ID. Omit customer data and secrets."}</p>
+    {notice && <p role="status">{notice}</p>}
+    {(error || reviews.error) && <ErrorBanner message={error || reviews.error!} />}
+    {reviews.loading ? <Loading/> : !reviews.error && reviews.data?.items.map(item =>
+      <form key={`${item.provider}:${item.eventId}:${item.revision}`} className="card stack"
+        onSubmit={e=>{
+          e.preventDefault();
+          const ticket = String(new FormData(e.currentTarget).get("ticket"));
+          const btn = (e.nativeEvent as SubmitEvent).submitter;
+          if (btn?.getAttribute("value")==="close") setClosing({item,ticket});
+          else if (btn) void decide(item,ticket,"retry");
+        }}>
+        <strong>{item.provider.toUpperCase()} · {item.eventType} · {item.reason}</strong>
+        <span>{item.eventId} · {relativeTime(item.receivedAt)}</span>
+        {item.invoiceId && <span>{item.invoiceId} · {item.status}</span>}
+        <span>{vi ? "Ghi nhận" : "Reported"} {money(item.amount,item.currency)}
+          {" · "}{vi ? "Giá gốc" : "List price"} {money(item.expected,item.provider==="sepay"?"VND":"USD")}</span>
+        <label>{vi ? "Mã phiếu đối soát" : "Review ticket ID"}
+          <input required name="ticket" maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,63}" placeholder="OPS-123" />
+        </label>
+        <div className="row wrap">
+          <button type="submit" value="retry" disabled={busy}>{vi ? "Kiểm tra lại" : "Recheck"}</button>
+          <button type="submit" value="close" disabled={busy}>{vi ? "Đóng sự kiện" : "Close event"}</button>
+        </div>
+      </form>)}
+    {!reviews.loading && !reviews.error && reviews.data?.items.length===0 &&
+      <p>{vi ? "Không còn sự kiện cần đối soát trên trang này." : "No events to review on this page."}</p>}
+    {!!after && <button type="button" onClick={()=>setAfter(0)}>{vi ? "Trang đầu" : "First page"}</button>}
+    {!!reviews.data?.next && !reviews.loading && <button type="button" onClick={()=>setAfter(reviews.data!.next!)}>{vi ? "Trang sau" : "Next page"}</button>}
+    {closing && <ConfirmDialog danger title={vi ? "Đóng sự kiện?" : "Close event?"}
+      description={<span style={{overflowWrap:"anywhere"}}>{closing.item.eventId} · {closing.ticket}. {vi
+        ? "Chỉ đóng sau khi đã đối soát. Nội dung sự kiện sẽ bị xóa và ngừng thử lại. Hóa đơn và gói giữ nguyên."
+        : "Close only after reconciliation. This discards the payload and stops retries. Invoice and plan stay unchanged."}</span>}
+      confirmLabel={vi ? "Xác nhận đóng" : "Confirm close"} onClose={()=>setClosing(null)}
+      onConfirm={()=>void decide(closing.item,closing.ticket,"close")} />}
+  </section>;
 }
 
 function ConsoleBilling({
@@ -1549,11 +1723,20 @@ function ConsoleBilling({
   const legacySuccess = query.get("billing") === "success" && !returnResult;
   const returnInvoiceId = (query.get("invoice") ?? "").trim();
   const selectedPlan = (query.get("plan") ?? "").trim().toUpperCase();
-  const shouldPollReturn = returnResult === "pending" || legacySuccess;
 
   const billing = useAsync(() => api.billingStatus(), []);
   const plansReq = useAsync(() => api.billingPlans(), []);
-  const [pendingInvoice, setPendingInvoice] = useState<BillingInvoice | null>(null);
+  const [showReviews,setShowReviews] = useState(false);
+  const [editPlan, setEditPlan] = useState<PlanRevisionInput["plan"] | null>(null);
+  const [localChange, setPendingChange] = useState<string | null>(null);
+  const pendingChange = billing.data?.pendingChange ?? localChange;
+  const [localInvoice, setPendingInvoice] = useState<BillingInvoice | null>(null);
+  const invoices = billing.data?.invoices;
+  const pendingInvoice = invoices?.find((inv) => inv.id === localInvoice?.id) ?? localInvoice;
+  const returned = invoices?.find((inv) => inv.id === returnInvoiceId);
+  const confirmed = returned?.status === "PAID";
+  const shouldPollReturn = (!returned || returned.status === "PENDING") &&
+    (returnResult === "pending" || returnResult === "succeeded" || legacySuccess);
   const [copiedCode, setCopiedCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
@@ -1571,11 +1754,8 @@ function ConsoleBilling({
   }, [selectedPlan, plansReq.data]);
 
   useEffect(() => {
-    if (returnResult === "succeeded") {
-      billing.reload();
-      onSessionRefresh?.();
-    }
-  }, [returnResult]);
+    if (confirmed) onSessionRefresh?.();
+  }, [confirmed, returnInvoiceId]);
 
   // Auto-poll & reconcile when returning from hosted checkout with pending status.
   useEffect(() => {
@@ -1608,16 +1788,19 @@ function ConsoleBilling({
   const plans: PlanEntitlements[] =
     plansReq.data?.plans?.length ? plansReq.data.plans : SAAS_PLAN_ORDER.map((k) => SAAS_PLAN_CATALOG[k]);
   const providersConfigured = b?.providersConfigured ?? { dodo: false, sepay: false };
-  const activeQrInvoice =
-    pendingInvoice?.status === "PENDING" && pendingInvoice.qrUrl
-      ? pendingInvoice
-      : b?.invoices.find((inv) => inv.status === "PENDING" && inv.qrUrl) ?? null;
-  const activeDodoPending =
-    pendingInvoice?.status === "PENDING" && pendingInvoice.provider === "dodo" && isAllowedCheckoutUrl(pendingInvoice.checkoutUrl)
-      ? pendingInvoice
-      : b?.invoices.find(
-          (inv) => inv.status === "PENDING" && inv.provider === "dodo" && isAllowedCheckoutUrl(inv.checkoutUrl),
-        ) ?? null;
+  const isPayable = (inv: BillingInvoice) => !b?.checkoutReview && inv.status === "PENDING" &&
+    Date.parse(inv.expiresAt ?? "") > Date.now() &&
+    (inv.provider === "dodo" || inv.provider === "sepay") && providersConfigured[inv.provider];
+  const openInvoice = pendingInvoice && isPayable(pendingInvoice) ? pendingInvoice : invoices?.find(isPayable);
+  const activeQrInvoice = openInvoice?.provider === "sepay" && openInvoice.qrUrl ? openInvoice : null;
+  const activeDodoPending = openInvoice?.provider === "dodo" && isAllowedCheckoutUrl(openInvoice.checkoutUrl)
+    ? openInvoice : null;
+
+  useEffect(() => {
+    if (!openInvoice?.expiresAt) return;
+    const timer = setTimeout(billing.reload, Math.max(0, Date.parse(openInvoice.expiresAt) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [openInvoice?.expiresAt]);
 
   // Auto-poll SePay VietQR invoice every 5s while pending so activation appears live.
   useEffect(() => {
@@ -1636,12 +1819,35 @@ function ConsoleBilling({
   );
   const currentTier = b?.effectivePlan ?? b?.plan ?? session?.workspace?.plan ?? "FREE";
 
+  useEffect(() => {
+    if (!pendingChange) return;
+    if (b?.effectivePlan === pendingChange) {
+      setNotice(t("billing.planChangedOk", { plan: pendingChange }));
+      setPendingChange(null);
+      onSessionRefresh?.();
+      return;
+    }
+    let tries = 0;
+    const timer = setInterval(() => {
+      billing.reload();
+      if (++tries >= 12) clearInterval(timer);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [pendingChange, b?.effectivePlan]);
+
   async function startCheckout(plan: "PRO" | "TEAM" | "AGENCY", provider: CheckoutProvider) {
     setBusy(true);
     setErr(null);
     setNotice(null);
     try {
       const inv = await api.billingCheckout({ plan, provider });
+      if (inv.mode === "pending_change") {
+        if (inv.checkoutUrl && isAllowedCheckoutUrl(inv.checkoutUrl)) window.location.assign(inv.checkoutUrl);
+        setPendingChange(inv.plan);
+        setPendingInvoice(null);
+        billing.reload();
+        return;
+      }
       if (inv.mode === "changed") {
         setPendingInvoice(null);
         setNotice(t("billing.planChangedOk", { plan: inv.plan }));
@@ -1736,6 +1942,8 @@ function ConsoleBilling({
         { label: t("billing.usageAi"), used: b.usage.aiRequestsToday, limit: b.entitlements.aiRequestsPerDay },
       ]
     : [];
+  const hasOpenInvoice = !!openInvoice || invoices?.some(inv => inv.status === "PENDING" && (!inv.expiresAt || Date.parse(inv.expiresAt) > Date.now()));
+  const cannotBuy = b?.checkoutReview || !plansReq.data?.plans?.length || hasOpenInvoice || session?.user?.emailVerified === false || session?.workspace?.role === "member";
   const noCheckoutProviders =
     Boolean(b) &&
     !b?.isSelfHostedExempt &&
@@ -1786,13 +1994,13 @@ function ConsoleBilling({
           {t("billing.cancelScheduledBanner", { date: formatShortDate(b.currentPeriodEnd) })}
         </div>
       ) : null}
-      {returnResult === "succeeded" ? (
+      {confirmed ? (
         <div className="banner ok">{t("billing.returnSucceeded")}</div>
       ) : shouldPollReturn ? (
         <div className="banner">{t("billing.returnPending")}</div>
       ) : returnResult === "cancelled" ? (
         <div className="banner">{t("billing.returnCancelled")}</div>
-      ) : returnResult === "failed" ? (
+      ) : returnResult === "failed" || returned?.status === "FAILED" || returned?.status === "EXPIRED" ? (
         <ErrorBanner message={t("billing.returnFailed")} />
       ) : null}
       {notice ? <div className="banner ok">{notice}</div> : null}
@@ -1837,6 +2045,22 @@ function ConsoleBilling({
         </div>
       ) : null}
 
+      {session?.isOperator && !session.controlPlaneOnly &&
+        <details className="card" onToggle={e=>setShowReviews(e.currentTarget.open)}>
+          <summary>{lang()==="vi" ? "Đối soát thanh toán" : "Payment review"} · REVIEW</summary>
+          {showReviews && <ReviewPanel />}
+        </details>}
+      {session?.controlPlaneOnly === false && (
+        <details className="card">
+          <summary>{lang() === "vi" ? "Quản lý hạn mức gói" : "Manage plan limits"}</summary>
+          <div className="row wrap">
+            {(["PRO","TEAM","AGENCY"] as const).map(tier =>
+              <button key={tier} type="button" aria-pressed={editPlan === tier} onClick={() => setEditPlan(tier)}>{tier}</button>)}
+          </div>
+          {editPlan && <PlanEditor key={editPlan} plan={editPlan} refresh={plansReq.reload} />}
+        </details>
+      )}
+
       {noCheckoutProviders ? (
         <div
           className="banner warn stack"
@@ -1848,6 +2072,28 @@ function ConsoleBilling({
         </div>
       ) : null}
 
+      {pendingChange ? (
+        <div className="banner row wrap" role="status">
+          {t("billing.planChangePending", { plan: pendingChange })}
+          {b?.pendingChangeUrl && isAllowedCheckoutUrl(b.pendingChangeUrl) &&
+            <a className="btn small primary" href={b.pendingChangeUrl} rel="noopener noreferrer">{t("billing.continuePayment")}</a>}
+          <button type="button" className="small" onClick={() => billing.reload()}>
+            {t("billing.syncStatus")}
+          </button>
+        </div>
+      ) : null}
+      {b?.checkoutReview ? <p className="banner warn" role="status">{lang() === "vi"
+        ? "Cần đối soát hóa đơn cũ. Hãy đồng bộ trạng thái bên dưới hoặc liên hệ hỗ trợ trước khi trả tiền."
+        : "Earlier invoices require review. Sync their status below or contact support before paying."}</p>
+        : hasOpenInvoice && <p role="status">{lang() === "vi"
+        ? "Hoàn tất hóa đơn đang chờ hoặc đợi hết hạn trước khi mua gói khác."
+        : "Finish your pending payment or wait for it to expire before starting another checkout."}</p>}
+      <p className="muted">{t("mkt.faq2A")}</p>
+      {providersConfigured.sepay && !hasActiveDodoSub && (
+        <p className="muted">{lang() === "vi"
+          ? "VietQR trả trước 30 ngày. Thẻ Dodo tự gia hạn theo tháng."
+          : "VietQR prepays 30 days. Dodo cards renew monthly."}</p>
+      )}
       <div className="console-pricing-grid">
         {plans.map((p) => {
           const isCurrent = currentTier === p.tier;
@@ -1873,17 +2119,17 @@ function ConsoleBilling({
                     <button
                       type="button"
                       className="small primary block"
-                      disabled={busy || isCurrent || !providersConfigured.dodo}
+                      disabled={cannotBuy || busy || !!pendingChange || isCurrent || !providersConfigured.dodo}
                       title={!providersConfigured.dodo ? t("billing.dodoUnavailable") : undefined}
                       onClick={() => void startCheckout(p.tier as "PRO" | "TEAM" | "AGENCY", "dodo")}
                     >
                       {hasActiveDodoSub ? t("billing.switchPlanDodo") : t("billing.upgradeDodo")}
                     </button>
-                    {providersConfigured.sepay ? (
+                    {providersConfigured.sepay && !hasActiveDodoSub ? (
                       <button
                         type="button"
                         className="small block"
-                        disabled={busy || isCurrent}
+                        disabled={cannotBuy || busy || !!pendingChange || isCurrent}
                         onClick={() => void startCheckout(p.tier as "PRO" | "TEAM" | "AGENCY", "sepay")}
                       >
                         {t("billing.upgradeSepayShort")}
@@ -1962,7 +2208,7 @@ function ConsoleBilling({
               </thead>
               <tbody>
                 {b!.invoices.map((inv) => {
-                  const canPay = inv.status === "PENDING" && isAllowedCheckoutUrl(inv.checkoutUrl);
+                  const canPay = isPayable(inv) && isAllowedCheckoutUrl(inv.checkoutUrl);
                   const canSync = inv.status === "PENDING" && inv.provider === "dodo";
                   return (
                     <tr key={inv.id}>
@@ -1971,7 +2217,8 @@ function ConsoleBilling({
                       <td>
                         {inv.currency === "VND"
                           ? formatVnd(inv.amountCents)
-                          : `$${(inv.amountCents / 100).toFixed(2)}`}
+                          : `$${((inv.chargedAmount ?? inv.amountCents) / 100).toFixed(2)}`}
+                        {inv.refundedAmount ? <div>{lang()==="vi" ? "Đã hoàn" : "Refunded"} ${(inv.refundedAmount / 100).toFixed(2)}</div> : null}
                       </td>
                       <td>
                         <span

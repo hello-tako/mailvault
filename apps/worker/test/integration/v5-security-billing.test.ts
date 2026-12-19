@@ -9,7 +9,7 @@ import {
   acceptWorkspaceInvitation,
   upsertGoogleSaasUser,
 } from "../../src/db/saas";
-import { sweepExpiredBilling } from "../../src/saas/billing";
+import { checkPendingDodo, billingProvidersReadiness, processBillingWebhook, retryBillingInbox, sweepExpiredBilling } from "../../src/saas/billing";
 import { connectCustomerCloudflare, provisionCustomerByocStack } from "../../src/saas/byoc";
 import { deployWorkerBundleToCustomer } from "../../src/saas/fleet";
 import { getTestBindings, type TestBindings } from "./_mf";
@@ -76,6 +76,7 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
   beforeEach(async () => {
     vi.restoreAllMocks();
     for (const tbl of [
+      "billing_inbox",
       "billing_webhook_events",
       "billing_invoices",
       "workspace_subscriptions",
@@ -152,6 +153,64 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
     ).rejects.toThrow();
   });
 
+  it("rolls back user creation and invitation consumption when the workspace downgrades", async () => {
+    const response = await worker.fetch(req("/api/saas/auth/register", {
+      method:"POST",body:JSON.stringify({email:"seat@example.test",password:"StrongPassword!2026"}),
+    }),BASE_ENV,CTX);
+    const {workspace,user} = await response.json<{workspace:{id:string};user:{id:string}}>();
+    await DB.prepare("INSERT INTO workspace_subscriptions(workspace_id,plan,provider,status,updated_at) VALUES (?,'PRO','manual','ACTIVE',?)")
+      .bind(workspace.id,new Date().toISOString()).run();
+    const invite = (email:string) => createWorkspaceInvitation(DB,workspace.id,user.id,{email,role:"member"});
+    await invite("a@example.test");
+    const final = await Promise.allSettled(Array.from({ length: 50 }, (_, i) => invite(`member${i}@example.test`)));
+    expect(final.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    expect(final.filter(r => r.status === "rejected" && r.reason.status === 402)).toHaveLength(49);
+    const {rawToken} = await invite("a@example.test");
+    await DB.prepare("UPDATE workspace_subscriptions SET plan='FREE' WHERE workspace_id=?").bind(workspace.id).run();
+    await expect(acceptWorkspaceInvitation(DB,rawToken,{password:"AnExamplePassword!1"})).rejects.toMatchObject({status:402});
+    expect(await DB.prepare("SELECT id FROM users WHERE email='a@example.test'").first()).toBeNull();
+    await DB.prepare("UPDATE workspace_subscriptions SET plan='PRO' WHERE workspace_id=?").bind(workspace.id).run();
+    await acceptWorkspaceInvitation(DB,rawToken,{password:"AnExamplePassword!1"});
+    await expect(acceptWorkspaceInvitation(DB,rawToken,{})).rejects.toMatchObject({status:400});
+  });
+
+  it("replays verified SePay receipts after an interrupted batch and grants one period", async () => {
+    const reg = await worker.fetch(req("/api/saas/auth/register", {
+      method:"POST",body:JSON.stringify({email:"retry@example.test",password:"StrongPassword!2026"}),
+    }),BASE_ENV,CTX);
+    const {workspace} = await reg.json<{workspace:{id:string}}>();
+    const stamp = new Date().toISOString();
+    await DB.prepare(`INSERT INTO billing_invoices(id,workspace_id,provider,plan,amount_cents,currency,status,payment_code,created_at)
+      VALUES ('test-pay',?,'sepay','PRO',229000,'VND','PENDING','MV1234567890',?)`).bind(workspace.id,stamp).run();
+    const post = (id:number,amount=229000) => processBillingWebhook(BASE_ENV,"sepay",
+      new Headers({authorization:"Apikey sepay_v5_secret"}),JSON.stringify({
+        id,accountNumber:"0901234567",content:"MV1234567890",transferType:"in",transferAmount:amount,
+      }));
+    expect((await post(1,228999)).handled).toBe(false);
+    expect((await post(2,229001)).handled).toBe(false);
+    expect(await DB.prepare("SELECT COUNT(*) AS n FROM billing_inbox WHERE state='REVIEW'").first("n")).toBe(2);
+    await DB.prepare(`CREATE TRIGGER block_effect BEFORE INSERT ON billing_effects
+      BEGIN SELECT RAISE(ABORT,'test interrupted payment'); END`).run();
+    try {
+      await expect(post(3)).rejects.toThrow("test interrupted payment");
+    } finally {
+      await DB.prepare("DROP TRIGGER block_effect").run();
+    }
+    const pending = await DB.prepare("SELECT state,envelope FROM billing_inbox WHERE event_id='3'").first<{state:string;envelope:string}>();
+    expect(pending?.state).toBe("PENDING");
+    expect(pending?.envelope).not.toContain("MV1234567890");
+    expect(await DB.prepare("SELECT status FROM billing_invoices WHERE id='test-pay'").first("status")).toBe("PENDING");
+    await DB.prepare("UPDATE billing_inbox SET retry_at='2000-01-01' WHERE event_id='3'").run();
+    await Promise.all([retryBillingInbox(BASE_ENV),retryBillingInbox(BASE_ENV)]);
+    expect((await post(3)).handled).toBe(false);
+    expect((await post(4)).handled).toBe(false);
+    expect(await DB.prepare("SELECT COUNT(*) AS n FROM billing_effects WHERE workspace_id=?").bind(workspace.id).first("n")).toBe(1);
+    expect(await DB.prepare("SELECT plan,last_invoice_id FROM workspace_subscriptions WHERE workspace_id=?").bind(workspace.id).first())
+      .toEqual({plan:"PRO",last_invoice_id:"test-pay"});
+    expect(await DB.prepare("SELECT state,envelope FROM billing_inbox WHERE event_id='3'").first()).toEqual({state:"DONE",envelope:null});
+    expect((await worker.fetch(req("/api/billing/revisions?plan=PRO",{headers:{Cookie:`mv_session=${cookieFrom(reg)}`}}),BASE_ENV,CTX)).status).toBe(403);
+  });
+
   it("prevents admin from demoting or removing workspace owner", async () => {
     const reg = await worker.fetch(
       req("/api/saas/auth/register", {
@@ -162,6 +221,9 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
       CTX,
     );
     const regBody = (await reg.json()) as { user: { id: string }; workspace: { id: string } };
+    await DB.prepare(`INSERT INTO workspace_subscriptions(workspace_id, plan, provider, status, updated_at)
+      VALUES (?1, 'PRO', 'manual', 'ACTIVE', ?2) ON CONFLICT(workspace_id) DO UPDATE SET plan='PRO'`)
+      .bind(regBody.workspace.id, new Date().toISOString()).run();
     const { rawToken } = await createWorkspaceInvitation(DB, regBody.workspace.id, regBody.user.id, {
       email: "admin@team.test",
       role: "admin",
@@ -201,7 +263,8 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
       BASE_ENV,
       CTX,
     );
-    const { workspace } = (await reg.json()) as { workspace: { id: string } };
+    const { workspace, user } = await reg.json<{ workspace: { id:string }; user: { id:string } }>();
+    await DB.prepare("UPDATE users SET email_verified_at=? WHERE id=?").bind(new Date().toISOString(),user.id).run();
     const cookie = { Cookie: `mv_session=${encodeURIComponent(cookieFrom(reg))}` };
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -220,6 +283,22 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
     expect(chk.status).toBe(201);
     const inv = (await chk.json()) as { id: string; paymentCode: string | null };
     expect(inv.paymentCode).toBeNull();
+
+    await DB.prepare("UPDATE billing_invoices SET expires_at=NULL WHERE id=?").bind(inv.id).run();
+    const legacy = await worker.fetch(req("/api/billing/status", { headers: cookie }), BASE_ENV, CTX);
+    expect(await legacy.json()).toMatchObject({ checkoutReview: true, invoices: [{ checkoutUrl: null, qrUrl: null }] });
+    const replay = await worker.fetch(req("/api/billing/checkout", {
+      method: "POST", headers: cookie, body: JSON.stringify({ plan: "PRO", provider: "dodo" }),
+    }), BASE_ENV, CTX);
+    expect(replay.status).toBe(409);
+    expect(await replay.json()).toMatchObject({ error: { code: "CHECKOUT_REVIEW" } });
+    await DB.prepare("UPDATE billing_invoices SET expires_at='2099-01-01' WHERE id=?").bind(inv.id).run();
+    await DB.prepare(`INSERT INTO billing_invoices(id,workspace_id,provider,plan,amount_cents,currency,status,created_at,expires_at)
+      VALUES('second-legacy',?,'dodo','TEAM',2900,'USD','PENDING',?,'2099-01-01')`)
+      .bind(workspace.id, new Date().toISOString()).run();
+    const multiple = await worker.fetch(req("/api/billing/status", { headers: cookie }), BASE_ENV, CTX);
+    expect(await multiple.json()).toMatchObject({ checkoutReview: true, invoices: [{ checkoutUrl: null }, { checkoutUrl: null }] });
+    await DB.prepare("UPDATE billing_invoices SET status='EXPIRED' WHERE id='second-legacy'").run();
 
     // Even if a legacy Dodo invoice somehow carried a payment_code, SePay 900 VND must NOT settle it
     await DB.prepare(`UPDATE billing_invoices SET payment_code = 'MVLEGACY9001' WHERE id = ?1`).bind(inv.id).run();
@@ -243,6 +322,12 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
     const row = await DB.prepare(`SELECT status FROM billing_invoices WHERE id = ?1`).bind(inv.id).first<{ status: string }>();
     expect(row?.status).toBe("PENDING");
 
+    const second = await worker.fetch(req("/api/billing/checkout", {
+      method: "POST", headers: cookie, body: JSON.stringify({ plan: "PRO", provider: "sepay" }),
+    }), BASE_ENV, CTX);
+    expect(second.status).toBe(409);
+    await DB.prepare("UPDATE billing_invoices SET expires_at='2000-01-01' WHERE id=?").bind(inv.id).run();
+
     // SePay invoice with wrong destination accountNumber must also be rejected
     const sepayChk = await (
       await worker.fetch(
@@ -251,6 +336,7 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
         CTX,
       )
     ).json<{ id: string; paymentCode: string; amountCents: number }>();
+    expect(sepayChk.paymentCode).toMatch(/^MV[A-Z0-9]{10}$/);
     const wrongAcc = await worker.fetch(
       new Request("https://mail.tung.codes/api/billing/webhooks/sepay", {
         method: "POST",
@@ -285,6 +371,61 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
     expect(Number(cnt?.c ?? 0)).toBe(0);
   });
 
+  it("recovers a missed webhook in Dodo test mode only with matching payment details",async()=>{
+    const env:Env={...BASE_ENV,ENVIRONMENT:"staging"};
+    expect(billingProvidersReadiness(env)).toEqual({dodo:true,sepay:false});
+    const disabled = await worker.fetch(req("/api/billing/webhooks/sepay", {
+      method:"POST", headers:{authorization:"Apikey sepay_v5_secret"}, body:"{}",
+    }),env,CTX);
+    expect(disabled.status).toBe(404);
+    expect(await DB.prepare("SELECT COUNT(*) AS n FROM billing_inbox").first("n")).toBe(0);
+    const reg=await worker.fetch(req("/api/saas/auth/register",{
+      method:"POST",body:JSON.stringify({email:"stage@corp.test",password:"SubPassword!1"}),
+    }),env,CTX);
+    const {workspace}=await reg.json<{workspace:{id:string}}>();
+    await DB.prepare(`INSERT INTO billing_invoices(id,workspace_id,provider,plan,currency,amount_cents,provider_ref,status,created_at,expires_at)
+      VALUES('stage-inv',?,'dodo','PRO','USD',900,'checkout123','PENDING','2026-01-01','2099-01-01')`).bind(workspace.id).run();
+    const calls:string[]=[];
+    let matched=false;
+    vi.spyOn(globalThis,"fetch").mockImplementation(async input=>{
+      const url=String(input);
+      calls.push(url);
+      if(url.endsWith("/checkouts/checkout123")) return Response.json({payment_id:"pay_stage",payment_status:"succeeded"});
+      if(url.endsWith("/subscriptions/sub_stage")) return Response.json({
+        subscription_id:"sub_stage", product_id:"pdt_pro_v5", customer:{customer_id:"cus_stage"}, currency:"USD",
+        next_billing_date:"2099-02-01T00:00:00Z", status:"active", quantity:1,
+        metadata:{workspace_id:workspace.id,invoice_id:"stage-inv"},
+      });
+      return Response.json({status:"succeeded",payment_id:"pay_stage",total_amount:900,currency:"USD",
+        product_cart:[], subscription_ids:["sub_stage"],subscription_id:"sub_stage",customer:{customer_id:"cus_stage"},
+        metadata:{workspace_id:matched ? workspace.id : "wrong",invoice_id:"stage-inv"}});
+    });
+    await DB.prepare("UPDATE billing_invoices SET expires_at='not-a-date' WHERE id='stage-inv'").run();
+    await checkPendingDodo(env);
+    expect(calls).toHaveLength(0);
+    await DB.prepare("UPDATE billing_invoices SET expires_at='2099-01-01' WHERE id='stage-inv'").run();
+    await checkPendingDodo(env);
+    expect(await DB.prepare("SELECT status FROM billing_invoices WHERE id='stage-inv'").first("status")).toBe("PENDING");
+    matched=true;
+    await DB.prepare("UPDATE billing_invoices SET last_checked_at=NULL WHERE id='stage-inv'").run();
+    await checkPendingDodo(env);
+    await checkPendingDodo(env);
+    expect(calls).toHaveLength(5);
+    expect(calls.at(-1)).toBe("https://test.dodopayments.com/subscriptions/sub_stage");
+    expect(calls.every(url=>url.startsWith("https://test.dodopayments.com/"))).toBe(true);
+    expect(await DB.prepare("SELECT status FROM billing_invoices WHERE id='stage-inv'").first("status")).toBe("PAID");
+    const ts = String(Math.floor(Date.now()/1000));
+    const refund = JSON.stringify({ type:"refund.succeeded", data:{
+      payment_id:"pay_stage", refund_id:"full_stage", amount:900, currency:"USD", is_partial:false,
+    }});
+    const headers = new Headers({"webhook-id":"full_stage","webhook-timestamp":ts,
+      "webhook-signature":await standardWebhookSig(DODO_SECRET,"full_stage",ts,refund)});
+    expect((await processBillingWebhook(env,"dodo",headers,refund)).handled).toBe(true);
+    expect((await processBillingWebhook(env,"dodo",headers,refund)).handled).toBe(false);
+    expect(await DB.prepare("SELECT plan FROM workspace_subscriptions WHERE workspace_id=?").bind(workspace.id).first("plan")).toBe("FREE");
+    expect(await DB.prepare("SELECT status FROM billing_invoices WHERE id='stage-inv'").first("status")).toBe("REFUNDED");
+  });
+
   it("uses Dodo change-plan for active subs, checks return_url, scopes cancel, and sweeps expired records", async () => {
     const reg = await worker.fetch(
       req("/api/saas/auth/register", {
@@ -294,7 +435,8 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
       BASE_ENV,
       CTX,
     );
-    const { workspace } = (await reg.json()) as { workspace: { id: string } };
+    const { workspace, user } = await reg.json<{ workspace: { id:string }; user: { id:string } }>();
+    await DB.prepare("UPDATE users SET email_verified_at=? WHERE id=?").bind(new Date().toISOString(),user.id).run();
     const cookie = { Cookie: `mv_session=${encodeURIComponent(cookieFrom(reg))}` };
 
     const calls: string[] = [];
@@ -349,15 +491,87 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
       ).status,
     ).toBe(200);
 
+    async function webhook(id: string, type: string, data: object, timestamp = new Date().toISOString()) {
+      const body = JSON.stringify({ type, data, timestamp });
+      return processBillingWebhook(BASE_ENV, "dodo", new Headers({
+        "webhook-id": id, "webhook-timestamp": ts, "webhook-signature": await standardWebhookSig(DODO_SECRET, id, ts, body),
+      }), body);
+    }
+    expect(await DB.prepare("SELECT status FROM billing_invoices WHERE id=?").bind(proInv.id).first("status")).toBe("PENDING");
+    const paid = { total_amount: 891, currency: "USD", tax: 81,
+      discounts: [{type:"percentage",amount:1000,discount_id:"d1"}], subscription_id: "sub_new", payment_id: "pay_old", product_id: "pdt_pro_v5",
+      metadata: { invoice_id: proInv.id, workspace_id: workspace.id } };
+    expect((await webhook("evt_short","payment.succeeded",{...paid,total_amount:890})).handled).toBe(false);
+    expect(await DB.prepare("SELECT review_reason FROM billing_inbox WHERE event_id='evt_short'").first("review_reason")).toBe("UNDERPAID");
+    expect((await webhook("evt_paid", "payment.succeeded", paid)).handled).toBe(true);
+    await DB.prepare("UPDATE billing_inbox SET retry_at='2000-01-01' WHERE event_id='evt_sub_1'").run();
+    await retryBillingInbox(BASE_ENV);
+    expect(await DB.prepare("SELECT charged_amount,tax_amount,discount_amount FROM billing_invoices WHERE id=?").bind(proInv.id).first())
+      .toEqual({charged_amount:891,tax_amount:81,discount_amount:90});
+    const reviewUrl = "/api/billing/review";
+    const operator:Env = {...BASE_ENV, ALLOWED_EMAILS:"sub@corp.test"};
+    const list = (env: Env) => worker.fetch(req(reviewUrl,{headers:cookie}),env,CTX);
+    expect((await list(BASE_ENV)).status).toBe(403);
+    const response = await list(operator);
+    expect(response.status).toBe(200);
+    const review = await response.json<{items:unknown[]}>();
+    expect(review.items).toMatchObject([{eventId:"evt_short",amount:890,expected:900,reason:"UNDERPAID"}]);
+    expect(JSON.stringify(review)).not.toMatch(/envelope|customer_id|pay_old/);
+    const resolve = (action:string,revision:number,env=operator) => worker.fetch(req(reviewUrl,{
+      method:"POST",headers:cookie,body:JSON.stringify({action,revision,ticket:"OPS-100",provider:"dodo",eventId:"evt_short"}),
+    }),env,CTX);
+    expect((await resolve("close",0,BASE_ENV)).status).toBe(403);
+    expect((await resolve("paid",0)).status).toBe(400);
+    expect((await resolve("retry",0)).status).toBe(200);
+    await retryBillingInbox(operator);
+    expect((await resolve("close",0)).status).toBe(409);
+    const closing = await Promise.all([resolve("close",1), resolve("close",1)]);
+    expect(closing.map(r=>r.status).sort()).toEqual([200,409]);
+    expect(await DB.prepare("SELECT state,envelope FROM billing_inbox WHERE event_id='evt_short'").first()).toEqual({state:"DONE",envelope:null});
+    expect(await DB.prepare("SELECT COUNT(*) AS n FROM billing_review_log WHERE event_id='evt_short'").first("n")).toBe(2);
+    const partial = {payment_id:"pay_old",refund_id:"rf1",amount:200,is_partial:true,currency:"USD"};
+    expect((await webhook("evt_part","refund.succeeded",partial)).handled).toBe(true);
+    expect((await webhook("evt_dup","refund.succeeded",partial)).handled).toBe(false);
+    expect((await webhook("evt_bad","refund.succeeded",{...partial,refund_id:"rf2",amount:692})).handled).toBe(false);
+    expect(await DB.prepare("SELECT status FROM billing_invoices WHERE id=?").bind(proInv.id).first("status")).toBe("PAID");
+    expect((await webhook("evt_paid", "payment.succeeded", paid)).handled).toBe(false);
+    expect(await DB.prepare("SELECT COUNT(*) AS n FROM billing_effects WHERE workspace_id=?").bind(workspace.id).first("n")).toBe(1);
+
     // Upgrading PRO -> TEAM uses change-plan instead of opening a second /checkouts
     const chgRes = await worker.fetch(
       req("/api/billing/checkout", { method: "POST", headers: cookie, body: JSON.stringify({ plan: "TEAM", provider: "dodo" }) }),
       BASE_ENV,
       CTX,
     );
-    expect(chgRes.status).toBe(201);
+    expect(chgRes.status).toBe(202);
+    expect(await chgRes.json()).toEqual({ mode: "pending_change", plan: "TEAM" });
+    const pending = await (await worker.fetch(req("/api/billing/status", { headers: cookie }), BASE_ENV, CTX))
+      .json<{ effectivePlan: string; invoices: unknown[] }>();
+    expect(pending.effectivePlan).toBe("PRO");
+    expect(pending).toMatchObject({pendingChange:"TEAM"});
+    expect(pending.invoices).toHaveLength(1);
+
+    const confirmed = JSON.stringify({
+      type: "subscription.plan_changed",
+      data: { subscription_id: "sub_new", product_id: "pdt_team_v5", next_billing_date: "2027-02-01T00:00:00.000Z" },
+    });
+    const sig = await standardWebhookSig(DODO_SECRET, "evt_changed", ts, confirmed);
+    const changed = await worker.fetch(new Request("https://mail.tung.codes/api/billing/webhooks/dodo", {
+      method: "POST",
+      headers: { "content-type": "application/json", "webhook-id": "evt_changed", "webhook-timestamp": ts, "webhook-signature": sig },
+      body: confirmed,
+    }), BASE_ENV, CTX);
+    expect(changed.status).toBe(200);
     expect(calls.filter((u) => u.endsWith("/checkouts"))).toHaveLength(1);
     expect(calls).toContain("https://live.dodopayments.com/subscriptions/sub_new/change-plan");
+
+    expect((await webhook("evt_changed", "subscription.plan_changed", JSON.parse(confirmed).data)).handled).toBe(false);
+    expect((await webhook("evt_before", "subscription.cancelled", { subscription_id: "sub_new" }, "2025-01-01T00:00:00Z")).handled).toBe(false);
+    expect((await webhook("evt_renew", "subscription.renewed", {
+      subscription_id: "sub_new", product_id: "pdt_team_v5", next_billing_date: "2027-03-01T00:00:00Z",
+    })).handled).toBe(true);
+    expect((await webhook("evt_refund", "refund.succeeded", { ...partial,refund_id:"rf3",amount:691 })).handled).toBe(true);
+    expect(await DB.prepare("SELECT status FROM billing_invoices WHERE id=?").bind(proInv.id).first("status")).toBe("REFUNDED");
 
     // Stale cancellation webhook for an OLD subscription ID must NOT downgrade sub_new
     const oldCancel = JSON.stringify({
@@ -377,6 +591,18 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
     const stillTeam = await (await worker.fetch(req("/api/billing/status", { headers: cookie }), BASE_ENV, CTX)).json<{ effectivePlan: string }>();
     expect(stillTeam.effectivePlan).toBe("TEAM");
 
+    await DB.prepare("UPDATE workspace_members SET role='member' WHERE workspace_id=? AND user_id=?")
+      .bind(workspace.id, user.id).run();
+    const limited = await worker.fetch(req("/api/billing/status", { headers: cookie }), BASE_ENV, CTX);
+    expect(await limited.json()).toMatchObject({ effectivePlan: "TEAM", invoices: [], sepayBank: null,
+      pendingChangeUrl: null, hasCustomerPortal: false, canCancel: false });
+    // Legacy rows without grace_until still receive the same 72 hours as the runtime resolver.
+    const end = Date.now() - 86_400_000;
+    await DB.prepare(
+      `UPDATE workspace_subscriptions SET status = 'PAST_DUE', current_period_end = ?2, grace_until = NULL WHERE workspace_id = ?1`,
+    ).bind(workspace.id, new Date(end).toISOString()).run();
+    expect((await sweepExpiredBilling(DB, end + 3 * 86_400_000 - 1)).downgradedWorkspaces).toBe(0);
+
     // Expire pending invoice and past-due ended subscription via sweepExpiredBilling
     const pastIso = new Date(Date.now() - 86_400_000 * 5).toISOString();
     await DB.prepare(
@@ -391,6 +617,7 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
       .bind(workspace.id, pastIso)
       .run();
     const swept = await sweepExpiredBilling(DB);
+    expect(swept.downgradedWorkspaces).toBe(1);
     expect(swept.expiredInvoices).toBeGreaterThanOrEqual(1);
     const expInv = await DB.prepare(`SELECT status FROM billing_invoices WHERE id = 'inv-exp-1'`).first<{ status: string }>();
     expect(expInv?.status).toBe("EXPIRED");
@@ -582,7 +809,8 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
       BASE_ENV,
       CTX,
     );
-    const { workspace } = (await reg.json()) as { workspace: { id: string } };
+    const { workspace, user } = await reg.json<{ workspace: { id:string }; user: { id:string } }>();
+    await DB.prepare("UPDATE users SET email_verified_at=? WHERE id=?").bind(new Date().toISOString(),user.id).run();
     const cookie = { Cookie: `mv_session=${encodeURIComponent(cookieFrom(reg))}` };
     await DB.prepare(
       `INSERT INTO byoc_connections (workspace_id, cf_account_id, storage_mode, token_hint, status, zone_id, primary_domain, last_verified_at, created_at, updated_at)

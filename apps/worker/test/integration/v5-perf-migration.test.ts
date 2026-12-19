@@ -199,7 +199,8 @@ describe("migration 0037 foreign keys, orphan cleanup & indexes", () => {
 
       // All 15 columns on workspace_subscriptions preserved for valid row; orphan dropped.
       const subCols = (await upDb.prepare("PRAGMA table_info(workspace_subscriptions)").all()).results ?? [];
-      expect(subCols).toHaveLength(15);
+      expect(subCols).toHaveLength(18);
+      expect(subCols.slice(15).map((col) => col.name)).toEqual(["plan_version", "last_invoice_id", "provider_event_at"]);
       const sub = await upDb
         .prepare("SELECT * FROM workspace_subscriptions")
         .all<Record<string, unknown>>();
@@ -211,6 +212,8 @@ describe("migration 0037 foreign keys, orphan cleanup & indexes", () => {
         external_subscription_id: "sub_1",
         cancel_at_period_end: 1,
         grace_until: now,
+        plan_version: null,
+        provider_event_at: null,
         aliases_limit: 25,
         ai_requests_per_day: 200,
       });

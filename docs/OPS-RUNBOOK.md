@@ -87,7 +87,7 @@ Lệnh này dựng một DB SQLite tạm, nạp toàn bộ file `.sql`, chạy `
   cd apps/worker
   npx wrangler d1 execute mail-vault-db --remote --file=../../mailvault-2026-12-17.sql
   ```
-  Cron giờ kế tiếp sẽ tự động backfill lại nội dung tìm kiếm FTS5 từ R2 (`app_settings.ftsBodyBackfill` đã được xoá trong bản dump).
+  Khôi phục và đối chiếu R2 trước khi bật cron. Bản xuất đặt cờ `ftsBodyBackfill` hiện có về `pending` để lập lại chỉ mục nội dung và giữ đúng số dòng.
 
 ### Kiểm kê R2 (manifest chỉ đọc)
 ```bash
@@ -128,5 +128,37 @@ node scripts/ops/r2-manifest-backup.mjs \
   ```bash
   cd apps/worker && npx wrangler versions list --config wrangler.jsonc
   ```
-  *(Lưu ý: rollback chỉ hoàn tác mã Worker, không hoàn tác D1 migration. Mọi migration như `0034` đều được thiết kế chỉ thêm mới / additive để phiên bản Worker cũ vẫn chạy an toàn.)*
-- **Khuyến nghị bảo mật GitHub Actions:** bật **Required reviewers** trên GitHub environment `production` (Settings -> Environments -> `production`) để mọi lần merge vào `main` đều cần chủ dự án bấm duyệt trước khi chạy job `deploy`.
+  Rollback chỉ thay mã Worker. Xác minh bản trước đọc được sổ sự kiện và lệnh gửi của schema hiện hành. Sau 0039, không quay về bản bỏ qua các sổ này khi còn giao dịch dở.
+- **Khuyến nghị bảo mật GitHub Actions:** bật **Required reviewers** trên GitHub environment `production` (Settings -> Environments -> `production`) để duyệt riêng mỗi lần chạy thủ công job `deploy`. Merge vào `main` chỉ chạy kiểm tra. Chỉ `workflow_dispatch` từ `main` với `deploy_production=true` mới cho phép job triển khai.
+
+## 8. Phân công và đối soát sau 0039
+
+Chưa có tên người trực hoặc người duyệt được xác nhận. Trước mỗi đợt ghi vào phiếu phát hành người trực chính, dự phòng, người phụ trách Dodo, người duyệt phát hành, kênh cảnh báo đã thử và thời điểm bàn giao UTC. Đầu mối trực có quyền dừng đợt khi sai tiền, sai quyền, mất thư, gửi trùng hoặc lộ dữ liệu.
+
+| Tín hiệu | Người xử lý | Bằng chứng cần kiểm tra |
+| --- | --- | --- |
+| `billing-review` | Phụ trách thanh toán | `REVIEW` ngay lần quét kế tiếp hoặc sự kiện chờ quá 15 phút. So mã sự kiện, hóa đơn, thuê bao, sản phẩm, tiền tệ, giá, thuế, giảm giá, thực thu và hoàn tiền với Dodo đúng môi trường |
+| `send-unknown` | Trực vận hành mail | Lệnh BYOC chưa xác nhận hoặc thư chủ hệ thống `UNKNOWN` quá 15 phút. Kiểm tra Sent, mã lệnh, biên nhận và kết quả từng người nhận. Không tự gửi lại |
+| `queue-backlog` | Trực hạ tầng | Mỗi giờ kiểm tra hàng đợi nhận và sự kiện giao, cảnh báo nếu thư cũ nhất từ 15 phút, có tác vụ lưu bị kẹt, từ 5 thư hẹn giờ quá hạn, 25 tác vụ xóa chờ hoặc 3 tác vụ xóa lỗi |
+| Lỗi sau phát hành | Người duyệt cùng trực hạ tầng | Dừng nâng cấp, đối chiếu mã băm bản đã phát hành và phiên bản trước trên từng workspace. Lưu kết quả quay lui và kiểm tra lại nhận, gửi, quyền |
+
+Ba loại cảnh báo trên có khoảng nghỉ riêng 24 giờ sau khi chuyển thành công. Thử cả webhook dự phòng với `OPS_ALERT_WEBHOOK_URL` và đường email đến người trực ở môi trường thử. Dùng `GET /api/ops/status` xem `alertStreaks`, `backlog.queues` và `delivery`. Giá trị `null` là thiếu số liệu. Kiểm tra trực tiếp Cloudflare Queues và DLQ nếu chưa đọc được. Số thư chờ theo lịch bao gồm thư chưa đến hạn.
+
+### Quyết định REVIEW
+
+1. Mở Console, Thanh toán, Đối soát thanh toán bằng tài khoản vận hành. Đối chiếu sổ Dodo với `billing_effects`, `billing_refunds`, `billing_invoices` và `workspace_subscriptions`. Hóa đơn PENDING cũ thiếu hạn cần tra riêng dù danh sách REVIEW trống.
+2. Ghi kết quả và chứng từ tham chiếu vào phiếu hạn chế quyền xem. Không ghi payload, khóa, địa chỉ hoặc dữ liệu thẻ vào ô mã phiếu. Dùng **Kiểm tra lại** khi đã xử lý nguyên nhân. Chờ cron, đối chiếu lại quyền và số kỳ. HTTP 409 yêu cầu tải lại.
+3. Chỉ **Đóng sự kiện** khi có căn cứ không cần xử lý thêm. Sau xác nhận, hệ thống xóa nội dung sự kiện, lưu người xử lý, phiên bản, lý do và mã phiếu. Quyết định này ngừng phát lại, giữ nguyên hóa đơn và gói. Thiếu bằng chứng thì giữ REVIEW và tạm dừng checkout theo [quy trình](./MAILVAULT-RELEASE.md).
+
+### Canary cho Worker BYOC
+
+1. Kiểm tra danh sách workspace được phép nâng, cấu hình miền, ràng buộc D1/R2 và bản quay lui. Cần một workspace `SELF_HOSTED` nội bộ kết nối tài khoản thử độc lập. Hệ thống lấy toàn bộ node nội bộ đủ điều kiện làm đợt đầu. Nếu danh sách chứa khách ngoài phạm vi, dừng trước khi chạy thật.
+2. Công bố phiên bản mới ở kênh `canary`. Chạy xem trước trong Console hoặc `POST /api/fleet/rollout` với `{"targetVersion":"<phiên bản>","stage":0,"batchSize":20,"dryRun":true}`. Chỉ sau khi duyệt mới dùng `dryRun=false`. Xem trước chỉ liệt kê tối đa một lô.
+3. Thực hiện từng lô cùng đợt. Xem `fleet_canary.completed_at` và số node theo `fleet_cohort.stage`. Đợt 5%, 25%, 100% tính lũy kế trên danh sách đã cố định, làm tròn xuống. Nhóm nhỏ có thể rỗng. Khi thiếu mẫu, dừng và bổ sung bằng chứng thử trước đợt sau. Theo dõi tối thiểu 24 giờ **từ khi hoàn tất từng đợt**. Sau 24 giờ ở 100%, xác nhận lại đợt 100% để chuyển sang `stable`. Cron không tự nâng cấp.
+4. Trước mỗi lần duyệt, kiểm tra sức khỏe thật qua `/api/health`, phiên bản, thử nhận và gửi có kiểm soát, tỷ lệ giao, p95, cảnh báo, số dư hạn mức và lệch quyền. Trạng thái triển khai trong D1 chỉ phản ánh thao tác upload và gắn miền. Lưu cỡ mẫu và thời gian quan sát. Không dùng số đo cục bộ thay cho số liệu khách.
+5. Để quay lui chọn chính bản đã nâng và `stage=-1`. Chạy xem trước rồi xử lý theo lô tới khi từng node đã trở về `previous`. Đối chiếu riêng node không còn kết nối, token đã thu hồi hoặc tải lên mất phản hồi. Giữ bản đã quay lui ngoài kênh mặc định. Quy trình này chỉ quản lý Worker khách. GitHub Actions quản lý riêng Worker nền tảng.
+
+### Kiểm thử phục hồi và điện thoại
+
+- Phục hồi trong môi trường khóa gửi. So số dòng, khóa ngoại, trigger, bản gốc R2, checksum tệp, toàn văn, quyền và biên nhận. RTO tính từ lúc tuyên bố sự cố đến khi đọc được dữ liệu đã kiểm chứng. RPO tính từ mốc dữ liệu khớp cuối cùng đến sự cố. Mục tiêu lần lượt tối đa 4 giờ và 15 phút.
+- Trên Safari iOS và Chrome Android, ghi kiểu máy, phiên bản hệ điều hành và trình duyệt. Dùng VoiceOver hoặc TalkBack, tăng chữ lên 200%, mở bàn phím và xoay màn hình khi trả lời. Kiểm tra thứ tự focus, chạm nút Gửi, đóng hộp thoại, mạng chập chờn, tải lại nháp HTML kèm tệp đã tải lên và đổi workspace. Dừng nếu tệp mất mà không cảnh báo, nút bị che, tên người nhận sai hoặc gửi lặp.

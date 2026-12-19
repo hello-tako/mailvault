@@ -5,10 +5,12 @@ import worker from "../../src/index";
 import { createSaasSession } from "../../src/db/saas";
 import { newId, nowIso } from "../../src/lib/util";
 import {
+  reconcileByocSends,
   getByocMessage,
   listByocMessages,
   sendByocEmail,
 } from "../../src/saas/byoc-mailbox";
+import { SOVEREIGN_WORKER_VERSION } from "../../src/saas/fleet";
 import { byocNodeKeyAad, byocRefreshTokenAad, byocTokenAad } from "../../src/saas/cf-oauth";
 import { encryptSecret, hashPassword } from "../../src/saas/crypto";
 import { SAAS_PLAN_CATALOG } from "@mailvault/shared";
@@ -163,18 +165,18 @@ async function seedByocWorkspace(
   await db
     .prepare(
       `INSERT INTO byoc_domains (
-         id, workspace_id, byoc_connection_id, cf_zone_id, name, zone_status, created_at, updated_at
-       ) VALUES (?1, ?2, ?3, 'zone-alpha', ?4, 'active', ?5, ?5)`,
+         id, workspace_id, byoc_connection_id, cf_zone_id, name, zone_status, created_at, updated_at, sending_status
+       ) VALUES (?1, ?2, ?3, 'zone-alpha', ?4, 'active', ?5, ?5, ?6)`,
     )
-    .bind(newId(), workspaceId, connId, PRIMARY_DOMAIN, now)
+    .bind(newId(), workspaceId, connId, PRIMARY_DOMAIN, now, opts.sendingStatus ?? "READY")
     .run();
 
   if (opts.secondaryDomain) {
     await db
       .prepare(
         `INSERT INTO byoc_domains (
-           id, workspace_id, byoc_connection_id, cf_zone_id, name, zone_status, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, 'zone-beta', ?4, 'active', ?5, ?5)`,
+           id, workspace_id, byoc_connection_id, cf_zone_id, name, zone_status, created_at, updated_at, sending_status
+         ) VALUES (?1, ?2, ?3, 'zone-beta', ?4, 'active', ?5, ?5, 'READY')`,
       )
       .bind(newId(), workspaceId, connId, SECONDARY_DOMAIN, now)
       .run();
@@ -791,6 +793,115 @@ describe("v5 Phase 5 — BYOC Mailbox Parity API", () => {
     );
   });
 
+  it("checks all destinations in verified-only mode before dispatch and releases failed reservations", async () => {
+    const { workspaceId, cookieHeader } = await seedByocWorkspace(ENV, DB, "verified@cust.example");
+    await DB.prepare("UPDATE byoc_connections SET recipient_mode='verified_only' WHERE workspace_id=?").bind(workspaceId).run();
+    let sent = 0;
+    let available = true;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+      const url = new URL(reqUrl(input));
+      if (url.pathname === "/api/send") return Response.json({ id: String(++sent) });
+      if (!url.pathname.endsWith("/email/routing/addresses") || !available) return new Response(null, { status: 403 });
+      const first = url.searchParams.get("page") === "1";
+      return Response.json({ success: true, result_info: { total_pages: 2 }, result: [
+        { email: first ? "a@demo.example" : "b@demo.example", verified: "2026-12-01T00:00:00Z" },
+        { email: "pending@demo.example", verified: null },
+      ] });
+    });
+    const submit = (bcc: string[]) => worker.fetch(makeReq("/api/saas/mailbox/send", {
+      method: "POST", headers: cookieHeader, body: JSON.stringify({
+        from: `hello@${PRIMARY_DOMAIN}`, to: ["A@demo.example"], cc: ["b@demo.example"], bcc, subject: "Hi", text: "Hi",
+      }),
+    }), ENV, CTX);
+    expect((await submit(["pending@demo.example"])).status).toBe(403);
+    available = false;
+    expect((await submit([])).status).toBe(424);
+    available = true;
+    expect((await submit([])).status).toBe(200);
+    expect(sent).toBe(1);
+    expect(await DB.prepare("SELECT count FROM workspace_usage_daily WHERE workspace_id=? AND metric='sends'")
+      .bind(workspaceId).first("count")).toBe(1);
+  });
+
+  it("registers only the customer's delivery consumer and all six events, reuses exact matches",async()=>{
+    const {workspaceId,cookieHeader} = await seedByocWorkspace(ENV,DB,"events@cust.example");
+    const zone="a".repeat(32);
+    const url=`/api/saas/cloudflare/domains/${zone}/events`;
+    const env={...ENV,CF_ACCOUNT_ID:"b".repeat(32)};
+    const submit=(headers=cookieHeader)=>worker.fetch(makeReq(url,{method:"POST",headers,body:"{}"}),env,CTX);
+    await DB.prepare("UPDATE byoc_domains SET cf_zone_id=?,sending_domain=? WHERE workspace_id=?")
+      .bind(zone,"send.alpha.example",workspaceId).run();
+    const member=await addWorkspaceMember(DB,workspaceId,"limited@cust.example","member");
+    expect((await submit(member.cookieHeader)).status).toBe(403);
+    expect((await submit()).status).toBe(409);
+    await DB.prepare(`INSERT INTO fleet_nodes(id,workspace_id,cf_account_id,current_version,rollout_status,created_at,updated_at)
+      VALUES ('node1',?,?,?,'HEALTHY',?,?)`).bind(workspaceId,ACC_ID,SOVEREIGN_WORKER_VERSION,nowIso(),nowIso()).run();
+    const queues:object[]=[];
+    const consumers:{type:string;script_name:string}[]=[];
+    const subscriptions:{events:string[]}[]=[];
+    vi.spyOn(globalThis,"fetch").mockImplementation(async(input,init)=>{
+      const path=new URL(reqUrl(input)).pathname;
+      const ok=(result:unknown)=>Response.json({success:true,result});
+      if (path.endsWith("/zones/"+zone)) return ok({id:zone,name:PRIMARY_DOMAIN,status:"active",account:{id:ACC_ID}});
+      if (!path.includes(`/accounts/${ACC_ID}/`)) return new Response(null,{status:403});
+      const body=init?.method==="POST" ? JSON.parse(String(init.body)) : null;
+      if(path.endsWith("/queues")) {
+        if(body) queues.push({...body,queue_id:"q1"});
+        return ok(body?queues[0]:queues);
+      }
+      if(path.endsWith("/q1/consumers")) {
+        if(body) consumers.push(body);
+        return ok(body?consumers[0]:consumers);
+      }
+      if(path.endsWith("/subscriptions")) {
+        if(body) subscriptions.push({...body,id:"sub1"});
+        return ok(body?subscriptions[0]:subscriptions);
+      }
+      return new Response(null,{status:404});
+    });
+    expect((await submit()).status).toBe(200);
+    expect((await submit()).status).toBe(200);
+    expect(consumers).toMatchObject([{type:"worker",script_name:"mail-vault"}]);
+    expect(subscriptions).toHaveLength(1);
+    expect(subscriptions[0]!.events).toHaveLength(6);
+    expect(await DB.prepare("SELECT event_subscription_id FROM byoc_domains WHERE workspace_id=?").bind(workspaceId)
+      .first("event_subscription_id")).toBe("sub1");
+    consumers[0]!.script_name="other";
+    expect((await submit()).status).toBe(409);
+    expect(consumers).toHaveLength(1);
+  });
+
+  it("keeps one send and one quota entry across repeats, conflicts and uncertain acknowledgement", async () => {
+    const { workspaceId, cookieHeader } = await seedByocWorkspace(ENV, DB, "replay@cust.example");
+    let calls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+      if (!reqUrl(input).endsWith("/api/send")) return Response.json({success:true,result:[{results:[]}]});
+      if (++calls === 1) return Response.json({id:"out-1", sent:true});
+      throw new TypeError("connection lost");
+    });
+    const submit = (key: string, text = "Hello") => worker.fetch(makeReq("/api/saas/mailbox/send", {
+      method:"POST", headers:{...cookieHeader, "Idempotency-Key":key},
+      body:JSON.stringify({from:`hello@${PRIMARY_DOMAIN}`, to:["bob@example.test"], subject:"Receipt", text}),
+    }), ENV, CTX);
+    expect((await submit("a")).status).toBe(200);
+    expect((await submit("a")).status).toBe(200);
+    expect((await submit("a", "Changed")).status).toBe(409);
+    expect((await submit("b")).status).toBe(502);
+    expect((await submit("b")).status).toBe(409);
+    await DB.prepare("UPDATE byoc_sends SET updated_at='2000-01-01' WHERE state='UNKNOWN'").run();
+    vi.mocked(globalThis.fetch).mockImplementation(async input=>{
+      if(reqUrl(input).endsWith("/api/send")) calls++;
+      return d1Ok([{value:JSON.stringify({result:{id:"out-2",sent:true}})}]);
+    });
+    await reconcileByocSends(ENV);
+    expect(await DB.prepare("SELECT COUNT(*) AS n FROM byoc_sends WHERE workspace_id=? AND state='ACCEPTED'")
+      .bind(workspaceId).first("n")).toBe(2);
+    expect(await (await submit("b")).json()).toMatchObject({id:"out-2"});
+    expect(calls).toBe(2);
+    expect(await DB.prepare("SELECT count FROM workspace_usage_daily WHERE workspace_id=? AND metric='sends'")
+      .bind(workspaceId).first("count")).toBe(2);
+  });
+
   it("returns BYOC_SEND_UNAVAILABLE when node key is absent and never leaks nodeKey on failure", async () => {
     const noKey = await seedByocWorkspace(ENV, DB, "nokey@cust.example", { withNodeKey: false });
     await expect(
@@ -1101,18 +1212,21 @@ describe("v5 Phase 5 — BYOC Mailbox Parity API", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as { sql: string; params?: unknown[] };
       const params = body.params ?? [];
-      if (body.sql.includes("INSERT OR REPLACE INTO byoc_aliases")) {
+      if (body.sql.includes("INSERT INTO byoc_aliases")) {
         const addr = String(params[0]).toLowerCase();
         const idx = aliases.findIndex((a) => a.address.toLowerCase() === addr);
+        if (idx >= 0 || aliases.length >= Number(params.at(-1))) return d1Ok([]);
         const row = {
           address: addr,
           label: (params[1] as string | null) ?? null,
           status: "ACTIVE",
           created_at: String(params[2]),
         };
-        if (idx >= 0) aliases[idx] = row;
-        else aliases.push(row);
-        return d1Ok([]);
+        aliases.push(row);
+        return d1Ok([{ address: addr }]);
+      }
+      if (body.sql.includes("SELECT COUNT(*) AS total, COUNT(*) FILTER")) {
+        return d1Ok([{ total: aliases.length, present: Number(aliases.some((a) => a.address === params[0])) }]);
       }
       if (body.sql.includes("UPDATE byoc_aliases")) {
         const addr = String(params[params.length - 1]).toLowerCase();
@@ -1173,7 +1287,7 @@ describe("v5 Phase 5 — BYOC Mailbox Parity API", () => {
       status: "ACTIVE",
     });
 
-    // Re-creating the exact same secondary-domain alias at the limit is allowed (duplicate check uses body.domain)
+    // A conflicting create at capacity must preserve the existing alias. Edits use PATCH.
     const dupRes = await worker.fetch(
       makeReq("/api/saas/mailbox/aliases", {
         method: "POST",
@@ -1183,7 +1297,9 @@ describe("v5 Phase 5 — BYOC Mailbox Parity API", () => {
       ENV,
       CTX,
     );
-    expect(dupRes.status).toBe(201);
+    expect(dupRes.status).toBe(409);
+    expect(await dupRes.json()).toMatchObject({ error: { code: "ALIAS_EXISTS" } });
+    expect(aliases.find((a) => a.address === `support@${SECONDARY_DOMAIN}`)?.label).toBe("Support");
 
     // Creating a 6th distinct alias is blocked with 402
     const overRes = await worker.fetch(

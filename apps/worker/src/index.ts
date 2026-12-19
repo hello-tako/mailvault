@@ -15,7 +15,8 @@ import { isPortalHost } from "./portal/link";
 import { consumeDeliveryEvents } from "./mail/delivery";
 import { pushToAll } from "./push";
 import { Elapsed, writeMetric } from "./lib/metrics";
-import { recordOpsFailure, sendWatchdogDriftAlert } from "./lib/ops-alert";
+import { reconcileByocSends } from "./saas/byoc-mailbox";
+import { recordOpsFailure, sendOpsThresholdAlert, sendWatchdogDriftAlert } from "./lib/ops-alert";
 import { MailboxHub, notifyNewMail, notifySendFailed } from "./live/hub";
 import { log } from "./lib/logging";
 import { newTraceId, retryDelaySeconds } from "./lib/queue-retry";
@@ -33,12 +34,7 @@ import { evaluateOpsGuardrails, sweepExpiredAuthArtifacts } from "./db/ops";
 import { resolveAutoTriageAiConfig } from "./db/ai";
 import { analyzeAndPersistMessageDecision } from "./ai/triage";
 import { handleInvitationPreviewRequest } from "./routes/saas";
-import { sweepExpiredBilling } from "./saas/billing";
-import {
-  SOVEREIGN_WORKER_VERSION,
-  listFleetReleases,
-  runRollingFleetUpgrade,
-} from "./saas/fleet";
+import { checkPendingDodo, retryBillingInbox, sweepExpiredBilling } from "./saas/billing";
 import { MailTimerWorkflow } from "./workflows/mail-timer";
 import { MailboxShard } from "./storage/mailbox-shard";
 
@@ -182,7 +178,8 @@ export default {
    * look like a delivery event get applied as one.
    */
   async queue(batch: MessageBatch<unknown>, env: Env, ctx: ExecutionContext): Promise<void> {
-    if (batch.queue === "mail-send-scheduler") {
+    const prefix = env.ENVIRONMENT === "staging" ? "staging-" : "";
+    if (batch.queue === prefix + "mail-send-scheduler") {
       await consumeSchedulerBatch(batch as MessageBatch<{ id: string }>, env, ctx);
       return;
     }
@@ -190,7 +187,7 @@ export default {
       await consumeDeliveryBatch(batch, env, ctx);
       return;
     }
-    if (batch.queue === "mail-ingest") {
+    if (batch.queue === prefix + "mail-ingest") {
       await consumeIngestBatch(batch as MessageBatch<IngestJob>, env, ctx);
       return;
     }
@@ -240,6 +237,40 @@ export default {
       log.warn("snoozed_cron_wake_failed", { error: err instanceof Error ? err.message : "error" });
     }
 
+    try {
+      await retryBillingInbox(env);
+      await checkPendingDodo(env);
+    } catch {
+      log.warn("billing_retry_sweep_failed", {});
+    }
+    try {
+      await reconcileByocSends(env);
+    } catch {
+      log.warn("byoc_receipt_sweep_failed", {});
+    }
+    try {
+      const cutoff = new Date(Date.now() - 15 * 60_000).toISOString();
+      const unresolved = await env.DB.prepare(`SELECT
+        (SELECT COUNT(*) FROM billing_inbox WHERE state='REVIEW' OR (state='PENDING' AND received_at<?1)) AS billing,
+        (SELECT COUNT(*) FROM byoc_sends WHERE state IN ('UNKNOWN','DISPATCHING') AND updated_at<?1) +
+        (SELECT COUNT(*) FROM messages WHERE direction='OUT' AND send_status='UNKNOWN' AND received_at<?1) AS sends`)
+        .bind(cutoff).first<{billing:number;sends:number}>();
+      if (unresolved?.billing || unresolved?.sends) {
+        log.warn("reconciliation_required", unresolved);
+        if (unresolved.billing) await sendOpsThresholdAlert(env,"billing-review",{
+          severity:"danger",subject:"[MailVault] Payment review required",
+          summaryLines:["Open Console > Billing > Payment review. Check provider evidence before retrying."],
+          metaRows:[{label:"Payments requiring review or overdue",value:String(unresolved.billing)}],
+        });
+        if (unresolved.sends) await sendOpsThresholdAlert(env,"send-unknown",{
+          severity:"danger",subject:"[MailVault] Unconfirmed outbound mail",
+          summaryLines:["Check Sent and stored receipts in the affected workspace. Do not resend automatically."],
+          metaRows:[{label:"Unconfirmed after 15 min",value:String(unresolved.sends)}],
+        });
+      }
+    } catch {
+      log.warn("billing_reconciliation_failed", {});
+    }
     try {
       const billingSweep = await sweepExpiredBilling(env.DB);
       if (billingSweep.expiredInvoices + billingSweep.downgradedWorkspaces > 0) {
@@ -333,40 +364,7 @@ export default {
       log.warn("quiet_hours_digest_failed", { error: err instanceof Error ? err.message : "error" });
     }
 
-    // Daily rolling fleet auto-upgrade for opted-in PRO/TEAM/AGENCY BYOC nodes (03:00 UTC window, once per 24h).
-    // Runs independent of host CLOUDFLARE_API_TOKEN because each customer node uses its own encrypted BYOC token.
-    try {
-      const rolloutNow = Number.isFinite(controller.scheduledTime)
-        ? new Date(controller.scheduledTime)
-        : new Date();
-      const utcDay = rolloutNow.toISOString().slice(0, 10);
-      const utcHour = rolloutNow.getUTCHours();
-      const lastRolloutDay = await getSetting(env.DB, "lastFleetRolloutDay");
-      if (utcHour >= 3 && lastRolloutDay !== utcDay) {
-        await setSetting(env.DB, "lastFleetRolloutDay", utcDay);
-        const releases = await listFleetReleases(env.DB);
-        const latestStable =
-          releases.find((r) => r.channel === "stable")?.version ?? SOVEREIGN_WORKER_VERSION;
-        const fleetReport = await runRollingFleetUpgrade(env, {
-          targetVersion: latestStable,
-          batchSize: 10,
-          dryRun: false,
-        });
-        if (fleetReport.candidates > 0 || fleetReport.failed.length > 0) {
-          log.info("fleet_daily_rollout", {
-            targetVersion: fleetReport.targetVersion,
-            candidates: fleetReport.candidates,
-            upgraded: fleetReport.upgraded.length,
-            failed: fleetReport.failed.length,
-          });
-        }
-      }
-    } catch (err) {
-      log.warn("fleet_daily_rollout_failed", {
-        error: err instanceof Error ? err.message : "error",
-      });
-    }
-
+    // Fleet promotion is operator-driven. Cron must not bypass the 24-hour canary hold.
     const token = env.CLOUDFLARE_API_TOKEN;
     if (!token || !env.MAIL_WORKER_NAME) {
       log.warn("watchdog_skipped", {

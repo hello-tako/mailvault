@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SEND_LIMITS } from "./constants";
 import type { MessageAiDecision } from "./ai";
 
 export const CF_HEX_ID_RE = /^[a-f0-9]{32}$/i;
@@ -480,6 +481,7 @@ export interface ByocCorrespondent {
 }
 
 export interface ByocMailboxMessage {
+  deliveries?: { address: string; status: string }[];
   id: string;
   sender: string;
   senderName: string | null;
@@ -597,12 +599,15 @@ export const ByocSendEmailInputSchema = z.object({
   to: z.array(z.string().trim().email().max(320)).min(1).max(50),
   cc: z.array(z.string().trim().email().max(320)).max(50).optional(),
   bcc: z.array(z.string().trim().email().max(320)).max(50).optional(),
-  subject: z.string().trim().max(998),
+  subject: z.string().trim().min(1).max(500),
   text: z.string().max(500_000).optional(),
   html: z.string().max(500_000).optional(),
   inReplyTo: z.string().trim().max(512).optional(),
   references: z.array(z.string().trim().max(512)).max(20).optional(),
-});
+}).refine(
+  ({ to, cc, bcc }) => to.length + (cc?.length ?? 0) + (bcc?.length ?? 0) <= SEND_LIMITS.maxRecipients,
+  "Too many recipients across To, Cc and Bcc",
+);
 export type ByocSendEmailInput = z.infer<typeof ByocSendEmailInputSchema>;
 
 export interface ByocCapabilityCheck {

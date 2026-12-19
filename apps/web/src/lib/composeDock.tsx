@@ -13,7 +13,7 @@ import {
 import type { ByocMailboxAlias, SendOutcome } from "@mailvault/shared";
 import { Loading } from "../components/ui";
 import { t } from "./i18n";
-import { useOutbox, type Outbox, type SendableAlias } from "./useOutbox";
+import { useOutbox, type Outbox } from "./useOutbox";
 
 const MAX_DOCK_WINDOWS = 3;
 
@@ -22,14 +22,14 @@ const Composer = lazy(() =>
 );
 
 export interface ByocComposeContext {
+  draftScope?: string;
+  recipientMode?: string | null;
   aliases: ByocMailboxAlias[];
-  domains: string[];
-  canSend: boolean;
-  primaryAlias?: string | null;
   onSent?: () => void;
 }
 
 export interface ComposeLaunchOptions {
+  draftContext?: string;
   initialFrom?: string;
   initialFromName?: string;
   initialTo?: string;
@@ -46,6 +46,7 @@ export interface ComposeLaunchOptions {
 
 interface DockWindow extends ComposeLaunchOptions {
   id: string;
+  slot?: string;
   minimized: boolean;
   maximized: boolean;
   liveSubject?: string;
@@ -78,12 +79,16 @@ function ComposeDockCore({
   children,
   mode,
   sharedOutbox,
+  draftScope,
+  recipientMode,
   byocAliasFromNames,
   onByocGlobalSent,
 }: {
   children: ReactNode;
   mode: "owner" | "byoc";
   sharedOutbox: Outbox;
+  draftScope?: string;
+  recipientMode?: string | null;
   byocAliasFromNames?: Record<string, string | null>;
   onByocGlobalSent?: () => void;
 }) {
@@ -106,11 +111,18 @@ function ComposeDockCore({
       if (prev.windows.length >= MAX_DOCK_WINDOWS) {
         return { windows: prev.windows, capHitCount: prev.capHitCount + 1 };
       }
+      const blank = !opts.initialTo && !opts.initialSubject && !opts.initialBody && !opts.initialBodyHtml;
+      const context = opts.draftContext ?? (blank ? opts.initialFrom ?? "" : null);
+      const slot = draftScope && context !== null
+        ? Array.from({ length: MAX_DOCK_WINDOWS }, (_, i) => `${mode}:${draftScope}:${context}:${i}`)
+            .find(s => !prev.windows.some(w => w.slot === s))
+        : undefined;
       return {
         windows: [
           ...prev.windows,
           {
             ...opts,
+            slot,
             id: `win-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
             minimized: false,
             maximized: false,
@@ -119,7 +131,7 @@ function ComposeDockCore({
         capHitCount: prev.capHitCount,
       };
     });
-  }, []);
+  }, [draftScope, mode]);
 
   const closeWindow = useCallback((id: string) => {
     setDock((prev) => ({
@@ -260,7 +272,8 @@ function ComposeDockCore({
                     <Composer
                       docked
                       mode={mode}
-                      draftSlot={win.id}
+                      draftSlot={win.slot ?? (mode === "byoc" ? null : win.id)}
+                      recipientMode={recipientMode}
                       initialFrom={win.initialFrom}
                       initialFromName={win.initialFromName}
                       initialTo={win.initialTo}
@@ -307,7 +320,7 @@ function ComposeDockCore({
   );
 }
 
-function OwnerComposeDockProvider({ children }: { children: ReactNode }) {
+function OwnerComposeDockProvider({ children, draftScope }: { children: ReactNode; draftScope?:string }) {
   const outbox = useOutbox();
   const outboxReloadRef = useRef(outbox.reload);
   outboxReloadRef.current = outbox.reload;
@@ -320,7 +333,7 @@ function OwnerComposeDockProvider({ children }: { children: ReactNode }) {
     [outbox.capabilities, outbox.aliases],
   );
   return (
-    <ComposeDockCore mode="owner" sharedOutbox={sharedOutbox}>
+    <ComposeDockCore mode="owner" sharedOutbox={sharedOutbox} draftScope={draftScope}>
       {children}
     </ComposeDockCore>
   );
@@ -336,59 +349,29 @@ function ByocComposeDockProvider({
   const onSentRef = useRef(byocContext.onSent);
   onSentRef.current = byocContext.onSent;
 
-  const { aliases, fromNames } = useMemo(() => {
-    const active = byocContext.aliases.filter((a) => a.status !== "PAUSED");
-    const list: SendableAlias[] = active.map((a) => ({
+  const sharedOutbox = useMemo<Outbox>(() => ({
+    capabilities: null,
+    aliases: byocContext.aliases.map((a) => ({
       id: a.address,
       address: a.address,
       label: a.fromName || a.label || null,
       signatureHtml: a.signatureHtml ?? null,
       sendingAddress: a.address,
-    }));
-    if (list.length === 0 && byocContext.primaryAlias) {
-      list.push({
-        id: byocContext.primaryAlias,
-        address: byocContext.primaryAlias,
-        label: null,
-        signatureHtml: null,
-        sendingAddress: byocContext.primaryAlias,
-      });
-    }
-    const map: Record<string, string | null> = {};
-    for (const a of active) {
-      map[a.address.toLowerCase()] = a.fromName ?? null;
-    }
-    return { aliases: list, fromNames: map };
-  }, [byocContext.aliases, byocContext.primaryAlias]);
+    })),
+    reload: () => onSentRef.current?.(),
+  }), [byocContext.aliases]);
 
-  const sharedOutbox = useMemo<Outbox>(
-    () => ({
-      capabilities: {
-        canCompose: byocContext.canSend && aliases.length > 0,
-        bindingMissing: !byocContext.canSend,
-        limit: 1000,
-        sent: 0,
-        remaining: 1000,
-        maxRecipients: 50,
-        domains: byocContext.domains.map((name) => ({
-          domainId: name,
-          name,
-          mailStatus: "READY",
-          sendingStatus: byocContext.canSend ? "READY" : "UNCONFIGURED",
-          sendingVia: null,
-          canSend: byocContext.canSend,
-        })),
-      },
-      aliases,
-      reload: () => onSentRef.current?.(),
-    }),
-    [aliases, byocContext.canSend, byocContext.domains],
+  const fromNames = useMemo(
+    () => Object.fromEntries(byocContext.aliases.map((a) => [a.address.toLowerCase(), a.fromName ?? null])),
+    [byocContext.aliases],
   );
 
   return (
     <ComposeDockCore
       mode="byoc"
       sharedOutbox={sharedOutbox}
+      draftScope={byocContext.draftScope}
+      recipientMode={byocContext.recipientMode}
       byocAliasFromNames={fromNames}
       onByocGlobalSent={() => onSentRef.current?.()}
     >
@@ -404,27 +387,22 @@ function ByocComposeDockProvider({
 export function ComposeDockProvider({
   children,
   mode = "owner",
+  ownerScope,
   byocContext,
 }: {
   children: ReactNode;
   mode?: "owner" | "byoc";
+  ownerScope?:string;
   byocContext?: ByocComposeContext;
 }) {
   if (mode === "byoc") {
     return (
       <ByocComposeDockProvider
-        byocContext={
-          byocContext ?? {
-            aliases: [],
-            domains: [],
-            canSend: false,
-            primaryAlias: null,
-          }
-        }
+        byocContext={byocContext ?? { aliases: [] }}
       >
         {children}
       </ByocComposeDockProvider>
     );
   }
-  return <OwnerComposeDockProvider>{children}</OwnerComposeDockProvider>;
+  return <OwnerComposeDockProvider draftScope={ownerScope}>{children}</OwnerComposeDockProvider>;
 }

@@ -1,4 +1,8 @@
-# MailVault V1 — Private Persistent Domain Mail
+# MailVault
+
+[Nghiệm thu A–E và phát hành](docs/MAILVAULT-RELEASE.md) · [Đánh giá và đặc tả tái thiết SaaS](docs/MAILVAULT-SPEC.md) · [Hạ tầng ngoài Cloudflare](docs/PORTABILITY-PLAN.md) · [Mailbox trên điện thoại](docs/mailvault-mobile.png)
+
+## V1 — Private Persistent Domain Mail
 
 MailVault is a personal mail system that turns domains you already own on Cloudflare
 into private inboxes of disposable **aliases**, optimised for capturing **one-time
@@ -27,7 +31,7 @@ Workers Static Assets for the SPA, and Cloudflare Access for authentication.
 | Row actions folded until engaged (tap / hover / focus), bulk actions only with a selection | ✅ E2E covered |
 | Inbound ingest is retryable: stage to R2 → queue → commit, with a dead-letter queue | ✅ +9 tests |
 | Open tabs learn about new mail over a per-owner Durable Object (nudge only, no content) | ✅ Handshake tested |
-| CI: typecheck + lint + tests + E2E on every push; manual versioned deploy; rollback | ✅ Runs on every push (Linux, Node 24) |
+| CI verification and manual production deployment | PRs, pushes to `main`, `feat/**`, `fix/**` and manual runs (Linux, Node 24) |
 | Passkey step-up before anything irreversible (purge mail, detach domain, disable sender checks) | ✅ Gate tested |
 | Mailbox rules (file/tag on sender or subject) + who-holds-my-address report | ✅ 12 tests |
 | Semantic search (Workers AI + Vectorize) behind an explicit opt-in that defaults to off | ✅ 10 tests |
@@ -40,15 +44,15 @@ Workers Static Assets for the SPA, and Cloudflare Access for authentication.
 | Delivery reported per address: a send to three people shows which one bounced, from Email Sending's own queue events | ✅ consumer tested through `worker.queue` |
 | Sends under a name of its own choosing: a domain may send through an onboarded subdomain of the same zone, so the DMARC policy lands where nothing else sends and answers still come back to the alias | ✅ 9 integration tests |
 | Frontend structure: `components/mail/*` for the parts of a mail screen, `lib/*` for the decisions (which tab asks for what, what a selection holds, which aliases may sign), mailboxes in the rail as navigation | ✅ 15 unit + 51 E2E |
-| Unit + integration tests (415 passing: worker 305, web 110) | ✅ Green |
-| Playwright E2E (63 passing across desktop and 412px, live workerd + local D1/R2) | ✅ Green |
+| Unit and integration tests | [Local verification and limits](docs/MAILVAULT-RELEASE.md) |
+| Playwright E2E on desktop and emulated phones | [Current results](docs/MAILVAULT-RELEASE.md) |
 | Deployed + receiving real mail on 32 of 36 owner domains (4 excluded by config) | ✅ Live |
 | Working-list/counter indexes + cursor paging; counters as eight index-counts in one batch | ✅ Migration 0014, plan asserted by test |
 | Ingest commit in one atomic batch; delivery events applied in batches; parallel pushes and attachment writes | ✅ Round trips per message cut, tests green |
 | Split bundle (lazy screens), optimistic read/star, error boundary, PWA unread badge | ✅ First-load JS split from one 406 kB chunk |
 | Download the original `.eml`; export/import the address book as JSON; compose draft autosave | ✅ Integration + unit tests |
 | Failure-streak email alerts (via the app's own `send_email`) + a dead letter for delivery events | ✅ `src/lib/ops-alert.ts`, 9 tests |
-| Backups: weekly D1 export to R2, Time Travel + versioning runbooks; CI applies migrations and auto-deploys on main; nightly production smoke; dependabot | ✅ See `DEPLOYMENT.md`, "Backups & disaster recovery" |
+| Backups: weekly D1 export to R2, Time Travel + versioning runbooks; CI applies migrations and deploys only on explicit dispatch from `main` with `deploy_production=true`; nightly production smoke; dependabot | ✅ See `DEPLOYMENT.md`, "Backups & disaster recovery" |
 
 See [`DEPLOYMENT.md`](./DEPLOYMENT.md): the implementation receipt records the state at
 build time (no Cloudflare credentials existed in that environment, so it says

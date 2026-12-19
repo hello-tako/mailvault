@@ -39,7 +39,7 @@ export const opsRoute = new Hono<AppEnv>().get("/api/ops/status", async (c) => {
     ? await Promise.all([
         getDeliveryMetrics(c.env.DB, 24),
         getDeliveryMetrics(c.env.DB, 24 * 7),
-        getBacklogSnapshot(c.env.DB),
+        getBacklogSnapshot(c.env),
         getStorageAndCostSnapshot(c.env, c.env.DB),
         listOpsAlertStates(c.env.DB),
       ])

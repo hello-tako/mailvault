@@ -1,4 +1,4 @@
-export const SOVEREIGN_VERSION = "3.1.0-sovereign";
+export const SOVEREIGN_VERSION = "3.1.1-sovereign";
 
 export interface D1Meta {
   changes?: number;

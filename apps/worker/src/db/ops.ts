@@ -16,13 +16,14 @@ export interface DeliveryMetrics {
   rejected: number;
   suppressed: number;
   failed: number;
-  deliveryRatePct: number;
+  deliveryRatePct: number | null;
   bounceRatePct: number;
   complaintRatePct: number;
   activeSuppressions: number;
 }
 
 export interface BacklogSnapshot {
+  queues: Record<"ingest" | "delivery" | "scheduler", { count: number; oldestSeconds: number | null } | null>;
   waitingScheduled: number;
   overdueScheduled: number;
   pendingDeletions: number;
@@ -131,14 +132,29 @@ export async function getDeliveryMetrics(
     rejected,
     suppressed,
     failed,
-    deliveryRatePct: settled > 0 ? roundPct(delivered + complained, settled) : 100,
+    deliveryRatePct: settled > 0 ? roundPct(delivered + complained, settled) : null,
     bounceRatePct: roundPct(bounced, settled),
     complaintRatePct: roundPct(complained, settled),
     activeSuppressions,
   };
 }
 
-export async function getBacklogSnapshot(db: D1Database): Promise<BacklogSnapshot> {
+async function queueBacklog(queue?: Pick<Queue, "metrics">) {
+  if (!queue?.metrics) return null;
+  try {
+    const { backlogCount, oldestMessageTimestamp } = await queue.metrics();
+    return { count: backlogCount, oldestSeconds: oldestMessageTimestamp
+      ? Math.max(0, Math.floor((Date.now() - oldestMessageTimestamp.getTime()) / 1000)) : null };
+  } catch {
+    return null;
+  }
+}
+
+export async function getBacklogSnapshot(env: Env): Promise<BacklogSnapshot> {
+  const db = env.DB;
+  const [ingest, delivery, scheduler] = await Promise.all([
+    queueBacklog(env.MAIL_INGEST_QUEUE), queueBacklog(env.DELIVERY_METRICS), queueBacklog(env.SCHEDULER_Q),
+  ]);
   const now = nowIso();
   const overdueCutoff = new Date(Date.now() - 5 * 60_000).toISOString();
   const staleStagingCutoff = new Date(Date.now() - 60 * 60_000).toISOString();
@@ -154,6 +170,7 @@ export async function getBacklogSnapshot(db: D1Database): Promise<BacklogSnapsho
   ]);
 
   return {
+    queues: { ingest, delivery, scheduler },
     waitingScheduled: firstNumber(res[0], "c"),
     overdueScheduled: firstNumber(res[1], "c"),
     pendingDeletions: firstNumber(res[2], "c"),
@@ -335,17 +352,24 @@ export async function evaluateOpsGuardrails(env: Env): Promise<{
 }> {
   const alertsTriggered: string[] = [];
   const [backlog, delivery24h, cost] = await Promise.all([
-    getBacklogSnapshot(env.DB),
+    getBacklogSnapshot(env),
     getDeliveryMetrics(env.DB, 24),
     getStorageAndCostSnapshot(env, env.DB),
   ]);
 
-  if (backlog.overdueScheduled >= 5 || backlog.pendingDeletions >= 25 || backlog.failedDeletions >= 3) {
+  // Deliberately delayed scheduler jobs can be old. Only alert on past-due scheduled sends.
+  const { ingest, delivery } = backlog.queues;
+  const stalled = [ingest, delivery].some(q => q && q.count > 0 && (q.oldestSeconds ?? 0) >= 900);
+  if (stalled || backlog.stuckInboundStaging || backlog.stuckOutboundStaging ||
+      backlog.overdueScheduled >= 5 || backlog.pendingDeletions >= 25 || backlog.failedDeletions >= 3) {
     const sent = await sendOpsThresholdAlert(env, "queue-backlog", {
       severity: backlog.failedDeletions >= 3 ? "danger" : "warning",
       subject: "[MailVault] Queue or background job backlog detected",
       summaryLines: ["One or more asynchronous background queues/jobs exceeded normal operational thresholds."],
       metaRows: [
+        { label: "Oldest ingest (s)", value: String(ingest?.oldestSeconds ?? "n/a") },
+        { label: "Oldest delivery event (s)", value: String(delivery?.oldestSeconds ?? "n/a") },
+        { label: "Stuck staging jobs", value: String(backlog.stuckInboundStaging + backlog.stuckOutboundStaging) },
         { label: "Overdue scheduled sends", value: String(backlog.overdueScheduled) },
         { label: "Pending deletion jobs", value: String(backlog.pendingDeletions) },
         { label: "Failed deletion jobs", value: String(backlog.failedDeletions) },

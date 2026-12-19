@@ -23,6 +23,8 @@ export type OpsAlertKind =
   | "ingest-commit"
   | "delivery-events"
   | "scheduled-send"
+  | "billing-review"
+  | "send-unknown"
   | "queue-backlog"
   | "cost-guardrail"
   | "bounce-rate";
@@ -44,6 +46,8 @@ const KIND_LABEL: Record<OpsAlertKind, string> = {
   "ingest-commit": "incoming mail could not be committed",
   "delivery-events": "delivery events could not be recorded",
   "scheduled-send": "scheduled sends could not be dispatched",
+  "billing-review": "payment review required",
+  "send-unknown": "outbound result unknown",
   "queue-backlog": "queue or job backlog exceeded threshold",
   "cost-guardrail": "Cloudflare usage approaching configured budget",
   "bounce-rate": "outbound bounce or complaint rate exceeded threshold",
@@ -205,6 +209,8 @@ export async function listOpsAlertStates(db: D1Database): Promise<Record<OpsAler
     "ingest-commit",
     "delivery-events",
     "scheduled-send",
+    "billing-review",
+    "send-unknown",
     "queue-backlog",
     "cost-guardrail",
     "bounce-rate",
@@ -216,7 +222,7 @@ export async function listOpsAlertStates(db: D1Database): Promise<Record<OpsAler
 /** Send a cooldown-protected (once per 24h) threshold alert for backlog, bounce rate, or cost guardrails. */
 export async function sendOpsThresholdAlert(
   env: Env,
-  kind: "queue-backlog" | "cost-guardrail" | "bounce-rate",
+  kind: "billing-review" | "send-unknown" | "queue-backlog" | "cost-guardrail" | "bounce-rate",
   opts: { severity: "warning" | "danger"; subject: string; summaryLines: string[]; metaRows: Array<{ label: string; value: string }> },
 ): Promise<boolean> {
   try {

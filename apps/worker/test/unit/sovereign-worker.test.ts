@@ -129,7 +129,7 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
   }
 
   it("emits a self-contained single-module ESM bundle passing publishFleetRelease checks", () => {
-    expect(SOVEREIGN_WORKER_VERSION).toBe("3.1.0-sovereign");
+    expect(SOVEREIGN_WORKER_VERSION).toBe("3.1.1-sovereign");
     expect(BYOC_SOVEREIGN_WORKER_MJS.length).toBeGreaterThan(5_000);
     expect(BYOC_SOVEREIGN_WORKER_MJS).toMatch(/OWNER_ACCESS_KEY/);
     expect(BYOC_SOVEREIGN_WORKER_MJS).toMatch(/\basync\s+fetch\s*\(|\bfetch\s*:\s*async\s*\(|\bfetch\s*\(/);
@@ -151,7 +151,7 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
     expect(healthJson).toEqual({
       ok: true,
       service: "mailvault-sovereign",
-      version: "3.1.0-sovereign",
+      version: "3.1.1-sovereign",
       d1: true,
       r2: true,
       ai: true,

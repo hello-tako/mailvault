@@ -150,9 +150,11 @@ export function EntitlementErrorBanner({
             : ""}
         </div>
       </div>
-      <Link to={parsed.upgradeUrl} className="btn primary small">
-        {t("entitlement.upgradeTo", { plan: parsed.requiredPlan })}
-      </Link>
+      {parsed.feature !== "test_emails" && parsed.currentPlan !== parsed.requiredPlan ? (
+        <Link to={parsed.upgradeUrl} className="btn primary small">
+          {t("entitlement.upgradeTo", { plan: parsed.requiredPlan })}
+        </Link>
+      ) : null}
     </div>
   );
 }

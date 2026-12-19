@@ -17,7 +17,7 @@ const CF_API_BASE = "https://api.cloudflare.com/client/v4";
 const ZONES_PER_PAGE = 50; // Cloudflare GET /zones enforces max per_page = 50
 const DNS_PER_PAGE = 100;
 const DEFAULT_TIMEOUT_MS = 20_000;
-const DEFAULT_DELIVERY_EVENTS = [
+export const DEFAULT_DELIVERY_EVENTS = [
   "message.delivered",
   "message.deferred",
   "message.bounced",

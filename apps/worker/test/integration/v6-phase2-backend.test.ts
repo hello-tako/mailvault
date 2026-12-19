@@ -1,14 +1,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExecutionContext } from "@cloudflare/workers-types";
 import { Miniflare } from "miniflare";
+import { SAAS_PLAN_CATALOG } from "@mailvault/shared";
 import type { Env } from "../../src/env";
 import worker from "../../src/index";
 import { messageCounters } from "../../src/db/messages";
 import { updateWorkspaceAiConfig } from "../../src/db/ai";
-import { createSaasSession } from "../../src/db/saas";
+import { createSaasSession, ensureWorkspaceForActor } from "../../src/db/saas";
 import { ingestEmail } from "../../src/mail/ingest";
 import { newId, nowIso } from "../../src/lib/util";
 import { byocNodeKeyAad, byocTokenAad } from "../../src/saas/cf-oauth";
+import { getDailyUsage, withDailyQuota, reserveWorkspaceDomain } from "../../src/saas/entitlements";
+import { badRequest } from "../../src/lib/errors";
 import { encryptSecret } from "../../src/saas/crypto";
 import { ensureSchema as ensureSovereignSchema, resetSchemaCache } from "../../../sovereign-worker/src/schema";
 import type { D1Database as SovereignD1Database } from "../../../sovereign-worker/src/types";
@@ -515,11 +518,19 @@ describe("v6 Phase 2 — Backend Foundation (Counters, Workspaces, BYOC Multi-Do
         await worker.fetch(saasReq("/api/saas/cloudflare/domains", { headers: cookieA }), SAAS_ENV, CTX)
       ).json()) as { items: Array<{ id: string }> };
       expect(remaining.items.map((d) => d.id)).toEqual([dom2Id]);
+
+      await DB.prepare("DELETE FROM workspace_members WHERE workspace_id=? AND user_id=?")
+        .bind(wsB, bodyA.user.id).run();
+      await expect(ensureWorkspaceForActor(DB, {
+        workspaceId: wsB, userId: bodyA.user.id, email: "multi@cust.example",
+      })).rejects.toMatchObject({ status: 403 });
+      const revoked = await worker.fetch(saasReq("/api/saas/cloudflare/domains", { headers: cookieA }), SAAS_ENV, CTX);
+      expect(revoked.status).toBe(401);
     });
   });
 
   describe("3. BYOC Multi-Domain Control Plane, Dual-Brain AI Metering & Shared Inbox Entitlements", () => {
-    async function seedByocCustomer(plan: "FREE" | "PRO" | "TEAM") {
+    async function seedByocCustomer(plan: "FREE" | "PRO" | "TEAM" | "AGENCY") {
       const email = `byoc-${plan.toLowerCase()}-${newId().slice(0, 6)}@cust.example`;
       const reg = await worker.fetch(
         saasReq("/api/saas/auth/register", {
@@ -575,6 +586,100 @@ describe("v6 Phase 2 — Backend Foundation (Counters, Workspaces, BYOC Multi-Do
       return { userId: body.user.id, workspaceId: body.workspace.id, email, cookieHeader };
     }
 
+    it.each(["FREE", "PRO", "TEAM", "AGENCY"] as const)(
+      "reserves only one last send and AI slot for %s and releases the original UTC day",
+      async (plan) => {
+        const { workspaceId } = await seedByocCustomer(plan);
+        const midnight = Date.parse("2027-01-01T00:00:00Z");
+        const now = vi.spyOn(Date, "now").mockReturnValue(midnight - 1);
+        try {
+          for (const metric of ["sends", "ai_requests"] as const) {
+            const limit = metric === "sends" ? SAAS_PLAN_CATALOG[plan].sendsPerDayLimit
+              : SAAS_PLAN_CATALOG[plan].aiRequestsPerDay;
+            const run = (task: () => Promise<{ sent: boolean }>) =>
+              withDailyQuota(SAAS_ENV, workspaceId, null, metric, task);
+            now.mockReturnValue(midnight - 1);
+            await run(async () => {
+              now.mockReturnValue(midnight);
+              await run(async () => ({ sent: true }));
+              return { sent: false };
+            });
+            expect(await getDailyUsage(DB, workspaceId, metric, "2026-12-31")).toBe(0);
+            expect(await getDailyUsage(DB, workspaceId, metric)).toBe(1);
+            await expect(run(async () => { throw badRequest("invalid"); })).rejects.toMatchObject({ status: 400 });
+            expect(await getDailyUsage(DB, workspaceId, metric)).toBe(1);
+            await DB.prepare("UPDATE workspace_usage_daily SET count=? WHERE workspace_id=? AND metric=? AND day=?")
+              .bind(limit - 1, workspaceId, metric, "2027-01-01").run();
+            const task = vi.fn(async () => ({ sent: true }));
+            const results = await Promise.allSettled(Array.from({ length: 50 }, () => run(task)));
+            const unexpected = results.find(r => r.status === "rejected" && r.reason.status !== 402);
+            if (unexpected?.status === "rejected") throw unexpected.reason;
+            expect(task).toHaveBeenCalledTimes(1);
+            expect(results.filter(r => r.status === "rejected" && r.reason.code === "PLAN_LIMIT_EXCEEDED")).toHaveLength(49);
+            expect(await getDailyUsage(DB, workspaceId, metric)).toBe(limit);
+          }
+        } finally {
+          now.mockRestore();
+        }
+      },
+    );
+
+    it("serializes domain reservations and honors pause controls", async () => {
+      const {workspaceId} = await seedByocCustomer("FREE");
+      await DB.prepare("DELETE FROM byoc_domains WHERE workspace_id=?").bind(workspaceId).run();
+      await DB.prepare("UPDATE byoc_connections SET primary_domain=NULL WHERE workspace_id=?").bind(workspaceId).run();
+      const reserve = (zone:string) => reserveWorkspaceDomain(SAAS_ENV,workspaceId,zone,null);
+      const results = await Promise.allSettled(Array.from({length:50}, (_,i)=>reserve(String(i))));
+      const unexpected = results.find(r=>r.status==="rejected" && r.reason.status!==402);
+      if (unexpected?.status==="rejected") throw unexpected.reason;
+      expect(results.filter(r=>r.status==="fulfilled")).toHaveLength(1);
+      expect(results.filter(r=>r.status==="rejected" && r.reason.status===402)).toHaveLength(49);
+      await DB.prepare("UPDATE domain_reservations SET expires_at='2000-01-01' WHERE workspace_id=?").bind(workspaceId).run();
+      await reserve("retry");
+      await reserve("retry");
+      await DB.prepare("INSERT INTO workspace_controls(workspace_id,pause_dns,pause_send,updated_at) VALUES (?,1,1,?)")
+        .bind(workspaceId,nowIso()).run();
+      await expect(reserve("retry")).rejects.toMatchObject({status:503});
+      await expect(withDailyQuota(SAAS_ENV,workspaceId,null,"sends",async()=>({sent:true}))).rejects.toMatchObject({status:503});
+    });
+
+    it.each([["TEAM", 250], ["AGENCY", 2000]] as const)("enforces %s's %i aliases across every page", async (plan, limit) => {
+      const { cookieHeader } = await seedByocCustomer(plan);
+      await custDb.prepare(
+        `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < ?2)
+         INSERT INTO byoc_aliases (address, status, created_at)
+         SELECT 'user' || i || '@alpha.example', 'ACTIVE', ?1 FROM n`,
+      ).bind(nowIso(), limit - 1).run();
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+        const { sql, params } = JSON.parse(String(init?.body));
+        return executeBridgeD1Query(custDb, sql, params);
+      });
+      const aliases = (localPart?: string) => worker.fetch(saasReq("/api/saas/mailbox/aliases", {
+        headers: cookieHeader,
+        ...(localPart ? { method: "POST", body: JSON.stringify({ localPart }) } : {}),
+      }), SAAS_ENV, CTX);
+      const responses = await Promise.all([aliases("one"), aliases("two")]);
+      expect(responses.map((r) => r.status).sort()).toEqual([201, 402]);
+      await custDb.prepare("UPDATE byoc_aliases SET status='PAUSED', label='Old' WHERE address='user1@alpha.example'").run();
+      expect((await aliases("user1")).status).toBe(409);
+      expect(await custDb.prepare("SELECT status, label FROM byoc_aliases WHERE address='user1@alpha.example'").first())
+        .toEqual({ status: "PAUSED", label: "Old" });
+      const page = await (await aliases()).json() as { items: unknown[]; total: number };
+      expect(page.items).toHaveLength(100);
+      expect(page.total).toBe(limit);
+      const items = page.items as Array<{address:string}>;
+      while (items.length < limit) {
+        const count = Math.min(100, limit - items.length);
+        const url = `/api/saas/mailbox/aliases?after=${encodeURIComponent(items.at(-1)!.address)}`;
+        const next = await (await worker.fetch(saasReq(url,{headers:cookieHeader}), SAAS_ENV, CTX))
+          .json<{items:Array<{address:string}>;total:number}>();
+        expect(next.items).toHaveLength(count);
+        expect(next.total).toBe(limit);
+        items.push(...next.items);
+      }
+      expect(new Set(items.map(a=>a.address)).size).toBe(limit);
+    });
+
     it("supports multi-domain filtering, global mailboxes[]/aliasCounts[], counters, mark-all-read, correspondents, ?inline=1 attachment safety, alias v3 fields, and sending domain validation", async () => {
       const { cookieHeader } = await seedByocCustomer("PRO");
 
@@ -620,6 +725,15 @@ describe("v6 Phase 2 — Backend Foundation (Counters, Workspaces, BYOC Multi-Do
         }
         throw new Error(`Unexpected fetch: ${url}`);
       });
+
+      // Reject invalid provider input before forwarding it or consuming a send.
+      for (const input of [{ cc: Array(49).fill("a@example.net"), bcc: ["b@example.net"] }, { subject: " " }, { subject: "x".repeat(501) }]) {
+        const res = await worker.fetch(saasReq("/api/saas/mailbox/send", {
+          method: "POST", headers: cookieHeader,
+          body: JSON.stringify({ from: "hello@alpha.example", to: ["c@example.net"], subject: "Hi", text: "Hi", ...input }),
+        }), SAAS_ENV, CTX);
+        expect(res.status).toBe(400);
+      }
 
       // Domain-scoped + threaded list
       const alphaList = (await (
@@ -672,6 +786,7 @@ describe("v6 Phase 2 — Backend Foundation (Counters, Workspaces, BYOC Multi-Do
           CTX,
         )
       ).json()) as { counts: { inbox: number; unread: number }; mailboxes: Array<{ domain: string; unread: number }> };
+      expect(counters).toMatchObject({ canSend: true });
       expect(counters.counts).toMatchObject({ inbox: 1, unread: 1 });
       expect(counters.mailboxes).toHaveLength(2);
 

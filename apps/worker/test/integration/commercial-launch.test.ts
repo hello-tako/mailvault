@@ -338,6 +338,7 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       ...BASE_ENV,
       DEV_AUTH_BYPASS: "false",
       SAAS_PUBLIC_HOSTS: "mail.tung.codes",
+      ENCRYPTION_MASTER_KEY: "test-commercial-launch-master-key-32b",
       DODO_PAYMENTS_API_KEY: "dodo_live_mock_key",
       DODO_PAYMENTS_WEBHOOK_SECRET: dodoWebhookSecret,
       DODO_PAYMENTS_ENV: "live",
@@ -354,6 +355,11 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
     );
     const cookie = { Cookie: `mv_session=${encodeURIComponent(extractCookieValue(regRes.headers.get("set-cookie"), "mv_session"))}` };
 
+    const unverified = await worker.fetch(makeReq("https://mail.tung.codes","/api/billing/checkout",{
+      method:"POST",headers:cookie,body:JSON.stringify({plan:"PRO",provider:"dodo"}),
+    }),env,CTX);
+    expect(unverified.status).toBe(403);
+    await DB.prepare("UPDATE users SET email_verified_at=? WHERE email='dodo@customer.io'").bind(new Date().toISOString()).run();
     const realFetch = globalThis.fetch;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -393,7 +399,7 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
     const hookPayload = JSON.stringify({
       type: "payment.succeeded",
       data: {
-        payment_id: "pay_dodo_1",
+        payment_id: "pay_dodo_1", total_amount: 900, currency: "USD",
         subscription_id: "sub_dodo_1",
         product_id: "pdt_0NuDiN8lh7whX9kxPp6uk",
         customer: { customer_id: "cus_dodo_1", email: "dodo@customer.io" },
@@ -518,7 +524,7 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       }
       if (url.includes("/d1/database/") && url.endsWith("/query") && method === "POST") {
         schemaExecuted = true;
-        return ok([{ success: true, results: [] }]);
+        return ok([{ success: true, results: String(init?.body).includes("RETURNING status") ? [{ status: "ACTIVE" }] : [] }]);
       }
       if (url.includes("/d1/database") && method === "GET") return ok([]);
       if (url.includes("/d1/database") && method === "POST") return ok({ uuid: "cust-d1-777", name: "mail-vault-db" });
@@ -674,6 +680,7 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
       if (url.includes("/d1/database/") && url.endsWith("/query") && method === "POST") {
         const body = JSON.parse(String(init?.body ?? "{}")) as { sql?: string; params?: unknown[] };
         const sql = (body.sql ?? "").toUpperCase();
+        if (sql.includes("RETURNING STATUS")) return ok([{success:true, results:[{status:"ACTIVE"}]}]);
         if (sql.includes("SUM(CASE WHEN")) {
           return ok([{ success: true, results: [{ inbox_count: customerMessages.length, unread_count: 1, starred_count: 0, archived_count: 0, trash_count: 0 }] }]);
         }

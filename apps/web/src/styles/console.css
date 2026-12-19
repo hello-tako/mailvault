@@ -664,7 +664,7 @@ button.primary.wizard-cta,
 
 .console-pricing-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
   gap: 16px;
   align-items: stretch;
 }

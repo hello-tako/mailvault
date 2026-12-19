@@ -378,6 +378,12 @@ describe("v5 Phase 4 — BYOC Engine v3, Token Guide, Cloudflare OAuth PKCE & Re
       mockFetch,
     );
 
+    await expect(preflightCustomerZone(
+      ENV, workspaceId, { zoneId: ZONE_ID, workerName: "mail-vault" },
+      async (input, init) => String(input).includes("dns_records") && String(input).includes("type=MX")
+        ? cfErr(403, "DNS read unavailable") : mockFetch(input, init),
+    )).rejects.toThrow();
+
     const pf = await preflightCustomerZone(
       ENV,
       workspaceId,
@@ -450,7 +456,7 @@ describe("v5 Phase 4 — BYOC Engine v3, Token Guide, Cloudflare OAuth PKCE & Re
       if (url.includes("/d1/database/") && url.endsWith("/query") && method === "POST") {
         const b = JSON.parse(String(init?.body ?? "{}")) as { sql?: string };
         if ((b.sql ?? "").toUpperCase().includes("ALTER TABLE")) d1AlterCount += 1;
-        return cfOk([{ success: true, results: [] }]);
+        return cfOk([{ success: true, results: b.sql?.includes("RETURNING status") ? [{ status: "ACTIVE" }] : [] }]);
       }
       if (url.includes("/d1/database") && method === "GET") return cfOk([]);
       if (url.includes("/d1/database") && method === "POST") return cfOk({ uuid: "d1-res-1", name: "mail-vault-db" });

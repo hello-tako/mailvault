@@ -81,13 +81,14 @@
   // three times and then parked in the dead-letter queue — the job carries R2 keys and
   // addressing only, so a queue is never a second home for message content.
   //
-  // `mail-delivery-events` has no producer in this file: Cloudflare's Email Sending event
+  // DELIVERY_METRICS reads backlog only. Cloudflare's Email Sending event
   // subscription writes it, one record per (message, recipient). That subscription is an
   // account resource rather than part of a deploy, so it is created once with
   // `wrangler queues subscription create` — see DEPLOYMENT.md.
   "queues": {
     "producers": [
       { "binding": "MAIL_INGEST_QUEUE", "queue": "mail-ingest" },
+      { "binding": "DELIVERY_METRICS", "queue": "mail-delivery-events" },
       { "binding": "SCHEDULER_Q", "queue": "mail-send-scheduler" }
     ],
     "consumers": [

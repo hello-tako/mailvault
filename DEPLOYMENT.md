@@ -398,14 +398,11 @@ was logged in. CI's deploy and rollback jobs were already written against v4
 (`npx wrangler deploy`, and `wrangler versions deploy`, which only exists in v4) — the local
 pin was the last thing still on v3.
 
-**Neither CI job has ever run.** The deploy one is manual-only, and the first
+**Historical deployment note, 2026-09-23.** The first
 `workflow_dispatch` (2026-09-23, after PR #8) failed at wrangler with *"In a
 non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN"*: the token is a
 **Worker secret**, deliberately never copied into GitHub, so the workflow has nothing to
-deploy with. Deploys are therefore run from this machine against the wrangler login —
-`pnpm build:web && pnpm --filter @mailvault/worker deploy` — and the CI path stays unused
-until the owner chooses to add a scoped Actions secret for it. The `verify` job, which needs
-no credentials, is what gates every push and PR.
+deploy with at that point. See the current release procedure below before any migration or deployment.
 
 What came with it:
 
@@ -734,8 +731,10 @@ Four layers, each answering a different mistake:
 |-------|--------|----------------|
 | D1 **Time Travel** (PITR) | a bad migration, a wrong UPDATE/DELETE, a corrupted database | inside Cloudflare, ~30 days (paid) / 7 (free) — on by default |
 | Weekly **D1 offline dump** | a deleted database, an account-level mistake, anything older than Time Travel's window | `.github/workflows/backup.yml` → R2 bucket `mail-vault-backups/d1/`, 90-day retention. Built by `scripts/ops/d1-offline-backup.mjs` (plain SQL through the query API — `wrangler d1 export` refuses databases with FTS5 virtual tables, measured 2026-10-24). Restore: `sqlite3 <fresh.db> < mailvault-<date>.sql`; the dump ends with the migration-0003 backfill, so search is rebuilt too |
-| R2 objects in `mail-vault-storage` | an accidental (or buggy) delete of raw `.eml`/parsed/attachment objects | **no native versioning** — R2 has no S3-style Object Versioning (verified 2026-10-24: no dashboard toggle, no docs page), so this layer is procedure: objects are deleted only by explicit owner actions and by the durable-deletion jobs, and raw mail can be re-derived only from these explicit dumps' R2 keys list if ever needed |
+| R2 objects in `mail-vault-storage` | Loss of raw mail, parsed bodies or attachments | D1 stores object keys only. Keep an independent copy of object bytes and metadata. Compare against the R2 inventory and test retrieval before relying on it for recovery. |
 | Ingest **DLQ** | a commit that keeps failing — the mail is safe in R2, the job is parked | queues `mail-ingest-dlq` and `mail-delivery-events-dlq` |
+
+On restore, the offline dump resets an existing `ftsBodyBackfill` flag to `pending` to preserve row counts. Restore R2 objects before enabling the hourly cron so it can rebuild the body index.
 
 ### The CI credential (one-time)
 
@@ -804,10 +803,14 @@ configured, the alert degrades to an `ops_alert` metric (`outcome: skipped`) in 
 
 ### The automation around it (added 2026-10-24)
 
-- **Deploy**: the `deploy` job in `ci.yml` now runs on every merge to `main` (still
-  manually dispatchable), applies D1 migrations, then ships what `verify` built. The
-  `production` environment can be given reviewers in GitHub settings to require an
-  approval per deploy instead.
+- **Production deployment requires manual dispatch.** Pushes and pull requests run verification only.
+  After [staging acceptance and backup verification](docs/MAILVAULT-RELEASE.md), an operator can
+  select Actions, CI, Run workflow on `main`, then explicitly enable `deploy_production`.
+  The default is false. With the flag set, the `production` job waits for `verify`, applies pending
+  migrations to `mail-vault-db`, checks the migration ledger and deploys the Worker with the verified SPA.
+  GitHub environment reviewers require separate repository configuration. A failed deploy can leave D1
+  migrated. Only roll back to compatible code. The workflow has no automatic staging approval check.
+  Do not dispatch for 0039 while the [release gates](docs/MAILVAULT-RELEASE.md) remain open.
 - **Smoke**: `.github/workflows/smoke.yml` checks the live `/api/health` and the portal
   hostname's 404 shape from outside Cloudflare, nightly.
 - **Dependencies**: `.github/dependabot.yml` raises weekly grouped PRs for npm and

@@ -368,7 +368,7 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
         return cfOk([{ id: ZONE_1, name: "retry.example", status: "active", type: "full", account: { id: ACC_1, name: "Retry Corp" } }]);
       }
       if (url.includes("/d1/database") && url.endsWith("/query")) {
-        return cfOk([{ success: true, results: [] }]);
+        return cfOk([{ success: true, results: String(init?.body).includes("RETURNING status") ? [{status:"ACTIVE"}] : [] }]);
       }
       if (url.includes("/d1/database")) {
         return cfOk(method === "POST" ? { uuid: D1_ID, name: "mail-vault-db" } : [{ uuid: D1_ID, name: "mail-vault-db" }]);
@@ -629,6 +629,26 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
     expect(before.driftItems.map((d) => d.id)).toEqual(
       expect.arrayContaining(["mx", "spf", "dmarc", "email_routing", "catch_all", "mta_sts"]),
     );
+
+    // A different catch-all or MX requires consent. A failed backup must stop all writes.
+    catchAllWorker = "previous-worker";
+    const heal = (allowTakeover = false) =>
+      healByocDomain(ENV, workspaceId, ZONE_1, { allowTakeover }, mockFetch);
+    await expect(heal()).rejects.toMatchObject({ status: 409 });
+    expect(catchAllWorker).toBe("previous-worker");
+    catchAllWorker = null;
+    dnsRecords.push({ id: "legacy", type: "MX", name: "heal.example", content: "mx.other.example" });
+    await expect(heal()).rejects.toMatchObject({ status: 409 });
+    await DB.prepare(`CREATE TRIGGER fail_backup BEFORE INSERT ON byoc_provisioning_events
+      BEGIN SELECT RAISE(ABORT,'backup unavailable'); END`).run();
+    try {
+      await expect(heal(true)).rejects.toThrow("backup unavailable");
+    } finally {
+      await DB.prepare("DROP TRIGGER fail_backup").run();
+    }
+    expect(routingEnabled).toBe(false);
+    expect(catchAllWorker).toBeNull();
+    expect(dnsRecords.pop()?.id).toBe("legacy");
 
     // 1-Click Auto-Heal
     const healed = await healByocDomain(ENV, workspaceId, ZONE_1, {}, mockFetch);
@@ -1128,7 +1148,7 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
     expect(newPrev.invitedEmail).toBe("teammate@example.com");
   });
 
-  it("10. renders bilingual EN/VI transactional emails, checks fleet health, rotates node key, and triggers daily fleet cron once per day", async () => {
+  it("10. renders bilingual EN/VI transactional emails, checks fleet health, rotates node key, and keeps scheduled tasks from upgrading the fleet", async () => {
     // Bilingual email templates & language resolution
     expect(resolveEmailLang({ acceptLanguage: "en-US,en;q=0.9,vi;q=0.5" })).toBe("en");
     expect(resolveEmailLang({ acceptLanguage: "vi-VN,vi;q=0.9" })).toBe("vi");
@@ -1160,7 +1180,7 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
     expect(billUsd.subject).toContain("Payment receipt");
     expect(billVnd.subject).toContain("Thanh toán gia hạn");
 
-    // Fleet node live health, key rotation & daily scheduled rolling upgrade
+    // Fleet node health, key rotation and manual rollout policy
     const { workspaceId } = await createWorkspaceUser(ENV, DB, "fleet-pro@example.com");
     const now = nowIso();
     await DB.prepare(`UPDATE workspaces SET plan = 'PRO' WHERE id = ?1`).bind(workspaceId).run();
@@ -1234,7 +1254,8 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
     const decryptedNewKey = await decryptSecret(ENV, updatedConn!.encrypted_node_key, byocNodeKeyAad(workspaceId));
     expect(decryptedNewKey).toBe(rotated.oneTimeAccessKey);
 
-    // Reset node version back to 2.8.0 so daily scheduled cron upgrades it at 03:02 UTC even without host CLOUDFLARE_API_TOKEN!
+    // Scheduled jobs must not bypass the operator-controlled canary gate.
+
     await DB.prepare(`UPDATE fleet_nodes SET current_version = '2.8.0' WHERE workspace_id = ?1`)
       .bind(workspaceId)
       .run();
@@ -1249,12 +1270,12 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
         noRetry: () => {},
       } as unknown as ScheduledController;
       await worker.scheduled(tick1, cronEnv, CTX);
-      expect(workerPutCount).toBe(1);
+      expect(workerPutCount).toBe(0);
 
       const upgradedNode = await DB.prepare(`SELECT current_version FROM fleet_nodes WHERE workspace_id = ?1`)
         .bind(workspaceId)
         .first<{ current_version: string }>();
-      expect(upgradedNode?.current_version).toBe(SOVEREIGN_WORKER_VERSION);
+      expect(upgradedNode?.current_version).toBe("2.8.0");
 
       // A second tick on the same UTC day MUST NOT re-trigger rolling rollout
       await DB.prepare(`UPDATE fleet_nodes SET current_version = '2.8.0' WHERE workspace_id = ?1`)
@@ -1266,7 +1287,7 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
         noRetry: () => {},
       } as unknown as ScheduledController;
       await worker.scheduled(tick2, cronEnv, CTX);
-      expect(workerPutCount).toBe(1);
+      expect(workerPutCount).toBe(0);
     } finally {
       globalThis.fetch = origFetch;
     }

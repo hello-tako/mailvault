@@ -68,7 +68,11 @@ function loadSchema(): string[] {
 
 export async function getTestBindings(): Promise<TestBindings> {
   if (cached) return cached;
+  cached = await createTestBindings();
+  return cached;
+}
 
+export async function createTestBindings(): Promise<TestBindings> {
   const mf = new Miniflare({
     script: `export default { fetch(){ return new Response("ok"); } }`,
     modules: true,
@@ -117,6 +121,5 @@ export async function getTestBindings(): Promise<TestBindings> {
     queue,
     dispose: async () => void (await mf.dispose()),
   };
-  cached = created;
   return created;
 }

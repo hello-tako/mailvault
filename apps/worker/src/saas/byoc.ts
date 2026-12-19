@@ -32,8 +32,8 @@ import {
   type DiscoveredZone,
   type EmailLang,
 } from "@mailvault/shared";
-import { createCloudflareClient, type CloudflareClient } from "../cf/api-client";
-import type { CfDnsRecord, CfEnvelope, CfZone } from "../cf/types";
+import { DEFAULT_DELIVERY_EVENTS, createCloudflareClient, type CloudflareClient } from "../cf/api-client";
+import type { CfQueueSummary, CfEventSubscription, CfDnsRecord, CfEnvelope, CfZone } from "../cf/types";
 import { createAlias } from "../db/aliases";
 import {
   getDomainByZoneId,
@@ -53,8 +53,9 @@ import { mergeSpfRecords } from "../provisioning/setup";
 import { sendByocWelcomeTestEmail } from "./auth-mail";
 import { byocNodeKeyAad, byocTokenAad, getValidByocToken } from "./cf-oauth";
 import { decryptSecret, encryptSecret, maskSecretHint } from "./crypto";
-import { assertWorkspaceLimit } from "./entitlements";
-import { deployWorkerBundleToCustomer } from "./fleet";
+import { checkOperation } from "./guards";
+import { getEffectiveWorkspaceEntitlements, releaseWorkspaceDomainReservation, reserveWorkspaceDomain } from "./entitlements";
+import { SOVEREIGN_WORKER_VERSION, deployWorkerBundleToCustomer } from "./fleet";
 
 const CF_API_BASE = "https://api.cloudflare.com/client/v4";
 const D1_DB_NAME = "mail-vault-db";
@@ -1260,6 +1261,7 @@ async function upsertByocDomain(
       params.tlsStatus ?? null,
     )
     .run();
+  await releaseWorkspaceDomainReservation(db, params.workspaceId, params.cfZoneId);
 }
 
 export async function getByocConnectionSummary(
@@ -1371,6 +1373,7 @@ export async function getByocConnectionSummary(
 
 export async function disconnectByoc(db: D1Database, workspaceId: string): Promise<boolean> {
   const [, , connRes] = await db.batch([
+    db.prepare(`DELETE FROM domain_reservations WHERE workspace_id = ?1`).bind(workspaceId),
     db.prepare(`DELETE FROM byoc_domains WHERE workspace_id = ?1`).bind(workspaceId),
     db.prepare(`DELETE FROM fleet_nodes WHERE workspace_id = ?1`).bind(workspaceId),
     db.prepare(`DELETE FROM byoc_connections WHERE workspace_id = ?1`).bind(workspaceId),
@@ -1498,9 +1501,9 @@ async function fetchCustomDomainConflicts(
 ): Promise<Array<{ id: string; type: string; name: string; content: string }>> {
   const target = normalizeHost(customHostname);
   const [aRecs, aaaaRecs, cnameRecs] = await Promise.all([
-    client.listDnsRecords(zoneId, "A", target).catch(() => [] as CfDnsRecord[]),
-    client.listDnsRecords(zoneId, "AAAA", target).catch(() => [] as CfDnsRecord[]),
-    client.listDnsRecords(zoneId, "CNAME", target).catch(() => [] as CfDnsRecord[]),
+    client.listDnsRecords(zoneId, "A", target),
+    client.listDnsRecords(zoneId, "AAAA", target),
+    client.listDnsRecords(zoneId, "CNAME", target),
   ]);
   const seen = new Set<string>();
   const conflicts: Array<{ id: string; type: string; name: string; content: string }> = [];
@@ -1576,12 +1579,12 @@ export async function preflightCustomerZone(
     sendingPreview,
     limitsRes,
   ] = await Promise.all([
-    client.listDnsRecords(zone.id, "MX", domain).catch(() => [] as CfDnsRecord[]),
-    client.listDnsRecords(zone.id, "TXT", domain).catch(() => [] as CfDnsRecord[]),
-    client.listDnsRecords(zone.id, "TXT", `_dmarc.${domain}`).catch(() => [] as CfDnsRecord[]),
+    client.listDnsRecords(zone.id, "MX", domain),
+    client.listDnsRecords(zone.id, "TXT", domain),
+    client.listDnsRecords(zone.id, "TXT", `_dmarc.${domain}`),
     fetchCustomDomainConflicts(client, zone.id, customHostname),
     client.getEmailRoutingStatus(zone.id).catch(() => null),
-    client.getCatchAll(zone.id).catch(() => null),
+    client.getCatchAll(zone.id),
     client.previewSending(zone.id, `send.${domain}`).catch(() => null),
     cfRaw<unknown>(token, "GET", `/accounts/${encAccountId}/email/sending/limits`, undefined, fetchImpl),
   ]);
@@ -1615,7 +1618,7 @@ export async function preflightCustomerZone(
     ? routingStatus.enabled === true || /ready/i.test(routingStatus.status ?? "")
     : cloudflareMxCount > 0;
   const ca = catchAll?.actions?.[0];
-  const catchAllOurs = Boolean(ca && ca.type === "worker" && ca.value?.[0] === workerName);
+  const catchAllOurs = Boolean(catchAll?.enabled && ca && ca.type === "worker" && ca.value?.[0] === workerName);
   const foreignCatchAll = Boolean(
     catchAll && catchAll.enabled !== false && ca && !catchAllOurs && ca.type !== "drop",
   );
@@ -1980,23 +1983,26 @@ async function seedCustomerD1Alias(
   accountId: string,
   d1DatabaseId: string,
   primaryAlias: string,
+  limit: number,
   fetchImpl: typeof fetch,
 ): Promise<void> {
-  await queryCustomerD1Raw(
-    token,
-    accountId,
-    d1DatabaseId,
-    `INSERT OR IGNORE INTO byoc_aliases (address, label, status, created_at) VALUES (?, 'Primary', 'ACTIVE', ?)`,
-    [primaryAlias, nowIso()],
-    fetchImpl,
-  ).catch(() => null);
+  const result = await queryCustomerD1Raw<{status: string}>(
+    token, accountId, d1DatabaseId,
+    `INSERT INTO byoc_aliases(address, label, status, created_at)
+     SELECT ?1, 'Primary', 'ACTIVE', ?2 WHERE EXISTS (SELECT 1 FROM byoc_aliases WHERE address=?1)
+       OR (SELECT COUNT(*) FROM byoc_aliases) < ?3
+     ON CONFLICT(address) DO UPDATE SET address=excluded.address RETURNING status`,
+    [primaryAlias, nowIso(), limit], fetchImpl,
+  );
+  if (!result.ok) throw new AppError(502, "ALIAS_SETUP_FAILED", "Cannot verify the primary mailbox.");
+  if (!result.rows.length) throw new AppError(402, "PLAN_LIMIT_EXCEEDED", "Alias limit reached.");
+  if (result.rows[0]?.status !== "ACTIVE") throw badRequest("Primary mailbox is paused.");
 }
 
 async function bootstrapCustomerD1Schema(
   token: string,
   accountId: string,
   d1DatabaseId: string,
-  primaryAlias: string | null,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: boolean; version: number; migrated: boolean; detail: string }> {
   const metaCreate = await queryCustomerD1Raw(
@@ -2027,9 +2033,6 @@ async function bootstrapCustomerD1Schema(
   const currentVersion = Number.parseInt(String(verRes.rows[0]?.value ?? "0"), 10) || 0;
 
   if (currentVersion >= BYOC_SCHEMA_VERSION) {
-    if (primaryAlias) {
-      await seedCustomerD1Alias(token, accountId, d1DatabaseId, primaryAlias, fetchImpl);
-    }
     return {
       ok: true,
       version: currentVersion,
@@ -2193,9 +2196,6 @@ async function bootstrapCustomerD1Schema(
     fetchImpl,
   );
 
-  if (primaryAlias) {
-    await seedCustomerD1Alias(token, accountId, d1DatabaseId, primaryAlias, fetchImpl);
-  }
 
   return {
     ok: true,
@@ -2284,7 +2284,7 @@ async function ensureSpfAndDmarc(
             removing: spf.map((r) => ({ id: r.id, name: r.name, content: r.content })),
             creating: merged,
           },
-        }).catch(() => null);
+        });
         await client.createDnsRecord(zoneId, { type: "TXT", name: domain, content: merged });
         for (const oldRec of spf) {
           if (oldRec.id) {
@@ -2388,16 +2388,26 @@ async function configureZoneReceiving(
 
   let backedUpMxCount: number | undefined;
   try {
+    if (canAutoTakeover) {
+      const previous = await client.getCatchAll(zoneId);
+      if (previous?.enabled) {
+        await recordByocEvent(env.DB, {
+          workspaceId, deploymentId, cfZoneId: zoneId, domainName,
+          eventType: "catch_all_takeover_backup", detail: { previous },
+        });
+      }
+    }
     // Enable-before-delete order so Cloudflare publishes route*.mx.cloudflare.net before any foreign MX is removed.
     try {
       await client.enableEmailRouting(zoneId);
     } catch (enableErr) {
       const msg = enableErr instanceof Error ? enableErr.message.toLowerCase() : "";
-      if (!msg.includes("already") && !msg.includes("enabled")) {
+      if (!msg.includes("already enabled")) {
         throw enableErr;
       }
     }
 
+    await client.setCatchAllWorker(zoneId, workerName);
     if (canAutoTakeover && pf.classification === PreflightClassification.MxConflict) {
       const currentMx = await client.listDnsRecords(zoneId, "MX", domainName);
       const apexMx = currentMx.filter(
@@ -2405,7 +2415,8 @@ async function configureZoneReceiving(
       );
       const hasCfMx = apexMx.some((rec) => isCloudflareRoutingMx(rec.content));
       const foreignMx = apexMx.filter((rec) => !isCloudflareRoutingMx(rec.content));
-      if (hasCfMx && foreignMx.length > 0) {
+      if (!hasCfMx) throw new Error("Cloudflare MX pending. Previous MX records preserved.");
+      if (foreignMx.length > 0) {
         await recordByocEvent(env.DB, {
           workspaceId,
           deploymentId,
@@ -2429,7 +2440,6 @@ async function configureZoneReceiving(
       }
     }
 
-    await client.setCatchAllWorker(zoneId, workerName);
     const dnsNotes = await ensureSpfAndDmarc(env, client, { workspaceId, deploymentId, zoneId, domainName });
     const base = canAutoTakeover
       ? `MX & catch-all -> ${workerName} (takeover confirmed)`
@@ -3255,6 +3265,11 @@ export async function runByocDeploymentStep(
 
   const targetStep = steps[targetIdx]!;
   const stepId = targetStep.id as ExpressStepId;
+  if (config.enforceDomainLimit && config.zoneId && stepId !== "inspect") {
+    await reserveWorkspaceDomain(env, workspaceId, config.zoneId, null);
+  } else {
+    await checkOperation(env.DB, workspaceId, "dns");
+  }
   targetStep.status = "running";
   targetStep.detail = "";
   delete targetStep.errorCode;
@@ -3306,9 +3321,7 @@ export async function runByocDeploymentStep(
             : zones.find((z) => z.status === "active") ?? zones[0]) ?? null;
         if (chosen) {
           if (config.enforceDomainLimit) {
-            await assertWorkspaceLimit(env, workspaceId, null, "domains", {
-              targetZoneId: chosen.id,
-            });
+            await reserveWorkspaceDomain(env, workspaceId, chosen.id, null);
           }
           config.zoneId = chosen.id;
           config.domainName = chosen.name;
@@ -3442,7 +3455,6 @@ export async function runByocDeploymentStep(
             token,
             config.accountId,
             d1.d1DatabaseId,
-            null,
             fetchImpl,
           );
           if (!schema.ok) {
@@ -3780,7 +3792,8 @@ export async function runByocDeploymentStep(
           }
           const d1DatabaseId = typeof resources.d1DatabaseId === "string" ? resources.d1DatabaseId : null;
           if (d1DatabaseId) {
-            await seedCustomerD1Alias(token, config.accountId, d1DatabaseId, primaryAlias, fetchImpl);
+            const { entitlements } = await getEffectiveWorkspaceEntitlements(env, workspaceId);
+            await seedCustomerD1Alias(token, config.accountId, d1DatabaseId, primaryAlias, entitlements.aliasesLimit, fetchImpl);
           }
           resources.primaryAlias = primaryAlias;
           await env.DB.prepare(
@@ -4139,7 +4152,7 @@ export async function expressSetupCustomerByoc(
       : existingSummary.zones.find((z) => z.status === "active") ?? existingSummary.zones[0]) ?? null;
 
   if (input.enforceDomainLimit && chosenZone) {
-    await assertWorkspaceLimit(env, workspaceId, null, "domains", { targetZoneId: chosenZone.id });
+    await reserveWorkspaceDomain(env, workspaceId, chosenZone.id, null);
   }
 
   const customHostnameInput = input.customHostname?.trim()
@@ -4392,6 +4405,72 @@ async function resolveByocDomainTarget(
   throw notFound("BYOC domain not found in this workspace.");
 }
 
+export async function enableByocDeliveryEvents(env:Env,workspaceId:string,zoneId:string,fetchImpl:typeof fetch=fetch) {
+  const t = await resolveByocDomainTarget(env.DB,workspaceId,zoneId);
+  if (!env.CF_ACCOUNT_ID || isSameHostAccount(env,t.accountId)) throw forbidden("A separate customer account is required.");
+  const domain = t.sendingDomain?.toLowerCase();
+  if (!domain || !(domain === t.domain || domain.endsWith("." + t.domain)) || !["ENABLED","READY"].includes(t.sendingStatus))
+    throw badRequest("Enable sending for this domain first.");
+  const node = await env.DB.prepare(`SELECT n.id FROM fleet_nodes n JOIN byoc_domains d ON d.workspace_id=n.workspace_id
+    JOIN byoc_connections c ON d.byoc_connection_id=c.id AND c.workspace_id=n.workspace_id
+    WHERE n.workspace_id=? AND n.cf_account_id=? AND n.worker_name=? AND n.current_version=?
+      AND n.rollout_status='HEALTHY' AND d.cf_zone_id=? AND c.status='CONNECTED'`)
+    .bind(workspaceId,t.accountId,t.workerName,SOVEREIGN_WORKER_VERSION,t.zoneId).first();
+  if (!node) throw new AppError(409,"UPDATE_WORKER","Upgrade the connected Sovereign Worker first.");
+  const token = await getValidByocToken(env,workspaceId,fetchImpl);
+  if (!token) throw badRequest("A managed customer token is required.");
+  const client = createCloudflareClient({token,accountId:t.accountId,fetch:fetchImpl,maxRetries:0});
+  const zone = await client.getZone!(t.zoneId);
+  if (zone.account?.id !== t.accountId || zone.id!==t.zoneId || zone.name.toLowerCase()!==t.domain ||
+      zone.status!=="active") throw forbidden("Verify the customer account and active zone.");
+  const root = `/accounts/${encodeURIComponent(t.accountId)}`;
+  const unavailable = () => new AppError(424,"DELIVERY_CONFIG","Check Queues and Event Subscriptions permissions and retry.");
+  const conflict = () => new AppError(409,"DELIVERY_CONFLICT","Existing queue or subscription differs. No takeover performed.");
+  const name = `mv-${t.workerName}-delivery`;
+  const subscriptions: CfEventSubscription[] = [];
+  for (let page=1; ; page++) {
+    const res = await cfRaw<CfEventSubscription[]>(token,"GET",root+`/event_subscriptions/subscriptions?page=${page}&per_page=50`,undefined,fetchImpl);
+    if (!res.ok || !Array.isArray(res.result)) throw unavailable();
+    subscriptions.push(...res.result);
+    if (page >= (res.resultInfo?.total_pages ?? 1)) break;
+    if (page>=20) throw unavailable();
+  }
+  const matches = subscriptions.filter(s=>s.source?.type==="email.sending" &&
+    s.source.zone_id===t.zoneId && s.source.domain?.toLowerCase()===domain);
+  const existing = matches[0];
+  const list = await cfRaw<CfQueueSummary[]>(token,"GET",root+"/queues?name="+encodeURIComponent(name),undefined,fetchImpl);
+  if (!list.ok || !Array.isArray(list.result)) throw unavailable();
+  let queue = list.result.find(q=>q.queue_name===name);
+  if (existing && (!queue || matches.length!==1 || existing.enabled!==true || existing.destination?.type!=="queues.queue"
+      || existing.destination.queue_id!==queue.queue_id || !DEFAULT_DELIVERY_EVENTS.every(e=>existing.events?.includes(e)))) throw conflict();
+  if (!queue) {
+    const res = await cfRaw<CfQueueSummary>(token,"POST",root+"/queues",{queue_name:name},fetchImpl);
+    if (!res.ok || res.result?.queue_name!==name) throw unavailable();
+    queue=res.result;
+  }
+  if (!queue.queue_id) throw unavailable();
+  const path = root+`/queues/${encodeURIComponent(queue.queue_id)}/consumers`;
+  const consumers = await cfRaw<{type:string;script_name?:string;environment_name?:string}[]>(token,"GET",path,undefined,fetchImpl);
+  if (!consumers.ok || !Array.isArray(consumers.result)) throw unavailable();
+  if (consumers.result.length===0) {
+    const created = await cfRaw(token,"POST",path,{type:"worker",script_name:t.workerName,environment_name:"",
+      settings:{batch_size:20,max_retries:5}},fetchImpl);
+    if (!created.ok) throw unavailable();
+  } else if (consumers.result.length!==1 || consumers.result.some(c=>c.type!=="worker" ||
+      c.script_name!==t.workerName || (c.environment_name && c.environment_name!=="production"))) throw conflict();
+  const sub = existing ?? await client.createEventSubscription!(t.accountId,{
+    name:`mailvault-${t.zoneId}`,zoneId:t.zoneId,domain,queueId:queue.queue_id,
+  });
+  if (!sub?.id || sub.enabled!==true || sub.destination?.queue_id!==queue.queue_id ||
+      sub.source?.zone_id!==t.zoneId || sub.source.domain!==domain ||
+      !DEFAULT_DELIVERY_EVENTS.every(e=>sub.events?.includes(e))) throw unavailable();
+  const saved = await env.DB.prepare(`UPDATE byoc_domains SET event_subscription_id=?,updated_at=?
+    WHERE workspace_id=? AND cf_zone_id=? AND sending_domain=? RETURNING id`)
+    .bind(sub.id,nowIso(),workspaceId,t.zoneId,domain).first();
+  if (!saved) throw conflict();
+  return {subscriptionId:sub.id,queue:name};
+}
+
 export async function auditByocDomainDeliverability(
   env: Env,
   workspaceId: string,
@@ -4576,37 +4655,38 @@ export async function healByocDomain(
   const skipped: string[] = [];
   const errors: string[] = [];
 
-  // 1. Enable Email Routing + point catch-all to customer Sovereign Worker
-  try {
-    try {
-      await client.enableEmailRouting(target.zoneId);
-    } catch (enableErr) {
-      const msg = enableErr instanceof Error ? enableErr.message.toLowerCase() : "";
-      if (!msg.includes("already") && !msg.includes("enabled")) {
-        throw enableErr;
-      }
-    }
-    const catchAll = await client.getCatchAll(target.zoneId).catch(() => null);
-    const catchAllOurs = Boolean(
-      catchAll?.enabled &&
-        catchAll.actions?.some(
-          (a) =>
-            a.type === "worker" &&
-            (a.value ?? []).some((v) => v.toLowerCase() === target.workerName.toLowerCase()),
-        ),
-    );
-    if (!catchAllOurs) {
-      await client.setCatchAllWorker(target.zoneId, target.workerName);
-      repaired.push("email_routing_catch_all");
-    } else {
-      skipped.push("email_routing_catch_all");
-    }
-  } catch (err) {
-    errors.push(`email_routing: ${err instanceof Error ? err.message : "failed"}`);
+  // Enabling Email Routing can itself change MX. Read both before any mutation.
+  const [priorMx, catchAll] = await Promise.all([
+    client.listDnsRecords(target.zoneId, "MX", target.domain),
+    client.getCatchAll(target.zoneId),
+  ]);
+  const foreign = priorMx.filter(r => r.type === "MX" && isApexDnsRecord(r.name, target.domain)
+    && !isCloudflareRoutingMx(r.content));
+  const action = catchAll?.actions?.[0];
+  const catchAllOurs = catchAll?.enabled && action?.type === "worker" &&
+    action.value?.[0]?.toLowerCase() === target.workerName.toLowerCase();
+  const conflict = catchAll && catchAll.enabled !== false && action && action.type !== "drop" && !catchAllOurs;
+  if (foreign.length || conflict) {
+    if (!opts.allowTakeover)
+      throw new AppError(409, "ROUTING_CONFLICT", "Review existing MX and catch-all routing before takeover.");
+    await recordByocEvent(env.DB, {
+      workspaceId, cfZoneId: target.zoneId, domainName: target.domain,
+      eventType: "heal_routing_backup", detail: { mx: foreign, catchAll },
+    });
   }
 
-  // Fetch all zone DNS records once after enabling Email Routing
-  let allRecords = await client.listDnsRecords(target.zoneId).catch(() => [] as CfDnsRecord[]);
+  try {
+    await client.enableEmailRouting(target.zoneId);
+  } catch (err) {
+    if (!(err instanceof Error && /already enabled/i.test(err.message))) throw err;
+  }
+  if (!catchAllOurs) {
+    await client.setCatchAllWorker(target.zoneId, target.workerName);
+    repaired.push("email_routing_catch_all");
+  } else {
+    skipped.push("email_routing_catch_all");
+  }
+  const allRecords = await client.listDnsRecords(target.zoneId);
 
   // 2. Ensure Cloudflare MX records are present (preserve foreign MX unless allowTakeover is set)
   try {
@@ -4646,8 +4726,8 @@ export async function healByocDomain(
           cfZoneId: target.zoneId,
           domainName: target.domain,
           eventType: "heal_mx_backup",
-          detail: { deleted: foreignMx.map((r) => ({ id: r.id, name: r.name, content: r.content, priority: r.priority })) },
-        }).catch(() => null);
+          detail: { deleted: foreignMx },
+        });
         for (const rec of foreignMx) {
           if (rec.id) await client.deleteDnsRecord(target.zoneId, rec.id);
         }
@@ -4678,8 +4758,8 @@ export async function healByocDomain(
         cfZoneId: target.zoneId,
         domainName: target.domain,
         eventType: "heal_spf_merge_backup",
-        detail: { removing: spf.map((r) => ({ id: r.id, content: r.content })), creating: merged },
-      }).catch(() => null);
+        detail: { removing: spf, creating: merged },
+      });
       await client.createDnsRecord(target.zoneId, { type: "TXT", name: target.domain, content: merged });
       for (const oldRec of spf) {
         if (oldRec.id) await client.deleteDnsRecord(target.zoneId, oldRec.id);
@@ -4905,9 +4985,6 @@ export async function healByocDomain(
     eventType: "domain_healed",
     detail: { repaired, skipped, errors, score: deliverability.score, grade: deliverability.grade },
   }).catch(() => null);
-
-  // Refresh reference unused-variable prevention
-  allRecords = [];
 
   return {
     ok: errors.length === 0,

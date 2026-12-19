@@ -6,7 +6,10 @@ import type {
   AliasDetail,
   AuthPolicy,
   BillingCheckoutInput,
+  BillingCheckoutResult,
   BillingInvoice,
+  BillingReviewAction,
+  BillingReviewItem,
   BillingProvider,
   BulkMessageAction,
   BulkMessageResult,
@@ -88,6 +91,8 @@ import type {
   Passkey,
   PgpKeyRecord,
   PlanEntitlements,
+  PlanRevision,
+  PlanRevisionInput,
   PortalLink,
   PortalLinkCreated,
   PreflightResult,
@@ -514,10 +519,14 @@ export const api = {
     request<{ items: CalendarRsvpRecord[] }>(`/calendar/events${qs({ limit })}`),
 
   // Commercial Billing, BYOC Fleet Bundle Uploader & Shared Team Inbox
+  planHistory: (plan: string) => request<{items:PlanRevision[]}>(`/billing/revisions?plan=${encodeURIComponent(plan)}`),
+  publishPlan: (input:PlanRevisionInput) => request<{version:string}>("/billing/revisions",mutation(input)),
   billingPlans: () => request<{ plans: PlanEntitlements[] }>("/billing/plans"),
+  billingReview: (after: number) => request<{items: BillingReviewItem[]; next: number | null}>(`/billing/review?after=${after}`),
+  resolveReview: (input: BillingReviewAction) => request<{state:"PENDING"|"DONE"}>("/billing/review",mutation(input)),
   billingStatus: () => request<WorkspaceBillingSummary>("/billing/status"),
   billingCheckout: (input: BillingCheckoutInput) =>
-    request<BillingInvoice>("/billing/checkout", mutation(input)),
+    request<BillingCheckoutResult>("/billing/checkout", mutation(input)),
   billingSyncInvoice: (invoiceId: string) =>
     request<BillingInvoice>(`/billing/invoices/${encodeURIComponent(invoiceId)}/sync`, mutation({})),
   billingPortal: () => request<{ url: string }>("/billing/portal", mutation({})),
@@ -876,6 +885,8 @@ export const api = {
     request<ByocDeliverabilityResult>(
       `/saas/cloudflare/domains/${encodeURIComponent(zoneId)}/deliverability`,
     ),
+  enableDeliveryEvents: (zoneId:string) =>
+    request<{subscriptionId:string}>(`/saas/cloudflare/domains/${encodeURIComponent(zoneId)}/events`,mutation({})),
   cloudflareHealDomain: (zoneId: string, opts: { allowTakeover?: boolean } = {}) =>
     request<ByocHealResult>(
       `/saas/cloudflare/domains/${encodeURIComponent(zoneId)}/heal`,
@@ -938,6 +949,7 @@ export const api = {
       counts: ByocMailboxCounts;
       mailboxes: ByocMailboxDomainStat[];
       aliasCounts: ByocAliasCount[];
+      canSend?: boolean;
     }>(`/saas/mailbox/counters${qs(opts)}`),
   byocMarkAllRead: (input: Partial<ByocMarkAllReadInput> = {}) =>
     request<{ affected: number }>("/saas/mailbox/mark-all-read", mutation(input)),
@@ -964,10 +976,10 @@ export const api = {
     ),
   byocEmptyTrash: () =>
     request<{ deleted: number }>("/saas/mailbox/empty-trash", mutation({})),
-  byocSendEmail: (input: ByocSendEmailInput) =>
+  byocSendEmail: (input: ByocSendEmailInput, key: string) =>
     request<{ id: string; messageId: string | null; sent: boolean }>(
       "/saas/mailbox/send",
-      mutation(input),
+      sendingMutation(input, key),
     ),
   byocRawMessageHref: (id: string) =>
     `/api/saas/mailbox/messages/${encodeURIComponent(id)}/raw`,
@@ -1019,9 +1031,9 @@ export const api = {
       `/saas/mailbox/messages/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}`,
       mutation(undefined, "DELETE"),
     ),
-  byocListAliases: () =>
-    request<{ items: ByocMailboxAlias[]; primaryDomain: string | null; domains: string[] }>(
-      "/saas/mailbox/aliases",
+  byocListAliases: (after = "") =>
+    request<{ items: ByocMailboxAlias[]; total: number; primaryDomain: string | null; domains: string[] }>(
+      `/saas/mailbox/aliases${after ? `?after=${encodeURIComponent(after)}` : ""}`,
     ),
   byocCreateAlias: (input: ByocCreateAliasInput) =>
     request<ByocMailboxAlias>("/saas/mailbox/aliases", mutation(input)),
@@ -1244,7 +1256,7 @@ export interface OpsStatusSnapshot {
       bounced: number;
       complained: number;
       failed: number;
-      deliveryRatePct: number;
+      deliveryRatePct: number | null;
       bounceRatePct: number;
       activeSuppressions: number;
     };
@@ -1254,7 +1266,7 @@ export interface OpsStatusSnapshot {
       bounced: number;
       complained: number;
       failed: number;
-      deliveryRatePct: number;
+      deliveryRatePct: number | null;
       bounceRatePct: number;
       activeSuppressions: number;
     };

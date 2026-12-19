@@ -392,6 +392,10 @@ input[type="radio"] {
   box-shadow: none;
 }
 
+.search-pill input::-webkit-search-cancel-button {
+  display: none;
+}
+
 .search-clear-btn {
   width: 28px;
   height: 28px;

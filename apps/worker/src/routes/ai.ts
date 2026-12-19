@@ -28,7 +28,7 @@ import { isDevelopment } from "../env";
 import { AppError, badRequest, forbidden, notFound, rateLimited } from "../lib/errors";
 import { log } from "../lib/logging";
 import { checkRateLimit, rateLimitHeaders } from "../lib/rate-limit";
-import { assertDailyQuota, incrementWorkspaceAiUsage } from "../saas/entitlements";
+import { withDailyQuota } from "../saas/entitlements";
 import { actorOf, readJson } from "./_helpers";
 
 const IdParam = z.object({ id: z.string().min(1) });
@@ -272,11 +272,11 @@ export const aiRoute = new Hono<AppEnv>()
     const { id } = IdParam.parse({ id: c.req.param("id") });
     const actor = actorOf(c);
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
-    await assertDailyQuota(c.env, ws.id, actor, "ai_requests", 1);
-    const { decision } = await analyzeAndPersistMessageDecision(c.env, id, ws.id, undefined, {
-      allowHostFallback: isDataPlaneOwner(c.env, actor),
-    });
-    await incrementWorkspaceAiUsage(c.env.DB, ws.id, 1);
+    const { decision } = await withDailyQuota(c.env, ws.id, actor, "ai_requests", () =>
+      analyzeAndPersistMessageDecision(c.env, id, ws.id, undefined, {
+        allowHostFallback: isDataPlaneOwner(c.env, actor),
+      }),
+    );
     return c.json({ messageId: id, decision });
   })
 
@@ -287,7 +287,6 @@ export const aiRoute = new Hono<AppEnv>()
 
     const actor = actorOf(c);
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
-    await assertDailyQuota(c.env, ws.id, actor, "ai_requests", 1);
     const cfg = await resolveWorkspaceAiConfig(c.env, ws.id, {
       allowHostFallback: isDataPlaneOwner(c.env, actor),
     });
@@ -330,12 +329,13 @@ export const aiRoute = new Hono<AppEnv>()
       });
     }
 
-    const outcome = await summarizeMessageContent(c.env, cfg, {
-      subject: detail.subject,
-      items,
-      lang: body.lang,
-    });
-    await incrementWorkspaceAiUsage(c.env.DB, ws.id, 1);
+    const outcome = await withDailyQuota(c.env, ws.id, actor, "ai_requests", () =>
+      summarizeMessageContent(c.env, cfg, {
+        subject: detail.subject,
+        items,
+        lang: body.lang,
+      }),
+    );
     return c.json(outcome);
   })
 
@@ -346,7 +346,6 @@ export const aiRoute = new Hono<AppEnv>()
 
     const actor = actorOf(c);
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
-    await assertDailyQuota(c.env, ws.id, actor, "ai_requests", 1);
     const cfg = await resolveWorkspaceAiConfig(c.env, ws.id, {
       allowHostFallback: isDataPlaneOwner(c.env, actor),
     });
@@ -362,14 +361,15 @@ export const aiRoute = new Hono<AppEnv>()
       throw new AppError(400, "NOTHING_TO_REPLY", "This message has no readable text.");
     }
 
-    const outcome = await generateSmartReplyOptions(c.env, cfg, {
-      subject: detail.subject,
-      sender: detail.replyTo || detail.headerFrom || detail.envelopeFrom,
-      recipientAlias: detail.aliasAddress,
-      body: plainText,
-      lang: body.lang,
-      instruction: body.instruction,
-    });
-    await incrementWorkspaceAiUsage(c.env.DB, ws.id, 1);
+    const outcome = await withDailyQuota(c.env, ws.id, actor, "ai_requests", () =>
+      generateSmartReplyOptions(c.env, cfg, {
+        subject: detail.subject,
+        sender: detail.replyTo || detail.headerFrom || detail.envelopeFrom,
+        recipientAlias: detail.aliasAddress,
+        body: plainText,
+        lang: body.lang,
+        instruction: body.instruction,
+      }),
+    );
     return c.json(outcome);
   });

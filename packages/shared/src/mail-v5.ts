@@ -20,6 +20,44 @@ export type StoredBillingProvider = z.infer<typeof StoredBillingProviderSchema>;
 
 export { SAAS_PLAN_CATALOG, type PlanEntitlements };
 
+export const PlanRevisionSchema = z.strictObject({
+  plan: PaidPlanTierSchema,
+  basedOn: z.string().max(64).nullable(),
+  reason: z.string().trim().min(5).max(240),
+  limits: z.strictObject({
+    seatsLimit: z.number().int().min(1).max(1000),
+    domainsLimit: z.number().int().min(1).max(1000),
+    aliasesLimit: z.number().int().min(1).max(10000),
+    sendsPerDayLimit: z.number().int().min(0).max(5000),
+    aiRequestsPerDay: z.number().int().min(0).max(5000),
+  }),
+});
+export type PlanRevisionInput = z.infer<typeof PlanRevisionSchema>;
+export interface PlanRevision extends Omit<PlanRevisionInput,"basedOn"> {
+  version: string;
+  createdAt: string;
+}
+
+export const BillingReviewActionSchema = z.strictObject({
+  provider: BillingProviderSchema,
+  eventId: z.string().min(1).max(200),
+  revision: z.number().int().nonnegative(),
+  action: z.enum(["retry", "close"]),
+  ticket: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/),
+});
+export type BillingReviewAction = z.infer<typeof BillingReviewActionSchema>;
+export interface BillingReviewItem extends Pick<BillingReviewAction, "provider" | "eventId" | "revision"> {
+  reason: string;
+  eventType: string;
+  receivedAt: string;
+  attempts: number;
+  invoiceId: string | null;
+  amount: number | null;
+  currency: string | null;
+  expected: number | null;
+  status: string | null;
+}
+
 export const BillingCheckoutInputSchema = z.object({
   plan: PaidPlanTierSchema,
   provider: BillingProviderSchema,
@@ -34,6 +72,10 @@ export const BillingInvoiceSchema = z.object({
   provider: StoredBillingProviderSchema,
   providerRef: z.string().nullable(),
   plan: SaasPlanTierSchema,
+  chargedAmount: z.number().int().nonnegative().nullable().optional(),
+  refundedAmount: z.number().int().nonnegative().optional(),
+  taxAmount: z.number().int().nonnegative().nullable().optional(),
+  discountAmount: z.number().int().nonnegative().nullable().optional(),
   amountCents: z.number().int().nonnegative(),
   currency: z.string(),
   status: z.enum(["PENDING", "PAID", "FAILED", "REFUNDED", "EXPIRED"]),
@@ -47,8 +89,13 @@ export const BillingInvoiceSchema = z.object({
   mode: z.enum(["redirect", "qr", "changed"]).optional(),
 });
 export type BillingInvoice = z.infer<typeof BillingInvoiceSchema>;
+export type BillingCheckoutResult = BillingInvoice | { mode: "pending_change"; plan: PaidPlanTier; checkoutUrl?: string };
 
 export interface WorkspaceBillingSummary {
+  checkoutReview?: boolean;
+  planVersion?: string | null;
+  pendingChange?: PaidPlanTier | null;
+  pendingChangeUrl?: string | null;
   plan: SaasPlanTier;
   effectivePlan: SaasPlanTier;
   provider: "manual" | StoredBillingProvider;
@@ -89,7 +136,7 @@ export const PublishFleetReleaseInputSchema = z.object({
     .string()
     .trim()
     .regex(/^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?$/i, "Expected SemVer like 2.1.0"),
-  channel: z.enum(["stable", "beta", "canary"]).default("stable"),
+  channel: z.enum(["stable", "beta", "canary"]).default("canary"),
   scriptSource: z.string().min(200).max(5_000_000),
   changelog: z.string().max(4000).optional(),
 });
@@ -113,7 +160,8 @@ export const FleetDeployInputSchema = z.object({
 });
 export type FleetDeployInput = z.infer<typeof FleetDeployInputSchema>;
 
-export const FleetRolloutInputSchema = z.object({
+export const FleetRolloutInputSchema = z.strictObject({
+  stage: z.union([z.literal(-1), z.literal(0), z.literal(5), z.literal(25), z.literal(100)]).optional(),
   targetVersion: z.string().trim().min(1).max(64),
   batchSize: z.number().int().min(1).max(50).default(10),
   dryRun: z.boolean().default(false),

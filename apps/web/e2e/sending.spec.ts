@@ -149,6 +149,32 @@ test("desktop: a reply names its recipient as a fact, not as a field to edit", a
   await expect(dialog.getByText("news-d7k2q1@demo.example")).toBeVisible();
 });
 
+test("phone: offline rich draft restores staged file after rotation and reload @mobile",async({page,context})=>{
+  await page.goto("/#/inbox");
+  await page.locator(".mobile-compose-fab").click();
+  const dialog=page.getByRole("dialog",{name:"New message"});
+  await dialog.getByLabel("Subject",{exact:true}).fill("Offline draft");
+  await dialog.getByLabel("Attach files").setInputFiles({name:"attachment.txt",mimeType:"text/plain",buffer:Buffer.from("fixture")});
+  await expect(dialog.locator(".file-list li")).toContainText("attachment.txt");
+  await dialog.getByRole("button",{name:"Rich editor"}).click();
+  await context.setOffline(true);
+  await dialog.locator("[contenteditable=true]").fill("Remember this text");
+  await page.setViewportSize({width:844,height:390});
+  await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(k=>{
+    if(!k.startsWith("mailvault-draft:owner:")) return false;
+    const d=JSON.parse(localStorage.getItem(k)!);
+    return d.html?.includes("Remember this text") && d.files[0]?.stagedId && !d.files[0].content;
+  }))).toBe(true);
+  await context.setOffline(false);
+  await page.setViewportSize({width:375,height:667});
+  await page.reload();
+  await page.locator(".mobile-compose-fab").click();
+  await expect(dialog.locator("[contenteditable=true]")).toContainText("Remember this text");
+  await expect(dialog.locator(".file-list li")).toContainText("attachment.txt");
+  await page.evaluate(()=>{document.documentElement.style.fontSize="200%";});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(376);
+});
+
 test("phone: the compose sheet fits the viewport and its fields stay thumb-sized @mobile", async ({
   page,
 }) => {

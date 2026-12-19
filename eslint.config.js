@@ -6,6 +6,7 @@ export default tseslint.config(
   {
     ignores: [
       ".hoplite/**",
+      ".ops/**",
       "**/node_modules/**",
       "**/dist/**",
       "**/.wrangler/**",

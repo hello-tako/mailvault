@@ -144,11 +144,9 @@ interface SharedMailState {
   byocDomainStats: ByocMailboxDomainStat[];
   byocMailboxes: NormalizedMailboxItem[];
   byocMeta: {
-    primaryAlias: string | null;
     primaryDomain: string | null;
     nodeUrl: string | null;
     canSend: boolean;
-    domains: string[];
   };
   onByocSyncState: (payload: ByocSyncPayload) => void;
 }
@@ -530,6 +528,7 @@ function GmailWorkspaceShell({
       if (path === "/inbox" || byocReady) {
         return (
           <ByocMailbox
+            key={JSON.stringify([activeDomain, activeAlias])}
             session={session}
             folder={byocFolder}
             domainFilter={activeDomain}
@@ -644,7 +643,7 @@ function GmailWorkspaceShell({
                 ref={searchInputRef}
                 type="search"
                 aria-label={t("inbox.searchPlaceholder")}
-                placeholder={t("inbox.searchPlaceholder")}
+                placeholder={t(isDesktop ? "inbox.searchPlaceholder" : "common.search")}
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
               />
@@ -708,7 +707,7 @@ function GmailWorkspaceShell({
           ) : null}
           <button
             type="button"
-            className="icon-btn"
+            className="icon-btn theme-toggle"
             aria-label={t("set.themeLabel")}
             onClick={() => setTheme(currentTheme === "paper" ? "graphite" : "paper")}
           >
@@ -947,17 +946,13 @@ function AuthenticatedWorkspace({
   const [byocDomainStats, setByocDomainStats] = useState<ByocMailboxDomainStat[]>([]);
   const [byocAliasCounts, setByocAliasCounts] = useState<ByocAliasCount[]>([]);
   const [byocMeta, setByocMeta] = useState<{
-    primaryAlias: string | null;
     primaryDomain: string | null;
     nodeUrl: string | null;
     canSend: boolean;
-    domains: string[];
   }>({
-    primaryAlias: session.byoc?.primaryAlias ?? null,
     primaryDomain: session.byoc?.primaryDomain ?? null,
     nodeUrl: null,
     canSend: false,
-    domains: (session.byoc?.domains ?? []).map((d) => d.name),
   });
 
   // Owner rail & global counters loader (single source of truth for navigator.setAppBadge)
@@ -1005,6 +1000,7 @@ function AuthenticatedWorkspace({
         if (stopped) return;
         if (cRes) {
           setByocCounts(cRes.counts);
+          setByocMeta((prev) => ({ ...prev, canSend: cRes.canSend ?? prev.canSend }));
           setByocDomainStats(cRes.mailboxes);
           setByocAliasCounts(cRes.aliasCounts);
           if ("setAppBadge" in navigator) {
@@ -1015,10 +1011,6 @@ function AuthenticatedWorkspace({
         }
         if (aRes) {
           setByocAliases(aRes.items);
-          setByocMeta((prev) => ({
-            ...prev,
-            domains: aRes.domains.length > 0 ? aRes.domains : prev.domains,
-          }));
         }
       });
     };
@@ -1037,14 +1029,9 @@ function AuthenticatedWorkspace({
     if (payload.aliases) setByocAliases(payload.aliases);
     if (payload.meta) {
       setByocMeta((prev) => ({
-        primaryAlias: payload.meta?.primaryAlias ?? prev.primaryAlias,
         primaryDomain: payload.meta?.primaryDomain ?? prev.primaryDomain,
         nodeUrl: payload.meta?.nodeUrl ?? prev.nodeUrl,
         canSend: payload.meta?.canSend ?? prev.canSend,
-        domains:
-          payload.meta?.domains && payload.meta.domains.length > 0
-            ? payload.meta.domains
-            : prev.domains,
       }));
     }
   }, []);
@@ -1073,30 +1060,21 @@ function AuthenticatedWorkspace({
     ],
   );
 
-  const byocComposeContext = useMemo<ByocComposeContext>(
-    () => ({
-      aliases: byocAliases,
-      domains:
-        byocMeta.domains.length > 0
-          ? byocMeta.domains
-          : byocMailboxes.map((m) => m.name),
-      canSend: byocMeta.canSend || Boolean(session.byoc?.workerName && session.byoc?.hasStoredToken),
-      primaryAlias: byocMeta.primaryAlias ?? session.byoc?.primaryAlias ?? null,
-      onSent: () => {
-        notifyByocRailRefresh();
-      },
-    }),
-    [
-      byocAliases,
-      byocMailboxes,
-      byocMeta.canSend,
-      byocMeta.domains,
-      byocMeta.primaryAlias,
-      session.byoc?.hasStoredToken,
-      session.byoc?.primaryAlias,
-      session.byoc?.workerName,
-    ],
-  );
+  const byocComposeContext = useMemo<ByocComposeContext>(() => {
+    const ready = new Set(
+      byocDomainStats
+        .filter((d) => d.sendingStatus === "ENABLED" || d.sendingStatus === "READY")
+        .map((d) => d.domain.toLowerCase()),
+    );
+    return {
+      draftScope: session.user?.id && workspaceKey ? `${workspaceKey}:${session.user.id}` : undefined,
+      recipientMode: session.byoc?.recipientMode,
+      aliases: !byocMeta.canSend ? [] : byocAliases.filter((a) =>
+        a.status === "ACTIVE" && ready.has(a.address.split("@")[1]?.toLowerCase() ?? ""),
+      ),
+      onSent: notifyByocRailRefresh,
+    };
+  }, [byocAliases, byocDomainStats, byocMeta.canSend, session.user?.id, workspaceKey, session.byoc?.recipientMode]);
 
   const shared = useMemo<SharedMailState>(
     () => ({
@@ -1124,6 +1102,7 @@ function AuthenticatedWorkspace({
   return (
     <ComposeDockProvider
       mode={isControlPlaneOnly ? "byoc" : "owner"}
+      ownerScope={byocComposeContext.draftScope}
       byocContext={isControlPlaneOnly ? byocComposeContext : undefined}
     >
       <GmailWorkspaceShell
@@ -1222,7 +1201,9 @@ export function App() {
 
   const handleSignedOut = useCallback(() => {
     try {
-      localStorage.removeItem("mailvault-draft");
+      for (const key of Object.keys(localStorage)) {
+        if (key === "mailvault-draft" || key.startsWith("mailvault-draft:")) localStorage.removeItem(key);
+      }
       localStorage.removeItem("mailvault-last-unread");
       sessionStorage.removeItem("mailvault-plan-intent");
       if (typeof indexedDB !== "undefined") {
@@ -1326,6 +1307,7 @@ export function App() {
 
   return (
     <AuthenticatedWorkspace
+      key={`${session.workspace?.id}:${session.user?.id}`}
       session={session}
       onSignedOut={handleSignedOut}
       onSessionRefresh={inspectSession}

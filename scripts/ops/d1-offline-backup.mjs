@@ -216,7 +216,8 @@ if (virtualTables.includes("messages_fts")) {
     "INSERT INTO messages_fts (message_id, subject, preview, sender, body)",
     "SELECT id, COALESCE(subject, ''), COALESCE(preview, ''), COALESCE(header_from, ''), ''",
     "FROM messages WHERE COALESCE(deletion_pending, 0) = 0 AND id NOT IN (SELECT message_id FROM messages_fts);",
-    "DELETE FROM app_settings WHERE key = 'ftsBodyBackfill';",
+    // Cron resumes on any value except 'done'. Preserve the manifest's row count.
+    "UPDATE app_settings SET value = 'pending' WHERE key = 'ftsBodyBackfill';",
   );
 }
 for (const row of triggers) {

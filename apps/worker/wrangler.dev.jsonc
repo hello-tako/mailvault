@@ -44,6 +44,7 @@
   "queues": {
     "producers": [
       { "binding": "MAIL_INGEST_QUEUE", "queue": "mail-ingest" },
+      { "binding": "DELIVERY_METRICS", "queue": "mail-delivery-events" },
       { "binding": "SCHEDULER_Q", "queue": "mail-send-scheduler" }
     ],
     "consumers": [

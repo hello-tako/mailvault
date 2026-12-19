@@ -9,6 +9,7 @@ import type { D1Database as SovereignD1Database } from "../../../sovereign-worke
 import { BYOC_SOVEREIGN_WORKER_MJS } from "../../src/saas/generated-sovereign-worker";
 
 interface SovereignModule {
+  queue(batch:unknown,env:Record<string,unknown>):Promise<void>;
   email(message: unknown, env: Record<string, unknown>, ctx?: unknown): Promise<void>;
   fetch(request: Request, env: Record<string, unknown>, ctx?: unknown): Promise<Response>;
 }
@@ -180,7 +181,7 @@ describe("Sovereign Worker Schema v3 & Structured Authentication-Results", () =>
 
   describe("Schema v3 migration from legacy v2 DB", () => {
     it("migrates v2 -> v3 idempotently, backfills mailbox_domain & mailbox_address, and creates v3 tables & indexes", async () => {
-      expect(SCHEMA_VERSION).toBe(3);
+      expect(SCHEMA_VERSION).toBe(4);
       const mf = new Miniflare({
         script: `export default { fetch() { return new Response("ok"); } }`,
         modules: true,
@@ -235,7 +236,7 @@ describe("Sovereign Worker Schema v3 & Structured Authentication-Results", () =>
         const ver = await db
           .prepare("SELECT value FROM byoc_meta WHERE key = 'schema_version'")
           .first<{ value: string }>();
-        expect(ver?.value).toBe("3");
+        expect(ver?.value).toBe("4");
 
         const backfilled = await db
           .prepare("SELECT id, mailbox_domain, mailbox_address FROM byoc_messages ORDER BY id ASC")
@@ -432,24 +433,43 @@ describe("Sovereign Worker Schema v3 & Structured Authentication-Results", () =>
       expect(aliasDto.signatureHtml).toContain("<b>Beta Team</b>");
       expect(aliasDto.signatureHtml).not.toContain("<script>");
 
-      const sendRes = await worker.fetch(
+      const send = (from = "sales@beta.example") => worker.fetch(
         req("/api/send", {
           method: "POST",
-          headers: { ...AUTH_HEADERS, "content-type": "application/json" },
+          headers: { ...AUTH_HEADERS, "content-type": "application/json", "Idempotency-Key": "same-request" },
           body: JSON.stringify({
-            from: "sales@beta.example",
+            from,
             to: "bob@ext.example",
+            cc: ["cc@ext.example"],
+            bcc: ["private@ext.example"],
             subject: "Re: Beta Inquiry",
             text: "Happy to help!",
           }),
         }),
         env,
       );
+      expect((await send("unregistered@beta.example")).status).toBe(403);
+      expect(sentPayloads).toHaveLength(0);
+      const sendRes = await send();
       expect(sendRes.status).toBe(201);
+      expect(await (await send()).json()).toEqual(await sendRes.json());
       expect(sentPayloads).toHaveLength(1);
       expect(sentPayloads[0]?.from).toEqual({ name: "Beta Sales Team", email: "sales@beta.example" });
       expect(String(sentPayloads[0]?.text)).toContain("Beta Team");
       expect(String(sentPayloads[0]?.html)).toContain("mv-signature");
+
+      const messages = [["bob","delivered"],["cc","bounced"],["private","complained"],["bob","deferred"]]
+        .map(([to,status])=>({body:{type:`cf.email.sending.message.${status}`,payload:{
+          messageId:"sent-sig@beta.example",recipient:`${to}@ext.example`,bounce:{type:"hard"}}}}));
+      await worker.queue({messages},env);
+      await worker.queue({messages},env);
+      expect((await db.prepare("SELECT address,status,suppressed FROM byoc_deliveries ORDER BY address").all()).results)
+        .toEqual([{address:null,status:"complained",suppressed:1},{address:"bob@ext.example",status:"delivered",suppressed:0},
+          {address:"cc@ext.example",status:"bounced",suppressed:1}]);
+      const blocked = await worker.fetch(req("/api/send", {method:"POST",headers:{...AUTH_HEADERS,"content-type":"application/json"},
+        body:JSON.stringify({from:"sales@beta.example",to:"cc@ext.example",subject:"Test",text:"Test"})}),env);
+      expect(blocked.status).toBe(422);
+      expect(sentPayloads).toHaveLength(1);
 
       // Assignment + Notes + Correspondents
       const putAssign = await worker.fetch(

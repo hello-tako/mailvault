@@ -1,13 +1,10 @@
-import {
-  SAAS_PLAN_CATALOG,
-  type PlanEntitlements,
-  type SaasPlanTier,
-} from "@mailvault/shared";
+import { SAAS_PLAN_CATALOG, type PlanEntitlements, type SaasPlanTier } from "@mailvault/shared";
 import type { Actor } from "../auth";
 import { isDataPlaneOwner } from "../auth";
 import type { Env } from "../env";
 import { AppError } from "../lib/errors";
 import { nowIso } from "../lib/util";
+import { checkOperation } from "./guards";
 
 export type DailyUsageMetric = "sends" | "ai_requests" | "test_emails";
 
@@ -19,6 +16,7 @@ export interface EffectiveEntitlements {
   status: "ACTIVE" | "TRIALING" | "PAST_DUE" | "CANCELLED";
   provider: "manual" | "dodo" | "sepay" | "stripe" | "polar";
   currentPeriodEnd: string | null;
+  planVersion: string | null;
   cancelAtPeriodEnd: boolean;
   graceUntil: string | null;
   externalCustomerId: string | null;
@@ -49,15 +47,30 @@ export const SELF_HOSTED_OPERATOR_ENTITLEMENTS: PlanEntitlements = {
   doSqliteSharding: false,
 };
 
-const PAST_DUE_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
+export const PAST_DUE_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
+
+// ?1 is the workspace. Recheck at write time, including plan changes mid-request.
+export function currentLimit(
+  key: "seatsLimit" | "domainsLimit" | "sendsPerDayLimit" | "aiRequestsPerDay",
+) {
+  const tiers = Object.values(SAAS_PLAN_CATALOG)
+    .map((p) => `WHEN '${p.tier}' THEN ${p[key]}`)
+    .join(" ");
+  return `COALESCE((
+    SELECT COALESCE(json_extract(r.limits_json, '$.${key}'), CASE s.plan ${tiers} END)
+    FROM workspace_subscriptions s LEFT JOIN plan_revisions r ON r.version = s.plan_version AND r.plan = s.plan
+    WHERE s.workspace_id = ?1 AND (
+      (s.status IN ('ACTIVE','TRIALING') AND (s.current_period_end IS NULL OR julianday(s.current_period_end) > julianday('now')))
+      OR (s.status = 'PAST_DUE' AND CASE WHEN s.grace_until IS NULL THEN julianday(s.current_period_end) + 3
+        ELSE julianday(s.grace_until) END > julianday('now'))
+    )), ${SAAS_PLAN_CATALOG.FREE[key]})`;
+}
 
 export function utcDayKey(nowMs = Date.now()): string {
   return new Date(nowMs).toISOString().slice(0, 10);
 }
 
-export function requiredPlanFor(
-  check: (e: PlanEntitlements) => boolean,
-): SaasPlanTier {
+export function requiredPlanFor(check: (e: PlanEntitlements) => boolean): SaasPlanTier {
   const ordered: SaasPlanTier[] = ["FREE", "PRO", "TEAM", "AGENCY"];
   return ordered.find((tier) => check(SAAS_PLAN_CATALOG[tier])) ?? "AGENCY";
 }
@@ -85,30 +98,31 @@ export async function getEffectiveWorkspaceEntitlements(
   actor?: Actor | null,
   nowMs = Date.now(),
 ): Promise<EffectiveEntitlements> {
-  const [wsRow, subRow] = await Promise.all([
-    env.DB.prepare(`SELECT mode, plan FROM workspaces WHERE id = ?1 LIMIT 1`)
-      .bind(workspaceId)
-      .first<{ mode: "BYOC" | "SELF_HOSTED"; plan: SaasPlanTier }>(),
-    env.DB.prepare(
-      `SELECT plan, provider, status, external_customer_id, external_subscription_id,
-              current_period_end, cancel_at_period_end, grace_until
-         FROM workspace_subscriptions
-        WHERE workspace_id = ?1 LIMIT 1`,
-    )
-      .bind(workspaceId)
-      .first<{
-        plan: SaasPlanTier;
-        provider: "manual" | "dodo" | "sepay" | "stripe" | "polar";
-        status: "ACTIVE" | "TRIALING" | "PAST_DUE" | "CANCELLED";
-        external_customer_id: string | null;
-        external_subscription_id: string | null;
-        current_period_end: string | null;
-        cancel_at_period_end: number | null;
-        grace_until: string | null;
-      }>(),
-  ]);
+  const subRow = await env.DB.prepare(
+    `SELECT w.mode, COALESCE(s.plan,'FREE') AS plan, COALESCE(s.provider,'manual') AS provider,
+            COALESCE(s.status,'ACTIVE') AS status, s.external_customer_id, s.external_subscription_id,
+            s.current_period_end, s.plan_version, s.cancel_at_period_end, s.grace_until, r.limits_json
+       FROM workspaces w
+       LEFT JOIN workspace_subscriptions s ON s.workspace_id = w.id
+       LEFT JOIN plan_revisions r ON r.version = s.plan_version AND r.plan = s.plan
+      WHERE w.id = ?1`,
+  )
+    .bind(workspaceId)
+    .first<{
+      mode: "BYOC" | "SELF_HOSTED";
+      plan: SaasPlanTier;
+      provider: "manual" | "dodo" | "sepay" | "stripe" | "polar";
+      status: "ACTIVE" | "TRIALING" | "PAST_DUE" | "CANCELLED";
+      external_customer_id: string | null;
+      external_subscription_id: string | null;
+      plan_version: string | null;
+      limits_json: string | null;
+      current_period_end: string | null;
+      cancel_at_period_end: number | null;
+      grace_until: string | null;
+    }>();
 
-  const mode = wsRow?.mode ?? "BYOC";
+  const mode = subRow?.mode ?? "BYOC";
   const storedPlan: SaasPlanTier = subRow?.plan ?? "FREE";
   const status = subRow?.status ?? "ACTIVE";
   const provider = subRow?.provider ?? "manual";
@@ -120,26 +134,9 @@ export async function getEffectiveWorkspaceEntitlements(
     mode === "SELF_HOSTED" && actor && isDataPlaneOwner(env, actor),
   );
 
-  let effectivePlan: SaasPlanTier = "FREE";
-  if (storedPlan !== "FREE") {
-    const periodEndMs = currentPeriodEnd ? Date.parse(currentPeriodEnd) : Number.NaN;
-    const graceMs = graceUntil
-      ? Date.parse(graceUntil)
-      : Number.isFinite(periodEndMs)
-        ? periodEndMs + PAST_DUE_GRACE_MS
-        : Number.NaN;
-
-    if (status === "ACTIVE" || status === "TRIALING") {
-      if (!Number.isFinite(periodEndMs) || periodEndMs > nowMs) {
-        effectivePlan = storedPlan;
-      }
-    } else if (status === "PAST_DUE") {
-      if (Number.isFinite(graceMs) && graceMs > nowMs) {
-        effectivePlan = storedPlan;
-      }
-    }
-    // CANCELLED -> FREE immediately (scheduled cancellations stay ACTIVE with cancel_at_period_end=1 until expiry).
-  }
+  const effectivePlan = resolveEffectivePlanFromSub(subRow, nowMs);
+  const pinned = subRow?.limits_json && effectivePlan === storedPlan && !isSelfHostedExempt;
+  const limits = pinned ? JSON.parse(subRow.limits_json!) : {};
 
   return {
     workspaceId,
@@ -149,6 +146,7 @@ export async function getEffectiveWorkspaceEntitlements(
     status,
     provider,
     currentPeriodEnd,
+    planVersion: pinned ? subRow.plan_version : null,
     cancelAtPeriodEnd,
     graceUntil,
     externalCustomerId: subRow?.external_customer_id ?? null,
@@ -156,7 +154,7 @@ export async function getEffectiveWorkspaceEntitlements(
     isSelfHostedExempt,
     entitlements: isSelfHostedExempt
       ? SELF_HOSTED_OPERATOR_ENTITLEMENTS
-      : SAAS_PLAN_CATALOG[effectivePlan],
+      : { ...SAAS_PLAN_CATALOG[effectivePlan], ...limits },
   };
 }
 
@@ -221,21 +219,29 @@ export async function countWorkspaceSeatsAndInvites(
   return { members, pendingInvites, total: members + pendingInvites };
 }
 
+// Older connections stored the name before a zone ID was available.
+const configuredZones = `
+  SELECT cf_zone_id AS zone_id FROM byoc_domains WHERE workspace_id = ?1
+  UNION SELECT COALESCE(c.zone_id, d.cf_zone_id, 'name:' || lower(c.primary_domain))
+    FROM byoc_connections c
+    LEFT JOIN byoc_domains d ON d.workspace_id = c.workspace_id AND d.name = c.primary_domain COLLATE NOCASE
+    WHERE c.workspace_id = ?1 AND (c.zone_id IS NOT NULL OR length(c.primary_domain) > 0)`;
+
 export async function countWorkspaceByocDomains(
   db: D1Database,
   workspaceId: string,
 ): Promise<number> {
   const row = await db
-    .prepare(`SELECT COUNT(*) AS c FROM byoc_domains WHERE workspace_id = ?1`)
-    .bind(workspaceId)
+    .prepare(
+      `SELECT COUNT(*) AS c FROM (
+      ${configuredZones}
+      UNION
+      SELECT zone_id FROM domain_reservations WHERE workspace_id = ?1 AND expires_at > ?2
+    )`,
+    )
+    .bind(workspaceId, nowIso())
     .first<{ c: number }>();
-  const count = Number(row?.c ?? 0);
-  if (count > 0) return count;
-  const legacy = await db
-    .prepare(`SELECT primary_domain FROM byoc_connections WHERE workspace_id = ?1 AND primary_domain IS NOT NULL LIMIT 1`)
-    .bind(workspaceId)
-    .first<{ primary_domain: string | null }>();
-  return legacy?.primary_domain ? 1 : 0;
+  return Number(row?.c ?? 0);
 }
 
 export interface WorkspaceUsageSnapshot {
@@ -247,15 +253,6 @@ export interface WorkspaceUsageSnapshot {
     used: number;
     limit: number;
   };
-}
-
-export async function incrementWorkspaceAiUsage(
-  db: D1Database,
-  workspaceId: string,
-  amount = 1,
-  day = utcDayKey(),
-): Promise<number> {
-  return incrementDailyUsage(db, workspaceId, "ai_requests", amount, day);
 }
 
 export async function cacheWorkspaceByocAliasCount(
@@ -351,14 +348,16 @@ function resolveEffectivePlanFromSub(
   const storedPlan: SaasPlanTier = subRow?.plan ?? "FREE";
   if (storedPlan === "FREE") return "FREE";
   const status = subRow?.status ?? "ACTIVE";
-  const periodEndMs = subRow?.current_period_end ? Date.parse(subRow.current_period_end) : Number.NaN;
+  const periodEndMs = subRow?.current_period_end
+    ? Date.parse(subRow.current_period_end)
+    : Number.NaN;
   const graceMs = subRow?.grace_until
     ? Date.parse(subRow.grace_until)
     : Number.isFinite(periodEndMs)
       ? periodEndMs + PAST_DUE_GRACE_MS
       : Number.NaN;
   if (status === "ACTIVE" || status === "TRIALING") {
-    return !Number.isFinite(periodEndMs) || periodEndMs > nowMs ? storedPlan : "FREE";
+    return !subRow?.current_period_end || periodEndMs > nowMs ? storedPlan : "FREE";
   }
   if (status === "PAST_DUE") {
     return Number.isFinite(graceMs) && graceMs > nowMs ? storedPlan : "FREE";
@@ -402,7 +401,14 @@ export async function getWorkspaceUsageSnapshot(
   const aliasesLimit =
     mode === "SELF_HOSTED"
       ? SELF_HOSTED_OPERATOR_ENTITLEMENTS.aliasesLimit
-      : SAAS_PLAN_CATALOG[effectivePlan].aliasesLimit;
+      : ((await db
+          .prepare(
+            `SELECT json_extract(r.limits_json, '$.aliasesLimit') AS quota
+          FROM plan_revisions r JOIN workspace_subscriptions s ON s.plan_version=r.version
+          WHERE s.workspace_id=?1 AND r.plan=?2`,
+          )
+          .bind(workspaceId, effectivePlan)
+          .first<number>("quota")) ?? SAAS_PLAN_CATALOG[effectivePlan].aliasesLimit);
 
   return {
     seats,
@@ -416,67 +422,71 @@ export async function getWorkspaceUsageSnapshot(
   };
 }
 
-export async function assertWorkspaceLimit(
+/** Claim a short-lived domain slot before a multi-step Cloudflare operation. */
+export async function reserveWorkspaceDomain(
   env: Env,
   workspaceId: string,
+  zoneId: string,
   actor: Actor | null,
-  resource: "domains" | "seats",
-  opts: { targetZoneId?: string | null } = {},
-): Promise<EffectiveEntitlements> {
+  ttlMs = 15 * 60_000,
+): Promise<void> {
+  await checkOperation(env.DB, workspaceId, "dns");
   const eff = await getEffectiveWorkspaceEntitlements(env, workspaceId, actor);
-  if (eff.isSelfHostedExempt) return eff;
+  if (eff.isSelfHostedExempt) return;
+  const expiresAt = new Date(Date.now() + ttlMs).toISOString();
+  const row = await env.DB.prepare(
+    `
+    INSERT INTO domain_reservations(workspace_id, zone_id, expires_at)
+    SELECT ?1, ?2, ?3
+     WHERE EXISTS (
+       SELECT 1 FROM byoc_domains WHERE workspace_id = ?1 AND cf_zone_id = ?2
+       UNION ALL SELECT 1 FROM byoc_connections WHERE workspace_id = ?1 AND zone_id = ?2
 
-  if (resource === "domains") {
-    if (opts.targetZoneId) {
-      const alreadyTracked = await env.DB.prepare(
-        `SELECT 1 FROM byoc_domains WHERE workspace_id = ?1 AND cf_zone_id = ?2
-         UNION ALL
-         SELECT 1 FROM byoc_connections WHERE workspace_id = ?1 AND zone_id = ?2
-         LIMIT 1`,
-      )
-        .bind(workspaceId, opts.targetZoneId)
-        .first();
-      if (alreadyTracked) return eff;
-    }
-    const currentDomains = await countWorkspaceByocDomains(env.DB, workspaceId);
-    if (currentDomains >= eff.entitlements.domainsLimit) {
-      throw planLimitError(
-        `Domain limit reached (${currentDomains}/${eff.entitlements.domainsLimit}) for your ${eff.effectivePlan} plan.`,
-        {
-          feature: "domainsLimit",
-          currentPlan: eff.effectivePlan,
-          requiredPlan: requiredPlanFor((e) => e.domainsLimit > currentDomains),
-          limit: eff.entitlements.domainsLimit,
-          current: currentDomains,
-        },
-      );
-    }
-    return eff;
-  }
-
-  const counts = await countWorkspaceSeatsAndInvites(env.DB, workspaceId);
-  if (counts.total >= eff.entitlements.seatsLimit) {
+     ) OR (
+       SELECT COUNT(*) FROM (
+         ${configuredZones}
+         UNION SELECT zone_id FROM domain_reservations WHERE workspace_id = ?1 AND expires_at > ?4 AND zone_id <> ?2
+       )
+     ) < MIN(?5, ${currentLimit("domainsLimit")})
+    ON CONFLICT(workspace_id, zone_id) DO UPDATE SET expires_at = excluded.expires_at
+    RETURNING zone_id
+  `,
+  )
+    .bind(workspaceId, zoneId, expiresAt, nowIso(), eff.entitlements.domainsLimit)
+    .first<{ zone_id: string }>();
+  if (!row) {
+    const current = await countWorkspaceByocDomains(env.DB, workspaceId);
     throw planLimitError(
-      `Seat limit reached (${counts.total}/${eff.entitlements.seatsLimit}) for your ${eff.effectivePlan} plan.`,
+      `Domain limit reached (${current}/${eff.entitlements.domainsLimit}) for your ${eff.effectivePlan} plan.`,
       {
-        feature: "seatsLimit",
+        feature: "domainsLimit",
         currentPlan: eff.effectivePlan,
-        requiredPlan: requiredPlanFor((e) => e.seatsLimit > counts.total),
-        limit: eff.entitlements.seatsLimit,
-        current: counts.total,
+        requiredPlan: requiredPlanFor((e) => e.domainsLimit > current),
+        limit: eff.entitlements.domainsLimit,
+        current,
       },
     );
   }
-  return eff;
 }
 
-export async function assertDailyQuota(
+export async function releaseWorkspaceDomainReservation(
+  db: D1Database,
+  workspaceId: string,
+  zoneId: string,
+): Promise<void> {
+  await db
+    .prepare("DELETE FROM domain_reservations WHERE workspace_id = ?1 AND zone_id = ?2")
+    .bind(workspaceId, zoneId)
+    .run();
+}
+
+export async function withDailyQuota<T extends object>(
   env: Env,
   workspaceId: string,
   actor: Actor | null,
   metric: DailyUsageMetric,
-  amount = 1,
-): Promise<EffectiveEntitlements> {
+  action: () => Promise<T>,
+): Promise<T> {
   const eff = await getEffectiveWorkspaceEntitlements(env, workspaceId, actor);
   const limit =
     metric === "sends"
@@ -486,20 +496,54 @@ export async function assertDailyQuota(
         : eff.isSelfHostedExempt
           ? 200
           : 15;
-  const current = await getDailyUsage(env.DB, workspaceId, metric);
-  if (current + amount > limit) {
+  await checkOperation(env.DB, workspaceId, metric === "ai_requests" ? "ai" : "send");
+  const ceiling =
+    eff.isSelfHostedExempt || metric === "test_emails"
+      ? "?5"
+      : `MIN(?5, ${currentLimit(metric === "sends" ? "sendsPerDayLimit" : "aiRequestsPerDay")})`;
+  const day = utcDayKey();
+  const reserved = await env.DB.prepare(
+    `INSERT INTO workspace_usage_daily (workspace_id, day, metric, count, updated_at)
+     SELECT ?1, ?2, ?3, 1, ?4 WHERE ${ceiling} > 0
+     ON CONFLICT(workspace_id, day, metric) DO UPDATE SET
+       count = count + 1, updated_at = excluded.updated_at
+     WHERE count < ${ceiling} RETURNING count`,
+  )
+    .bind(workspaceId, day, metric, nowIso(), limit)
+    .first();
+  if (!reserved) {
+    const current = await getDailyUsage(env.DB, workspaceId, metric, day);
     const reqPlan =
       metric === "sends"
-        ? requiredPlanFor((e) => e.sendsPerDayLimit >= current + amount)
+        ? requiredPlanFor((e) => e.sendsPerDayLimit > current)
         : metric === "ai_requests"
-          ? requiredPlanFor((e) => e.aiRequestsPerDay >= current + amount)
+          ? requiredPlanFor((e) => e.aiRequestsPerDay > current)
           : "PRO";
     throw planLimitError(
       `Daily ${metric.replace("_", " ")} limit reached (${current}/${limit}) for your ${eff.effectivePlan} plan.`,
       { feature: metric, currentPlan: eff.effectivePlan, requiredPlan: reqPlan, limit, current },
     );
   }
-  return eff;
+
+  let release = false;
+  try {
+    const result = await action();
+    release = "sent" in result && result.sent === false;
+    return result;
+  } catch (err) {
+    // ponytail: a lost send acknowledgement holds one slot until UTC reset. Reconcile by send ID once available.
+    release = metric !== "sends" || (err instanceof AppError && err.status < 500);
+    throw err;
+  } finally {
+    if (release) {
+      await env.DB.prepare(
+        `UPDATE workspace_usage_daily SET count = count - 1, updated_at = ?4
+         WHERE workspace_id = ?1 AND day = ?2 AND metric = ?3 AND count > 0`,
+      )
+        .bind(workspaceId, day, metric, nowIso())
+        .run();
+    }
+  }
 }
 
 export async function assertFeatureEntitlement(

@@ -1047,6 +1047,8 @@ export function Inbox({
       {composing && (
         <Suspense fallback={null}>
           <Composer
+            draftSlot={session?.workspace?.id && session.user?.id
+              ? `owner:${session.workspace.id}:${session.user.id}::0` : undefined}
             sendableAliases={outbox.aliases}
             remaining={outbox.capabilities?.remaining ?? 0}
             bindingMissing={outbox.capabilities?.bindingMissing}

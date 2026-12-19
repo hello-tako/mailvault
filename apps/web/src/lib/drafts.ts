@@ -10,6 +10,10 @@ export interface ComposeDraft {
   from: string;
   to: string;
   cc: string;
+  bcc?: string;
+  sendKey?: string;
+  html?: string;
+  files?: {name:string;type:string;size:number;stagedId:string;expiresAt:string;inline?:boolean;cidToken?:string}[];
   subject: string;
   text: string;
   savedAt: string;
@@ -29,6 +33,13 @@ export function readDraft(slot = KEY): ComposeDraft | null {
       from: parsed.from,
       to: typeof parsed.to === "string" ? parsed.to : "",
       cc: typeof parsed.cc === "string" ? parsed.cc : "",
+      bcc: typeof parsed.bcc === "string" ? parsed.bcc : "",
+      html: typeof parsed.html==="string" ? parsed.html : undefined,
+      files: Array.isArray(parsed.files) ? parsed.files.filter(f=>f && typeof f.name==="string" &&
+        typeof f.type==="string" && Number.isSafeInteger(f.size) && f.size>=0 &&
+        typeof f.stagedId==="string" && /^[a-zA-Z0-9_-]{1,120}$/.test(f.stagedId) &&
+        typeof f.expiresAt==="string" && (!f.cidToken || (typeof f.cidToken==="string" && /^[a-z0-9-]+$/i.test(f.cidToken)))) : [],
+      sendKey: typeof parsed.sendKey === "string" ? parsed.sendKey : undefined,
       subject: typeof parsed.subject === "string" ? parsed.subject : "",
       text: typeof parsed.text === "string" ? parsed.text : "",
       savedAt: typeof parsed.savedAt === "string" ? parsed.savedAt : "",
@@ -56,5 +67,5 @@ export function clearDraft(slot = KEY): void {
 
 /** Nothing written anywhere — saving this would be keeping an empty promise. */
 export function draftIsBlank(d: ComposeDraftFields): boolean {
-  return !(d.to.trim() || d.cc.trim() || d.subject.trim() || d.text.trim());
+  return !(d.to.trim() || d.cc.trim() || d.bcc?.trim() || d.subject.trim() || d.text.trim());
 }

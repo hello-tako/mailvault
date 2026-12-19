@@ -18,6 +18,7 @@ export interface Env {
   MAIL_INGEST_QUEUE: Queue<IngestJob>;
   /** Fires a scheduled send when its wait is up; the body is a scheduled_sends row id (B6). */
   SCHEDULER_Q?: Queue<{ id: string }>;
+  DELIVERY_METRICS?: Pick<Queue, "metrics">;
   /**
    * Optional Cloudflare Workflows binding (`MailTimerWorkflow`) for durable 365-day scheduled sends
    * and message snooze wake-ups without hitting Queues' 24h delay ceiling.

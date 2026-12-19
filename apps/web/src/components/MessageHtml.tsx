@@ -24,7 +24,7 @@ function estimateFrameHeight(html: string, fontSize: number): number {
     Math.max(textLines, Math.round(blocks * 0.85)) * lineH +
     images * 140 +
     tables * 48;
-  return Math.max(240, Math.min(720, estimated));
+  return Math.min(720, estimated);
 }
 
 /**

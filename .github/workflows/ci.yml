@@ -1,16 +1,16 @@
 name: CI
 
-# `verify` is the gate: it runs the same commands the README claims are green. `deploy`
-# ships exactly what `verify` built — on merge to main automatically (CI already proved
-# it, and migrations are applied in the job before the code lands), or by manual dispatch
-# when the owner wants a hand on the wheel. The `production` environment can still be
-# given reviewers in GitHub settings to turn auto-deploy back into an approval.
-
+# Production migration and deploy require an explicit dispatch from main.
 on:
   push:
     branches: [main, "feat/**", "fix/**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      deploy_production:
+        description: "Apply production D1 migrations and deploy after staging approval"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -85,8 +85,7 @@ jobs:
   deploy:
     needs: verify
     if: >-
-      github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_production
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production

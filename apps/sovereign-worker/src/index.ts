@@ -876,12 +876,12 @@ async function handleGetAttachment(
 async function handleListAliases(req: Request, env: SovereignEnv): Promise<Response> {
   const db = await requireDb(env, req);
   if (db instanceof Response) return db;
-  const res = await db
-    .prepare(
-      "SELECT address, label, status, from_name, signature_html, created_at FROM byoc_aliases ORDER BY created_at DESC LIMIT 200",
-    )
-    .all<AliasRow>();
-  return jsonResponse({ items: (res.results ?? []).map(mapAlias) }, req);
+  const after = new URL(req.url).searchParams.get("after") ?? "";
+  if (after.length>320) return jsonResponse({error:"Invalid cursor"},req,400);
+  const res = await db.prepare(`SELECT address, label, status, from_name, signature_html, created_at
+    FROM byoc_aliases WHERE address>? ORDER BY address LIMIT 201`).bind(after).all<AliasRow>();
+  const items = res.results.slice(0,200).map(mapAlias);
+  return jsonResponse({ items, nextCursor: res.results.length > 200 ? items.at(-1)?.address : null }, req);
 }
 
 function normalizeSignatureHtml(raw: unknown): string | null {
@@ -1012,6 +1012,11 @@ async function handleDeleteAlias(req: Request, env: SovereignEnv, rawAddress: st
   return jsonResponse({ ok: true, deleted: true, address: existing.address }, req);
 }
 
+async function digestText(value: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return btoa(String.fromCharCode(...new Uint8Array(digest)));
+}
+
 async function handleSendEmail(req: Request, env: SovereignEnv): Promise<Response> {
   if (!env.EMAIL) {
     return jsonResponse({ error: "Email Sending binding not configured" }, req, 503);
@@ -1058,13 +1063,16 @@ async function handleSendEmail(req: Request, env: SovereignEnv): Promise<Respons
     return jsonResponse({ error: "Message text or html body is required" }, req, 400);
   }
 
+  const key = req.headers.get("Idempotency-Key");
   let aliasSigHtml: string | null = null;
   if (env.DB) {
     await ensureSchema(env.DB);
     const aliasRow = await env.DB
-      .prepare("SELECT from_name, signature_html FROM byoc_aliases WHERE LOWER(address) = ?1 LIMIT 1")
+      .prepare("SELECT from_name, signature_html, status FROM byoc_aliases WHERE LOWER(address) = ?1 LIMIT 1")
       .bind(from.toLowerCase())
-      .first<{ from_name?: string | null; signature_html?: string | null }>();
+      .first<{ from_name?: string | null; signature_html?: string | null; status: string }>();
+    if (key && !aliasRow) return jsonResponse({ error: "Sender alias not configured" }, req, 403);
+    if (aliasRow && aliasRow.status !== "ACTIVE") return jsonResponse({ error: "Sender is paused" }, req, 403);
     if (!fromName && aliasRow?.from_name?.trim()) {
       fromName = truncateCharsSafe(aliasRow.from_name.replace(/[\r\n]+/g, " ").trim(), 120);
     }
@@ -1114,6 +1122,38 @@ async function handleSendEmail(req: Request, env: SovereignEnv): Promise<Respons
     headers["References"] = headers["In-Reply-To"];
   }
 
+  const visible = new Set([...to,...cc].map(a=>a.toLowerCase()));
+  const recipients = [...new Set([...visible,...bcc.map(a=>a.toLowerCase())])];
+  if (recipients.length !== to.length + cc.length + bcc.length)
+    return jsonResponse({error:"Duplicate recipients"},req,400);
+  const targets = await Promise.all(recipients.map(async address => ({
+    hash: await digestText(address), address: visible.has(address) ? address : null,
+  })));
+  let hash = "";
+  if (key !== null) {
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(key)) return jsonResponse({ error: "Invalid send key" }, req, 400);
+    if (!env.DB) return jsonResponse({ error: "Send ledger unavailable" }, req, 503);
+    hash = await digestText(JSON.stringify(body));
+    const claimed = await env.DB.prepare("INSERT OR IGNORE INTO byoc_meta(key,value) VALUES (?1,?2) RETURNING key")
+      .bind(`send:${key}`, JSON.stringify({ hash })).first();
+    if (!claimed) {
+      const row = await env.DB.prepare("SELECT value FROM byoc_meta WHERE key=?1")
+        .bind(`send:${key}`).first<{value:string}>();
+      const prior = JSON.parse(row?.value ?? "{}");
+      if (prior.hash === hash && prior.result) return jsonResponse(prior.result, req, 200);
+      return jsonResponse({ error: "Send key already in use. Check Sent." }, req, 409);
+    }
+  }
+
+  if (env.DB) {
+    const blocked = await env.DB.prepare(`SELECT 1 FROM byoc_deliveries
+      WHERE suppressed=1 AND recipient_hash IN (SELECT value FROM json_each(?)) LIMIT 1`)
+      .bind(JSON.stringify(targets.map(t=>t.hash))).first();
+    if (blocked) {
+      if (key) await env.DB.prepare("DELETE FROM byoc_meta WHERE key=?").bind(`send:${key}`).run();
+      return jsonResponse({error:"A recipient previously bounced or complained."},req,422);
+    }
+  }
   const sendResult = await env.EMAIL.send({
     from: fromName ? { name: fromName, email: from } : from,
     to,
@@ -1157,7 +1197,7 @@ async function handleSendEmail(req: Request, env: SovereignEnv): Promise<Respons
     const plain = text ?? (html ? htmlToPlainText(html) : "");
     const preview = truncateCharsSafe(plain.replace(/\s+/g, " ").trim(), 240);
     const sentAt = new Date().toISOString();
-    await env.DB
+    const sent = env.DB
       .prepare(
         `INSERT INTO byoc_messages (
            id, dedupe_key, direction, thread_key, message_id_header, in_reply_to, auth_verdict,
@@ -1181,8 +1221,16 @@ async function handleSendEmail(req: Request, env: SovereignEnv): Promise<Respons
         text ?? null,
         html ?? null,
         sentAt,
-      )
-      .run();
+      );
+    const writes = [sent,env.DB.prepare(`INSERT INTO byoc_deliveries(message_id,provider_id,recipient_hash,address)
+      SELECT ?1,?2,json_extract(value,'$.hash'),json_extract(value,'$.address') FROM json_each(?3)`)
+      .bind(id,bareMessageId.toLowerCase(),JSON.stringify(targets))];
+    if (key) {
+      const result = { id, messageId: rawMessageId, sent: true, threadKey };
+      writes.push(env.DB.prepare("UPDATE byoc_meta SET value=?2 WHERE key=?1")
+        .bind(`send:${key}`, JSON.stringify({ hash, result })));
+    }
+    await env.DB.batch(writes);
   }
 
   return jsonResponse({ id, messageId: rawMessageId, sent: true, threadKey }, req, 201);
@@ -1907,6 +1955,28 @@ async function handleFetch(
 }
 
 export default {
+  async queue(batch: {messages: Array<{body:unknown; attempts:number; retry(opts:{delaySeconds:number}):void}>}, env:SovereignEnv) {
+    if (!env.DB) throw new Error("Delivery database unavailable");
+    await ensureSchema(env.DB);
+    for (const message of batch.messages) {
+      const event = message.body;
+      if (!isRecord(event) || !isRecord(event.payload)) continue;
+      const p = event.payload;
+      const type = String(event.type ?? "").replace(/^cf\.email\.sending\.message\./,"");
+      const status = String(isRecord(p.delivery) ? p.delivery.status ?? type : type).toLowerCase();
+      if (!["delivered","deferred","rejected","failed","bounced","complained"].includes(status) ||
+          typeof p.recipient!=="string" || typeof p.messageId!=="string") continue;
+      const permanent = status==="complained" || (status==="bounced" && isRecord(p.bounce) &&
+        ["permanent","hard"].includes(String(p.bounce.type).toLowerCase()));
+      const row = await env.DB.prepare(`UPDATE byoc_deliveries SET
+        status=CASE WHEN status='complained' OR (status<>'accepted' AND ?3='deferred')
+          OR (suppressed=1 AND ?3<>'complained') THEN status ELSE ?3 END,
+        suppressed=MAX(suppressed,?4) WHERE provider_id=?1 AND recipient_hash=?2 RETURNING message_id`)
+        .bind(p.messageId.replace(/^<|>$/g,"").toLowerCase(),await digestText(p.recipient.trim().toLowerCase()),status,Number(permanent)).first();
+      if (!row && message.attempts<3) message.retry({delaySeconds:30});
+    }
+  },
+
   async email(
     message: ForwardableEmailMessage,
     env: SovereignEnv,

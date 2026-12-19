@@ -141,6 +141,6 @@ export const fleetRoute = new Hono<AppEnv>()
     requirePlatformOperator(c);
     await requireOwnerOrAdmin(c);
     const input = await readJson(c, FleetRolloutInputSchema);
-    const report = await runRollingFleetUpgrade(c.env, input);
+    const report = await runRollingFleetUpgrade(c.env, input, fetch, actorOf(c).email);
     return c.json(report, 200);
   });

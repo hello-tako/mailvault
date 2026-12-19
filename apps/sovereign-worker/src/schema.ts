@@ -1,6 +1,6 @@
 import { type D1Database } from "./types";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 let schemaReady = false;
 let schemaInFlight: Promise<void> | null = null;
@@ -79,7 +79,20 @@ async function runEnsureSchema(db: D1Database): Promise<void> {
     .first<{ value?: string }>();
 
   const currentVersion = Number.parseInt(String(verRow?.value ?? "0"), 10) || 0;
-  if (currentVersion >= SCHEMA_VERSION) {
+  if (currentVersion < 4) {
+    await db.batch([
+      db.prepare(`CREATE TABLE IF NOT EXISTS byoc_deliveries(
+        message_id TEXT NOT NULL, provider_id TEXT NOT NULL, recipient_hash TEXT NOT NULL, address TEXT,
+        status TEXT NOT NULL DEFAULT 'accepted', suppressed INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(provider_id, recipient_hash))`),
+      db.prepare("CREATE INDEX IF NOT EXISTS deliveries_message ON byoc_deliveries(message_id)"),
+      db.prepare("CREATE INDEX IF NOT EXISTS deliveries_blocked ON byoc_deliveries(recipient_hash) WHERE suppressed=1"),
+    ]);
+    if (currentVersion === 3) {
+      await db.prepare("UPDATE byoc_meta SET value='4' WHERE key='schema_version'").run();
+    }
+  }
+  if (currentVersion >= 3) {
     schemaReady = true;
     return;
   }

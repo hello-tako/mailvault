@@ -49,11 +49,11 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
         eyebrow: "Minh bạch và chủ quyền dữ liệu",
         currencyLabel: "Đơn vị hiển thị",
         billingMonthly: "Thanh toán theo tháng, huỷ bất kỳ lúc nào",
-        billingMethods: "Hỗ trợ thẻ quốc tế Dodo Payments và SePay VietQR",
+        billingMethods: "Phương thức hiện có hiển thị khi thanh toán",
         billingZeroMarkup: "Không thu phí lưu trữ trên Cloudflare D1 / R2 của bạn",
         compareTitle: "So sánh chi tiết giới hạn và tính năng",
         compareSubtitle:
-          "Mọi gói đều triển khai 100% trên tài khoản Cloudflare của bạn với mã hoá phong bì AES-256-GCM và hộp thư an toàn.",
+          "Thư lưu trên Cloudflare của bạn. MailVault quản lý tài khoản, kết nối và thanh toán.",
         colFeature: "Hạng mục",
         rowPrice: "Cước hàng tháng",
         rowSeats: "Thành viên nhóm",
@@ -71,11 +71,11 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
         eyebrow: "Transparent, sovereign pricing",
         currencyLabel: "Display currency",
         billingMonthly: "Monthly billing, cancel anytime",
-        billingMethods: "Card checkout via Dodo Payments and SePay VietQR",
+        billingMethods: "Available payment methods appear at checkout",
         billingZeroMarkup: "Zero storage markup on your Cloudflare D1 / R2",
         compareTitle: "Compare quotas and capabilities",
         compareSubtitle:
-          "Every plan runs 100% inside your own Cloudflare account with AES-256-GCM token protection and sandboxed rendering.",
+          "Your Cloudflare account stores your mail. MailVault manages accounts, connections and billing.",
         colFeature: "Capability",
         rowPrice: "Monthly price",
         rowSeats: "Team seats",
@@ -111,6 +111,7 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
               </span>
               <h1>{t("mkt.pricingTitle")}</h1>
               <p>{t("mkt.pricingSubtitle")}</p>
+              <p>{t("mkt.faq2A")}</p>
             </div>
 
             <div className="mkt-pricing-controls">

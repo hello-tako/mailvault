@@ -38,10 +38,9 @@ test("desktop: mailbox rail preserves domain scope across folder switches and co
   const collapseBtn = page.locator(".gmail-topbar-left .icon-btn").first();
   await collapseBtn.click();
   await expect(page.locator(".gmail-shell")).toHaveClass(/rail-collapsed/);
-  const railBox = await page.locator(".gmail-rail").boundingBox();
-  expect(railBox, "collapsed mini-rail must remain visible").toBeTruthy();
-  expect(railBox!.width).toBeGreaterThanOrEqual(56);
-  expect(railBox!.width).toBeLessThanOrEqual(80);
+  const miniRail = page.locator(".gmail-rail");
+  await expect(miniRail).toBeVisible();
+  await expect(miniRail).toHaveCSS("width", "68px");
 });
 
 test("desktop: public Vault Atelier landing renders interactive showcase without opaque .webp assets", async ({
@@ -166,6 +165,10 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
     }),
   );
 
+  const mailboxes = [
+    { domain: "acme.io", mailStatus: "READY", sendingStatus: "ENABLED", primaryAlias: "hello@acme.io", customDomain: "mail.acme.io", accentColor: null, displayLabel: null, total: 1, unread: 1 },
+    { domain: "studio.dev", mailStatus: "READY", sendingStatus: "DISABLED", primaryAlias: "hi@studio.dev", customDomain: "mail.studio.dev", accentColor: null, displayLabel: null, total: 1, unread: 1 },
+  ];
   const requestedDomains: string[] = [];
   await page.route("**/api/saas/mailbox/messages**", (route) => {
     const url = new URL(route.request().url());
@@ -247,10 +250,7 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
         items,
         nextCursor: null,
         counts: { inbox: 2, unread: 2, starred: 0, sent: 0, archived: 0, spam: 0, trash: 0 },
-        mailboxes: [
-          { domain: "acme.io", mailStatus: "READY", sendingStatus: "ENABLED", primaryAlias: "hello@acme.io", customDomain: "mail.acme.io", accentColor: null, displayLabel: null, total: 1, unread: 1 },
-          { domain: "studio.dev", mailStatus: "READY", sendingStatus: "ENABLED", primaryAlias: "hi@studio.dev", customDomain: "mail.studio.dev", accentColor: null, displayLabel: null, total: 1, unread: 1 },
-        ],
+        mailboxes,
         aliasCounts: [
           { address: "hello@acme.io", unread: 1 },
           { address: "hi@studio.dev", unread: 1 },
@@ -296,6 +296,9 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
     }),
   );
 
+  await page.route("**/api/saas/mailbox/counters", (route) =>
+    route.fulfill({ json: { counts: { inbox: 2, unread: 2 }, mailboxes, aliasCounts: [], canSend: true } }),
+  );
   await page.goto("/#/inbox");
   await expect(page.getByText("December invoice")).toBeVisible();
   await expect(page.getByText("Design handoff ready")).toBeVisible();
@@ -303,8 +306,9 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
   // Switch to studio.dev via the unified rail.
   await page.locator(".rail-mailboxes").getByRole("button", { name: /studio\.dev/ }).click();
   await expect(page).toHaveURL(/domain=studio\.dev/);
+  await expect.poll(() => requestedDomains).toContain("studio.dev");
   await expect(page.getByText("Design handoff ready")).toBeVisible();
-  expect(requestedDomains).toContain("studio.dev");
+  await expect(page.getByText("December invoice")).toHaveCount(0);
 
   // Command palette (⌘K / Ctrl+K) is enabled in BYOC mode too.
   await page.keyboard.press("Control+k");
@@ -316,10 +320,131 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
   await page.locator(".rail-mailboxes").getByRole("button", { name: /^All mailboxes/ }).click();
   await page.getByText("December invoice").first().click();
   await expect(page.locator(".reader-subject")).toContainText("December invoice");
-  await page.locator(".byoc-reader-bar").getByRole("button", { name: "More actions" }).click();
+  const more = page.locator(".byoc-reader-bar").getByRole("button", { name: "More actions" });
+  for (const width of [1024, 412, 390, 375, 320]) {
+    await page.setViewportSize({ width, height: 740 });
+    await expect(page.locator(".byoc-list-pane")).toBeHidden();
+    await expect(more).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    await more.click({ trial: true });
+    if (width < 640) {
+      await expect(page.locator(".mobile-bottom-nav")).toBeHidden();
+      await expect(page.locator(".gmail-topbar")).toBeHidden();
+      await expect(page.locator(".mail-body")).toBeInViewport();
+    }
+  }
+  await page.locator(".byoc-reader-bar").getByRole("button", { name: "Back to inbox" }).click();
+  await expect(page.locator(".byoc-compose")).toBeInViewport();
+  await page.locator(".byoc-compose").click();
+  const composer = page.locator(".compose-win");
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  const sender = composer.getByRole("combobox", { name: "From", exact: true });
+  await expect(sender).toHaveValue("hello@acme.io");
+  await expect(sender.locator("option")).toHaveCount(1);
+  await expect(composer.getByLabel("Subject")).toHaveAttribute("maxlength", "500");
+  await composer.getByLabel("Subject").fill("Draft after interruption");
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage)
+    .some(key => key.startsWith("mailvault-draft:byoc:") && localStorage.getItem(key)?.includes("Draft after interruption")))).toBe(true);
+  await page.reload();
+  await page.locator(".byoc-compose").click();
+  await expect(composer.getByLabel("Subject")).toHaveValue("Draft after interruption");
+  await composer.locator(".compose-win-head button[aria-expanded]").last().click();
+  await expect(composer).toHaveClass(/is-min/);
+  await expect(page.locator(".mobile-bottom-nav").getByRole("link").first()).toBeInViewport();
+  await composer.locator(".compose-win-head button").last().click();
+  await expect(composer).toHaveCount(0);
+  await expect(page.locator(".bulkbar")).toHaveCount(0);
+  await page.locator(".byoc-select").first().click();
+  await expect(page.locator(".bulkbar")).toBeVisible();
+  await page.locator(".byoc-select").first().click();
+  await page.getByText("December invoice").first().click();
+  const reply = page.locator(".byoc-reader-bar button.primary");
+  await reply.click();
+  await expect(composer.getByLabel("Subject")).toHaveValue("Re: December invoice");
+  await composer.getByLabel("Subject").fill("Draft reply");
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage)
+    .some(key => key.includes(":reply:bm1:") && localStorage.getItem(key)?.includes("Draft reply")))).toBe(true);
+  await page.reload();
+  await reply.click();
+  await expect(composer.getByLabel("Subject")).toHaveValue("Draft reply");
+  await composer.locator(".compose-win-head button").last().click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await more.click();
   await page.getByRole("menuitem", { name: /Team/i }).click();
   const upgradeLink = page.locator('a[href*="/console/billing?plan=TEAM"]').first();
   await expect(upgradeLink).toBeVisible();
+});
+
+test("phone: operator reviews one event with a ticket and no payment override @mobile",async({page})=>{
+  await page.setViewportSize({width:320,height:640});
+  let decision:unknown;
+  await page.route("**/api/billing/review**",async route=>{
+    if (route.request().method()==="POST") {
+      decision=route.request().postDataJSON();
+      return route.fulfill({json:{state:"PENDING"}});
+    }
+    return route.fulfill({json:{items:decision ? [] : [{
+      provider:"dodo",eventId:"event-test",revision:0,amount:899,currency:"USD",expected:900,reason:"UNDERPAID",
+      receivedAt:new Date().toISOString(),attempts:0,eventType:"payment.succeeded",invoiceId:"inv-1",status:"PENDING",
+    }],next:null}});
+  });
+  await page.goto("/#/console/billing");
+  await page.getByText(/Payment review · REVIEW/).click();
+  await expect(page.getByText(/UNDERPAID/)).toBeVisible();
+  const ticket=page.getByLabel("Review ticket ID");
+  await ticket.fill("OPS-123");
+  await page.getByRole("button",{name:"Close event",exact:true}).click();
+  const dialog=page.getByRole("dialog",{name:"Close event?"});
+  await expect(dialog).toContainText("discards the payload");
+  await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(decision).toBeUndefined();
+  await page.getByRole("button",{name:"Recheck",exact:true}).click();
+  await expect(page.getByText(/Queued for recheck/)).toBeVisible();
+  expect(decision).toEqual({action:"retry",provider:"dodo",eventId:"event-test",revision:0,ticket:"OPS-123"});
+  await expect(page.getByText(/UNDERPAID/)).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
+});
+
+test("phone: pending VietQR survives reload and expires without a second checkout @mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  let expired = false;
+  let checkoutReview = false;
+  let checkouts = 0;
+  await page.route("**/api/billing/checkout", async route => {
+    checkouts++;
+    await route.fulfill({ status: 409, json: {} });
+  });
+  await page.route("**/api/billing/status", route => route.fulfill({ json: {
+    checkoutReview, plan: "FREE", effectivePlan: "FREE", status: "ACTIVE", provider: "manual",
+    entitlements: { seatsLimit: 1, domainsLimit: 1, sendsPerDayLimit: 50, aiRequestsPerDay: 5, aliasesLimit: 5 },
+    usage: { seats: 1, domains: 0, sendsToday: 0, aiRequestsToday: 0 },
+    providersConfigured: { dodo: true, sepay: true },
+    invoices: [{ id: "inv-test", status: "PENDING", provider: "sepay", currency: "VND", amountCents: 229000,
+      plan: "PRO", paymentCode: "MV1234567890", qrUrl: "/test-qr.svg", createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + (expired ? -1 : 1) * 60000).toISOString() }],
+  }}));
+  await page.route("**/test-qr.svg", route => route.fulfill({ contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' }));
+  await page.goto("/#/console/billing");
+  const qr = page.getByRole("img", { name: "VietQR MV1234567890" });
+  const pay = page.locator(".billing-cta-group button").first();
+  await expect(qr).toBeVisible();
+  await expect(pay).toBeDisabled();
+  await page.reload();
+  await expect(qr).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
+  checkoutReview = true;
+  await page.reload();
+  await expect(page.getByText(/Earlier invoices require review/)).toBeVisible();
+  await expect(pay).toBeDisabled();
+  await expect(qr).toHaveCount(0);
+  checkoutReview = false;
+  expired = true;
+  await page.reload();
+  await expect(pay).toBeEnabled();
+  await expect(qr).toHaveCount(0);
+  expect(checkouts).toBe(0);
 });
 
 test("phone: 1-tap mailbox switcher sheet works and reader body begins above the fold @mobile", async ({

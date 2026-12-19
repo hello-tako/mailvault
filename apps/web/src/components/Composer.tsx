@@ -49,6 +49,7 @@ interface PendingFile {
   content: string;
   /** Server-side binary R2 staged attachment ID (`PUT /api/attachments/stage`). */
   stagedId?: string;
+  expiresAt?: string;
   /** An image may live inside the text rather than under it (B3): the cid name the body
    * references and the wire part will both carry. */
   inline?: boolean;
@@ -378,6 +379,7 @@ export function Composer({
   docked = false,
   mode = "owner",
   byocAliasFromNames,
+  recipientMode,
   byocReplyHeaders,
   onByocSent,
 }: {
@@ -416,6 +418,7 @@ export function Composer({
   mode?: "owner" | "byoc";
   /** Optional map of BYOC alias address -> default sender display name. */
   byocAliasFromNames?: Record<string, string | null>;
+  recipientMode?: string | null;
   /** Optional threading headers for BYOC replies. */
   byocReplyHeaders?: { inReplyTo?: string; references?: string[] };
   /** Callback invoked when BYOC send succeeds. */
@@ -470,18 +473,11 @@ export function Composer({
 
   // A new compose picks up where the last one left off. Replies and forwards have their own
   // message context, so neither reads nor clears the standalone compose draft slot.
-  const [restoredDraft] = useState(() =>
-    replyTo ||
-    forwardOf ||
-    initialTo ||
-    initialCc ||
-    initialSubject ||
-    initialBody ||
-    initialBodyHtml ||
-    !localDraftKey
-      ? null
-      : readDraft(localDraftKey),
-  );
+  const [restoredDraft] = useState(() => {
+    if (!localDraftKey) return null;
+    if (!isByoc && (replyTo || forwardOf || initialTo || initialCc || initialSubject || initialBody || initialBodyHtml)) return null;
+    return readDraft(localDraftKey);
+  });
   const initialQuote = useMemo(() => (replyTo ? quoteOf(replyTo) : ""), [replyTo]);
   const defaultForwardSubject = useMemo(
     () =>
@@ -495,22 +491,21 @@ export function Composer({
   const [initialRichBody] = useState(() =>
     initialBodyHtml ? sanitizeEditorHtml(initialBodyHtml) : "",
   );
-  const initialRich = initialRichBody
+  const initialRich = restoredDraft ? sanitizeEditorHtml(restoredDraft.html ?? "") : initialRichBody
     ? initialQuote
       ? `${initialRichBody}${plainToSimpleHtml(initialQuote)}`
       : initialRichBody
     : "";
   const [from, setFrom] = useState(
-    replyTo?.aliasAddress ?? initialFrom ?? restoredDraft?.from ?? sendableAliases[0]?.address ?? "",
+    replyTo?.aliasAddress ?? restoredDraft?.from ?? initialFrom ?? sendableAliases[0]?.address ?? "",
   );
-  const [to, setTo] = useState(initialTo ?? restoredDraft?.to ?? "");
-  const [cc, setCc] = useState(initialCc ?? restoredDraft?.cc ?? "");
-  const [bcc, setBcc] = useState("");
+  const [to, setTo] = useState(restoredDraft?.to ?? initialTo ?? "");
+  const [cc, setCc] = useState(restoredDraft?.cc ?? initialCc ?? "");
+  const [bcc, setBcc] = useState(restoredDraft?.bcc ?? "");
   // A reply starts from the subject it answers (the Worker adds "Re:" if it is missing);
   // the owner can still reword it, and bring more people into the copy line.
   const [subject, setSubject] = useState(
-    initialSubject ??
-      (defaultForwardSubject || (replyTo?.subject ?? restoredDraft?.subject ?? "")),
+    restoredDraft?.subject ?? initialSubject ?? (defaultForwardSubject || (replyTo?.subject ?? "")),
   );
   const [fromName, setFromName] = useState(
     () =>
@@ -525,16 +520,16 @@ export function Composer({
   const [customSendAt, setCustomSendAt] = useState("");
   const [refIds, setRefIds] = useState<Set<string>>(new Set());
   const [text, setText] = useState(() =>
-    initialBody
+    restoredDraft?.text ?? (initialBody
       ? `${initialBody}${initialQuote}`
       : initialBodyHtml
         ? `${htmlToPlain(initialRichBody)}${initialQuote}`
         : replyTo
           ? initialQuote
-          : (restoredDraft?.text ?? ""),
+          : ""),
   );
   // Phase 4: Rich WYSIWYG HTML mode, Canned Templates & Per-Alias HTML Signature
-  const [richMode, setRichMode] = useState(() => Boolean(initialBodyHtml));
+  const [richMode, setRichMode] = useState(() => Boolean(initialRich));
   const [richHtml, setRichHtml] = useState(() => initialRich);
   const richModeRef = useRef(richMode);
   richModeRef.current = richMode;
@@ -564,23 +559,25 @@ export function Composer({
 
   const editorRef = useRef<HTMLDivElement>(null);
   const toInputRef = useRef<HTMLInputElement>(null);
-  const [files, setFiles] = useState<PendingFile[]>([]);
+  const [files, setFiles] = useState<PendingFile[]>(()=> isByoc ? [] :
+    (restoredDraft?.files ?? []).map(f=>({...f,content:""})));
   const [uploadingCount, setUploadingCount] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rawError, setRawError] = useState<unknown>(null);
   const dirtyRef = useRef(
-    Boolean(initialBody || initialBodyHtml || initialTo || initialCc || initialSubject),
+    !isByoc && Boolean(initialBody || initialBodyHtml || initialTo || initialCc || initialSubject),
   );
 
-  // Sync `from` once sendable aliases arrive or if the chosen/restored alias is no longer sendable.
+  // Never silently replace the identity of a BYOC reply or a restored draft.
+  const senderUnavailable = isByoc && !sendableAliases.some((a) => a.address === from);
   useEffect(() => {
-    if (isReply || sendableAliases.length === 0) return;
+    if (isReply || (isByoc && from) || sendableAliases.length === 0) return;
     if (!from || !sendableAliases.some((a) => a.address === from)) {
       setFrom(sendableAliases[0]!.address);
     }
-  }, [isReply, sendableAliases, from]);
+  }, [isReply, isByoc, sendableAliases, from]);
 
   // Auto-populate BYOC alias `fromName` whenever `from` changes unless manually edited.
   useEffect(() => {
@@ -605,7 +602,7 @@ export function Composer({
   // Populate editor DOM once on mount when opened with initialBodyHtml.
   const populatedInitialRichRef = useRef(false);
   useEffect(() => {
-    if (populatedInitialRichRef.current || !initialBodyHtml || !richMode) return;
+    if (populatedInitialRichRef.current || !initialRich || !richMode) return;
     if (editorRef.current) {
       editorRef.current.innerHTML = initialRich;
       populatedInitialRichRef.current = true;
@@ -671,7 +668,7 @@ export function Composer({
       setRichHtml(initial);
       setRichMode(true);
       requestAnimationFrame(() => {
-        if (editorRef.current) editorRef.current.innerHTML = initial;
+        if (editorRef.current && !editorRef.current.innerHTML) editorRef.current.innerHTML = initial;
         refreshFmtState();
       });
     } else {
@@ -811,7 +808,7 @@ export function Composer({
   // so it can never overwrite a word the owner has already changed here.
   const hydratedRef = useRef(false);
   useEffect(() => {
-    if (isByoc || hydratedRef.current || !draftSlot) return;
+    if (isByoc || hydratedRef.current || !draftSlot || restoredDraft) return;
     hydratedRef.current = true;
     void api.getDraft(draftSlot).then(({ draft }) => {
       if (!draft || dirtyRef.current) return;
@@ -845,7 +842,7 @@ export function Composer({
         : isForward
           ? subject === defaultForwardSubject ? "" : subject
           : subject;
-      const blank = !to.trim() && !cc.trim() && !bcc.trim() && !effectiveSubject.trim() && !effectiveText.trim();
+      const blank = !files.length && !to.trim() && !cc.trim() && !bcc.trim() && !effectiveSubject.trim() && !effectiveText.trim();
       if (blank) {
         if (!isByoc) void api.deleteDraft(draftSlot).catch(() => undefined);
         if (localDraftKey) clearDraft(localDraftKey);
@@ -865,16 +862,19 @@ export function Composer({
           })
           .catch(() => undefined);
       }
-      if (localDraftKey && !draftIsBlank({ from, to, cc, subject, text })) {
-        saveDraft({ from, to, cc, subject, text }, localDraftKey);
+      if (localDraftKey && (files.length || !draftIsBlank({ from, to, cc, bcc, subject, text }))) {
+        const staged = files.flatMap(({name,type,size,stagedId,expiresAt,inline,cidToken})=>
+          stagedId && expiresAt ? [{name,type,size,stagedId,expiresAt,inline,cidToken}] : []);
+        saveDraft({ from, to, cc, bcc, subject, text, sendKey: sendKey.current,
+          html: richMode ? sanitizeEditorHtml(richHtml) : undefined, files: staged }, localDraftKey);
       } else if (localDraftKey) {
         clearDraft(localDraftKey);
       }
     }, 700);
     return () => clearTimeout(timer);
-  }, [draftSlot, localDraftKey, isReply, isForward, initialQuote, defaultForwardSubject, replyTo, from, to, cc, bcc, subject, text]);
+  }, [draftSlot, localDraftKey, isReply, isForward, initialQuote, defaultForwardSubject, replyTo, from, to, cc, bcc, subject, text, richMode, richHtml, files]);
   const body = useRef<HTMLTextAreaElement>(null);
-  const sendKey = useRef(crypto.randomUUID());
+  const sendKey = useRef(restoredDraft?.sendKey ?? crypto.randomUUID());
 
   useEffect(() => {
     const focusInitial = () => {
@@ -914,8 +914,13 @@ export function Composer({
     total > SEND_LIMITS.maxTotalBytes || totalBase64Chars(files) > SEND_LIMITS.maxTotalBase64Chars;
   const hasBody =
     text.trim().length > 0 || (richMode && /<img\b[^>]*\bsrc=["']cid:/i.test(richHtml));
+  const tooManyRecipients = recipientCount > SEND_LIMITS.maxRecipients;
+  const expiredFile = files.some(f=>f.stagedId && !(Date.parse(f.expiresAt ?? "") > Date.now()));
   const canSend =
+    !expiredFile && !tooManyRecipients &&
+    (!isByoc || (subject.trim().length > 0 && subject.length <= 500)) &&
     !bindingMissing &&
+    !senderUnavailable &&
     !overBudget &&
     uploadingCount === 0 &&
     // A forward's body is the message it carries; an intro is optional when the original
@@ -1037,6 +1042,7 @@ export function Composer({
           size: staged.size,
           content: "",
           stagedId: staged.id,
+          expiresAt: staged.expiresAt,
           ...(isInlineImg && cidToken ? { inline: true, cidToken } : {}),
         });
       } catch (err) {
@@ -1068,6 +1074,7 @@ export function Composer({
       setUploadError(errors.join(" "));
     }
     if (accepted.length > 0) {
+      dirtyRef.current=true;
       setFiles((current) => [...current, ...accepted]);
       const images = accepted.filter((f) => f.inline && f.cidToken);
       if (images.length) {
@@ -1132,6 +1139,7 @@ export function Composer({
           : undefined;
 
       if (isByoc) {
+        if (localDraftKey) saveDraft({ from, to, cc, bcc, subject, text, html:sanitizedRich, sendKey: sendKey.current }, localDraftKey);
         const res = await api.byocSendEmail({
           from,
           ...(fromName.trim() ? { fromName: fromName.trim() } : {}),
@@ -1145,7 +1153,7 @@ export function Composer({
           ...(byocReplyHeaders?.references?.length
             ? { references: byocReplyHeaders.references }
             : {}),
-        });
+        }, sendKey.current);
         dirtyRef.current = false;
         if (localDraftKey) clearDraft(localDraftKey);
         onByocSent?.(res);
@@ -1282,7 +1290,8 @@ export function Composer({
       setRawError(err);
       const code = (err as ApiClientError).code ?? "";
       const key = ERROR_KEYS[code];
-      setError(key ? t(key) : (err as Error).message);
+      setError(isByoc && (code === "BYOC_SEND_UNKNOWN" || err instanceof TypeError || (err as ApiClientError).status >= 500)
+        ? t("composer.unconfirmed") : key ? t(key) : (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -1290,6 +1299,9 @@ export function Composer({
 
   const formContent = (
       <form onSubmit={submit} className="composer">
+        {isByoc && recipientMode === "verified_only" && (
+          <p role="status" className="field-hint">{t("composer.verifiedOnly")}</p>
+        )}
         {isReply ? (
           <>
             <div className="field">
@@ -1301,7 +1313,7 @@ export function Composer({
                   : t("composer.fromRow", { alias: replyTo.aliasAddress })}
               </div>
             </div>
-            <details className="composer-cc" open={Boolean(initialCc)}>
+            <details className="composer-cc" open={Boolean(initialCc || restoredDraft?.cc || restoredDraft?.bcc)}>
               <summary>{t("composer.cc")}</summary>
               <RecipientField
                 id={replyCcId}
@@ -1343,12 +1355,14 @@ export function Composer({
                       setFrom(e.target.value);
                     }}
                   >
+                    {senderUnavailable && <option value={from} disabled>{from}</option>}
                     {sendableAliases.map((a) => (
                       <option key={a.address} value={a.address}>
                         {a.label ? `${a.label} — ${a.address}` : a.address}
                       </option>
                     ))}
                   </select>
+                  {senderUnavailable && <div className="field-hint" role="alert">{t("composer.senderUnavailable")}</div>}
                   {throughSubdomain ? (
                     <div className="field-hint">
                       {t("composer.leavesVia", { sending: leaving, alias: from })}
@@ -1370,7 +1384,9 @@ export function Composer({
               }}
             />
             {recipientCount > 0 ? (
-              <div className="field-hint">{t("composer.recipients", { n: recipientCount })}</div>
+              <div className="field-hint" role={tooManyRecipients ? "alert" : undefined}>
+                {tooManyRecipients ? t("send.err.tooMany") : t("composer.recipients", { n: recipientCount })}
+              </div>
             ) : null}
             <details className="composer-cc" open={Boolean(initialCc)}>
               <summary>{t("composer.ccBcc")}</summary>
@@ -1411,7 +1427,7 @@ export function Composer({
               </div>
             ) : null}
             <div className="field">
-              <label htmlFor={subjectId}>{t("composer.subject")}</label>
+              <label htmlFor={subjectId}>{t("composer.subject")}{isByoc ? " *" : ""}</label>
               <input
                 id={subjectId}
                 value={subject}
@@ -1419,8 +1435,12 @@ export function Composer({
                   dirtyRef.current = true;
                   setSubject(e.target.value);
                 }}
-                maxLength={998}
+                required={isByoc}
+                maxLength={isByoc ? 500 : SEND_LIMITS.maxSubjectChars}
               />
+              {isByoc && subject.length > 500 && (
+                <div className="field-hint" role="alert">{subject.length} / 500</div>
+              )}
             </div>
             <div className="field">
               <label htmlFor={fromNameId}>{t("composer.fromName")}</label>
@@ -1779,6 +1799,7 @@ export function Composer({
               {`${t("common.working")} (${uploadingCount})`}
             </div>
           ) : null}
+          {expiredFile && <p role="alert">{t("composer.expiredFile")}</p>}
           {uploadError ? (
             <div className="banner error" role="alert" style={{ fontSize: 13 }}>
               <span>{uploadError}</span>
@@ -1804,6 +1825,7 @@ export function Composer({
                         type="checkbox"
                         checked={!!f.inline}
                         onChange={(e) => {
+                          dirtyRef.current=true;
                           const inline = e.target.checked;
                           setFiles((current) =>
                             current.map((file, j) => (j === i ? { ...file, inline } : file)),
@@ -1827,6 +1849,7 @@ export function Composer({
                     className="ghost small"
                     aria-label={t("composer.removeFile", { name: f.name })}
                     onClick={() => {
+                      dirtyRef.current=true;
                       if (f.stagedId) {
                         void api.deleteStagedAttachment(f.stagedId).catch((err: unknown) => {
                           if (err instanceof ApiClientError && err.status === 404) return;

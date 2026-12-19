@@ -41,6 +41,7 @@ import { sanitizeEmailHtmlAsync } from "../security/sanitize-html";
 import { sendByocWelcomeTestEmail } from "./auth-mail";
 import { byocNodeKeyAad, getValidByocToken } from "./cf-oauth";
 import { decryptSecret } from "./crypto";
+import { cacheWorkspaceByocAliasCount, planLimitError, requiredPlanFor, type EffectiveEntitlements } from "./entitlements";
 
 const CF_API_BASE = "https://api.cloudflare.com/client/v4";
 const BULK_CHUNK_SIZE = 50;
@@ -109,6 +110,7 @@ interface ByocD1Context {
   primaryZoneActive: boolean;
   r2Ready: boolean;
   sendingStatus: string | null;
+  recipientMode: string | null;
   encryptedNodeKey: string | null;
   hasNodeKey: boolean;
   canSend: boolean;
@@ -174,6 +176,7 @@ interface RawByocCountsRow {
 }
 
 interface RawByocAliasRow {
+  total_count: number;
   address: string;
   label?: string | null;
   status: string;
@@ -451,7 +454,7 @@ async function resolveByocD1Context(
     env.DB.prepare(
       `SELECT cf_account_id, storage_mode, encrypted_token, encrypted_node_key,
               d1_database_id, worker_name, custom_domain, workers_dev_url,
-              primary_domain, primary_alias, zones_json, r2_ready, sending_status
+              primary_domain, primary_alias, zones_json, r2_ready, sending_status, recipient_mode
          FROM byoc_connections
         WHERE workspace_id = ?1`,
     )
@@ -470,6 +473,7 @@ async function resolveByocD1Context(
         zones_json: string | null;
         r2_ready: number | null;
         sending_status: string | null;
+        recipient_mode: string | null;
       }>(),
     env.DB.prepare(
       `SELECT id, cf_zone_id, name, zone_status, mail_status, sending_status,
@@ -598,6 +602,7 @@ async function resolveByocD1Context(
     primaryZoneActive,
     r2Ready: Boolean(row.r2_ready),
     sendingStatus: row.sending_status ?? null,
+    recipientMode: row.recipient_mode,
     encryptedNodeKey,
     hasNodeKey,
     canSend: Boolean(nodeUrl && encryptedNodeKey),
@@ -655,7 +660,7 @@ async function callCustomerNode(
     return res;
   } catch (err) {
     const primaryErrMsg = redactSecret(safeErrorMessage(err), nodeKey);
-    if (canFallback && fallbackOrigin) {
+    if (canFallback && fallbackOrigin && (normalizedPath !== "/api/send" || /TLS handshake failed/i.test(primaryErrMsg))) {
       log.warn("byoc_node_primary_failed_retrying_workers_dev", {
         workspaceId,
         path: safePathForLog,
@@ -1214,6 +1219,7 @@ export async function getByocCounters(
   counts: ByocMailboxCounts;
   mailboxes: ByocMailboxDomainStat[];
   aliasCounts: ByocAliasCount[];
+  canSend: boolean;
 }> {
   const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
   const domain = opts.domain?.trim().toLowerCase() ?? "";
@@ -1223,7 +1229,7 @@ export async function getByocCounters(
     queryGlobalMailboxStats(ctx, fetchImpl),
     queryGlobalAliasCounts(ctx, fetchImpl),
   ]);
-  return { counts, mailboxes, aliasCounts };
+  return { counts, mailboxes, aliasCounts, canSend: ctx.canSend };
 }
 
 export async function markAllByocRead(
@@ -1477,6 +1483,14 @@ async function getByocMessageWithCtx(
   }
 
   const mapped = mapMessageRow(row);
+  if (row.direction === "OUT") {
+    mapped.deliveries = await queryCustomerD1<{address:string;status:string}>(ctx,
+      "SELECT address,status FROM byoc_deliveries WHERE message_id=? AND address IS NOT NULL ORDER BY address",
+      [messageId],fetchImpl).catch(err => {
+        if (isMissingTableError(err)) return [];
+        throw err;
+      });
+  }
   if (mapped.htmlBody) {
     mapped.htmlBody = await sanitizeEmailHtmlAsync(mapped.htmlBody, {
       allowRemoteImages: Boolean(opts.allowRemoteImages),
@@ -1804,11 +1818,70 @@ export async function emptyByocTrash(
   return { deleted: typeof delOut.changes === "number" ? delOut.changes : trashedCount };
 }
 
+export async function findByocReceipt(env: Env, workspaceId: string, commandId: string) {
+  const ctx = await resolveByocD1Context(env, workspaceId, fetch);
+  const [row] = await queryCustomerD1<{value: string}>(ctx,
+    "SELECT value FROM byoc_meta WHERE key = ?", [`send:${commandId}`], fetch);
+  if (!row?.value) return null;
+  const { result } = JSON.parse(row.value);
+  return typeof result?.id === "string" && result.sent === true
+    ? { id: result.id, messageId: result.messageId ?? null, sent: true } : null;
+}
+
+/** Read receipts only. A lost ACK must never trigger another delivery. */
+export async function reconcileByocSends(env: Env) {
+  const now = new Date().toISOString();
+  const before = new Date(Date.now() - 300000).toISOString();
+  const {results} = await env.DB.prepare(`SELECT workspace_id,operation_id FROM byoc_sends
+    WHERE state IN ('UNKNOWN','DISPATCHING') AND updated_at<?1 AND (last_checked_at IS NULL OR last_checked_at<?1)
+    ORDER BY last_checked_at,updated_at LIMIT 10`)
+    .bind(before).all<{workspace_id:string; operation_id:string}>();
+  for (const {workspace_id:ws,operation_id:id} of results) {
+    const claimed = await env.DB.prepare(`UPDATE byoc_sends SET last_checked_at=?3
+      WHERE workspace_id=?1 AND operation_id=?2 AND state IN ('UNKNOWN','DISPATCHING')
+        AND (last_checked_at IS NULL OR last_checked_at<?4) RETURNING state`).bind(ws,id,now,before).first();
+    if (!claimed) continue;
+    const receipt = await findByocReceipt(env,ws,id).catch(()=>null);
+    if (receipt) await env.DB.prepare(`UPDATE byoc_sends SET state='ACCEPTED',result=?3,updated_at=?4
+      WHERE workspace_id=?1 AND operation_id=?2 AND state IN ('UNKNOWN','DISPATCHING')`)
+      .bind(ws,id,JSON.stringify(receipt),now).run();
+  }
+}
+
+async function checkVerifiedRecipients(ctx: ByocD1Context, input: ByocSendEmailInput, fetchImpl: typeof fetch) {
+  const missing = new Set([...input.to, ...(input.cc ?? []), ...(input.bcc ?? [])].map(a => a.toLowerCase()));
+  const endpoint = `${CF_API_BASE}/accounts/${encodeURIComponent(ctx.cfAccountId)}/email/routing/addresses`;
+  const signal = AbortSignal.timeout(10_000);
+  const unavailable = new AppError(424, "BYOC_VERIFICATION_UNAVAILABLE", "Cannot verify Cloudflare destination addresses.");
+  // ponytail: bound each preflight to 1,000 addresses. Use a synced directory for larger accounts.
+  for (let page = 1; page <= 20; page++) {
+    const res = await fetchImpl(`${endpoint}?verified=true&per_page=50&page=${page}`, {
+      headers: { Authorization: `Bearer ${ctx.apiToken}` }, signal,
+    }).catch(() => null);
+    if (!res?.ok) throw unavailable;
+    const data = await res.json<{
+      success: boolean;
+      result: Array<{ email: string; verified: string | null }>;
+      result_info?: { total_pages?: number };
+    }>().catch(() => null);
+    if (!data?.success || !Array.isArray(data.result)) throw unavailable;
+    for (const row of data.result) {
+      if (typeof row?.email === "string" && row.verified && Number.isFinite(Date.parse(row.verified)))
+        missing.delete(row.email.toLowerCase());
+    }
+    if (!missing.size) return;
+    if (data.result_info?.total_pages != null ? page >= data.result_info.total_pages : data.result.length < 50)
+      throw new AppError(403, "BYOC_UNVERIFIED_RECIPIENT", "Cloudflare requires all To, Cc and Bcc addresses to be verified.");
+  }
+  throw unavailable;
+}
+
 export async function sendByocEmail(
   env: Env,
   workspaceId: string,
   input: ByocSendEmailInput,
   fetchImpl: typeof fetch = fetch,
+  commandId?: string,
 ): Promise<{ id: string; messageId: string | null; sent: true }> {
   const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
   const from = input.from.trim().toLowerCase();
@@ -1826,8 +1899,8 @@ export async function sendByocEmail(
   const domainSendingAllowed =
     domainSendStatus === "ENABLED" ||
     domainSendStatus === "READY" ||
-    (domainSendStatus === "UNKNOWN" && (connSendStatus === "READY" || connSendStatus === "ENABLED"));
-  if (!domainSendingAllowed) {
+    (!domainMeta && domainSendStatus === "UNKNOWN" && (connSendStatus === "READY" || connSendStatus === "ENABLED"));
+  if (!domainSendingAllowed || (domainMeta && domainMeta.zoneStatus !== "active")) {
     throw new AppError(
       400,
       "BYOC_SENDING_NOT_ENABLED",
@@ -1842,6 +1915,8 @@ export async function sendByocEmail(
     );
   }
 
+  if (ctx.recipientMode === "verified_only") await checkVerifiedRecipients(ctx, input, fetchImpl);
+
   const res = await callCustomerNode(
     env,
     workspaceId,
@@ -1849,7 +1924,7 @@ export async function sendByocEmail(
     "/api/send",
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(commandId ? { "Idempotency-Key": commandId } : {}) },
       body: JSON.stringify({
         from,
         ...(input.fromName ? { fromName: input.fromName } : {}),
@@ -1886,12 +1961,12 @@ export async function sendByocEmail(
     }
     if (res.status === 401 || res.status === 403) {
       throw new AppError(
-        502,
+        403,
         "BYOC_NODE_AUTH_FAILED",
-        "Sovereign Worker rejected the stored access key.",
+        "Sovereign Worker rejected the access key or sender.",
       );
     }
-    if (res.status >= 400 && res.status < 500) {
+    if (res.status >= 400 && res.status < 500 && res.status !== 409) {
       throw new AppError(
         res.status as ContentfulStatusCode,
         "BYOC_SEND_FAILED",
@@ -1905,8 +1980,9 @@ export async function sendByocEmail(
     id?: string;
     messageId?: string | null;
   } | null;
+  if (!data?.id || typeof data.id !== "string") throw new AppError(502, "BYOC_SEND_UNKNOWN", "Missing send acknowledgement.");
   return {
-    id: typeof data?.id === "string" ? data.id : "",
+    id: data.id,
     messageId: typeof data?.messageId === "string" ? data.messageId : null,
     sent: true,
   };
@@ -2569,26 +2645,25 @@ export async function listByocAliases(
   env: Env,
   workspaceId: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ items: ByocMailboxAlias[]; primaryDomain: string | null; domains: string[] }> {
+  after = "",
+): Promise<{ items: ByocMailboxAlias[]; total: number; primaryDomain: string | null; domains: string[] }> {
   const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
+  const page = (identity: boolean) => queryCustomerD1<RawByocAliasRow>(
+    ctx,
+    `SELECT address, label, status, ${identity ? "from_name, signature_html," : ""} created_at,
+       (SELECT COUNT(*) FROM byoc_aliases) AS total_count
+     FROM byoc_aliases WHERE address > ? ORDER BY address LIMIT 100`,
+    [after], fetchImpl,
+  );
   let rows: RawByocAliasRow[];
   try {
-    rows = await queryCustomerD1<RawByocAliasRow>(
-      ctx,
-      `SELECT address, label, status, from_name, signature_html, created_at FROM byoc_aliases ORDER BY created_at DESC LIMIT 100`,
-      [],
-      fetchImpl,
-    );
+    rows = await page(true);
   } catch (err) {
     if (!isMissingColumnError(err)) throw err;
-    rows = await queryCustomerD1<RawByocAliasRow>(
-      ctx,
-      `SELECT address, label, status, created_at FROM byoc_aliases ORDER BY created_at DESC LIMIT 100`,
-      [],
-      fetchImpl,
-    );
+    rows = await page(false);
   }
   return {
+    total: Number(rows[0]?.total_count ?? rows.length),
     items: rows.map((r) => ({
       address: r.address,
       label: r.label ?? null,
@@ -2606,6 +2681,7 @@ export async function createByocAlias(
   env: Env,
   workspaceId: string,
   input: ByocCreateAliasInput,
+  eff: EffectiveEntitlements,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ByocMailboxAlias> {
   const ctx = await resolveByocD1Context(env, workspaceId, fetchImpl);
@@ -2623,29 +2699,40 @@ export async function createByocAlias(
     ? (await sanitizeEmailHtmlAsync(input.signatureHtml.trim(), { allowRemoteImages: false })).slice(0, 8000)
     : null;
 
-  if (fromName !== null || signatureHtml !== null) {
-    try {
-      await queryCustomerD1(
-        ctx,
-        `INSERT OR REPLACE INTO byoc_aliases (address, label, status, created_at, from_name, signature_html) VALUES (?, ?, 'ACTIVE', ?, ?, ?)`,
-        [address, input.label ?? null, createdAt, fromName, signatureHtml],
-        fetchImpl,
-      );
-    } catch (err) {
-      if (!isMissingColumnError(err)) throw err;
-      await queryCustomerD1(
-        ctx,
-        `INSERT OR REPLACE INTO byoc_aliases (address, label, status, created_at) VALUES (?, ?, 'ACTIVE', ?)`,
-        [address, input.label ?? null, createdAt],
-        fetchImpl,
-      );
-    }
-  } else {
-    await queryCustomerD1(
+  // The list is paginated. Admit one new address atomically in the customer's D1.
+  const limit = eff.entitlements.aliasesLimit;
+  const insert = (identity: boolean) =>
+    queryCustomerD1<{ address: string }>(
       ctx,
-      `INSERT OR REPLACE INTO byoc_aliases (address, label, status, created_at) VALUES (?, ?, 'ACTIVE', ?)`,
-      [address, input.label ?? null, createdAt],
+      `INSERT INTO byoc_aliases (address, label, status, created_at${identity ? ", from_name, signature_html" : ""})
+       SELECT ?, ?, 'ACTIVE', ?${identity ? ", ?, ?" : ""}
+       WHERE ? OR (SELECT COUNT(*) FROM byoc_aliases) < ?
+       ON CONFLICT(address) DO NOTHING
+       RETURNING address`,
+      [address, input.label ?? null, createdAt, ...(identity ? [fromName, signatureHtml] : []),
+        Number(eff.isSelfHostedExempt), limit],
       fetchImpl,
+    );
+  const identity = fromName !== null || signatureHtml !== null;
+  const inserted = await insert(identity).catch((err) => {
+    if (!identity || !isMissingColumnError(err)) throw err;
+    return insert(false);
+  });
+  const counts = await queryCustomerD1<{ total: number; present: number }>(
+    ctx, "SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE address = ?) AS present FROM byoc_aliases",
+    [address], fetchImpl,
+  ).catch(() => []);
+  const total = counts[0]?.total;
+  if (typeof total === "number") await cacheWorkspaceByocAliasCount(env.DB, workspaceId, total);
+  if (!inserted.length) {
+    if (counts[0]?.present) throw new AppError(409, "ALIAS_EXISTS", "This alias already exists.");
+    const current = total ?? limit;
+    throw planLimitError(
+      `Alias limit reached (${current}/${limit}) for your ${eff.effectivePlan} plan.`,
+      {
+        feature: "aliasesLimit", currentPlan: eff.effectivePlan, limit, current,
+        requiredPlan: requiredPlanFor((e) => e.aliasesLimit > current),
+      },
     );
   }
   return {

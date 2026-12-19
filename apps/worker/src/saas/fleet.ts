@@ -82,19 +82,23 @@ export async function publishFleetRelease(
   env: Env,
   input: PublishFleetReleaseInput,
 ): Promise<FleetRelease> {
+  if (input.channel === "stable")
+    throw badRequest("Publish a canary first and promote it after observation.");
   const src = input.scriptSource;
   if (!/\basync\s+fetch\s*\(|\bfetch\s*:\s*async\s*\(|\bfetch\s*\(/.test(src)) {
     throw badRequest("Fleet release bundle must export a fetch() handler.");
   }
   if (!/\basync\s+email\s*\(|\bemail\s*:\s*async\s*\(|\bemail\s*\(/.test(src)) {
-    throw badRequest("Fleet release bundle must export an email() handler so customer mail is not lost.");
+    throw badRequest(
+      "Fleet release bundle must export an email() handler so customer mail is not lost.",
+    );
   }
   if (!/OWNER_ACCESS_KEY/.test(src)) {
     throw badRequest("Fleet release bundle must enforce OWNER_ACCESS_KEY authentication.");
   }
   const bytes = new TextEncoder().encode(src);
   const hash = await sha256Hex(bytes);
-  const key = `fleet/releases/${input.version}/worker.mjs`;
+  const key = `fleet/releases/${input.version}/${hash}.mjs`;
   const now = nowIso();
 
   await env.MAIL_BUCKET.put(key, bytes, {
@@ -102,19 +106,19 @@ export async function publishFleetRelease(
     customMetadata: { version: input.version, sha256: hash, channel: input.channel },
   });
 
-  await env.DB.prepare(
+  const published = await env.DB.prepare(
     `INSERT INTO fleet_releases (version, channel, sha256, bundle_r2_key, size_bytes, changelog, published_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-     ON CONFLICT(version) DO UPDATE SET
-       channel = excluded.channel,
-       sha256 = excluded.sha256,
-       bundle_r2_key = excluded.bundle_r2_key,
-       size_bytes = excluded.size_bytes,
-       changelog = excluded.changelog,
-       published_at = excluded.published_at`,
+     ON CONFLICT(version) DO NOTHING RETURNING version`,
   )
     .bind(input.version, input.channel, hash, key, bytes.byteLength, input.changelog ?? null, now)
-    .run();
+    .first();
+  if (!published)
+    throw new AppError(
+      409,
+      "VERSION_EXISTS",
+      "Publish a new version instead of overwriting a release.",
+    );
 
   return {
     version: input.version,
@@ -148,6 +152,7 @@ export async function listFleetNodes(db: D1Database, limit = 100): Promise<Fleet
 async function loadReleaseBundle(
   env: Env,
   requestedVersion?: string,
+  rollout = false,
 ): Promise<{ version: string; sha256: string; scriptSource: string }> {
   const row = requestedVersion
     ? await env.DB.prepare(`SELECT * FROM fleet_releases WHERE version = ?1`)
@@ -157,6 +162,16 @@ async function loadReleaseBundle(
         `SELECT * FROM fleet_releases WHERE channel = 'stable' ORDER BY published_at DESC LIMIT 1`,
       ).first<ReleaseRow>();
 
+  if (
+    !rollout &&
+    (row
+      ? row.channel !== "stable"
+      : await env.DB.prepare("SELECT 1 FROM fleet_releases WHERE version=? AND channel<>'stable'")
+          .bind(SOVEREIGN_WORKER_VERSION)
+          .first())
+  ) {
+    throw new AppError(409, "CANARY_HOLD", "This version is restricted to the rollout cohort.");
+  }
   if (!row) {
     if (requestedVersion && requestedVersion !== SOVEREIGN_WORKER_VERSION) {
       throw notFound(`Fleet release ${requestedVersion} not found.`);
@@ -198,6 +213,7 @@ export async function deployWorkerBundleToCustomer(
   workspaceId: string,
   input: FleetDeployInput & {
     ownerAccessKey?: string;
+    rollout?: boolean;
     zoneId?: string;
     attachR2?: boolean;
     isDataPlaneOwner?: boolean;
@@ -238,7 +254,9 @@ export async function deployWorkerBundleToCustomer(
 
   const accountId = input.accountId?.trim() || conn?.cf_account_id || "";
   if (!accountId || !/^[a-f0-9]{32}$/i.test(accountId)) {
-    throw badRequest("A valid 32-character Cloudflare accountId is required to deploy Worker bundle.");
+    throw badRequest(
+      "A valid 32-character Cloudflare accountId is required to deploy Worker bundle.",
+    );
   }
 
   const workerName = input.workerName || "mail-vault";
@@ -246,7 +264,11 @@ export async function deployWorkerBundleToCustomer(
   const hostWorker = (env.MAIL_WORKER_NAME?.trim() || "mail-vault").toLowerCase();
   if (hostAccount && accountId.toLowerCase() === hostAccount) {
     if (!input.isDataPlaneOwner) {
-      throw new AppError(403, "HOST_ACCOUNT_FORBIDDEN", "Cannot deploy a BYOC Worker into the platform host account.");
+      throw new AppError(
+        403,
+        "HOST_ACCOUNT_FORBIDDEN",
+        "Cannot deploy a BYOC Worker into the platform host account.",
+      );
     }
     if (workerName.toLowerCase() === hostWorker) {
       throw new AppError(
@@ -257,7 +279,7 @@ export async function deployWorkerBundleToCustomer(
     }
   }
 
-  const bundle = await loadReleaseBundle(env, input.version);
+  const bundle = await loadReleaseBundle(env, input.version, input.rollout);
   const now = nowIso();
 
   await env.DB.prepare(
@@ -274,7 +296,15 @@ export async function deployWorkerBundleToCustomer(
        last_error = NULL,
        updated_at = excluded.updated_at`,
   )
-    .bind(newId(), workspaceId, accountId, workerName, input.customDomain ?? null, bundle.version, now)
+    .bind(
+      newId(),
+      workspaceId,
+      accountId,
+      workerName,
+      input.customDomain ?? null,
+      bundle.version,
+      now,
+    )
     .run();
 
   const shouldBindR2 = input.attachR2 !== undefined ? input.attachR2 : Boolean(conn?.r2_ready);
@@ -346,8 +376,9 @@ export async function deployWorkerBundleToCustomer(
     errors?: Array<{ message?: string }>;
   } | null;
 
-  if (!uploadRes.ok || uploadJson?.success === false) {
-    const errMsg = uploadJson?.errors?.[0]?.message ?? `Cloudflare Workers upload HTTP ${uploadRes.status}`;
+  if (!uploadRes.ok || uploadJson?.success !== true) {
+    const errMsg =
+      uploadJson?.errors?.[0]?.message ?? `Cloudflare Workers upload HTTP ${uploadRes.status}`;
     await env.DB.prepare(
       `UPDATE fleet_nodes SET rollout_status = 'FAILED', last_error = ?2, updated_at = ?3 WHERE workspace_id = ?1`,
     )
@@ -386,14 +417,19 @@ export async function deployWorkerBundleToCustomer(
         success?: boolean;
         errors?: Array<{ message?: string }>;
       } | null;
-      customDomainAttached = Boolean(domRes.ok && domJson?.success !== false);
+      customDomainAttached = Boolean(domRes.ok && domJson?.success === true);
       if (!customDomainAttached) {
         customDomainError = domJson?.errors?.[0]?.message ?? `HTTP ${domRes.status}`;
       }
     }
   }
 
-  if (input.rotateAccessKey && effectiveOwnerAccessKey && conn && conn.storage_mode !== "EPHEMERAL") {
+  if (
+    input.rotateAccessKey &&
+    effectiveOwnerAccessKey &&
+    conn &&
+    conn.storage_mode !== "EPHEMERAL"
+  ) {
     const encryptedKey = await encryptSecret(
       env,
       effectiveOwnerAccessKey,
@@ -475,11 +511,15 @@ export async function checkFleetNodeHealth(
 
   const latestVersion = latestStable?.version ?? SOVEREIGN_WORKER_VERSION;
   const changelog = latestStable?.changelog ?? null;
-  const customDomain = (node?.customDomain || conn?.custom_domain || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const customDomain = (node?.customDomain || conn?.custom_domain || "")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
   const workersDevUrl = (conn?.workers_dev_url || "").trim().replace(/\/+$/, "");
 
   const primaryUrl = customDomain ? `https://${customDomain}` : workersDevUrl || null;
-  const fallbackUrl = customDomain && workersDevUrl && workersDevUrl !== primaryUrl ? workersDevUrl : null;
+  const fallbackUrl =
+    customDomain && workersDevUrl && workersDevUrl !== primaryUrl ? workersDevUrl : null;
 
   const emptyBindings = { d1: false, r2: false, ai: false, email: false };
   if (!primaryUrl) {
@@ -608,7 +648,8 @@ export async function rotateFleetNodeAccessKey(
       }>(),
   ]);
 
-  const workerName = input.workerName?.trim() || node?.workerName || conn?.worker_name || "mail-vault";
+  const workerName =
+    input.workerName?.trim() || node?.workerName || conn?.worker_name || "mail-vault";
   const newKey = randomToken(24);
   const report = await deployWorkerBundleToCustomer(
     env,
@@ -637,13 +678,14 @@ export async function rotateFleetNodeAccessKey(
 }
 
 /**
- * Rolling Fleet Auto-Updater: upgrades managed BYOC customer Worker nodes in bounded batches,
+ * Operator-controlled rollout upgrades managed BYOC customer Worker nodes in bounded batches,
  * isolating per-customer failures so one revoked token never stalls the fleet rollout.
  */
 export async function runRollingFleetUpgrade(
   env: Env,
   input: FleetRolloutInput,
   fetchImpl: typeof fetch = fetch,
+  operator = "system",
 ): Promise<{
   targetVersion: string;
   dryRun: boolean;
@@ -651,33 +693,148 @@ export async function runRollingFleetUpgrade(
   upgraded: string[];
   failed: Array<{ workspaceId: string; error: string }>;
 }> {
-  await loadReleaseBundle(env, input.targetVersion);
-
+  const db = env.DB;
+  const version = input.targetVersion;
+  const stage = input.stage ?? 0;
+  const release = await db
+    .prepare("SELECT channel,sha256 FROM fleet_releases WHERE version=?")
+    .bind(version)
+    .first<{ channel: string; sha256: string }>();
+  if (!release) throw notFound("Publish this version before rollout.");
   const now = nowIso();
-  const { results } = await env.DB.prepare(
-    `SELECT n.workspace_id, n.cf_account_id, n.worker_name, n.custom_domain, n.current_version,
-            c.d1_database_id, c.r2_ready, c.encrypted_node_key, c.zone_id
-       FROM fleet_nodes n
-       JOIN byoc_connections c ON c.workspace_id = n.workspace_id
-       JOIN workspaces w ON w.id = n.workspace_id
-       LEFT JOIN workspace_subscriptions s ON s.workspace_id = n.workspace_id
-      WHERE c.storage_mode = 'MANAGED'
-        AND c.encrypted_token IS NOT NULL
-        AND COALESCE(n.current_version, '') <> ?1
-        AND (
-          w.mode = 'SELF_HOSTED'
-          OR (
-            s.plan IN ('PRO', 'TEAM', 'AGENCY')
-            AND s.status IN ('ACTIVE', 'TRIALING')
-            AND (s.current_period_end IS NULL OR s.current_period_end > ?3)
+  const gate = await db
+    .prepare("SELECT * FROM fleet_canary WHERE version=?")
+    .bind(version)
+    .first<{ stage: number; completed_at: string | null; bundle_hash: string }>();
+  const hold = () =>
+    new AppError(
+      409,
+      "CANARY_HOLD",
+      "Complete the current stage and observe it for 24 hours before promotion.",
+    );
+  if (gate?.stage === -1 && stage !== -1) throw hold();
+  // A damaged candidate in R2 must not prevent restoration of a verified previous release.
+  if (stage !== -1) await loadReleaseBundle(env, version, true);
+  const eligible = `SELECT n.workspace_id,n.current_version AS previous,w.mode,
+      ROW_NUMBER() OVER (PARTITION BY w.mode ORDER BY n.workspace_id) AS position,
+      COUNT(*) OVER (PARTITION BY w.mode) AS population
+      FROM fleet_nodes n JOIN byoc_connections c ON c.workspace_id=n.workspace_id AND c.cf_account_id=n.cf_account_id
+      JOIN workspaces w ON w.id=n.workspace_id
+      LEFT JOIN workspace_subscriptions s ON s.workspace_id=w.id
+      WHERE c.storage_mode='MANAGED' AND c.encrypted_token IS NOT NULL
+        AND n.current_version IS NOT NULL AND n.current_version<>?1 AND n.rollout_status='HEALTHY'
+        AND (w.mode='SELF_HOSTED' OR (s.plan IN ('PRO','TEAM','AGENCY') AND s.status IN ('ACTIVE','TRIALING')
+          AND (s.current_period_end IS NULL OR s.current_period_end>?2)))`;
+  const cohort = `SELECT ?1 AS version,workspace_id,previous,CASE WHEN mode='SELF_HOSTED' THEN 0
+    WHEN position*100<=population*5 THEN 5 WHEN position*100<=population*25 THEN 25 ELSE 100 END AS stage
+    FROM (${eligible})`;
+  if (!gate) {
+    if (stage !== 0 || release.channel === "stable") throw hold();
+    if (!input.dryRun) {
+      const internal = await db
+        .prepare(`SELECT 1 FROM (${cohort}) WHERE stage=0`)
+        .bind(version, now)
+        .first();
+      if (!internal)
+        throw new AppError(409, "NO_INTERNAL", "Connect an internal test workspace first.");
+      await db.batch([
+        db
+          .prepare(
+            "INSERT INTO fleet_canary(version,bundle_hash,stage,started_at,operator) VALUES(?,?,0,?,?)",
           )
-        )
-      ORDER BY n.updated_at ASC
-      LIMIT ?2`,
-  )
-    .bind(input.targetVersion, input.batchSize, now)
+          .bind(version, release.sha256, now, operator),
+        db
+          .prepare(`INSERT INTO fleet_cohort(version,workspace_id,previous,stage) ${cohort}`)
+          .bind(version, now),
+      ]);
+    }
+  } else {
+    if (stage !== -1 && gate.bundle_hash !== release.sha256) throw hold();
+    const finalize = stage === 100 && gate.stage === 100 && gate.completed_at !== null;
+    const advancing = stage !== -1 && (stage !== gate.stage || finalize);
+    const next = [0, 5, 25, 100][[0, 5, 25, 100].indexOf(gate.stage) + 1];
+    if (
+      advancing &&
+      (gate.stage === -1 ||
+        (!finalize && next !== stage) ||
+        !gate.completed_at ||
+        !(Date.parse(gate.completed_at) <= Date.now() - 86_400_000))
+    )
+      throw hold();
+
+    // Recheck the observed cohort in the same statement as promotion. An upload failure,
+    // disconnected node or manual version change invalidates the observation window.
+    const observed = `EXISTS (SELECT 1 FROM fleet_cohort WHERE version=?1 AND stage=0)
+      AND NOT EXISTS (
+        SELECT 1 FROM fleet_cohort g LEFT JOIN fleet_nodes n ON n.workspace_id=g.workspace_id
+        LEFT JOIN byoc_connections c ON c.workspace_id=n.workspace_id AND c.cf_account_id=n.cf_account_id
+        WHERE g.version=?1 AND g.stage<=?2 AND (n.current_version IS NOT ?1 OR n.rollout_status IS NOT 'HEALTHY'
+          OR c.storage_mode IS NOT 'MANAGED' OR c.encrypted_token IS NULL))`;
+    if (!input.dryRun && stage === -1 && gate.stage !== -1) {
+      await db.batch([
+        db
+          .prepare(
+            "UPDATE fleet_canary SET stage=-1,started_at=?,completed_at=NULL,operator=? WHERE version=?",
+          )
+          .bind(now, operator, version),
+        db.prepare("UPDATE fleet_releases SET channel='canary' WHERE version=?").bind(version),
+      ]);
+    } else if (advancing) {
+      const ready = `EXISTS (SELECT 1 FROM fleet_canary WHERE version=?1 AND stage=?2 AND completed_at=?3) AND ${observed}`;
+      const args = [version, gate.stage, gate.completed_at] as const;
+      const ok = input.dryRun
+        ? await db
+            .prepare(`SELECT 1 WHERE ${ready}`)
+            .bind(...args)
+            .first()
+        : finalize
+          ? await db
+              .prepare(
+                `UPDATE fleet_releases SET channel='stable',
+              published_at=CASE WHEN channel='stable' THEN published_at ELSE ?4 END
+              WHERE version=?1 AND ${ready} RETURNING version`,
+              )
+              .bind(...args, now)
+              .first()
+          : await db
+              .prepare(
+                `UPDATE fleet_canary SET stage=?4,started_at=?5,completed_at=NULL,operator=?6
+              WHERE version=?1 AND ${ready} RETURNING stage`,
+              )
+              .bind(...args, stage, now, operator)
+              .first();
+      if (!ok) {
+        if (!input.dryRun)
+          await db
+            .prepare(
+              `UPDATE fleet_canary SET completed_at=NULL
+          WHERE version=?1 AND stage=?2 AND completed_at=?3 AND NOT (${observed})`,
+            )
+            .bind(...args)
+            .run();
+        throw hold();
+      }
+    }
+  }
+  const candidates = !gate && input.dryRun ? cohort : "SELECT * FROM fleet_cohort WHERE version=?1";
+  const pending = `FROM (${candidates}) g JOIN fleet_nodes n ON n.workspace_id=g.workspace_id
+    JOIN byoc_connections c ON c.workspace_id=n.workspace_id AND c.cf_account_id=n.cf_account_id
+    JOIN workspaces w ON w.id=n.workspace_id LEFT JOIN workspace_subscriptions s ON s.workspace_id=w.id
+    WHERE CASE WHEN ?3=-1 THEN n.current_version=?1 OR (n.current_version=g.previous AND n.rollout_status='FAILED' AND n.target_version=g.previous)
+      ELSE g.stage<=?3 AND (n.current_version IS NOT ?1 OR n.rollout_status<>'HEALTHY') END
+      AND c.storage_mode='MANAGED' AND c.encrypted_token IS NOT NULL
+      AND (?3=-1 OR w.mode='SELF_HOSTED' OR (s.plan IN ('PRO','TEAM','AGENCY') AND s.status IN ('ACTIVE','TRIALING')
+        AND (s.current_period_end IS NULL OR s.current_period_end>?2)))`;
+  const { results } = await db
+    .prepare(
+      `SELECT n.workspace_id,n.cf_account_id,n.worker_name,n.custom_domain,n.current_version,
+      c.d1_database_id,c.r2_ready,c.encrypted_node_key,c.zone_id,g.previous
+      ${pending} ORDER BY n.workspace_id LIMIT ?4`,
+    )
+    .bind(version, now, stage, input.batchSize)
     .all<{
       workspace_id: string;
+      previous: string;
       cf_account_id: string;
       worker_name: string;
       custom_domain: string | null;
@@ -702,6 +859,11 @@ export async function runRollingFleetUpgrade(
   const upgraded: string[] = [];
   const failed: Array<{ workspaceId: string; error: string }> = [];
 
+  if (targets.length)
+    await db
+      .prepare("UPDATE fleet_canary SET completed_at=NULL WHERE version=? AND stage=?")
+      .bind(version, stage)
+      .run();
   for (const target of targets) {
     try {
       let ownerAccessKey: string | undefined;
@@ -713,11 +875,22 @@ export async function runRollingFleetUpgrade(
           byocNodeKeyAad(target.workspace_id),
         );
       }
-      await deployWorkerBundleToCustomer(
+      if (stage !== -1) {
+        if (target.current_version !== target.previous && target.current_version !== version)
+          throw hold();
+        await loadReleaseBundle(env, target.previous);
+      }
+      const active = await db
+        .prepare("SELECT 1 FROM fleet_canary WHERE version=? AND stage=?")
+        .bind(version, stage)
+        .first();
+      if (!active) throw hold();
+      const deployed = await deployWorkerBundleToCustomer(
         env,
         target.workspace_id,
         {
-          version: input.targetVersion,
+          version: stage === -1 ? target.previous : version,
+          rollout: stage !== -1,
           workerName: target.worker_name,
           accountId: target.cf_account_id,
           ...(target.custom_domain ? { customDomain: target.custom_domain } : {}),
@@ -729,6 +902,8 @@ export async function runRollingFleetUpgrade(
         },
         fetchImpl,
       );
+      if (deployed.node.rolloutStatus !== "HEALTHY")
+        throw new Error("Deployment needs inspection.");
       upgraded.push(target.workspace_id);
     } catch (err) {
       failed.push({
@@ -738,6 +913,14 @@ export async function runRollingFleetUpgrade(
     }
   }
 
+  if (!failed.length)
+    await db
+      .prepare(
+        `UPDATE fleet_canary SET completed_at=COALESCE(completed_at,?4)
+    WHERE version=?1 AND stage=?3 AND NOT EXISTS(SELECT 1 ${pending})`,
+      )
+      .bind(version, now, stage, nowIso())
+      .run();
   return {
     targetVersion: input.targetVersion,
     dryRun: false,

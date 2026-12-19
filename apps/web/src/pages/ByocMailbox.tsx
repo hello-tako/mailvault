@@ -16,7 +16,7 @@ import type {
   SmartReplyOption,
 } from "@mailvault/shared";
 import { api, ApiClientError } from "../lib/api";
-import { MQ_BELOW_DESKTOP, MQ_MOBILE } from "../lib/breakpoints";
+import { MQ_BELOW_DESKTOP, MQ_MOBILE, MQ_SPLIT_PANE } from "../lib/breakpoints";
 import { copyText } from "../lib/clipboard";
 import { useComposeDock } from "../lib/composeDock";
 import { domainHueClass } from "../lib/domainIdentity";
@@ -83,11 +83,9 @@ export interface ByocSyncPayload {
   aliasCounts?: ByocAliasCount[];
   aliases?: ByocMailboxAlias[];
   meta?: {
-    primaryAlias?: string | null;
     primaryDomain?: string | null;
     nodeUrl?: string | null;
     canSend?: boolean;
-    domains?: string[];
   };
 }
 
@@ -122,7 +120,6 @@ const RASTER_RE = /^image\/(png|jpeg|gif|webp|avif)$/i;
 const TEXT_RE = /^(text\/|application\/json|application\/xml|message\/rfc822)/i;
 const TEXT_EXT_RE = /\.(txt|md|csv|json|xml|log|eml|ics|vcf)$/i;
 const MAX_PREVIEW_BYTES = 10 * 1024 * 1024;
-const MQ_NARROW_BYOC = "(max-width: 899px)";
 
 const ALL_FOLDERS: readonly ByocFolder[] = [
   "inbox",
@@ -464,10 +461,10 @@ export function ByocMailbox({
 }) {
   useLang();
   const { query } = useRoute();
-  const { openCompose } = useComposeDock();
+  const { openCompose, outbox } = useComposeDock();
   const isMobile = useMediaQuery(MQ_MOBILE);
   const belowDesktop = useMediaQuery(MQ_BELOW_DESKTOP);
-  const isNarrowSplit = useMediaQuery(MQ_NARROW_BYOC);
+  const isNarrowSplit = !useMediaQuery(MQ_SPLIT_PANE);
 
   const byoc = session?.byoc ?? null;
   const d1Ready = Boolean(byoc?.d1DatabaseId);
@@ -481,6 +478,8 @@ export function ByocMailbox({
   const [counts, setCounts] = useState<ByocMailboxCounts>(EMPTY_COUNTS);
   const [meta, setMeta] = useState<ByocListMeta>(EMPTY_META);
   const [aliases, setAliases] = useState<ByocMailboxAlias[]>([]);
+  const [aliasTotal, setAliasTotal] = useState(0);
+  const [aliasLoading, setAliasLoading] = useState(false);
   const [aliasDomains, setAliasDomains] = useState<string[]>([]);
   const [threaded, setThreaded] = useState(false);
 
@@ -494,6 +493,16 @@ export function ByocMailbox({
   const [markingAllRead, setMarkingAllRead] = useState(false);
 
   const [selectedId, setSelectedId] = useState<string | null>(openParam);
+  const lastRow = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!isNarrowSplit) return;
+    if (selectedId) window.scrollTo(0, 0);
+    else if (lastRow.current?.isConnected) {
+      lastRow.current.focus({ preventScroll: true });
+      lastRow.current.scrollIntoView({ block: "center" });
+      lastRow.current = null;
+    }
+  }, [isNarrowSplit, selectedId]);
   const [detail, setDetail] = useState<ByocMailboxMessage | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -646,29 +655,6 @@ export function ByocMailbox({
     return Array.from(set);
   }, [domainFilter, meta.primaryDomain, meta.domains, aliasDomains, byoc?.primaryDomain, mailboxes]);
 
-  const fromOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    const pausedSet = new Set(
-      aliases.filter((a) => a.status === "PAUSED").map((a) => a.address.toLowerCase()),
-    );
-    const add = (addr: string | null | undefined) => {
-      const clean = addr?.trim().toLowerCase();
-      if (clean && !seen.has(clean)) {
-        seen.add(clean);
-        out.push(clean);
-      }
-    };
-    for (const a of aliases) {
-      if (a.status !== "PAUSED") add(a.address);
-    }
-    const primary = (meta.primaryAlias ?? byoc?.primaryAlias)?.trim().toLowerCase();
-    if (primary && (!pausedSet.has(primary) || out.length === 0)) {
-      add(primary);
-    }
-    return out;
-  }, [aliases, meta.primaryAlias, byoc?.primaryAlias]);
-
   const loadList = useCallback(
     async (opts?: { silent?: boolean; resetPages?: boolean }) => {
       const silent = Boolean(opts?.silent);
@@ -692,7 +678,7 @@ export function ByocMailbox({
             threaded,
             limit: PAGE_LIMIT,
           }),
-          api.byocListAliases().catch(() => null),
+          silent ? null : api.byocListAliases().catch(() => null),
         ]);
         if (seq !== listSeqRef.current) return;
 
@@ -724,6 +710,7 @@ export function ByocMailbox({
         setCounts(msgRes.counts);
         setMeta(msgRes.meta);
         if (aliasRes) {
+          setAliasTotal(aliasRes.total);
           setAliases(aliasRes.items);
           setAliasDomains(aliasRes.domains);
         }
@@ -733,11 +720,9 @@ export function ByocMailbox({
           aliasCounts: msgRes.aliasCounts,
           ...(aliasRes ? { aliases: aliasRes.items } : {}),
           meta: {
-            primaryAlias: msgRes.meta.primaryAlias,
             primaryDomain: msgRes.meta.primaryDomain,
             nodeUrl: msgRes.meta.nodeUrl,
             canSend: msgRes.meta.canSend,
-            domains: msgRes.meta.domains,
           },
         });
       } catch (err) {
@@ -892,15 +877,9 @@ export function ByocMailbox({
       message?: ByocMailboxMessage;
       draftText?: string;
     }) => {
-      const scopedFrom =
-        (aliasFilter && fromOptions.includes(aliasFilter.toLowerCase())
-          ? aliasFilter.toLowerCase()
-          : undefined) ??
-        (domainFilter
-          ? fromOptions.find((a) => a.endsWith(`@${domainFilter.toLowerCase()}`))
-          : undefined) ??
-        fromOptions[0] ??
-        "";
+      const scopedFrom = aliasFilter?.toLowerCase() || (domainFilter
+        ? aliases.find((a) => a.status === "ACTIVE" && a.address.endsWith(`@${domainFilter.toLowerCase()}`))?.address
+        : outbox?.aliases[0]?.address);
 
       const aliasFromNameFor = (addr: string) =>
         aliases.find((a) => a.address.toLowerCase() === addr.toLowerCase())?.fromName ??
@@ -915,7 +894,7 @@ export function ByocMailbox({
               ? t("msg.replySent")
               : opts.mode === "forward"
                 ? t("msg.forwardSent")
-                : bi("Đã gửi thư thành công.", "Message sent."),
+                : bi("Đã tiếp nhận thư. Xem trạng thái trong Thư đã gửi.", "Accepted. Check Sent for delivery status."),
         });
         void loadListRef.current({ silent: true, resetPages: true });
         notifyByocRailRefresh();
@@ -931,9 +910,10 @@ export function ByocMailbox({
       }
 
       const msg = opts.message;
+      const draftContext = `${opts.mode}:${msg.id}`;
       const isOut = msg.direction === "OUT";
       const preferredFrom = isOut ? extractEmail(msg.sender) : extractEmail(msg.recipient);
-      const from = preferredFrom && fromOptions.includes(preferredFrom) ? preferredFrom : scopedFrom;
+      const from = preferredFrom || scopedFrom;
       const when = fullTime(msg.receivedAt);
       const who = msg.senderName || msg.sender;
       const rawBody = msg.textBody || msg.preview || "";
@@ -948,6 +928,7 @@ export function ByocMailbox({
           `To: ${msg.recipient}`,
         ].join("\n");
         openCompose({
+          draftContext,
           initialFrom: from || undefined,
           initialFromName: from ? aliasFromNameFor(from) : undefined,
           initialSubject: subject,
@@ -973,6 +954,7 @@ export function ByocMailbox({
       const body = opts.draftText ? `${opts.draftText}\n\n${quoted}` : `\n\n${quoted}`;
 
       openCompose({
+        draftContext,
         initialFrom: from || undefined,
         initialFromName: from ? aliasFromNameFor(from) : undefined,
         initialTo: toAddr,
@@ -984,7 +966,7 @@ export function ByocMailbox({
         onByocSent: onSentCallback,
       });
     },
-    [aliasFilter, domainFilter, fromOptions, aliases, session?.user?.displayName, openCompose],
+    [aliasFilter, domainFilter, outbox, aliases, session?.user?.displayName, openCompose],
   );
 
   const handleSendTest = useCallback(async () => {
@@ -1498,9 +1480,23 @@ export function ByocMailbox({
     }
   }
 
+  async function loadMoreAliases() {
+    setAliasLoading(true);
+    try {
+      const page = await api.byocListAliases(aliases.at(-1)?.address);
+      setAliasTotal(page.total);
+      updateAliases([...aliases, ...page.items]);
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setAliasLoading(false);
+    }
+  }
+
   async function refreshAliasesOnly() {
     try {
       const aliasRes = await api.byocListAliases();
+      setAliasTotal(aliasRes.total);
       updateAliases(aliasRes.items);
       setAliasDomains(aliasRes.domains);
       notifyByocRailRefresh();
@@ -1511,7 +1507,7 @@ export function ByocMailbox({
 
   async function handleCreateAlias(e: React.FormEvent) {
     e.preventDefault();
-    const local = newAliasLocal.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "");
+    const local = newAliasLocal.trim().toLowerCase();
     if (!LOCAL_PART_RE.test(local)) {
       setAliasErr(
         bi(
@@ -1543,7 +1539,9 @@ export function ByocMailbox({
       setToast({ tone: "ok", text: t("byocmail.aliasCreated", { address: created.address }) });
       await refreshAliasesOnly();
     } catch (err) {
-      setAliasErr(err);
+      setAliasErr(err instanceof ApiClientError && err.code === "ALIAS_EXISTS"
+        ? bi("Bí danh đã tồn tại. Chọn Sửa để thay đổi.", "Alias already exists. Choose Edit to update it.")
+        : err);
     } finally {
       setAliasBusy(false);
     }
@@ -1616,6 +1614,7 @@ export function ByocMailbox({
     try {
       await api.byocDeleteAlias(address);
       updateAliases(aliases.filter((a) => a.address !== address));
+      setAliasTotal(total => Math.max(0, total - 1));
       if (editingAlias === address) {
         setEditingAlias(null);
         setEditingAliasLabel("");
@@ -1826,6 +1825,30 @@ export function ByocMailbox({
           label: detail.isRead ? t("byocmail.markUnread") : t("msg.markRead"),
           onSelect: () => void patchSelected(detail.id, { isRead: !detail.isRead }),
         },
+        ...(isMobile ? [
+          {
+            id: "summary",
+            label: aiBusy ? t("byocmail.aiSummarizing") : t("ai.summarizeBtn"),
+            disabled: aiBusy,
+            onSelect: () => void runAiSummary(detail.id),
+          },
+          ...(detail.trashed ? [{
+            id: "restore",
+            label: t("byocmail.restore"),
+            onSelect: () => void patchSelected(detail.id, { trashed: false }),
+          }] : [
+            {
+              id: "archive",
+              label: detail.archived ? t("byocmail.unarchive") : t("byocmail.archive"),
+              onSelect: () => void patchSelected(detail.id, { archived: !detail.archived }),
+            },
+            {
+              id: "trash",
+              label: t("byocmail.moveToTrash"),
+              onSelect: () => void patchSelected(detail.id, { trashed: true }),
+            },
+          ]),
+        ] : []),
         ...(detail.isSpam
           ? [
               {
@@ -1872,6 +1895,20 @@ export function ByocMailbox({
       ]
     : [];
 
+  const backToList = (
+    <div className="reader-bar-left">
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={t("byocmail.backToList")}
+        title={t("byocmail.backToList")}
+        onClick={() => clearReader(true)}
+      >
+        <IconArrowLeft size={18} />
+      </button>
+    </div>
+  );
+
   return (
     <>
       {toast ? (
@@ -1914,7 +1951,7 @@ export function ByocMailbox({
                   setToast({ tone: "ok", text: `${t("common.copied")}: ${address}` })
                 }
               />
-              {trimmedSearch ? (
+              {trimmedSearch && !belowDesktop ? (
                 <span
                   className="pill accent"
                   title={trimmedSearch}
@@ -1925,27 +1962,30 @@ export function ByocMailbox({
               ) : null}
             </div>
 
-            {isMobile ? (
+            {belowDesktop || selectedId ? (
               <div className="inbox-bar-right">
                 <button
                   type="button"
                   className={`inbox-filter-btn${hasActiveFilter ? " is-active" : ""}`}
+                  aria-label={t("inbox.filterView")}
                   aria-expanded={mobileFilterOpen}
                   onClick={() => setMobileFilterOpen(true)}
                 >
                   <IconFilter size={14} />
-                  <span>{t("inbox.filterShort")}</span>
+                  {!isMobile ? <span>{t("inbox.filterShort")}</span> : null}
                   {hasActiveFilter ? <span className="inbox-filter-dot" aria-hidden="true" /> : null}
                 </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label={t("common.refresh")}
-                  title={t("common.refresh")}
-                  onClick={() => void loadList()}
-                >
-                  <IconRefresh size={16} />
-                </button>
+                {belowDesktop && isManagedMode && hasManagedToken ? (
+                  <button
+                    type="button"
+                    className="primary byoc-compose"
+                    aria-label={t("inbox.compose")}
+                    onClick={() => launchCompose({ mode: "new" })}
+                  >
+                    <IconCompose size={18} />
+                    {!isMobile ? <span>{t("inbox.compose")}</span> : null}
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div className="inbox-bar-right">
@@ -2028,7 +2068,7 @@ export function ByocMailbox({
             )}
           </div>
 
-          {!loading && !error && items.length > 0 ? (
+          {!loading && !error && items.length > 0 && (!belowDesktop || someSelected) ? (
             <div
               className={`bulkbar${!someSelected ? " is-idle" : ""}`}
               role="toolbar"
@@ -2098,7 +2138,7 @@ export function ByocMailbox({
                   placeItems: "center",
                 }}
               >
-                {trimmedSearch ? (
+                {trimmedSearch && !belowDesktop ? (
                   <IconSearch size={24} />
                 ) : folder === "sent" ? (
                   <IconSent size={24} />
@@ -2186,24 +2226,31 @@ export function ByocMailbox({
                       }
                     }}
                   >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={() => toggleSelectRow(m.id)}
-                      aria-label={t("inbox.selectRow", { subject: subjText })}
-                      style={{ marginTop: 9 }}
-                    />
+                    <label className="byoc-select">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleSelectRow(m.id)}
+                        aria-label={t("inbox.selectRow", { subject: subjText })}
+                      />
+                      {belowDesktop ? (
+                        <span className={avClass} aria-hidden="true">
+                          {isChecked ? <IconCheck size={18} /> : initial}
+                        </span>
+                      ) : null}
+                    </label>
 
                     <div className="byoc-msg-body-col">
                       <button
                         type="button"
                         className="byoc-msg-open"
                         aria-current={isSel ? "true" : undefined}
-                        onClick={() => void openMessage(m.id)}
+                        onClick={(event) => {
+                          if (isNarrowSplit) lastRow.current = event.currentTarget;
+                          void openMessage(m.id);
+                        }}
                       >
-                        <span className={avClass} aria-hidden="true">
-                          {initial}
-                        </span>
+                        {!belowDesktop ? <span className={avClass} aria-hidden="true">{initial}</span> : null}
                         <span className="byoc-msg-main">
                           <span className="byoc-msg-head-line">
                             <span className="byoc-msg-sender">{displayParty}</span>
@@ -2294,110 +2341,42 @@ export function ByocMailbox({
 
         {/* RIGHT PANE: Flagship Mobile-First Reading View */}
         <section className="byoc-reader-pane" aria-label={t("byocmail.readerLabel")}>
-          {!selectedId ? (
-            <div className="byoc-empty-state">
-              <div
-                style={{
-                  width: 54,
-                  height: 54,
-                  borderRadius: 16,
-                  background: "var(--sunken)",
-                  color: "var(--muted)",
-                  display: "grid",
-                  placeItems: "center",
-                }}
-              >
-                <IconInbox size={25} />
-              </div>
-              <h2 style={{ fontSize: 17, margin: 0 }}>{t("byocmail.selectPromptTitle")}</h2>
-              <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
-                {t("byocmail.selectPromptDesc")}
-              </p>
-            </div>
-          ) : detailError ? (
+          {!selectedId ? null : !detail ? (
             <>
-              {isNarrowSplit ? (
-                <div className="reader-bar byoc-reader-bar">
-                  <div className="reader-bar-left">
+              <div className="reader-bar byoc-reader-bar">{backToList}</div>
+              {detailLoading ? <SkeletonList rows={4} /> : (
+                <div className="byoc-reader-body">
+                  <ErrorBanner message={detailError ?? t("common.error")} />
+                  <div>
                     <button
                       type="button"
-                      className="ghost small"
-                      onClick={() => clearReader(true)}
+                      className="primary small"
+                      onClick={() => void openMessage(selectedId, {
+                        remoteImages: lastRemoteImages,
+                        syncUrl: false,
+                      })}
                     >
-                      <IconArrowLeft size={16} />
-                      <span>{t("byocmail.backToList")}</span>
+                      {t("common.retry")}
                     </button>
                   </div>
                 </div>
-              ) : null}
-              <div className="byoc-reader-body">
-                <ErrorBanner message={detailError} />
-                <div>
-                  <button
-                    type="button"
-                    className="primary small"
-                    onClick={() =>
-                      void openMessage(selectedId, {
-                        remoteImages: lastRemoteImages,
-                        syncUrl: false,
-                      })
-                    }
-                  >
-                    {t("common.retry")}
-                  </button>
-                </div>
-              </div>
+              )}
             </>
-          ) : detailLoading && !detail ? (
-            <SkeletonList rows={4} />
-          ) : !detail ? (
-            <div className="byoc-reader-body">
-              <ErrorBanner message={t("common.error")} />
-              <div>
-                <button
-                  type="button"
-                  className="primary small"
-                  onClick={() =>
-                    void openMessage(selectedId, {
-                      remoteImages: lastRemoteImages,
-                      syncUrl: false,
-                    })
-                  }
-                >
-                  {t("common.retry")}
-                </button>
-              </div>
-            </div>
           ) : (
             <>
-              {/* Slim Sticky 48px Reader Action Bar */}
               <div className="reader-bar byoc-reader-bar">
-                <div className="reader-bar-left">
-                  {isNarrowSplit ? (
-                    <button
-                      type="button"
-                      className="ghost small"
-                      onClick={() => clearReader(true)}
-                    >
-                      <IconArrowLeft size={16} />
-                      <span>{t("byocmail.backToList")}</span>
-                    </button>
-                  ) : null}
-                </div>
-
+                {backToList}
                 <div className="reader-bar-actions">
-                  {!isMobile ? (
-                    <button
-                      type="button"
-                      className="small"
-                      onClick={() => launchCompose({ mode: "reply", message: detail })}
-                    >
-                      <IconReply size={14} />
-                      <span>{t("msg.reply")}</span>
-                    </button>
-                  ) : null}
+                  <button
+                    type="button"
+                    className="small primary"
+                    onClick={() => launchCompose({ mode: "reply", message: detail })}
+                  >
+                    <IconReply size={16} />
+                    <span>{t("msg.reply")}</span>
+                  </button>
 
-                  {!detail.trashed ? (
+                  {!detail.trashed && !isMobile ? (
                     <button
                       type="button"
                       className="icon-btn"
@@ -2411,7 +2390,7 @@ export function ByocMailbox({
                     </button>
                   ) : null}
 
-                  {detail.trashed ? (
+                  {detail.trashed && !isMobile ? (
                     <button
                       type="button"
                       className="small"
@@ -2419,7 +2398,7 @@ export function ByocMailbox({
                     >
                       {t("byocmail.restore")}
                     </button>
-                  ) : (
+                  ) : !isMobile ? (
                     <button
                       type="button"
                       className="icon-btn"
@@ -2429,7 +2408,7 @@ export function ByocMailbox({
                     >
                       <IconTrash size={17} />
                     </button>
-                  )}
+                  ) : null}
 
                   <button
                     type="button"
@@ -2473,7 +2452,7 @@ export function ByocMailbox({
                 </div>
               </div>
 
-              <div className={`byoc-reader-body${isMobile ? " has-mobile-dock" : ""}`}>
+              <div className="byoc-reader-body">
                 {entitlementErr ? <EntitlementErrorBanner error={entitlementErr} /> : null}
 
                 {/* Compact Sender & Subject Header with Inline Verified Pill */}
@@ -2499,6 +2478,17 @@ export function ByocMailbox({
                         >
                           → {detail.recipient}
                         </span>
+                        {!!detail.deliveries?.length && <details>
+                          <summary>{bi("Trạng thái giao thư", "Delivery status")}</summary>
+                          {detail.deliveries.map(d => <div key={d.address} style={{overflowWrap:"anywhere"}}>
+                            {d.address} · {({
+                              accepted:bi("Đã tiếp nhận, chờ xác nhận","Accepted, awaiting confirmation"),
+                              delivered:bi("Đã giao","Delivered"),deferred:bi("Tạm hoãn","Deferred"),
+                              bounced:bi("Bị trả lại","Bounced"),complained:bi("Bị khiếu nại","Complaint"),
+                              failed:bi("Thất bại","Failed"),rejected:bi("Bị từ chối","Rejected"),
+                            } as Record<string,string>)[d.status] ?? d.status}
+                          </div>)}
+                        </details>}
                       </div>
                     </div>
                     <div className="row wrap" style={{ gap: 6 }}>
@@ -2521,9 +2511,9 @@ export function ByocMailbox({
                   </div>
                   {authExpanded && detailAuthenticated ? (
                     <div className="auth-inline-detail">
-                      <span>SPF: {detail.authResults?.spf ?? "pass"}</span>
-                      <span>DKIM: {detail.authResults?.dkim ?? "pass"}</span>
-                      <span>DMARC: {detail.authResults?.dmarc ?? "pass"}</span>
+                      <span>SPF: {detail.authResults?.spf ?? "—"}</span>
+                      <span>DKIM: {detail.authResults?.dkim ?? "—"}</span>
+                      <span>DMARC: {detail.authResults?.dmarc ?? "—"}</span>
                     </div>
                   ) : null}
                 </div>
@@ -2828,6 +2818,17 @@ export function ByocMailbox({
 
                     {/* Sandboxed HTML or Clean Text Body with Slim Bar */}
                     <div className="mail-body">
+                      {detail.htmlBody && !showPlainText ? (
+                        <MessageHtml
+                          html={detail.htmlBody}
+                          allowRemoteImages={allowRemoteImages}
+                          darkCanvas={darkCanvas}
+                        />
+                      ) : (
+                        <pre className="text-body" style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+                          {detail.textBody || detail.preview || t("msg.noBody")}
+                        </pre>
+                      )}
                       {detail.htmlBody ? (
                         <div className="row spread wrap body-bar">
                           <div className="row wrap body-tools">
@@ -2868,18 +2869,6 @@ export function ByocMailbox({
                           </div>
                         </div>
                       ) : null}
-
-                      {detail.htmlBody && !showPlainText ? (
-                        <MessageHtml
-                          html={detail.htmlBody}
-                          allowRemoteImages={allowRemoteImages}
-                          darkCanvas={darkCanvas}
-                        />
-                      ) : (
-                        <pre className="text-body" style={{ margin: 0, whiteSpace: "pre-wrap" }}>
-                          {detail.textBody || detail.preview || t("msg.noBody")}
-                        </pre>
-                      )}
                     </div>
 
                     {/* Attachments with Inline Preview + Download */}
@@ -2956,43 +2945,10 @@ export function ByocMailbox({
                 ) : null}
               </div>
 
-              {/* Sticky Mobile Reader Bottom Dock */}
-              {isMobile ? (
-                <div className="reader-mobile-dock">
-                  <button
-                    type="button"
-                    className="primary reader-mobile-dock-btn"
-                    onClick={() => launchCompose({ mode: "reply", message: detail })}
-                  >
-                    <IconReply size={16} />
-                    <span>{t("msg.reply")}</span>
-                  </button>
-                  <AiButton
-                    className="reader-mobile-dock-btn"
-                    disabled={aiBusy}
-                    onClick={() => void runAiSummary(detail.id)}
-                  >
-                    <IconSparkles size={15} />
-                    <span>{aiBusy ? t("byocmail.aiSummarizing") : t("ai.summarizeBtn")}</span>
-                  </AiButton>
-                </div>
-              ) : null}
             </>
           )}
         </section>
       </div>
-
-      {/* Mobile Compose FAB (only when list is visible on <1024px) */}
-      {belowDesktop && !selectedId && isManagedMode && hasManagedToken ? (
-        <button
-          type="button"
-          className="mobile-compose-fab"
-          onClick={() => launchCompose({ mode: "new" })}
-        >
-          <IconCompose size={18} />
-          <span>{t("inbox.compose")}</span>
-        </button>
-      ) : null}
 
       {/* Mobile List Filter & View BottomSheet */}
       <BottomSheet
@@ -3001,6 +2957,30 @@ export function ByocMailbox({
         onClose={() => setMobileFilterOpen(false)}
       >
         <div className="sheet-filter-stack">
+          <button
+            type="button"
+            className="sheet-filter-row"
+            onClick={() => {
+              setMobileFilterOpen(false);
+              void loadList();
+            }}
+          >
+            <IconRefresh size={16} />
+            <span>{t("common.refresh")}</span>
+          </button>
+          {belowDesktop && items.length > 0 && !someSelected ? (
+            <button
+              type="button"
+              className="sheet-filter-row"
+              onClick={() => {
+                setMobileFilterOpen(false);
+                toggleSelectAll();
+              }}
+            >
+              <IconCheck size={16} />
+              <span>{t("inbox.selectAllPage")}</span>
+            </button>
+          ) : null}
           <div className="sheet-filter-toggles">
             {folder === "inbox" || folder === "unread" ? (
               <button
@@ -3201,7 +3181,7 @@ export function ByocMailbox({
           <div className="stack" style={{ gap: 10 }}>
             <div className="row spread">
               <b style={{ fontSize: 14 }}>{t("byocmail.aliasesHeading")}</b>
-              <span className="pill">{aliases.length}</span>
+              <span className="pill">{aliasTotal || aliases.length}</span>
             </div>
 
             {aliases.length === 0 ? (
@@ -3352,6 +3332,10 @@ export function ByocMailbox({
               </div>
             )}
 
+            {aliases.length < aliasTotal && <button type="button" className="ghost" disabled={aliasLoading}
+              onClick={() => void loadMoreAliases()}>
+              {bi("Xem thêm bí danh", "Load more aliases")} ({aliases.length}/{aliasTotal})
+            </button>}
             <div className="row-end" style={{ marginTop: 4 }}>
               <button type="button" className="ghost" onClick={closeAliasModal}>
                 {t("common.close")}

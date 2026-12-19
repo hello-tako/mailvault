@@ -13,6 +13,9 @@ import {
   toBase64Url,
   verifyPassword,
 } from "../saas/crypto";
+import { currentLimit } from "../saas/entitlements";
+import { AppError } from "../lib/errors";
+import { clearGuards, guard, guardFailed } from "../saas/guards";
 
 export interface SaasUserRecord {
   id: string;
@@ -435,6 +438,7 @@ export async function ensureWorkspaceForActor(
         role: direct.role,
       };
     }
+    throw forbidden("You are no longer a member of this workspace.");
   }
 
   const email = actor.email.trim().toLowerCase();
@@ -582,6 +586,16 @@ export async function listWorkspaceInvitations(
  * Create a 72-hour expiring invitation token instead of pre-creating accounts with caller-chosen
  * passwords or silently attaching existing users without consent.
  */
+const seatsAvailable = `(SELECT COUNT(*) FROM workspace_members WHERE workspace_id = ?1)
+  + (SELECT COUNT(*) FROM workspace_invitations WHERE workspace_id = ?1 AND accepted_at IS NULL
+     AND revoked_at IS NULL AND julianday(expires_at) > julianday('now') AND email <> ?2)
+  < CASE WHEN (SELECT mode FROM workspaces WHERE id=?1)='SELF_HOSTED' THEN 1000 ELSE ${currentLimit("seatsLimit")} END`;
+
+function handleSeatError(error: unknown): never {
+  if (!guardFailed(error)) throw error;
+  throw new AppError(402, "PLAN_LIMIT_EXCEEDED", "Workspace seat limit reached.", { feature: "seatsLimit" });
+}
+
 export async function createWorkspaceInvitation(
   db: D1Database,
   workspaceId: string,
@@ -610,6 +624,7 @@ export async function createWorkspaceInvitation(
   const displayName = input.displayName?.trim() || null;
 
   await db.batch([
+    guard(db, seatsAvailable, workspaceId, email),
     db
       .prepare(
         `UPDATE workspace_invitations SET revoked_at = ?3
@@ -623,7 +638,8 @@ export async function createWorkspaceInvitation(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
       )
       .bind(id, workspaceId, email, displayName, input.role, tokenHash, invitedByUserId, expiresAt, now),
-  ]);
+    clearGuards(db),
+  ]).catch(handleSeatError);
 
   return {
     invitation: { id, email, displayName, role: input.role, expiresAt, createdAt: now },
@@ -672,6 +688,7 @@ export async function acceptWorkspaceInvitation(
     throw badRequest("Invitation link is invalid or has expired.");
   }
 
+  const writes = [guard(db, seatsAvailable, inv.workspace_id, inv.email)];
   let userRow = await db
     .prepare(`SELECT id, email, display_name, status, email_verified_at, has_password, created_at FROM users WHERE email = ?1 LIMIT 1`)
     .bind(inv.email)
@@ -686,6 +703,7 @@ export async function acceptWorkspaceInvitation(
     }>();
 
   if (userRow) {
+    if (userRow.status !== "ACTIVE") throw forbidden("Account is inactive.");
     if (opts.authenticatedUserId && opts.authenticatedUserId !== userRow.id) {
       throw forbidden("This invitation belongs to a different email address.");
     }
@@ -699,13 +717,12 @@ export async function acceptWorkspaceInvitation(
     const userId = newId();
     const { hash, salt } = await hashPassword(opts.password);
     const displayName = opts.displayName?.trim() || inv.display_name || inv.email.split("@")[0] || "Member";
-    await db
+    writes.push(db
       .prepare(
         `INSERT INTO users (id, email, display_name, password_hash, password_salt, has_password, email_verified_at, status, created_at, updated_at, last_login_at)
          VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, 'ACTIVE', ?6, ?6, ?6)`,
       )
-      .bind(userId, inv.email, displayName, hash, salt, now)
-      .run();
+      .bind(userId, inv.email, displayName, hash, salt, now));
     userRow = {
       id: userId,
       email: inv.email,
@@ -717,25 +734,25 @@ export async function acceptWorkspaceInvitation(
     };
   }
 
-  const consume = await db
-    .prepare(
-      `UPDATE workspace_invitations SET accepted_at = ?2
-        WHERE id = ?1 AND accepted_at IS NULL AND revoked_at IS NULL`,
-    )
-    .bind(inv.id, now)
-    .run();
-  if (Number(consume.meta.changes ?? 0) !== 1) {
-    throw badRequest("Invitation has already been used.");
+  writes.push(
+    db.prepare(`UPDATE workspace_invitations SET accepted_at = ?2
+      WHERE id = ?1 AND accepted_at IS NULL AND revoked_at IS NULL AND julianday(expires_at) > julianday('now')`)
+      .bind(inv.id, now),
+    guard(db, "changes() = 1"),
+    db.prepare(`INSERT INTO workspace_members (workspace_id, user_id, role, created_at)
+      VALUES (?1, ?2, ?3, ?4) ON CONFLICT(workspace_id, user_id) DO NOTHING`)
+      .bind(inv.workspace_id, userRow.id, inv.role, now),
+    clearGuards(db),
+  );
+  try {
+    await db.batch(writes);
+  } catch (err) {
+    if (guardFailed(err) && !await db.prepare(`SELECT 1 FROM workspace_invitations WHERE id = ?1
+      AND accepted_at IS NULL AND revoked_at IS NULL AND julianday(expires_at) > julianday('now')`).bind(inv.id).first()) {
+      throw badRequest("Invitation has expired or has already been used.");
+    }
+    handleSeatError(err);
   }
-
-  await db
-    .prepare(
-      `INSERT INTO workspace_members (workspace_id, user_id, role, created_at)
-       VALUES (?1, ?2, ?3, ?4)
-       ON CONFLICT(workspace_id, user_id) DO NOTHING`,
-    )
-    .bind(inv.workspace_id, userRow.id, inv.role, now)
-    .run();
 
   return {
     user: {
