@@ -112,6 +112,8 @@ export interface WorkspaceBillingSummary {
     domains: number;
     sendsToday: number;
     aiRequestsToday: number;
+    testEmailsToday: number;
+    testEmailsLimit: number;
     aliases?: {
       used: number;
       limit: number;

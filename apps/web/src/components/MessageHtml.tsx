@@ -74,6 +74,7 @@ html{margin:0;padding:0;overflow-x:hidden;}
 body{margin:0;padding:16px 18px;font:400 ${fontSize}px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;overflow-wrap:anywhere;word-break:break-word;overflow-x:hidden;-webkit-text-size-adjust:100%;}
 ${canvasCss}
 img{max-width:100%!important;height:auto!important;}
+img:not([src]){display:none!important;}
 table{max-width:100%!important;border-collapse:collapse;}
 table[width],td[width],th[width],div[style*="width"]{max-width:100%!important;}
 td,th{overflow-wrap:anywhere;word-break:break-word;}

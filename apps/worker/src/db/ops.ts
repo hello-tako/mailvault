@@ -346,6 +346,36 @@ export async function sweepExpiredAuthArtifacts(
   };
 }
 
+/** Five-minute ticks read only latency-sensitive queues. Hourly ticks reuse the full job snapshot. */
+export async function evaluateQueueGuardrail(env: Env, backlog?: BacklogSnapshot): Promise<boolean> {
+  const [ingest, delivery] = backlog
+    ? [backlog.queues.ingest, backlog.queues.delivery]
+    : await Promise.all([queueBacklog(env.MAIL_INGEST_QUEUE), queueBacklog(env.DELIVERY_METRICS)]);
+  const stalled = [ingest, delivery].some((q) => q && q.count > 0 && (q.oldestSeconds ?? 0) >= 900);
+  // Scheduled messages may be old by design. Only past-due sends count.
+  const stuckJobs = backlog && (backlog.stuckInboundStaging || backlog.stuckOutboundStaging ||
+    backlog.overdueScheduled >= 5 || backlog.pendingDeletions >= 25 || backlog.failedDeletions >= 3);
+  if (!stalled && !stuckJobs) return false;
+
+  const metaRows = [
+    { label: "Oldest ingest (s)", value: String(ingest?.oldestSeconds ?? "n/a") },
+    { label: "Oldest delivery event (s)", value: String(delivery?.oldestSeconds ?? "n/a") },
+  ];
+  if (backlog) metaRows.push(
+    { label: "Stuck staging jobs", value: String(backlog.stuckInboundStaging + backlog.stuckOutboundStaging) },
+    { label: "Overdue scheduled sends", value: String(backlog.overdueScheduled) },
+    { label: "Pending deletion jobs", value: String(backlog.pendingDeletions) },
+    { label: "Failed deletion jobs", value: String(backlog.failedDeletions) },
+    { label: "Unknown outbound sends", value: String(backlog.unknownOutbound) },
+  );
+  return sendOpsThresholdAlert(env, "queue-backlog", {
+    severity: backlog && backlog.failedDeletions >= 3 ? "danger" : "warning",
+    subject: "[MailVault] Queue or background job backlog detected",
+    summaryLines: ["One or more asynchronous background queues/jobs exceeded normal operational thresholds."],
+    metaRows,
+  });
+}
+
 /** Evaluate backlog, bounce-rate, and cost guardrails during the hourly cron (24h alert cooldown). */
 export async function evaluateOpsGuardrails(env: Env): Promise<{
   alertsTriggered: string[];
@@ -357,27 +387,7 @@ export async function evaluateOpsGuardrails(env: Env): Promise<{
     getStorageAndCostSnapshot(env, env.DB),
   ]);
 
-  // Deliberately delayed scheduler jobs can be old. Only alert on past-due scheduled sends.
-  const { ingest, delivery } = backlog.queues;
-  const stalled = [ingest, delivery].some(q => q && q.count > 0 && (q.oldestSeconds ?? 0) >= 900);
-  if (stalled || backlog.stuckInboundStaging || backlog.stuckOutboundStaging ||
-      backlog.overdueScheduled >= 5 || backlog.pendingDeletions >= 25 || backlog.failedDeletions >= 3) {
-    const sent = await sendOpsThresholdAlert(env, "queue-backlog", {
-      severity: backlog.failedDeletions >= 3 ? "danger" : "warning",
-      subject: "[MailVault] Queue or background job backlog detected",
-      summaryLines: ["One or more asynchronous background queues/jobs exceeded normal operational thresholds."],
-      metaRows: [
-        { label: "Oldest ingest (s)", value: String(ingest?.oldestSeconds ?? "n/a") },
-        { label: "Oldest delivery event (s)", value: String(delivery?.oldestSeconds ?? "n/a") },
-        { label: "Stuck staging jobs", value: String(backlog.stuckInboundStaging + backlog.stuckOutboundStaging) },
-        { label: "Overdue scheduled sends", value: String(backlog.overdueScheduled) },
-        { label: "Pending deletion jobs", value: String(backlog.pendingDeletions) },
-        { label: "Failed deletion jobs", value: String(backlog.failedDeletions) },
-        { label: "Unknown outbound sends", value: String(backlog.unknownOutbound) },
-      ],
-    });
-    if (sent) alertsTriggered.push("queue-backlog");
-  }
+  if (await evaluateQueueGuardrail(env, backlog)) alertsTriggered.push("queue-backlog");
 
   const settled24h = delivery24h.delivered + delivery24h.bounced + delivery24h.complained + delivery24h.rejected + delivery24h.failed;
   if (settled24h >= 10 && (delivery24h.bounceRatePct >= 5 || delivery24h.complaintRatePct >= 0.5)) {

@@ -165,7 +165,7 @@ Chưa có tên người trực hoặc người duyệt được xác nhận. Tr�
 | --- | --- | --- |
 | `billing-review` | Phụ trách thanh toán | `REVIEW` ngay lần quét kế tiếp hoặc sự kiện chờ quá 15 phút. So mã sự kiện, hóa đơn, thuê bao, sản phẩm, tiền tệ, giá, thuế, giảm giá, thực thu và hoàn tiền với Dodo đúng môi trường |
 | `send-unknown` | Trực vận hành mail | Lệnh BYOC chưa xác nhận hoặc thư chủ hệ thống `UNKNOWN` quá 15 phút. Kiểm tra Sent, mã lệnh, biên nhận và kết quả từng người nhận. Không tự gửi lại |
-| `queue-backlog` | Trực hạ tầng | Mỗi giờ kiểm tra hàng đợi nhận và sự kiện giao, cảnh báo nếu thư cũ nhất từ 15 phút, có tác vụ lưu bị kẹt, từ 5 thư hẹn giờ quá hạn, 25 tác vụ xóa chờ hoặc 3 tác vụ xóa lỗi |
+| `queue-backlog` | Trực hạ tầng | Mỗi 5 phút kiểm tra hàng đợi nhận và sự kiện giao. Cảnh báo nếu thư cũ nhất chờ từ 15 phút. Mỗi giờ kiểm tra thêm tác vụ lưu bị kẹt, từ 5 thư hẹn giờ quá hạn, 25 tác vụ xóa chờ hoặc 3 tác vụ xóa lỗi |
 | Lỗi sau phát hành | Người duyệt cùng trực hạ tầng | Dừng nâng cấp, đối chiếu mã băm bản đã phát hành và phiên bản trước trên từng workspace. Lưu kết quả quay lui và kiểm tra lại nhận, gửi, quyền |
 
 Ba loại cảnh báo trên có khoảng nghỉ riêng 24 giờ sau khi chuyển thành công. Thử cả webhook dự phòng với `OPS_ALERT_WEBHOOK_URL` và đường email đến người trực ở môi trường thử. Dùng `GET /api/ops/status` xem `alertStreaks`, `backlog.queues` và `delivery`. Giá trị `null` là thiếu số liệu. Kiểm tra trực tiếp Cloudflare Queues và DLQ nếu chưa đọc được. Số thư chờ theo lịch bao gồm thư chưa đến hạn.

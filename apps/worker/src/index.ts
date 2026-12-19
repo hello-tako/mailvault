@@ -30,7 +30,7 @@ import { drainDeletionJobs } from "./db/deletions";
 import { purgeExpiredTrash } from "./db/messages";
 import { wakeDueSnoozedMessages } from "./db/snooze";
 import { sweepExpiredStagedAttachments } from "./db/staged-attachments";
-import { evaluateOpsGuardrails, sweepExpiredAuthArtifacts } from "./db/ops";
+import { evaluateOpsGuardrails, evaluateQueueGuardrail, sweepExpiredAuthArtifacts } from "./db/ops";
 import { resolveAutoTriageAiConfig } from "./db/ai";
 import { analyzeAndPersistMessageDecision } from "./ai/triage";
 import { handleInvitationPreviewRequest } from "./routes/saas";
@@ -287,6 +287,11 @@ export default {
       : 0;
     const isHourlyTick = controller.cron === "7 * * * *" || scheduledMinute < 5 || !controller.scheduledTime;
     if (!isHourlyTick) {
+      try {
+        if (await evaluateQueueGuardrail(env)) log.warn("queue_guardrail_triggered", {});
+      } catch (err) {
+        log.warn("queue_guardrail_failed", { error: err instanceof Error ? err.message : "error" });
+      }
       return;
     }
 

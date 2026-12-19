@@ -291,7 +291,8 @@ test("phone: a folded magic link, a tracking wrapper and an ASCII table all read
 
   // Plain text: paragraphs flow, and the indented summary keeps its columns in a box that
   // scrolls by itself instead of widening the page.
-  await page.getByRole("button", { name: "Show plain text" }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Show plain text", exact: true }).click();
   await expect(page.locator("pre.text-plain").first()).toContainText(
     "  device     Chrome 129 on macOS 15.6",
   );

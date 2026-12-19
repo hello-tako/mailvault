@@ -54,7 +54,12 @@ import { sendByocWelcomeTestEmail } from "./auth-mail";
 import { byocNodeKeyAad, byocTokenAad, getValidByocToken } from "./cf-oauth";
 import { decryptSecret, encryptSecret, maskSecretHint } from "./crypto";
 import { checkOperation } from "./guards";
-import { getEffectiveWorkspaceEntitlements, releaseWorkspaceDomainReservation, reserveWorkspaceDomain } from "./entitlements";
+import {
+  getEffectiveWorkspaceEntitlements,
+  releaseWorkspaceDomainReservation,
+  reserveWorkspaceDomain,
+  SELF_HOSTED_OPERATOR_ENTITLEMENTS,
+} from "./entitlements";
 import { SOVEREIGN_WORKER_VERSION, deployWorkerBundleToCustomer } from "./fleet";
 
 const CF_API_BASE = "https://api.cloudflare.com/client/v4";
@@ -2584,6 +2589,30 @@ async function markDeploymentFailed(
     .catch(() => null);
 }
 
+// Claim the workspace before saving credentials. A second tab must resume by
+// explicit deployment ID, never join a different zone's deployment by accident.
+async function reserveDeployment(db: D1Database, workspaceId: string, accountId?: string, zoneId?: string) {
+  const id = newId();
+  const now = nowIso();
+  const stale = new Date(Date.now() - DEPLOYMENT_LOCK_WINDOW_MS).toISOString();
+  const [, inserted] = await db.batch([
+    db.prepare(`UPDATE byoc_deployments
+      SET status='FAILED', error_message='Previous deployment timed out.', updated_at=?2, finished_at=?2
+      WHERE workspace_id=?1 AND status='RUNNING' AND COALESCE(updated_at, started_at) <= ?3`)
+      .bind(workspaceId, now, stale),
+    db.prepare(`INSERT INTO byoc_deployments
+        (id, workspace_id, cf_account_id, target_zone_id, status, started_at, updated_at)
+      SELECT ?1, ?2, ?3, ?4, 'RUNNING', ?5, ?5 WHERE NOT EXISTS (
+        SELECT 1 FROM byoc_deployments WHERE workspace_id=?2 AND status='RUNNING'
+      ) RETURNING id`)
+      .bind(id, workspaceId, accountId ?? "pending", zoneId ?? null, now),
+  ]);
+  if (!inserted?.results.length) {
+    throw badRequest("A deployment is already running for this workspace. Resume it from setup.");
+  }
+  return id;
+}
+
 // --- Direct Stack Provisioning ---
 
 export interface ByocDeploymentReport {
@@ -2610,17 +2639,7 @@ export async function provisionCustomerByocStack(
     throw badRequest("Cloudflare Zone ID must be a 32-character hexadecimal string.");
   }
 
-  const deploymentId = newId();
-  const startedAt = nowIso();
-  await env.DB.prepare(
-    `INSERT INTO byoc_deployments
-       (id, workspace_id, cf_account_id, target_zone_id, status, current_step, total_steps,
-        steps_json, resources_json, started_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, 'RUNNING', NULL, 0, '[]', '{}', ?5, ?5)`,
-  )
-    .bind(deploymentId, workspaceId, accountId, input.zoneId ?? null, startedAt)
-    .run();
-
+  const deploymentId = await reserveDeployment(env.DB, workspaceId, accountId, input.zoneId);
   const steps: ByocProvisionStep[] = [];
   const resources: Record<string, unknown> = { accountId };
   let targetDomain: string | null = null;
@@ -2804,7 +2823,7 @@ export async function provisionCustomerByocStack(
         : "SUCCEEDED";
     const finishedAt = nowIso();
 
-    await env.DB.prepare(
+    const saved = await env.DB.prepare(
       `UPDATE byoc_deployments
           SET target_domain = ?2,
               status = ?3,
@@ -2813,7 +2832,7 @@ export async function provisionCustomerByocStack(
               resources_json = ?6,
               updated_at = ?7,
               finished_at = ?7
-        WHERE id = ?1`,
+        WHERE id = ?1 AND status='RUNNING' RETURNING id`,
     )
       .bind(
         deploymentId,
@@ -2824,7 +2843,8 @@ export async function provisionCustomerByocStack(
         JSON.stringify(resources),
         finishedAt,
       )
-      .run();
+      .first();
+    if (!saved) throw badRequest("Deployment is no longer active.");
     finalized = true;
 
     return { deploymentId, accountId, status, steps, resources };
@@ -2880,11 +2900,11 @@ interface ByocDeploymentConfig {
   attachCustomDomain: boolean;
   allowTakeover: boolean;
   allowCustomDomainTakeover: boolean;
-  sendTestEmail: boolean;
+  // Legacy sendTestEmail defaulted to true, so only a newly approved address proves consent.
+  welcomeRecipient: string | null;
   enableSending: boolean;
   rotateAccessKey: boolean;
   isDataPlaneOwner: boolean;
-  actorEmailVerified: boolean;
 }
 
 function resolveCustomHostname(domainName: string, customHostname?: string | null): string {
@@ -3210,19 +3230,20 @@ export async function runByocDeploymentStep(
     storageMode: parsedCfg.storageMode === "EPHEMERAL" ? "EPHEMERAL" : "MANAGED",
     workerName: parsedCfg.workerName || "mail-vault",
     attachCustomDomain: parsedCfg.attachCustomDomain !== false,
-    allowTakeover: opts.allowTakeover ?? Boolean(parsedCfg.allowTakeover),
-    allowCustomDomainTakeover:
-      opts.allowCustomDomainTakeover ?? Boolean(parsedCfg.allowCustomDomainTakeover),
-    sendTestEmail: parsedCfg.sendTestEmail !== false,
+    allowTakeover: parsedCfg.allowTakeover === true,
+    allowCustomDomainTakeover: parsedCfg.allowCustomDomainTakeover === true,
+    welcomeRecipient: parsedCfg.welcomeRecipient ?? null,
     enableSending: parsedCfg.enableSending !== false,
     rotateAccessKey: Boolean(parsedCfg.rotateAccessKey),
     isDataPlaneOwner: Boolean(parsedCfg.isDataPlaneOwner),
-    actorEmailVerified: parsedCfg.actorEmailVerified !== false,
   };
-  const steps: ByocProvisionStep[] =
-    view.steps.length > 0
-      ? view.steps
-      : createInitialExpressSteps(row.target_domain, config.customHostname);
+  const { steps } = view;
+  if (!row.config_json || steps.length !== EXPRESS_STEP_DEFS.length || steps.some(s => s.status === "running")) {
+    throw new AppError(409, "DEPLOYMENT_BUSY", "A deployment step is already running or not ready.");
+  }
+  if (row.status === "FAILED" && !opts.retryStepId) {
+    throw badRequest("Retry a failed step explicitly or start a new deployment.");
+  }
   const resources: Record<string, unknown> = { ...view.resources };
 
   let targetIdx = -1;
@@ -3265,28 +3286,58 @@ export async function runByocDeploymentStep(
 
   const targetStep = steps[targetIdx]!;
   const stepId = targetStep.id as ExpressStepId;
+
+  // Only explicit, matching retry approvals apply. Never copy them into config_json.
+  const retryField = targetStep.remediation?.action === "retry_with_takeover"
+    ? targetStep.remediation.takeoverField : undefined;
+  const allowTakeover = stepId === "routing" && (opts.retryStepId
+    ? targetStep.errorCode === "MX_CONFLICT" && retryField === "allowTakeover" && opts.allowTakeover === true
+    : config.allowTakeover);
+  const allowCustomDomainTakeover = stepId === "domain" && (opts.retryStepId
+    ? targetStep.errorCode === "CLOUDFLARE_API" && retryField === "allowCustomDomainTakeover" && opts.allowCustomDomainTakeover === true
+    : config.allowCustomDomainTakeover);
+
   if (config.enforceDomainLimit && config.zoneId && stepId !== "inspect") {
     await reserveWorkspaceDomain(env, workspaceId, config.zoneId, null);
   } else {
     await checkOperation(env.DB, workspaceId, "dns");
   }
   targetStep.status = "running";
+  // Consume before touching DNS. Drop stale legacy flags before unblocking downstream steps.
+  config.allowTakeover &&= steps.some((s) => s.id === "routing" && s.status === "pending");
+  config.allowCustomDomainTakeover &&= steps.some((s) => s.id === "domain" && s.status === "pending");
   targetStep.detail = "";
   delete targetStep.errorCode;
   delete targetStep.remediation;
   const touchStart = nowIso();
 
-  await env.DB.prepare(
+  const claimed = await env.DB.prepare(
     `UPDATE byoc_deployments
         SET status = 'RUNNING',
             current_step = ?2,
             steps_json = ?3,
             config_json = ?4,
             updated_at = ?5
-      WHERE id = ?1`,
+      WHERE id = ?1 AND steps_json IS ?6 AND config_json IS ?7 AND status = ?8 AND updated_at IS ?9
+        AND NOT EXISTS (SELECT 1 FROM byoc_deployments
+          WHERE workspace_id = ?10 AND id <> ?1 AND (status = 'RUNNING' OR started_at > ?11))
+      RETURNING id`,
   )
-    .bind(deploymentId, stepId, JSON.stringify(steps), JSON.stringify(config), touchStart)
-    .run();
+    .bind(
+      deploymentId,
+      stepId,
+      JSON.stringify(steps),
+      JSON.stringify(config),
+      touchStart,
+      row.steps_json,
+      row.config_json,
+      row.status,
+      row.updated_at,
+      workspaceId,
+      row.started_at,
+    )
+    .first();
+  if (!claimed) throw new AppError(409, "DEPLOYMENT_CHANGED", "Refresh the deployment before retrying.");
 
   let oneTimeAccessKey: string | null = null;
   let errorMessage: string | null = row.error_message ?? null;
@@ -3647,7 +3698,7 @@ export async function runByocDeploymentStep(
           }
         }
 
-        if (conflicts.length > 0 && !alreadyAttachedToUs && !config.allowCustomDomainTakeover) {
+        if (conflicts.length > 0 && !alreadyAttachedToUs && !allowCustomDomainTakeover) {
           resources.customDomainConflicts = conflicts;
           targetStep.status = "blocked";
           const summary = conflicts.map((c) => `${c.type} ${c.content}`).join(", ");
@@ -3661,7 +3712,7 @@ export async function runByocDeploymentStep(
             label: `Replace conflicting DNS on ${customHostname}`,
           };
         } else {
-          if (conflicts.length > 0 && !alreadyAttachedToUs && config.allowCustomDomainTakeover) {
+          if (conflicts.length > 0 && !alreadyAttachedToUs && allowCustomDomainTakeover) {
             await recordByocEvent(env.DB, {
               workspaceId,
               deploymentId,
@@ -3692,7 +3743,10 @@ export async function runByocDeploymentStep(
             const tlsStatus = await probeCustomDomainTls(customHostname, fetchImpl);
             resources.customDomain = customHostname;
             resources.tlsStatus = tlsStatus;
-            delete resources.customDomainConflicts;
+            // `resources_json` is merged with json_patch below so a missing key does not
+            // remove a stale conflict list from an earlier blocked attempt. A null patch
+            // explicitly deletes that key while preserving concurrent welcome-email claims.
+            resources.customDomainConflicts = null;
             const now = nowIso();
             await env.DB.prepare(
               `UPDATE byoc_connections SET custom_domain = COALESCE(custom_domain, ?2), updated_at = ?3 WHERE workspace_id = ?1`,
@@ -3765,7 +3819,7 @@ export async function runByocDeploymentStep(
           zoneStatus: config.zoneStatus ?? "active",
           zoneType: config.zoneType ?? "full",
           workerName: config.workerName,
-          allowTakeover: config.allowTakeover,
+          allowTakeover,
           hostDomainId: hostDomain?.id ?? null,
         });
         if (receiving.backedUpMxCount !== undefined) {
@@ -3792,8 +3846,15 @@ export async function runByocDeploymentStep(
           }
           const d1DatabaseId = typeof resources.d1DatabaseId === "string" ? resources.d1DatabaseId : null;
           if (d1DatabaseId) {
-            const { entitlements } = await getEffectiveWorkspaceEntitlements(env, workspaceId);
-            await seedCustomerD1Alias(token, config.accountId, d1DatabaseId, primaryAlias, entitlements.aliasesLimit, fetchImpl);
+            const resolved = await getEffectiveWorkspaceEntitlements(env, workspaceId);
+            // Provisioning has no Actor object, but this flag was authenticated by the route.
+            // Preserve the operator exemption for self-hosted workspaces instead of seeding a
+            // five-alias FREE quota into an operator-owned customer database.
+            const aliasLimit =
+              config.isDataPlaneOwner && resolved.mode === "SELF_HOSTED"
+                ? SELF_HOSTED_OPERATOR_ENTITLEMENTS.aliasesLimit
+                : resolved.entitlements.aliasesLimit;
+            await seedCustomerD1Alias(token, config.accountId, d1DatabaseId, primaryAlias, aliasLimit, fetchImpl);
           }
           resources.primaryAlias = primaryAlias;
           await env.DB.prepare(
@@ -3953,38 +4014,51 @@ export async function runByocDeploymentStep(
   const nextPending = steps.find((s) => s.status === "pending");
   const done = !nextPending || Boolean(fatalError);
 
-  if (done && !fatalError && config.sendTestEmail && config.actorEmailVerified && !resources.welcomeEmailAttempted) {
-    const routingStep = steps.find((s) => s.id === "routing");
-    const routingSucceeded = routingStep?.status === "created" || routingStep?.status === "existing";
-    const resolvedDomain =
-      (typeof resources.domain === "string" ? resources.domain : null) ?? config.domainName;
-    const resolvedAlias =
-      (typeof resources.primaryAlias === "string" ? resources.primaryAlias : null) ??
-      (resolvedDomain ? `${config.primaryLocal}@${resolvedDomain}` : null);
-    const customDomain = typeof resources.customDomain === "string" ? resources.customDomain : null;
-    const workersDevUrl = typeof resources.workersDevUrl === "string" ? resources.workersDevUrl : null;
-    const mailboxUrl = customDomain ? `https://${customDomain}` : workersDevUrl ?? null;
-
-    if (routingSucceeded && resolvedAlias && resolvedDomain && config.zoneStatus === "active") {
-      resources.welcomeEmailAttempted = true;
-      const testSent = await sendByocWelcomeTestEmail(env, {
-        to: resolvedAlias,
-        domainName: resolvedDomain,
-        mailboxUrl,
-        lang: config.lang,
-      }).catch(() => false);
-      resources.welcomeEmailSent = testSent;
-    }
-  }
   const finalStatus: ByocDeploymentView["status"] = fatalError
     ? "FAILED"
     : done
       ? computeFinalDeploymentStatus(steps)
       : "RUNNING";
+
+  if (finalStatus === "SUCCEEDED" && config.welcomeRecipient && !resources.welcomeEmailAttempted) {
+    const routingStep = steps.find((s) => s.id === "routing");
+    const routingSucceeded = routingStep?.status === "created" || routingStep?.status === "existing";
+    const resolvedDomain =
+      (typeof resources.domain === "string" ? resources.domain : null) ?? config.domainName;
+    const resolvedAlias = resources.primaryAlias;
+    const customDomain = typeof resources.customDomain === "string" ? resources.customDomain : null;
+    const workersDevUrl = typeof resources.workersDevUrl === "string" ? resources.workersDevUrl : null;
+    const mailboxUrl = customDomain ? `https://${customDomain}` : workersDevUrl ?? null;
+
+    if (routingSucceeded && resolvedAlias === config.welcomeRecipient && resolvedDomain && config.zoneStatus === "active") {
+      // Claim before the external side effect. A retry or a concurrent final-step request
+      // must observe the durable marker even if the process dies after dispatch.
+      const claim = await env.DB.prepare(
+        `UPDATE byoc_deployments
+            SET resources_json = json_set(COALESCE(resources_json, '{}'), '$.welcomeEmailAttempted', 1),
+                updated_at = ?2
+          WHERE id = ?1 AND status = 'RUNNING' AND current_step = ?3
+            AND COALESCE(json_extract(resources_json, '$.welcomeEmailAttempted'), 0) <> 1
+          RETURNING id`,
+      )
+        .bind(deploymentId, nowIso(), stepId)
+        .first<{ id: string }>();
+      if (claim) {
+        resources.welcomeEmailAttempted = true;
+        const testSent = await sendByocWelcomeTestEmail(env, {
+          to: resolvedAlias,
+          domainName: resolvedDomain,
+          mailboxUrl,
+          lang: config.lang,
+        }).catch(() => false);
+        resources.welcomeEmailSent = testSent;
+      }
+    }
+  }
   const now = nowIso();
   const effectiveAccountId = config.accountId ?? row.cf_account_id;
 
-  await env.DB.prepare(
+  const saved = await env.DB.prepare(
     `UPDATE byoc_deployments
         SET cf_account_id = ?2,
             target_zone_id = COALESCE(?3, target_zone_id),
@@ -3993,12 +4067,12 @@ export async function runByocDeploymentStep(
             current_step = ?6,
             total_steps = ?7,
             steps_json = ?8,
-            resources_json = ?9,
+            resources_json = json_patch(COALESCE(resources_json, '{}'), ?9),
             config_json = ?10,
             error_message = ?11,
             updated_at = ?12,
             finished_at = CASE WHEN ?13 = 1 THEN ?12 ELSE NULL END
-      WHERE id = ?1`,
+      WHERE id = ?1 AND status = 'RUNNING' AND current_step = ?14 RETURNING id`,
   )
     .bind(
       deploymentId,
@@ -4014,8 +4088,10 @@ export async function runByocDeploymentStep(
       errorMessage ? errorMessage.slice(0, 500) : null,
       now,
       done ? 1 : 0,
+      stepId,
     )
-    .run();
+    .first();
+  if (!saved) throw new AppError(409, "DEPLOYMENT_CHANGED", "Deployment is no longer active.");
 
   if (fatalError) {
     throw fatalError;
@@ -4056,190 +4132,147 @@ export async function expressSetupCustomerByoc(
   const startedAtMs = Date.now();
   const now = nowIso();
 
-  // Concurrency guard: reject/return concurrent RUNNING deployment updated within the last 2 minutes.
-  const running = await env.DB.prepare(
-    `SELECT id, cf_account_id, target_zone_id, target_domain, status, current_step, total_steps,
-            steps_json, resources_json, config_json, error_message, started_at, updated_at, finished_at
-       FROM byoc_deployments
-      WHERE workspace_id = ?1 AND status = 'RUNNING'
-      ORDER BY started_at DESC LIMIT 1`,
-  )
-    .bind(workspaceId)
-    .first<ByocDeploymentRow>();
-
-  if (running) {
-    const lastTouchMs = Date.parse(running.updated_at ?? running.started_at);
-    const isFresh = Number.isFinite(lastTouchMs) && Date.now() - lastTouchMs < DEPLOYMENT_LOCK_WINDOW_MS;
-    if (isFresh) {
-      if (input.resumable && Number(running.total_steps ?? 0) === EXPRESS_STEP_DEFS.length) {
-        const view = mapDeploymentRowToView(running);
-        const cfg = parseJsonSafe<Partial<ByocDeploymentConfig>>(running.config_json, {});
-        return buildExpressResultFromView(view, {
-          accountId: cfg.accountId ?? running.cf_account_id,
-          zoneId: cfg.zoneId ?? running.target_zone_id ?? null,
-          domainName: cfg.domainName ?? running.target_domain ?? null,
-          zoneStatus: cfg.zoneStatus ?? null,
-          zoneType: cfg.zoneType ?? "full",
-          primaryLocal: cfg.primaryLocal || "hello",
-          customHostname: cfg.customHostname ?? null,
-          lang: cfg.lang,
-          enforceDomainLimit: Boolean(cfg.enforceDomainLimit),
-          storageMode: cfg.storageMode === "EPHEMERAL" ? "EPHEMERAL" : "MANAGED",
-          workerName: cfg.workerName || "mail-vault",
-          attachCustomDomain: cfg.attachCustomDomain !== false,
-          allowTakeover: Boolean(cfg.allowTakeover),
-          allowCustomDomainTakeover: Boolean(cfg.allowCustomDomainTakeover),
-          sendTestEmail: cfg.sendTestEmail !== false,
-          enableSending: cfg.enableSending !== false,
-          rotateAccessKey: Boolean(cfg.rotateAccessKey),
-          isDataPlaneOwner: Boolean(cfg.isDataPlaneOwner),
-          actorEmailVerified: cfg.actorEmailVerified !== false,
-        });
-      }
-      throw badRequest("A deployment is already running for this workspace.");
-    }
-    await markDeploymentFailed(env.DB, running.id, new Error("Previous deployment timed out."));
-  }
-
-  const rawToken = input.apiToken?.trim() ?? "";
-  let existingSummary = await getByocConnectionSummary(env.DB, workspaceId);
-  let preInspected: ByocDeploymentConfig["preInspected"] = null;
-
-  if (input.resumable && rawToken) {
-    // Store encrypted token (MANAGED) or account/zone metadata only (EPHEMERAL) before returning
-    // because config_json must never contain a raw API token.
-    const connected = await connectCustomerCloudflare(
-      env,
-      workspaceId,
-      {
-        apiToken: rawToken,
-        accountId: input.accountId?.trim() || undefined,
-        storageMode: input.storageMode,
-        isDataPlaneOwner: input.isDataPlaneOwner,
-      },
-      fetchImpl,
-    );
-    if (connected.saved === false && (connected.missingRequired?.length ?? 0) > 0) {
-      throw badRequest(
-        `Cloudflare API token is missing required permissions: ${connected.missingRequired!.join(", ")}.`,
-        { missingRequired: connected.missingRequired },
-      );
-    }
-    existingSummary = connected;
-    if (connected.cfAccountId) {
-      preInspected = {
-        accountId: connected.cfAccountId,
-        accountName: connected.cfAccountName,
-        zones: connected.zones,
-        missingRequired: connected.missingRequired ?? [],
-      };
-    }
-  } else if (!rawToken) {
-    if (!existingSummary.connected) {
-      throw badRequest("Paste your Cloudflare API token to launch the 60-second automatic setup.");
-    }
-    const storedToken = await getValidByocToken(env, workspaceId, fetchImpl);
-    if (!storedToken) {
-      throw badRequest(
-        "Re-enter your Cloudflare API token because this connection runs in zero-retention mode.",
-      );
-    }
-  }
-
-  const chosenZone =
-    (input.zoneId
-      ? existingSummary.zones.find((z) => z.id === input.zoneId)
-      : existingSummary.zones.find((z) => z.status === "active") ?? existingSummary.zones[0]) ?? null;
-
-  if (input.enforceDomainLimit && chosenZone) {
-    await reserveWorkspaceDomain(env, workspaceId, chosenZone.id, null);
-  }
-
-  const customHostnameInput = input.customHostname?.trim()
-    ? chosenZone?.name
-      ? resolveCustomHostname(chosenZone.name, input.customHostname)
-      : input.customHostname.trim().toLowerCase().replace(/\.+$/, "")
-    : null;
-  const workerName = input.workerName?.trim() || "mail-vault";
-  const localPart =
-    (input.primaryLocal ?? "hello").toLowerCase().replace(/[^a-z0-9._-]/g, "") || "hello";
-  const storageMode: ByocStorageMode =
-    input.storageMode === "EPHEMERAL" ? "EPHEMERAL" : "MANAGED";
-  const initialAccountId =
-    input.accountId?.trim() || existingSummary.cfAccountId || null;
-
-  const config: ByocDeploymentConfig = {
-    accountId: initialAccountId,
-    zoneId: chosenZone?.id ?? input.zoneId ?? null,
-    domainName: chosenZone?.name ?? null,
-    zoneStatus: chosenZone?.status ?? null,
-    zoneType: chosenZone?.type ?? "full",
-    primaryLocal: localPart,
-    customHostname: customHostnameInput,
-    lang: input.lang,
-    enforceDomainLimit: Boolean(input.enforceDomainLimit),
-    preInspected,
-    storageMode,
-    workerName,
-    attachCustomDomain: input.attachCustomDomain !== false,
-    allowTakeover: Boolean(input.allowTakeover),
-    allowCustomDomainTakeover: Boolean(input.allowCustomDomainTakeover),
-    sendTestEmail: input.sendTestEmail !== false,
-    enableSending: input.enableSending !== false,
-    rotateAccessKey: Boolean(input.rotateAccessKey),
-    isDataPlaneOwner: Boolean(input.isDataPlaneOwner),
-    actorEmailVerified: input.actorEmailVerified !== false,
-  };
-
-  const initialSteps = createInitialExpressSteps(config.domainName, config.customHostname);
-  const initialResources: Record<string, unknown> = {
-    ...(initialAccountId ? { accountId: initialAccountId } : {}),
-    ...(config.zoneId ? { zoneId: config.zoneId } : {}),
-    ...(config.domainName ? { domain: config.domainName } : {}),
-  };
-  const deploymentId = newId();
-
-  await env.DB.prepare(
-    `INSERT INTO byoc_deployments
-       (id, workspace_id, cf_account_id, target_zone_id, target_domain, status,
-        current_step, total_steps, steps_json, resources_json, config_json, started_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, 'RUNNING', 'inspect', ?6, ?7, ?8, ?9, ?10, ?10)`,
-  )
-    .bind(
-      deploymentId,
-      workspaceId,
-      initialAccountId ?? "pending",
-      config.zoneId,
-      config.domainName,
-      EXPRESS_STEP_DEFS.length,
-      JSON.stringify(initialSteps),
-      JSON.stringify(initialResources),
-      JSON.stringify(config),
-      now,
-    )
-    .run();
-
-  if (input.resumable) {
-    const view: ByocDeploymentView = {
-      id: deploymentId,
-      cfAccountId: initialAccountId ?? "pending",
-      status: "RUNNING",
-      currentStep: "inspect",
-      totalSteps: EXPRESS_STEP_DEFS.length,
-      steps: initialSteps,
-      resources: initialResources,
-      createdAt: now,
-      updatedAt: now,
-      completedAt: null,
-    };
-    return buildExpressResultFromView(view, config, { durationMs: Date.now() - startedAtMs });
-  }
-
-  let finalized = false;
-  let capturedOneTimeKey: string | null = null;
-  let lastView: ByocDeploymentView | null = null;
-
+  const deploymentId = await reserveDeployment(env.DB, workspaceId, input.accountId, input.zoneId);
   try {
+    const rawToken = input.apiToken?.trim() ?? "";
+    let existingSummary = await getByocConnectionSummary(env.DB, workspaceId);
+    let preInspected: ByocDeploymentConfig["preInspected"] = null;
+
+    if (input.resumable && rawToken) {
+      // Store encrypted token (MANAGED) or account/zone metadata only (EPHEMERAL) before returning
+      // because config_json must never contain a raw API token.
+      const connected = await connectCustomerCloudflare(
+        env,
+        workspaceId,
+        {
+          apiToken: rawToken,
+          accountId: input.accountId?.trim() || undefined,
+          storageMode: input.storageMode,
+          isDataPlaneOwner: input.isDataPlaneOwner,
+        },
+        fetchImpl,
+      );
+      if (connected.saved === false && (connected.missingRequired?.length ?? 0) > 0) {
+        throw badRequest(
+          `Cloudflare API token is missing required permissions: ${connected.missingRequired!.join(", ")}.`,
+          { missingRequired: connected.missingRequired },
+        );
+      }
+      existingSummary = connected;
+      if (connected.cfAccountId) {
+        preInspected = {
+          accountId: connected.cfAccountId,
+          accountName: connected.cfAccountName,
+          zones: connected.zones,
+          missingRequired: connected.missingRequired ?? [],
+        };
+      }
+    } else if (!rawToken) {
+      if (!existingSummary.connected) {
+        throw badRequest("Paste your Cloudflare API token to launch the 60-second automatic setup.");
+      }
+      const storedToken = await getValidByocToken(env, workspaceId, fetchImpl);
+      if (!storedToken) {
+        throw badRequest(
+          "Re-enter your Cloudflare API token because this connection runs in zero-retention mode.",
+        );
+      }
+    }
+
+    const chosenZone =
+      (input.zoneId
+        ? existingSummary.zones.find((z) => z.id === input.zoneId)
+        : existingSummary.zones.find((z) => z.status === "active") ?? existingSummary.zones[0]) ?? null;
+
+    if (input.enforceDomainLimit && chosenZone) {
+      await reserveWorkspaceDomain(env, workspaceId, chosenZone.id, null);
+    }
+
+    const customHostnameInput = input.customHostname?.trim()
+      ? chosenZone?.name
+        ? resolveCustomHostname(chosenZone.name, input.customHostname)
+        : input.customHostname.trim().toLowerCase().replace(/\.+$/, "")
+      : null;
+    const workerName = input.workerName?.trim() || "mail-vault";
+    const localPart =
+      (input.primaryLocal ?? "hello").toLowerCase().replace(/[^a-z0-9._-]/g, "") || "hello";
+    const storageMode: ByocStorageMode =
+      input.storageMode === "EPHEMERAL" ? "EPHEMERAL" : "MANAGED";
+    const initialAccountId =
+      input.accountId?.trim() || existingSummary.cfAccountId || null;
+
+    const config: ByocDeploymentConfig = {
+      accountId: initialAccountId,
+      zoneId: chosenZone?.id ?? input.zoneId ?? null,
+      domainName: chosenZone?.name ?? null,
+      zoneStatus: chosenZone?.status ?? null,
+      zoneType: chosenZone?.type ?? "full",
+      primaryLocal: localPart,
+      customHostname: customHostnameInput,
+      lang: input.lang,
+      enforceDomainLimit: Boolean(input.enforceDomainLimit),
+      preInspected,
+      storageMode,
+      workerName,
+      attachCustomDomain: input.attachCustomDomain !== false,
+      allowTakeover: Boolean(input.allowTakeover),
+      allowCustomDomainTakeover: Boolean(input.allowCustomDomainTakeover),
+      welcomeRecipient:
+        input.sendTestEmail === true &&
+        input.actorEmailVerified === true &&
+        chosenZone?.status === "active"
+        ? `${localPart}@${normalizeHost(chosenZone.name)}`
+        : null,
+      enableSending: input.enableSending !== false,
+      rotateAccessKey: Boolean(input.rotateAccessKey),
+      isDataPlaneOwner: Boolean(input.isDataPlaneOwner),
+    };
+
+    const initialSteps = createInitialExpressSteps(config.domainName, config.customHostname);
+    const initialResources: Record<string, unknown> = {
+      ...(initialAccountId ? { accountId: initialAccountId } : {}),
+      ...(config.zoneId ? { zoneId: config.zoneId } : {}),
+      ...(config.domainName ? { domain: config.domainName } : {}),
+    };
+
+    const prepared = await env.DB.prepare(
+      `UPDATE byoc_deployments SET cf_account_id=?2, target_zone_id=?3, target_domain=?4,
+          current_step='inspect', total_steps=?5, steps_json=?6, resources_json=?7, config_json=?8, updated_at=?9
+       WHERE id=?1 AND status='RUNNING' RETURNING id`,
+    )
+      .bind(
+        deploymentId,
+        initialAccountId ?? "pending",
+        config.zoneId,
+        config.domainName,
+        EXPRESS_STEP_DEFS.length,
+        JSON.stringify(initialSteps),
+        JSON.stringify(initialResources),
+        JSON.stringify(config),
+        nowIso(),
+      )
+      .first();
+    if (!prepared) throw badRequest("Deployment is no longer active.");
+
+    if (input.resumable) {
+      const view: ByocDeploymentView = {
+        id: deploymentId,
+        cfAccountId: initialAccountId ?? "pending",
+        status: "RUNNING",
+        currentStep: "inspect",
+        totalSteps: EXPRESS_STEP_DEFS.length,
+        steps: initialSteps,
+        resources: initialResources,
+        createdAt: now,
+        updatedAt: now,
+        completedAt: null,
+      };
+      return buildExpressResultFromView(view, config, { durationMs: Date.now() - startedAtMs });
+    }
+
+    let capturedOneTimeKey: string | null = null;
+    let lastView: ByocDeploymentView | null = null;
+
     for (let i = 0; i < EXPRESS_STEP_DEFS.length; i += 1) {
       const stepOutcome = await runByocDeploymentStep(
         env,
@@ -4267,43 +4300,10 @@ export async function expressSetupCustomerByoc(
       oneTimeAccessKey: capturedOneTimeKey,
     });
 
-    const routingStep = result.steps.find((s) => s.id === "routing");
-    const routingSucceeded = routingStep?.status === "created" || routingStep?.status === "existing";
-    if (
-      !result.resources.welcomeEmailAttempted &&
-      input.sendTestEmail !== false &&
-      input.actorEmailVerified !== false &&
-      routingSucceeded &&
-      result.primaryAlias &&
-      result.domain &&
-      latestCfg.zoneStatus === "active"
-    ) {
-      result.resources.welcomeEmailAttempted = true;
-      const testSent = await sendByocWelcomeTestEmail(env, {
-        to: result.primaryAlias,
-        domainName: result.domain,
-        mailboxUrl: result.mailboxUrl,
-        lang: input.lang,
-      }).catch(() => false);
-      result.resources.welcomeEmailSent = testSent;
-      await env.DB.prepare(
-        `UPDATE byoc_deployments SET resources_json = ?2, updated_at = ?3 WHERE id = ?1`,
-      )
-        .bind(deploymentId, JSON.stringify(result.resources), nowIso())
-        .run()
-        .catch(() => null);
-    }
-
-    finalized = true;
     return result;
   } catch (err) {
     await markDeploymentFailed(env.DB, deploymentId, err);
-    finalized = true;
     throw err;
-  } finally {
-    if (!finalized) {
-      await markDeploymentFailed(env.DB, deploymentId, new Error("Deployment aborted unexpectedly."));
-    }
   }
 }
 

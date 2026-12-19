@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExecutionContext } from "@cloudflare/workers-types";
 import type { Env } from "../../src/env";
+import { ByocExpressSetupInputSchema } from "@mailvault/shared";
 import worker from "../../src/index";
 import {
   buildCloudflareTokenGuide,
@@ -79,6 +80,12 @@ async function createWorkspaceUser(env: Env, db: D1Database, email: string) {
 }
 
 describe("v5 Phase 4 — BYOC Engine v3, Token Guide, Cloudflare OAuth PKCE & Resumable Setup", () => {
+  it("requires explicit opt-in for the welcome email, including omitted setup input", () => {
+    expect(ByocExpressSetupInputSchema.parse({}).sendTestEmail).toBe(false);
+    expect(ByocExpressSetupInputSchema.parse({ sendTestEmail: true }).sendTestEmail).toBe(true);
+    expect(ByocExpressSetupInputSchema.parse({ sendTestEmail: false }).sendTestEmail).toBe(false);
+  });
+
   let bindings: TestBindings;
   let DB: D1Database;
   let ENV: Env;
@@ -126,6 +133,109 @@ describe("v5 Phase 4 — BYOC Engine v3, Token Guide, Cloudflare OAuth PKCE & Re
     }
     await DB.prepare(`DELETE FROM workspaces`).run();
     await DB.prepare(`DELETE FROM users`).run();
+  });
+
+  it("does not persist a welcome recipient for an inactive Cloudflare zone", async () => {
+    const { workspaceId } = await createWorkspaceUser(ENV, DB, "inactive-zone@example.com");
+    const pendingFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/user/tokens/verify")) return cfOk({ status: "active" });
+      if (url.includes("/accounts?per_page=")) return cfOk([{ id: ACC_ID, name: "Pending CF" }]);
+      if (url.includes("/zones?")) {
+        return cfOk(
+          [{ id: ZONE_ID, name: "pending.example", status: "pending", type: "full", account: { id: ACC_ID } }],
+          { result_info: { page: 1, per_page: 50, count: 1, total_count: 1, total_pages: 1 } },
+        );
+      }
+      return cfOk([]);
+    };
+
+    const started = await expressSetupCustomerByoc(
+      ENV,
+      workspaceId,
+      {
+        ...ByocExpressSetupInputSchema.parse({}),
+        apiToken: "cf_pending_zone_token_1234567890",
+        sendTestEmail: true,
+        actorEmailVerified: true,
+        resumable: true,
+      },
+      pendingFetch,
+    );
+
+    const row = await DB
+      .prepare(`SELECT config_json FROM byoc_deployments WHERE id = ?1`)
+      .bind(started.deploymentId)
+      .first<{ config_json: string }>();
+    expect(JSON.parse(row!.config_json).welcomeRecipient).toBeNull();
+  });
+
+  it("keeps initial takeover approvals through setup and consumes each at its own step", async () => {
+    const { workspaceId } = await createWorkspaceUser(ENV, DB, "takeover-flags@example.com");
+    let deleted = 0;
+    let catchAllWrites = 0;
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/tokens/verify")) return cfOk({ status: "active" });
+      if (url.includes("/accounts?per_page=")) return cfOk([{ id: ACC_ID, name: "Flags CF" }]);
+      if (url.includes("/zones?")) {
+        return cfOk([{ id: ZONE_ID, name: "flags.example", status: "active", type: "full", account: { id: ACC_ID } }]);
+      }
+      if (url.includes("/d1/database") && url.endsWith("/query")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { sql?: string };
+        return cfOk([{ success: true, results: body.sql?.includes("RETURNING status") ? [{ status: "ACTIVE" }] : [] }]);
+      }
+      if (url.includes("/d1/database") && method === "POST") return cfOk({ uuid: "d1-flags" });
+      if (url.includes("/r2/buckets")) return cfOk({ buckets: [] });
+      if (url.includes("/workers/subdomain")) return cfOk({ subdomain: "flags-cf" });
+      if (url.includes("/workers/scripts/")) return cfOk({ id: "mail-vault" });
+      if (url.includes("/workers/domains")) return cfOk({});
+      if (url.includes("/dns_records/old") && method === "DELETE") {
+        deleted++;
+        return cfOk({ id: "old" });
+      }
+      if (url.includes("/dns_records")) return cfOk([
+        { id: "old", type: "CNAME", name: "mail.flags.example", content: "old.example" },
+      ]);
+      if (url.includes("/email/routing/rules/catch_all")) {
+        if (method === "PUT") catchAllWrites++;
+        return cfOk({ enabled: true, actions: [{ type: "worker", value: ["other-worker"] }] });
+      }
+      if (url.includes("/email/routing")) return cfOk({ enabled: true });
+      return cfOk([]);
+    };
+
+    const started = await expressSetupCustomerByoc(
+      ENV,
+      workspaceId,
+      {
+        ...ByocExpressSetupInputSchema.parse({}),
+        apiToken: "cf_takeover_flags_token_1234567890",
+        allowTakeover: true,
+        allowCustomDomainTakeover: true,
+        enableSending: false,
+        resumable: true,
+      },
+      mockFetch,
+    );
+
+    const next = () => runByocDeploymentStep(ENV, workspaceId, started.deploymentId, {
+      allowTakeover: false, allowCustomDomainTakeover: false,
+    }, mockFetch);
+    const config = async () => JSON.parse((await DB
+      .prepare(`SELECT config_json FROM byoc_deployments WHERE id = ?1`)
+      .bind(started.deploymentId)
+      .first<string>("config_json"))!);
+    for (let i = 0; i < 4; i++) await next();
+    expect(await config()).toMatchObject({ allowTakeover: true, allowCustomDomainTakeover: true });
+    await next();
+    expect(deleted).toBe(1);
+    expect(catchAllWrites).toBe(0);
+    expect(await config()).toMatchObject({ allowTakeover: true, allowCustomDomainTakeover: false });
+    await next();
+    expect(catchAllWrites).toBe(1);
+    expect(await config()).toMatchObject({ allowTakeover: false, allowCustomDomainTakeover: false });
   });
 
   it("builds localized EN/VI token guides with template URLs, zone_settings & email_sending, and no Vectorize", () => {
@@ -426,6 +536,8 @@ describe("v5 Phase 4 — BYOC Engine v3, Token Guide, Cloudflare OAuth PKCE & Re
 
   it("runs 7-step resumable express-setup in 1 row, skips conflicting custom domain, handles takeover, preserves key on retry, and returns PARTIAL on routing failure", async () => {
     const { workspaceId, cookieHeader } = await createWorkspaceUser(ENV, DB, "resumable@example.com");
+    const send = vi.fn(async () => ({ messageId: "welcome" }));
+    const envWithMail = { ...ENV, EMAIL: { send } } as unknown as Env;
 
     let hasMailConflict = true;
     let routingShouldFail = false;
@@ -524,7 +636,8 @@ describe("v5 Phase 4 — BYOC Engine v3, Token Guide, Cloudflare OAuth PKCE & Re
         attachCustomDomain: true,
         allowTakeover: false,
         allowCustomDomainTakeover: false,
-        sendTestEmail: false,
+        sendTestEmail: true,
+        actorEmailVerified: true,
         enableSending: true,
         resumable: true,
         rotateAccessKey: false,
@@ -561,12 +674,20 @@ describe("v5 Phase 4 — BYOC Engine v3, Token Guide, Cloudflare OAuth PKCE & Re
       .bind(started.deploymentId)
       .first<{ config_json: string }>();
     expect(rawRow?.config_json ?? "").not.toContain(rawToken);
+    expect(JSON.parse(rawRow!.config_json).welcomeRecipient).toBe("hello@res.example");
 
     // Execute all 7 steps sequentially via runByocDeploymentStep
     let firstOneTimeKey: string | null | undefined;
     let lastStep;
     for (let i = 0; i < 7; i += 1) {
-      lastStep = await runByocDeploymentStep(ENV, workspaceId, started.deploymentId, {}, mockFetch);
+      // A normal step cannot elevate a config that was created without takeover consent.
+      lastStep = await runByocDeploymentStep(
+        envWithMail,
+        workspaceId,
+        started.deploymentId,
+        i === 4 ? { allowCustomDomainTakeover: true } : {},
+        mockFetch,
+      );
       if (i === 3) {
         firstOneTimeKey = lastStep.oneTimeAccessKey;
         expect(firstOneTimeKey).toBeTruthy();
@@ -575,6 +696,9 @@ describe("v5 Phase 4 — BYOC Engine v3, Token Guide, Cloudflare OAuth PKCE & Re
       }
     }
     expect(lastStep?.done).toBe(true);
+    expect(lastStep?.resources.primaryAlias).toBe("hello@res.example");
+    expect(lastStep?.resources.welcomeEmailAttempted).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
     // Conflicting CNAME on mail.res.example was skipped -> PARTIAL, falls back to workers.dev
     expect(lastStep?.status).toBe("PARTIAL");
     expect(lastStep?.steps.find((s) => s.id === "domain")?.status).toBe("blocked");
@@ -591,18 +715,42 @@ describe("v5 Phase 4 — BYOC Engine v3, Token Guide, Cloudflare OAuth PKCE & Re
       .first<{ c: number }>();
     expect(Number(depCount?.c ?? 0)).toBe(1);
 
-    // Retry blocked `domain` step with allowCustomDomainTakeover = true -> backs up, deletes, attaches!
+    // A retry with the wrong remediation field remains blocked and cannot take over DNS.
+    const wrongRetry = await runByocDeploymentStep(
+      envWithMail,
+      workspaceId,
+      started.deploymentId,
+      { retryStepId: "domain", allowTakeover: true },
+      mockFetch,
+    );
+    expect(wrongRetry.status).toBe("PARTIAL");
+    expect(wrongRetry.steps.find((s) => s.id === "domain")?.status).toBe("blocked");
+    expect(deletedConflictIds).toEqual([]);
+    expect(workersPutCount).toBe(0);
+
+    // Retry blocked `domain` step with the matching remediation -> backs up, deletes, attaches!
     const retried = await runByocDeploymentStep(
-      ENV,
+      envWithMail,
       workspaceId,
       started.deploymentId,
       { retryStepId: "domain", allowCustomDomainTakeover: true },
       mockFetch,
     );
     expect(retried.status).toBe("SUCCEEDED");
+    expect(retried.resources.welcomeEmailSent).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: ["hello@res.example"] }));
     expect(deletedConflictIds).toEqual(["cname-conflict"]);
     expect(workersPutCount).toBe(1);
     expect(retried.result?.mailboxUrl).toBe("https://mail.res.example");
+    const consumedConfig = await DB
+      .prepare(`SELECT config_json FROM byoc_deployments WHERE id = ?1`)
+      .bind(started.deploymentId)
+      .first<{ config_json: string }>();
+    expect(JSON.parse(consumedConfig!.config_json)).toMatchObject({
+      allowTakeover: false,
+      allowCustomDomainTakeover: false,
+    });
 
     // Backup event & byoc_domains populated
     const eventsRes = await worker.fetch(makeReq("/api/saas/cloudflare/events", { headers: cookieHeader }), ENV, CTX);
@@ -642,6 +790,18 @@ describe("v5 Phase 4 — BYOC Engine v3, Token Guide, Cloudflare OAuth PKCE & Re
     expect(second.oneTimeAccessKey).toBeNull();
     expect(uploadedKeys).toHaveLength(2);
     expect(uploadedKeys[1]).toBe(uploadedKeys[0]);
+
+    // Legacy deployments persisted true even when the client omitted consent.
+    await DB.prepare(`UPDATE byoc_deployments SET config_json =
+      json_set(json_remove(config_json, '$.welcomeRecipient'), '$.sendTestEmail', json('true'), '$.actorEmailVerified', json('true'))
+      WHERE id=?`).bind(second.deploymentId).run();
+    routingShouldFail = false;
+    const legacy = await runByocDeploymentStep(
+      envWithMail, workspaceId, second.deploymentId, { retryStepId: "routing" }, mockFetch,
+    );
+    expect(legacy.status).toBe("SUCCEEDED");
+    expect(legacy.resources.welcomeEmailAttempted).toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(1);
 
     // Disconnect cleans up byoc_domains & fleet_nodes as well
     expect(await disconnectByoc(DB, workspaceId)).toBe(true);

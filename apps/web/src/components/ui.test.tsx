@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MailStatus } from "@mailvault/shared";
-import { CopyButton, EmptyState, Menu, StatusPill } from "./ui";
+import { CopyButton, EmptyState, Menu, ProgressBar, StatusPill } from "./ui";
 
 describe("StatusPill", () => {
   it("renders a friendly label for known statuses", () => {
@@ -88,4 +88,15 @@ describe("Menu", () => {
     render(<Menu items={[]} />);
     expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
   });
+});
+
+it("distinguishes disabled quotas, near exhaustion and usage after a downgrade", () => {
+  const { rerender } = render(<ProgressBar label="AI" value={0} limit={0} />);
+  expect(screen.getByText("Disabled")).toBeVisible();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  rerender(<ProgressBar label="AI" value={299} limit={300} />);
+  expect(screen.getByText("299 / 300 (99%)")).toBeVisible();
+  rerender(<ProgressBar label="AI" value={299} limit={10} />);
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "10");
+  expect(screen.getByText("299 / 10 (100%)")).toBeVisible();
 });

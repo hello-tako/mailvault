@@ -5,6 +5,7 @@ import type { Env } from "../env";
 import { AppError } from "../lib/errors";
 import { nowIso } from "../lib/util";
 import { checkOperation } from "./guards";
+import { currentLimit, parsePlanLimits } from "./plan-limits";
 
 export type DailyUsageMetric = "sends" | "ai_requests" | "test_emails";
 
@@ -49,21 +50,8 @@ export const SELF_HOSTED_OPERATOR_ENTITLEMENTS: PlanEntitlements = {
 
 export const PAST_DUE_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
 
-// ?1 is the workspace. Recheck at write time, including plan changes mid-request.
-export function currentLimit(
-  key: "seatsLimit" | "domainsLimit" | "sendsPerDayLimit" | "aiRequestsPerDay",
-) {
-  const tiers = Object.values(SAAS_PLAN_CATALOG)
-    .map((p) => `WHEN '${p.tier}' THEN ${p[key]}`)
-    .join(" ");
-  return `COALESCE((
-    SELECT COALESCE(json_extract(r.limits_json, '$.${key}'), CASE s.plan ${tiers} END)
-    FROM workspace_subscriptions s LEFT JOIN plan_revisions r ON r.version = s.plan_version AND r.plan = s.plan
-    WHERE s.workspace_id = ?1 AND (
-      (s.status IN ('ACTIVE','TRIALING') AND (s.current_period_end IS NULL OR julianday(s.current_period_end) > julianday('now')))
-      OR (s.status = 'PAST_DUE' AND CASE WHEN s.grace_until IS NULL THEN julianday(s.current_period_end) + 3
-        ELSE julianday(s.grace_until) END > julianday('now'))
-    )), ${SAAS_PLAN_CATALOG.FREE[key]})`;
+function testEmailsLimit(eff: EffectiveEntitlements) {
+  return eff.isSelfHostedExempt ? 200 : 15;
 }
 
 export function utcDayKey(nowMs = Date.now()): string {
@@ -136,7 +124,7 @@ export async function getEffectiveWorkspaceEntitlements(
 
   const effectivePlan = resolveEffectivePlanFromSub(subRow, nowMs);
   const pinned = subRow?.limits_json && effectivePlan === storedPlan && !isSelfHostedExempt;
-  const limits = pinned ? JSON.parse(subRow.limits_json!) : {};
+  const limits = pinned ? parsePlanLimits(subRow.limits_json) : {};
 
   return {
     workspaceId,
@@ -249,6 +237,8 @@ export interface WorkspaceUsageSnapshot {
   domains: number;
   sendsToday: number;
   aiRequestsToday: number;
+  testEmailsToday: number;
+  testEmailsLimit: number;
   aliases: {
     used: number;
     limit: number;
@@ -367,58 +357,27 @@ function resolveEffectivePlanFromSub(
 
 export async function getWorkspaceUsageSnapshot(
   db: D1Database,
-  workspaceId: string,
+  eff: EffectiveEntitlements,
 ): Promise<WorkspaceUsageSnapshot> {
   const day = utcDayKey();
-  const [wsRow, subRow, seats, domains, sendsToday, aiRequestsToday] = await Promise.all([
-    db
-      .prepare(`SELECT mode, plan FROM workspaces WHERE id = ?1 LIMIT 1`)
-      .bind(workspaceId)
-      .first<{ mode: "BYOC" | "SELF_HOSTED"; plan: SaasPlanTier }>()
-      .catch(() => null),
-    db
-      .prepare(
-        `SELECT plan, status, current_period_end, grace_until
-           FROM workspace_subscriptions
-          WHERE workspace_id = ?1 LIMIT 1`,
-      )
-      .bind(workspaceId)
-      .first<{
-        plan: SaasPlanTier;
-        status: "ACTIVE" | "TRIALING" | "PAST_DUE" | "CANCELLED";
-        current_period_end: string | null;
-        grace_until: string | null;
-      }>()
-      .catch(() => null),
+  const { workspaceId } = eff;
+  const [seats, domains, aliasesUsed, sendsToday, aiRequestsToday, testEmailsToday] = await Promise.all([
     countWorkspaceSeatsAndInvites(db, workspaceId).then((r) => r.total),
     countWorkspaceByocDomains(db, workspaceId),
+    countWorkspaceAliases(db, workspaceId, eff.mode),
     getDailyUsage(db, workspaceId, "sends", day),
     getDailyUsage(db, workspaceId, "ai_requests", day),
+    getDailyUsage(db, workspaceId, "test_emails", day),
   ]);
-  const mode = wsRow?.mode ?? "BYOC";
-  const effectivePlan = resolveEffectivePlanFromSub(subRow);
-  const aliasesUsed = await countWorkspaceAliases(db, workspaceId, mode);
-  const aliasesLimit =
-    mode === "SELF_HOSTED"
-      ? SELF_HOSTED_OPERATOR_ENTITLEMENTS.aliasesLimit
-      : ((await db
-          .prepare(
-            `SELECT json_extract(r.limits_json, '$.aliasesLimit') AS quota
-          FROM plan_revisions r JOIN workspace_subscriptions s ON s.plan_version=r.version
-          WHERE s.workspace_id=?1 AND r.plan=?2`,
-          )
-          .bind(workspaceId, effectivePlan)
-          .first<number>("quota")) ?? SAAS_PLAN_CATALOG[effectivePlan].aliasesLimit);
 
   return {
     seats,
     domains,
     sendsToday,
     aiRequestsToday,
-    aliases: {
-      used: aliasesUsed,
-      limit: aliasesLimit,
-    },
+    testEmailsToday,
+    testEmailsLimit: testEmailsLimit(eff),
+    aliases: { used: aliasesUsed, limit: eff.entitlements.aliasesLimit },
   };
 }
 
@@ -493,9 +452,7 @@ export async function withDailyQuota<T extends object>(
       ? eff.entitlements.sendsPerDayLimit
       : metric === "ai_requests"
         ? eff.entitlements.aiRequestsPerDay
-        : eff.isSelfHostedExempt
-          ? 200
-          : 15;
+        : testEmailsLimit(eff);
   await checkOperation(env.DB, workspaceId, metric === "ai_requests" ? "ai" : "send");
   const ceiling =
     eff.isSelfHostedExempt || metric === "test_emails"

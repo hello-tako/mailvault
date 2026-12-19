@@ -60,6 +60,7 @@ import {
 } from "../components/Icons";
 import { MessageHtml } from "../components/MessageHtml";
 import { MailboxSwitcherBar } from "../components/mail/MailboxSwitcherBar";
+import { ReaderIdentity } from "../components/mail/ReaderIdentity";
 import {
   AiButton,
   BottomSheet,
@@ -747,6 +748,9 @@ export function ByocMailbox({
       setDetail(null);
       setDetailError(null);
       setDetailLoading(false);
+      setAiBusy(false);
+      setSmartReplyBusy(false);
+      setAnalyzeBusy(false);
       setAiSummary(null);
       setSmartReplies(null);
       setAiDecision(null);
@@ -1042,6 +1046,9 @@ export function ByocMailbox({
       setDetail(null);
       setDetailError(null);
       setDetailLoading(false);
+      setAiBusy(false);
+      setSmartReplyBusy(false);
+      setAnalyzeBusy(false);
       setAiSummary(null);
       setSmartReplies(null);
       setAiDecision(null);
@@ -1067,6 +1074,9 @@ export function ByocMailbox({
       setDetailLoading(true);
       setDetailError(null);
       setEntitlementErr(null);
+      setAiBusy(false);
+      setSmartReplyBusy(false);
+      setAnalyzeBusy(false);
       setAiSummary(null);
       setSmartReplies(null);
       setTeamOpen(false);
@@ -1374,10 +1384,12 @@ export function ByocMailbox({
   }
 
   async function runAiSummary(id: string) {
+    const seq = detailSeqRef.current;
     setAiBusy(true);
     setEntitlementErr(null);
     try {
       const res = await api.byocSummarizeMessage(id, lang() === "en" ? "en" : "vi");
+      if (seq !== detailSeqRef.current) return;
       setAiSummary({
         summary: res.data.summary,
         keyPoints: res.data.keyPoints,
@@ -1385,35 +1397,39 @@ export function ByocMailbox({
         provider: `${res.provider} (${res.model})`,
       });
     } catch (err) {
-      reportError(err);
+      if (seq === detailSeqRef.current) reportError(err);
     } finally {
-      setAiBusy(false);
+      if (seq === detailSeqRef.current) setAiBusy(false);
     }
   }
 
   async function runSmartReply(id: string) {
+    const seq = detailSeqRef.current;
     setSmartReplyBusy(true);
     setEntitlementErr(null);
     try {
       const res = await api.byocSmartReply(id, { lang: lang() === "en" ? "en" : "vi" });
+      if (seq !== detailSeqRef.current) return;
       setSmartReplies(res);
     } catch (err) {
-      reportError(err);
+      if (seq === detailSeqRef.current) reportError(err);
     } finally {
-      setSmartReplyBusy(false);
+      if (seq === detailSeqRef.current) setSmartReplyBusy(false);
     }
   }
 
   async function runJevAnalyze(id: string) {
+    const seq = detailSeqRef.current;
     setAnalyzeBusy(true);
     setEntitlementErr(null);
     try {
       const res = await api.byocAnalyze(id);
+      if (seq !== detailSeqRef.current) return;
       setAiDecision(res.decision);
     } catch (err) {
-      reportError(err);
+      if (seq === detailSeqRef.current) reportError(err);
     } finally {
-      setAnalyzeBusy(false);
+      if (seq === detailSeqRef.current) setAnalyzeBusy(false);
     }
   }
 
@@ -1824,13 +1840,13 @@ export function ByocMailbox({
           label: detail.isRead ? t("byocmail.markUnread") : t("msg.markRead"),
           onSelect: () => void patchSelected(detail.id, { isRead: !detail.isRead }),
         },
+        {
+          id: "summary",
+          label: aiBusy ? t("byocmail.aiSummarizing") : t("ai.summarizeBtn"),
+          disabled: aiBusy,
+          onSelect: () => void runAiSummary(detail.id),
+        },
         ...(isMobile ? [
-          {
-            id: "summary",
-            label: aiBusy ? t("byocmail.aiSummarizing") : t("ai.summarizeBtn"),
-            disabled: aiBusy,
-            onSelect: () => void runAiSummary(detail.id),
-          },
           ...(detail.trashed ? [{
             id: "restore",
             label: t("byocmail.restore"),
@@ -2454,60 +2470,52 @@ export function ByocMailbox({
               <div className="byoc-reader-body">
                 {entitlementErr ? <EntitlementErrorBanner error={entitlementErr} /> : null}
 
-                {/* Compact Sender & Subject Header with Inline Verified Pill */}
+                {/* Compact sender identity. Recipient and delivery metadata stay behind one disclosure. */}
                 <div className="reader-header">
                   <h1 className="reader-subject">{detail.subject || t("inbox.noSubject")}</h1>
-                  <div className="reader-meta">
-                    <div className="row" style={{ gap: 10, minWidth: 0, flex: "1 1 220px" }}>
-                      <span
-                        className={`byoc-av c${avatarColorIndex(detail.sender)}`}
-                        aria-hidden="true"
+                  <ReaderIdentity
+                    sender={detail.senderName || detail.sender}
+                    address={detail.sender}
+                    timeLabel={fullTime(detail.receivedAt)}
+                    timeIso={detail.receivedAt}
+                    detailsLabel={bi("Xem chi tiết thư", "Message details")}
+                    open={!isMobile}
+                    verifiedNode={detailAuthenticated ? (
+                      <button
+                        type="button"
+                        className="auth-inline-pill"
+                        aria-expanded={authExpanded}
+                        title={t("reader.verifiedTitle")}
+                        onClick={() => setAuthExpanded((v) => !v)}
                       >
-                        {((detail.senderName || detail.sender)[0] || "M").toUpperCase()}
-                      </span>
-                      <div className="stack" style={{ gap: 2, minWidth: 0 }}>
-                        <b style={{ fontSize: 14, overflowWrap: "anywhere" }}>
-                          {detail.senderName
-                            ? `${detail.senderName} <${detail.sender}>`
-                            : detail.sender}
-                        </b>
-                        <span
-                          className="muted"
-                          style={{ fontSize: 12.5, overflowWrap: "anywhere" }}
-                        >
-                          → {detail.recipient}
-                        </span>
-                        {!!detail.deliveries?.length && <details>
-                          <summary>{bi("Trạng thái giao thư", "Delivery status")}</summary>
-                          {detail.deliveries.map(d => <div key={d.address} style={{overflowWrap:"anywhere"}}>
-                            {d.address} · {({
-                              accepted:bi("Đã tiếp nhận, chờ xác nhận","Accepted, awaiting confirmation"),
-                              delivered:bi("Đã giao","Delivered"),deferred:bi("Tạm hoãn","Deferred"),
-                              bounced:bi("Bị trả lại","Bounced"),complained:bi("Bị khiếu nại","Complaint"),
-                              failed:bi("Thất bại","Failed"),rejected:bi("Bị từ chối","Rejected"),
-                            } as Record<string,string>)[d.status] ?? d.status}
-                          </div>)}
-                        </details>}
+                        <IconShieldCheck size={13} />
+                        <span>{t("reader.verifiedShort")}</span>
+                      </button>
+                    ) : null}
+                    details={
+                      <div className="reader-identity-details-grid">
+                        <span>{bi("Tới", "To")} <span className="addr">{detail.recipient}</span></span>
+                        {detail.deliveries?.length ? (
+                          <span>
+                            {bi("Trạng thái giao thư", "Delivery status")}{" "}
+                            {detail.deliveries.map((d) => (
+                              <span key={d.address} className="reader-identity-delivery">
+                                {d.address} · {({
+                                  accepted: bi("Đã tiếp nhận, chờ xác nhận", "Accepted, awaiting confirmation"),
+                                  delivered: bi("Đã giao", "Delivered"),
+                                  deferred: bi("Tạm hoãn", "Deferred"),
+                                  bounced: bi("Bị trả lại", "Bounced"),
+                                  complained: bi("Bị khiếu nại", "Complaint"),
+                                  failed: bi("Thất bại", "Failed"),
+                                  rejected: bi("Bị từ chối", "Rejected"),
+                                } as Record<string, string>)[d.status] ?? d.status}
+                              </span>
+                            ))}
+                          </span>
+                        ) : null}
                       </div>
-                    </div>
-                    <div className="row wrap" style={{ gap: 6 }}>
-                      {detailAuthenticated ? (
-                        <button
-                          type="button"
-                          className="auth-inline-pill"
-                          aria-expanded={authExpanded}
-                          title={t("reader.verifiedTitle")}
-                          onClick={() => setAuthExpanded((v) => !v)}
-                        >
-                          <IconShieldCheck size={13} />
-                          <span>{t("reader.verifiedShort")}</span>
-                        </button>
-                      ) : null}
-                      <span className="faint" style={{ fontSize: 12.5 }}>
-                        {fullTime(detail.receivedAt)}
-                      </span>
-                    </div>
-                  </div>
+                    }
+                  />
                   {authExpanded && detailAuthenticated ? (
                     <div className="auth-inline-detail">
                       <span>SPF: {detail.authResults?.spf ?? "—"}</span>
@@ -2557,6 +2565,134 @@ export function ByocMailbox({
                     </span>
                   </div>
                 ) : null}
+
+                {hidingSpoofed ? (
+                  <div className="banner error" role="alert">
+                    <div className="stack" style={{ gap: 4, flex: "1 1 240px" }}>
+                      <strong>{t("msg.secretsHidden")}</strong>
+                      <span style={{ fontSize: 13 }}>
+                        {bi(
+                          "Nội dung HTML, ảnh từ xa và tệp đính kèm được ẩn tạm thời vì thư không đạt xác thực SPF/DKIM/DMARC.",
+                          "HTML content, remote images, and attachments are hidden because this message failed SPF/DKIM/DMARC authentication.",
+                        )}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="danger small"
+                      onClick={() => setRevealSpoofed(true)}
+                    >
+                      {bi("Vẫn hiển thị", "Show anyway")}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {/* Automatic OTP Verification Banner */}
+                    {!detailSpoofed && detail.otpCode ? (
+                      <div className="byoc-otp-strip">
+                        <div className="stack" style={{ gap: 2 }}>
+                          <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--ok)" }}>
+                            {t("byocmail.otpBanner")}
+                          </span>
+                          <span className="byoc-otp-code">{detail.otpCode}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="primary small"
+                          onClick={() => void copyValue("otp", detail.otpCode!)}
+                        >
+                          {copiedKey === "otp" ? t("common.copied") : t("byocmail.copyOtp")}
+                        </button>
+                      </div>
+                    ) : null}
+
+                    {/* Sandboxed HTML or Clean Text Body with Slim Bar */}
+                    <div className="mail-body">
+                      {detail.htmlBody && !showPlainText ? (
+                        <MessageHtml
+                          html={detail.htmlBody}
+                          allowRemoteImages={allowRemoteImages}
+                          darkCanvas={darkCanvas}
+                        />
+                      ) : (
+                        <pre className="text-body" style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+                          {detail.textBody || detail.preview || t("msg.noBody")}
+                        </pre>
+                      )}
+                      {detail.htmlBody ? (
+                        <div className="row spread wrap body-bar">
+                          <div className="row wrap body-tools">
+                            <button
+                              type="button"
+                              className="ghost small"
+                              onClick={() => setShowPlainText((v) => !v)}
+                            >
+                              {showPlainText ? t("msg.showHtml") : t("msg.showPlain")}
+                            </button>
+                            {!showPlainText ? (
+                              <button
+                                type="button"
+                                className="ghost small"
+                                aria-pressed={darkCanvas}
+                                onClick={() => setDarkCanvas((v) => !v)}
+                              >
+                                {darkCanvas ? <IconSun size={14} /> : <IconMoon size={14} />}
+                                <span>
+                                  {darkCanvas ? t("reader.paperMode") : t("reader.darkMode")}
+                                </span>
+                              </button>
+                            ) : null}
+                            {showLoadImagesBtn && !showPlainText ? (
+                              <button
+                                type="button"
+                                className="ghost small"
+                                onClick={() =>
+                                  void openMessage(detail.id, {
+                                    remoteImages: true,
+                                    syncUrl: false,
+                                  })
+                                }
+                              >
+                                {t("byocmail.loadImages")}
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {/* Attachments with Inline Preview + Download */}
+                    {detail.attachments && detail.attachments.length > 0 ? (
+                      <section className="stack" style={{ gap: 8 }}>
+                        <h2 style={{ fontSize: 15, margin: 0 }}>{t("msg.attachments")}</h2>
+                        <div className="stack" style={{ gap: 8 }}>
+                          {detail.attachments.map((att) => (
+                            <div key={att.id} className="attach">
+                              <span className="file-name">{att.filename}</span>
+                              <span className="faint file-size">
+                                {att.contentType} - {formatBytes(att.size)}
+                              </span>
+                              <button
+                                type="button"
+                                className="small"
+                                onClick={() => setPreviewAttachment(att)}
+                              >
+                                {t("msg.preview")}
+                              </button>
+                              <a
+                                className="btn small"
+                                href={api.byocAttachmentHref(detail.id, att.id)}
+                                download={att.filename}
+                              >
+                                {t("msg.download")}
+                              </a>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    ) : null}
+                  </>
+                )}
 
                 {/* System-1 Jev Triage Decision Strip */}
                 {aiDecision ? (
@@ -2775,133 +2911,6 @@ export function ByocMailbox({
                   </section>
                 ) : null}
 
-                {hidingSpoofed ? (
-                  <div className="banner error" role="alert">
-                    <div className="stack" style={{ gap: 4, flex: "1 1 240px" }}>
-                      <strong>{t("msg.secretsHidden")}</strong>
-                      <span style={{ fontSize: 13 }}>
-                        {bi(
-                          "Nội dung HTML, ảnh từ xa và tệp đính kèm được ẩn tạm thời vì thư không đạt xác thực SPF/DKIM/DMARC.",
-                          "HTML content, remote images, and attachments are hidden because this message failed SPF/DKIM/DMARC authentication.",
-                        )}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="danger small"
-                      onClick={() => setRevealSpoofed(true)}
-                    >
-                      {bi("Vẫn hiển thị", "Show anyway")}
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    {/* Automatic OTP Verification Banner */}
-                    {!detailSpoofed && detail.otpCode ? (
-                      <div className="byoc-otp-strip">
-                        <div className="stack" style={{ gap: 2 }}>
-                          <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--ok)" }}>
-                            {t("byocmail.otpBanner")}
-                          </span>
-                          <span className="byoc-otp-code">{detail.otpCode}</span>
-                        </div>
-                        <button
-                          type="button"
-                          className="primary small"
-                          onClick={() => void copyValue("otp", detail.otpCode!)}
-                        >
-                          {copiedKey === "otp" ? t("common.copied") : t("byocmail.copyOtp")}
-                        </button>
-                      </div>
-                    ) : null}
-
-                    {/* Sandboxed HTML or Clean Text Body with Slim Bar */}
-                    <div className="mail-body">
-                      {detail.htmlBody && !showPlainText ? (
-                        <MessageHtml
-                          html={detail.htmlBody}
-                          allowRemoteImages={allowRemoteImages}
-                          darkCanvas={darkCanvas}
-                        />
-                      ) : (
-                        <pre className="text-body" style={{ margin: 0, whiteSpace: "pre-wrap" }}>
-                          {detail.textBody || detail.preview || t("msg.noBody")}
-                        </pre>
-                      )}
-                      {detail.htmlBody ? (
-                        <div className="row spread wrap body-bar">
-                          <div className="row wrap body-tools">
-                            <button
-                              type="button"
-                              className="ghost small"
-                              onClick={() => setShowPlainText((v) => !v)}
-                            >
-                              {showPlainText ? t("msg.showHtml") : t("msg.showPlain")}
-                            </button>
-                            {!showPlainText ? (
-                              <button
-                                type="button"
-                                className="ghost small"
-                                aria-pressed={darkCanvas}
-                                onClick={() => setDarkCanvas((v) => !v)}
-                              >
-                                {darkCanvas ? <IconSun size={14} /> : <IconMoon size={14} />}
-                                <span>
-                                  {darkCanvas ? t("reader.paperMode") : t("reader.darkMode")}
-                                </span>
-                              </button>
-                            ) : null}
-                            {showLoadImagesBtn && !showPlainText ? (
-                              <button
-                                type="button"
-                                className="ghost small"
-                                onClick={() =>
-                                  void openMessage(detail.id, {
-                                    remoteImages: true,
-                                    syncUrl: false,
-                                  })
-                                }
-                              >
-                                {t("byocmail.loadImages")}
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                      ) : null}
-                    </div>
-
-                    {/* Attachments with Inline Preview + Download */}
-                    {detail.attachments && detail.attachments.length > 0 ? (
-                      <section className="stack" style={{ gap: 8 }}>
-                        <h2 style={{ fontSize: 15, margin: 0 }}>{t("msg.attachments")}</h2>
-                        <div className="stack" style={{ gap: 8 }}>
-                          {detail.attachments.map((att) => (
-                            <div key={att.id} className="attach">
-                              <span className="file-name">{att.filename}</span>
-                              <span className="faint file-size">
-                                {att.contentType} - {formatBytes(att.size)}
-                              </span>
-                              <button
-                                type="button"
-                                className="small"
-                                onClick={() => setPreviewAttachment(att)}
-                              >
-                                {t("msg.preview")}
-                              </button>
-                              <a
-                                className="btn small"
-                                href={api.byocAttachmentHref(detail.id, att.id)}
-                                download={att.filename}
-                              >
-                                {t("msg.download")}
-                              </a>
-                            </div>
-                          ))}
-                        </div>
-                      </section>
-                    ) : null}
-                  </>
-                )}
 
                 {/* Thread History */}
                 {detail.thread && detail.thread.length > 1 ? (

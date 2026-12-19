@@ -4,6 +4,12 @@
 
 **Đã phát hành nền tảng production, chưa mở bán rộng.** Ngày 19/12/2026, migration `0039` và Worker `3352113f-7328-4cff-8252-d404a8024414` đã lên production ở 100%. Không thay DNS, không chạy thanh toán hoặc gửi thư thật. [Đặc tả ban đầu](./MAILVAULT-SPEC.md) định nghĩa các ca ở mục 9. [Phương án ngoài Cloudflare](./PORTABILITY-PLAN.md) vẫn ở bước nghiên cứu.
 
+**Cập nhật sau deploy.** Ngày `2026-12-19T17:33:49Z`, Worker `48c74771-4fba-4920-a85c-dfd6ce7512bc` được deploy production từ nhánh `codex/mailvault-audit`. Không chạy migration, không thay DNS. Smoke test `/api/health` đạt trên `mail.tung.codes`, `mail.tungjp.store` và `mail.omnipos.tech`. `pnpm ops:verify` đạt 9/9.
+
+**Cập nhật redesign mailbox và onboarding.** Ngày `2026-12-19T18:42:23Z`, Worker `c2537ce2-39e9-42fa-867e-0cd489ef7b6b` được deploy production ở cả ba custom domain. Không chạy migration và không thay DNS. Bản này đưa nội dung thư lên trước panel AI/team, gom metadata người gửi trên mobile, đưa tùy chọn HTML/ảnh/zoom vào More sheet, chặn phản hồi AI cũ ghi đè thư mới, rút gọn onboarding và dùng cùng entitlement đã giải quyết cho quota và billing. Build, typecheck, lint, CSS contract, web unit `24/146`, worker `73/736`, full E2E sạch `86/86`, regression AI race `1/1`, smoke `ops:verify 9/9` đạt.
+
+Chưa có staging Cloudflare/BYOC thật, thiết bị iOS/Android thật hoặc Dodo sandbox. Mobile đã kiểm chứng bằng Chromium emulation ở 320/390/412 px. SePay vẫn bị loại theo quyết định trước đó. Chưa gửi thư thật trong đợt phát hành.
+
 ## A. Đối chiếu môi trường
 
 - Wrangler dùng hồ sơ riêng `mailvault`. Bản trước `f283958b-fa66-4feb-ae6c-bd8cbed2d2e6` được lưu để quay lui. Bản production hiện tại là Worker `3352113f-7328-4cff-8252-d404a8024414`, 100% traffic, triển khai lúc `2026-12-19T12:21:41Z`. D1 `mail-vault-db` đã ở 0039. [0039](../apps/worker/migrations/0039_commercial_reliability.sql) đã áp dụng.

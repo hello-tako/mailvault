@@ -64,7 +64,11 @@ function toInvoice(r: InvoiceRow, mode?: BillingInvoice["mode"]): BillingInvoice
     currency: r.currency,
     status: r.status,
     paymentCode: r.payment_code,
-    checkoutUrl: r.checkout_url,
+    checkoutUrl: r.provider !== "dodo" ||
+      (r.status === "PENDING" && Date.parse(r.expires_at ?? "") > Date.now() &&
+        Boolean(r.provider_ref) && isAllowedDodoCheckoutUrl(r.checkout_url))
+      ? r.checkout_url
+      : null,
     qrUrl: r.qr_url,
     expiresAt: r.expires_at ?? null,
     paidAt: r.paid_at,
@@ -112,6 +116,17 @@ function decodeStandardWebhookSecret(secret: string): Uint8Array {
     }
   }
   return new TextEncoder().encode(trimmed);
+}
+
+export function isAllowedDodoCheckoutUrl(raw: string | null | undefined): raw is string {
+  if (!raw) return false;
+  try {
+    const url = new URL(raw);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === "https:" && (host === "dodopayments.com" || host.endsWith(".dodopayments.com"));
+  } catch {
+    return false;
+  }
 }
 
 function isDodoTestMode(env: Env): boolean {
@@ -370,7 +385,7 @@ async function notifyWorkspaceOwnerBilling(
   }).catch(() => undefined);
 }
 
-// Legacy checkouts may have no expiry or multiple payable links. Do not guess which one is valid.
+// Legacy or indeterminate checkouts may have no expiry, duplicate payable links, or no usable hosted URL. Do not guess which one is valid.
 async function pendingCheckout(db: D1Database, workspaceId: string) {
   const { results } = await db
     .prepare(
@@ -383,7 +398,12 @@ async function pendingCheckout(db: D1Database, workspaceId: string) {
   const invoice = results[0];
   const review =
     results.length > 1 ||
-    Boolean(invoice && !Number.isFinite(Date.parse(invoice.expires_at ?? "")));
+    Boolean(
+      invoice &&
+        (!Number.isFinite(Date.parse(invoice.expires_at ?? "")) ||
+          (invoice.provider === "dodo" &&
+            (!invoice.provider_ref || !isAllowedDodoCheckoutUrl(invoice.checkout_url)))),
+    );
   return { invoice, review };
 }
 
@@ -392,9 +412,10 @@ export async function getWorkspaceBillingSummary(
   workspaceId: string,
   actor?: Actor | null,
 ): Promise<WorkspaceBillingSummary> {
+  const effPromise = getEffectiveWorkspaceEntitlements(env, workspaceId, actor);
   const [eff, usage, invRes, intent, pending] = await Promise.all([
-    getEffectiveWorkspaceEntitlements(env, workspaceId, actor),
-    getWorkspaceUsageSnapshot(env.DB, workspaceId),
+    effPromise,
+    effPromise.then((resolved) => getWorkspaceUsageSnapshot(env.DB, resolved)),
     env.DB.prepare(
       `SELECT i.*, (SELECT COALESCE(SUM(amount),0) FROM billing_refunds WHERE invoice_id=i.id) AS refunded_amount
          FROM billing_invoices i WHERE workspace_id = ?1 ORDER BY (status='PENDING') DESC,created_at DESC LIMIT 30`,
@@ -428,7 +449,9 @@ export async function getWorkspaceBillingSummary(
     plan: eff.storedPlan,
     planVersion: eff.planVersion,
     pendingChange: intent?.plan ?? null,
-    pendingChangeUrl: pending.review ? null : (intent?.checkout_url ?? null),
+    pendingChangeUrl: pending.review || !isAllowedDodoCheckoutUrl(intent?.checkout_url)
+      ? null
+      : intent.checkout_url,
     checkoutReview: pending.review,
     effectivePlan: eff.effectivePlan,
     provider: eff.provider,
@@ -506,8 +529,6 @@ export async function createBillingCheckout(
         "CHECKOUT_PENDING",
         "Resolve the open invoice before starting another checkout.",
       );
-    if (recentPending.provider === "dodo" && !recentPending.checkout_url)
-      throw new AppError(409, "CHECKOUT_PENDING", "Waiting for Dodo checkout confirmation.");
     return toInvoice(recentPending, input.provider === "dodo" ? "redirect" : "qr");
   }
 
@@ -555,7 +576,7 @@ export async function createBillingCheckout(
         (workspace_id,id,plan,provider,created_at,expires_at,plan_version)
         VALUES (?1,?2,?3,'dodo',?4,?5,(SELECT version FROM plan_revisions WHERE plan=?3 ORDER BY rowid DESC LIMIT 1))
         ON CONFLICT(workspace_id) DO UPDATE SET id=excluded.id, plan=excluded.plan, created_at=excluded.created_at,
-          expires_at=excluded.expires_at,plan_version=excluded.plan_version WHERE expires_at<=?4 RETURNING id`,
+          checkout_url=NULL,expires_at=excluded.expires_at,plan_version=excluded.plan_version WHERE expires_at<=?4 RETURNING id`,
       )
         .bind(workspaceId, intentId, input.plan, now, expiresAt)
         .first();
@@ -621,11 +642,16 @@ export async function createBillingCheckout(
         );
       }
       const payLink = changeJson?.payment_link ?? changeJson?.checkout_url ?? null;
-      if (payLink) {
+      if (payLink && isAllowedDodoCheckoutUrl(payLink)) {
         await env.DB.prepare("UPDATE billing_checkout_intents SET checkout_url=? WHERE id=?")
           .bind(payLink, intentId)
           .run();
         return { mode: "pending_change", plan: input.plan, checkoutUrl: payLink };
+      }
+      if (payLink) {
+        await env.DB.prepare("UPDATE billing_checkout_intents SET checkout_url=NULL WHERE id=?")
+          .bind(intentId)
+          .run();
       }
       // A successful change-plan request can precede settlement. Only a confirmed
       // subscription event can change access. The quoted list price is not a receipt.
@@ -675,7 +701,7 @@ export async function createBillingCheckout(
       throw new AppError(
         502,
         "DODO_UNAVAILABLE",
-        "Could not connect to Dodo Payments. Please retry shortly.",
+        "Checkout confirmation is missing. Check billing status before paying.",
       );
     }
 
@@ -687,7 +713,10 @@ export async function createBillingCheckout(
       error?: { message?: string };
     } | null;
 
-    if (!res.ok || !json?.checkout_url) {
+    if (
+      !res.ok || typeof json?.session_id !== "string" || !json.session_id.trim() ||
+      !isAllowedDodoCheckoutUrl(json?.checkout_url)
+    ) {
       if (!res.ok && res.status < 500) {
         await env.DB.prepare(
           "UPDATE billing_invoices SET status='FAILED' WHERE id=? AND status='PENDING'",
@@ -708,7 +737,7 @@ export async function createBillingCheckout(
       );
     }
 
-    const providerRef = json.session_id ?? `cks_${invoiceId}`;
+    const providerRef = json.session_id.trim();
     const updated = await env.DB.prepare(
       `UPDATE billing_invoices SET provider_ref=?2, checkout_url=?3
       WHERE id=?1 AND status='PENDING' RETURNING id`,
@@ -910,6 +939,12 @@ export async function handleBillingReturn(
     return `${origin}/#/console/billing`;
   }
 
+  // A hosted return is public. Reconcile only after the route proves a verified
+  // owner/admin session for the invoice's workspace.
+  if (!sessionWorkspaceId) {
+    return `${origin}/#/console/billing?invoice=${encodeURIComponent(invoiceId)}&result=pending`;
+  }
+
   let result: "succeeded" | "pending" | "failed" | "cancelled" = "pending";
   if (queryStatus === "cancelled" || queryStatus === "canceled") {
     result = "cancelled";
@@ -923,7 +958,7 @@ export async function handleBillingReturn(
     .bind(invoiceId)
     .first<{ id: string; workspace_id: string; status: string }>();
 
-  if (row && (!sessionWorkspaceId || row.workspace_id === sessionWorkspaceId)) {
+  if (row && row.workspace_id === sessionWorkspaceId) {
     if (row.status === "PAID") {
       result = "succeeded";
     } else if (row.status === "PENDING") {

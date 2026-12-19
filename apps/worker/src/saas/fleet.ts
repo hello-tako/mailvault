@@ -493,13 +493,12 @@ export async function checkFleetNodeHealth(
   const [node, conn, latestStable] = await Promise.all([
     getWorkspaceFleetNode(env.DB, workspaceId),
     env.DB.prepare(
-      `SELECT custom_domain, workers_dev_url, worker_name FROM byoc_connections WHERE workspace_id = ?1 LIMIT 1`,
+      `SELECT custom_domain, workers_dev_url FROM byoc_connections WHERE workspace_id = ?1 LIMIT 1`,
     )
       .bind(workspaceId)
       .first<{
         custom_domain: string | null;
         workers_dev_url: string | null;
-        worker_name: string | null;
       }>()
       .catch(() => null),
     env.DB.prepare(
@@ -527,29 +526,17 @@ export async function checkFleetNodeHealth(
       reachable: false,
       tlsOk: false,
       url: null,
-      version: node?.currentVersion ?? null,
+      version: null,
       latestVersion,
-      updateAvailable: Boolean(node?.currentVersion && node.currentVersion !== latestVersion),
+      updateAvailable: false,
       changelog,
       bindings: emptyBindings,
       error: "No Sovereign Worker endpoint configured for this workspace.",
     };
   }
 
-  interface HealthPayload {
-    ok?: boolean;
-    version?: string;
-    d1?: boolean;
-    r2?: boolean;
-    ai?: boolean;
-    email?: boolean;
-    bindings?: {
-      d1?: boolean;
-      r2?: boolean;
-      ai?: boolean;
-      email?: boolean;
-    };
-  }
+  type Bindings = Partial<FleetNodeHealthResult["bindings"]>;
+  type HealthPayload = Bindings & { service?: string; ok?: boolean; version?: string; bindings?: Bindings };
 
   const probeOrigin = async (
     origin: string,
@@ -565,7 +552,15 @@ export async function checkFleetNodeHealth(
         return { ok: false, payload: null, error: `HTTP ${res.status}` };
       }
       const payload = (await res.json().catch(() => null)) as HealthPayload | null;
-      return { ok: Boolean(payload?.ok !== false), payload, error: null };
+      // Older nodes report nested bindings and omit the service name.
+      if (
+        payload?.ok !== true ||
+        (payload.service !== undefined && payload.service !== "mailvault-sovereign") ||
+        typeof payload.version !== "string" ||
+        !payload.version.trim()
+      ) return { ok: false, payload: null, error: "Invalid health payload" };
+      const ok = (payload.bindings ?? payload).d1 === true;
+      return { ok, payload, error: ok ? null : "D1 binding unavailable" };
     } catch (err) {
       return {
         ok: false,
@@ -576,41 +571,29 @@ export async function checkFleetNodeHealth(
   };
 
   const primary = await probeOrigin(primaryUrl);
-  let activeUrl = primaryUrl;
-  let reachable = primary.ok;
-  let tlsOk = primary.ok;
-  let payload = primary.payload;
-  let error = primary.error;
-
-  if (!primary.ok && fallbackUrl) {
-    const fallback = await probeOrigin(fallbackUrl);
-    if (fallback.ok) {
-      activeUrl = fallbackUrl;
-      reachable = true;
-      tlsOk = false; // Primary custom domain TLS failed; workers.dev fallback responded.
-      payload = fallback.payload;
-      error = primary.error;
-    }
-  }
-
-  const liveVersion = payload?.version ?? node?.currentVersion ?? null;
-  const updateAvailable = Boolean(liveVersion ? liveVersion !== latestVersion : Boolean(node));
+  const fallback = !primary.ok && fallbackUrl ? await probeOrigin(fallbackUrl) : null;
+  const { ok, payload } = fallback?.ok ? fallback : primary;
+  const bindings = payload?.bindings ?? payload;
+  // The deployment ledger tracks uploads. Only live probes can attest the running version.
+  const liveVersion = payload?.version?.trim() ?? null;
 
   return {
-    reachable,
-    tlsOk,
-    url: activeUrl,
+    reachable: ok,
+    // A valid health document proves the HTTPS endpoint responded. D1 health is
+    // reported separately in `reachable` and `bindings.d1`.
+    tlsOk: Boolean(primary.payload),
+    url: fallback?.ok ? fallbackUrl : primaryUrl,
     version: liveVersion,
     latestVersion,
-    updateAvailable,
+    updateAvailable: ok && liveVersion !== latestVersion,
     changelog,
     bindings: {
-      d1: Boolean(payload?.bindings?.d1 ?? payload?.d1),
-      r2: Boolean(payload?.bindings?.r2 ?? payload?.r2),
-      ai: Boolean(payload?.bindings?.ai ?? payload?.ai),
-      email: Boolean(payload?.bindings?.email ?? payload?.email),
+      d1: bindings?.d1 === true,
+      r2: bindings?.r2 === true,
+      ai: bindings?.ai === true,
+      email: bindings?.email === true,
     },
-    ...(error ? { error } : {}),
+    ...(primary.error ? { error: primary.error } : {}),
   };
 }
 

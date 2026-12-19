@@ -31,6 +31,7 @@ import {
 import { decryptSecret, encryptSecret } from "../../src/saas/crypto";
 import {
   cacheWorkspaceByocAliasCount,
+  getEffectiveWorkspaceEntitlements,
   getWorkspaceUsageSnapshot,
 } from "../../src/saas/entitlements";
 import {
@@ -403,7 +404,7 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
     }) as unknown as typeof fetch;
 
     // Launch resumable deployment with fresh token & customHostname
-    const started = await expressSetupCustomerByoc(
+    const launch = () => expressSetupCustomerByoc(
       envWithMail,
       workspaceId,
       {
@@ -424,6 +425,13 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
       },
       mockFetch,
     );
+    const launches = await Promise.allSettled([launch(), launch()]);
+    expect(launches.filter(result => result.status === "rejected")).toMatchObject([
+      { reason: { status: 400, message: expect.stringContaining("already running") } },
+    ]);
+    const started = launches.find(result => result.status === "fulfilled")!.value;
+    expect(await DB.prepare("SELECT COUNT(*) FROM byoc_deployments WHERE workspace_id=?")
+      .bind(workspaceId).first("COUNT(*)")).toBe(1);
     expect(accountsFetchCount).toBe(1);
 
     // Step 1 (inspect) MUST reuse upfront preInspected snapshot without calling /accounts again!
@@ -473,6 +481,69 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
     expect(last.resources.tlsStatus).toBe("ACTIVE");
     expect(last.resources.welcomeEmailSent).toBe(true);
     expect(sentEmails.some((m) => m.to.includes("hello@retry.example"))).toBe(true);
+
+    // A successful domain retry must clear a stale conflict list. The final deployment
+    // write uses json_patch to preserve concurrent claims, so verify the explicit delete
+    // survives persistence too.
+    const staleSteps = last.steps.map((step) =>
+      step.id === "domain" ? { ...step, status: "pending" as const, detail: "" } : step,
+    );
+    await DB
+      .prepare(`UPDATE byoc_deployments
+        SET status='RUNNING', current_step='domain', finished_at=NULL,
+            steps_json=?2, resources_json=?3
+        WHERE id=?1`)
+      .bind(
+        started.deploymentId,
+        JSON.stringify(staleSteps),
+        JSON.stringify({ ...last.resources, customDomainConflicts: [{ type: "CNAME", content: "old" }] }),
+      )
+      .run();
+    const repairedDomain = await runByocDeploymentStep(envWithMail, workspaceId, started.deploymentId, {}, mockFetch);
+    expect(repairedDomain.steps.find((step) => step.id === "domain")?.status).toBe("created");
+    const repairedRow = await DB
+      .prepare(`SELECT resources_json FROM byoc_deployments WHERE id = ?1`)
+      .bind(started.deploymentId)
+      .first<{ resources_json: string }>();
+    expect(JSON.parse(repairedRow!.resources_json)).not.toHaveProperty("customDomainConflicts");
+
+    // A lost final-step response must not dispatch the consented welcome twice. Re-open
+    // only the final step, then race two resumable callers against the durable CAS marker.
+    const deploymentRow = await DB
+      .prepare(`SELECT steps_json, resources_json, config_json FROM byoc_deployments WHERE id = ?1`)
+      .bind(started.deploymentId)
+      .first<{ steps_json: string; resources_json: string; config_json: string }>();
+    const retrySteps = JSON.parse(deploymentRow!.steps_json) as Array<Record<string, unknown>>;
+    retrySteps.at(-1)!.status = "pending";
+    retrySteps.at(-1)!.detail = "";
+    const retryResources = JSON.parse(deploymentRow!.resources_json) as Record<string, unknown>;
+    delete retryResources.welcomeEmailAttempted;
+    delete retryResources.welcomeEmailSent;
+    await DB
+      .prepare(`UPDATE byoc_deployments
+        SET status='RUNNING', current_step='sending', finished_at=NULL,
+            steps_json=?2, resources_json=?3
+        WHERE id=?1`)
+      .bind(started.deploymentId, JSON.stringify(retrySteps), JSON.stringify(retryResources))
+      .run();
+    sentEmails.length = 0;
+    const racing = await Promise.allSettled([
+      runByocDeploymentStep(envWithMail, workspaceId, started.deploymentId, {}, mockFetch),
+      runByocDeploymentStep(envWithMail, workspaceId, started.deploymentId, {}, mockFetch),
+    ]);
+    expect(racing.some(result => result.status === "fulfilled" && result.value.status === "SUCCEEDED")).toBe(true);
+    for (const result of racing) {
+      if (result.status === "rejected") expect(result.reason).toMatchObject({ status: 409 });
+    }
+    expect(sentEmails.filter((m) => m.subject.includes("Cloudflare is ready")).length).toBe(1);
+    const retryState = await DB
+      .prepare(`SELECT resources_json FROM byoc_deployments WHERE id = ?1`)
+      .bind(started.deploymentId)
+      .first<{ resources_json: string }>();
+    expect(JSON.parse(retryState!.resources_json)).toMatchObject({
+      welcomeEmailAttempted: true,
+      welcomeEmailSent: true,
+    });
 
     // Also verify TLS probe returns PROVISIONING when health endpoint returns 503
     tlsHealthy = false;
@@ -1017,7 +1088,7 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
       CTX,
     );
     expect(aiRes.status).toBe(200);
-    const snapAfterAi = await getWorkspaceUsageSnapshot(DB, workspaceId);
+    const snapAfterAi = await getWorkspaceUsageSnapshot(DB, await getEffectiveWorkspaceEntitlements(ENV, workspaceId));
     expect(snapAfterAi.aiRequestsToday).toBe(1);
   });
 
@@ -1025,7 +1096,7 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
     const { workspaceId } = await createWorkspaceUser(ENV, DB, "metrics@example.com");
 
     // Disconnected BYOC workspace -> safe 0 fallback
-    const snap0 = await getWorkspaceUsageSnapshot(DB, workspaceId);
+    const snap0 = await getWorkspaceUsageSnapshot(DB, await getEffectiveWorkspaceEntitlements(ENV, workspaceId));
     expect(snap0.aliases).toEqual({ used: 0, limit: 5 });
     expect(snap0).toHaveProperty("seats");
     expect(snap0).toHaveProperty("domains");
@@ -1034,7 +1105,7 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
 
     // Cached BYOC alias count
     await cacheWorkspaceByocAliasCount(DB, workspaceId, 4);
-    const snap4 = await getWorkspaceUsageSnapshot(DB, workspaceId);
+    const snap4 = await getWorkspaceUsageSnapshot(DB, await getEffectiveWorkspaceEntitlements(ENV, workspaceId));
     expect(snap4.aliases).toEqual({ used: 4, limit: 5 });
 
     // SELF_HOSTED workspace reads active non-archived aliases from host D1
@@ -1054,8 +1125,15 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
     )
       .bind(now)
       .run();
-    const snapSh = await getWorkspaceUsageSnapshot(DB, workspaceId);
-    expect(snapSh.aliases.used).toBe(2);
+    const snapSh = await getWorkspaceUsageSnapshot(DB, await getEffectiveWorkspaceEntitlements(ENV, workspaceId));
+    expect(snapSh.aliases).toEqual({ used: 2, limit: 5 });
+    expect(snapSh.testEmailsLimit).toBe(15);
+    const operator = await getEffectiveWorkspaceEntitlements(ENV, workspaceId, {
+      authMode: "dev-bypass", sub: "dev", email: "dev@localhost",
+    });
+    const snapOperator = await getWorkspaceUsageSnapshot(DB, operator);
+    expect(snapOperator.aliases.limit).toBe(10000);
+    expect(snapOperator.testEmailsLimit).toBe(200);
   });
 
   it("9. always returns inviteUrl on invite creation, supports public unauthenticated invitation preview, and rotates token on resend", async () => {
@@ -1231,6 +1309,72 @@ describe("v6 Phase 3 — Cloudflare Automation v4, Self-Healing Deliverability, 
     expect(health.latestVersion).toBe(SOVEREIGN_WORKER_VERSION);
     expect(health.updateAvailable).toBe(true);
     expect(health.bindings).toEqual({ d1: true, r2: true, ai: false, email: true });
+
+    const sovereignHealth = await checkFleetNodeHealth(
+      ENV,
+      workspaceId,
+      vi.fn(async () => Response.json({
+        ok: true,
+        version: SOVEREIGN_WORKER_VERSION,
+        d1: true,
+        r2: false,
+        ai: false,
+        email: true,
+      })) as unknown as typeof fetch,
+    );
+    expect(sovereignHealth.reachable).toBe(true);
+    expect(sovereignHealth.tlsOk).toBe(true);
+    expect(sovereignHealth.bindings).toEqual({ d1: true, r2: false, ai: false, email: true });
+
+    const fallbackHealth = await checkFleetNodeHealth(
+      ENV,
+      workspaceId,
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = reqUrl(input);
+        if (url === "https://mail.fleet.example/api/health") return new Response("TLS pending", { status: 503 });
+        if (url === "https://mail-vault.fleet.workers.dev/api/health") {
+          return Response.json({
+            ok: true,
+            version: "2.8.1",
+            bindings: { d1: true, r2: false, ai: false, email: true },
+          });
+        }
+        return new Response("Not found", { status: 404 });
+      }) as unknown as typeof fetch,
+    );
+    expect(fallbackHealth.reachable).toBe(true);
+    expect(fallbackHealth.tlsOk).toBe(false);
+    expect(fallbackHealth.url).toBe("https://mail-vault.fleet.workers.dev");
+    expect(fallbackHealth.version).toBe("2.8.1");
+    expect(fallbackHealth.bindings).toEqual({ d1: true, r2: false, ai: false, email: true });
+    expect(fallbackHealth.error).toBe("HTTP 503");
+
+    const malformedHealth = await checkFleetNodeHealth(ENV, workspaceId, vi.fn(async () => Response.json({})) as unknown as typeof fetch);
+    expect(malformedHealth.reachable).toBe(false);
+    expect(malformedHealth.tlsOk).toBe(false);
+    expect(malformedHealth.error).toBe("Invalid health payload");
+
+    const missingD1Health = await checkFleetNodeHealth(
+      ENV,
+      workspaceId,
+      vi.fn(async () => Response.json({
+        ok: true,
+        version: "2.8.0",
+        bindings: { d1: false, r2: true, ai: false, email: true },
+      })) as unknown as typeof fetch,
+    );
+    expect(missingD1Health.reachable).toBe(false);
+    expect(missingD1Health.tlsOk).toBe(true);
+    expect(missingD1Health.bindings).toEqual({ d1: false, r2: true, ai: false, email: true });
+    expect(missingD1Health.error).toBe("D1 binding unavailable");
+
+    const htmlHealth = await checkFleetNodeHealth(
+      ENV,
+      workspaceId,
+      vi.fn(async () => new Response("<html>login</html>", { status: 200 })) as unknown as typeof fetch,
+    );
+    expect(htmlHealth.reachable).toBe(false);
+    expect(htmlHealth.tlsOk).toBe(false);
 
     // Key rotation updates encrypted_node_key and returns new oneTimeAccessKey
     let workerPutCount = 0;

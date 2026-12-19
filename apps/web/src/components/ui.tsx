@@ -175,7 +175,17 @@ export function ProgressBar({
 }) {
   const safeVal = Math.max(0, value);
   const safeLimit = Math.max(0, limit);
-  const pct = safeLimit > 0 ? Math.min(100, Math.round((safeVal / safeLimit) * 100)) : 0;
+  if (safeLimit === 0) {
+    return (
+      <div className="progress-wrap">
+        <div className="progress-head">
+          <span className="progress-label">{label}</span>
+          <span className="progress-meta">{t("status.disabled")}</span>
+        </div>
+      </div>
+    );
+  }
+  const pct = Math.min(100, Math.floor((safeVal / safeLimit) * 100));
   const effectiveTone = tone ?? (pct >= 100 ? "danger" : pct >= 80 ? "warn" : "ok");
   const fillTone =
     effectiveTone === "danger" ? "is-danger" : effectiveTone === "warn" ? "is-warn" : "is-ok";
@@ -192,7 +202,7 @@ export function ProgressBar({
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={safeLimit}
-        aria-valuenow={safeVal}
+        aria-valuenow={Math.min(safeVal, safeLimit)}
         aria-valuetext={summary}
       >
         <div className={`progress-fill ${fillTone}`} style={{ width: `${pct}%` }} />

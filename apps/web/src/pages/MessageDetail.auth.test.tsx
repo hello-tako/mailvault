@@ -129,4 +129,33 @@ describe("MessageDetail sender-auth content gating", () => {
     expect(screen.getByText("Verify")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Show anyway/i })).not.toBeInTheDocument();
   });
+
+  it("places a high-risk Jev warning before the message body", () => {
+    mockState.message = {
+      ...message("message-4", AuthVerdict.Trusted),
+      aiDecision: {
+        engine: "heuristic-fallback",
+        model: "mailvault-calibrated-v1",
+        category: "spam",
+        categoryProbabilities: { spam: 0.8 },
+        categoryConfidence: 0.8,
+        phishingProb: 0.8,
+        urgencyScore: 2.5,
+        urgencyLabel: "critical",
+        needsReplyProb: 0.1,
+        needsReply: false,
+        safeForAutomationProb: 0.1,
+        safeForAutomation: false,
+        evaluatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    };
+
+    render(<MessageDetail id="message-4" />);
+
+    const warning = document.querySelector(".reader-ai-strip");
+    const body = document.querySelector(".mail-body");
+    expect(warning).toBeTruthy();
+    expect(body).toBeTruthy();
+    expect(warning!.compareDocumentPosition(body!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });

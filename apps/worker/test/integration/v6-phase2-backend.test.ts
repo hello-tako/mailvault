@@ -586,6 +586,41 @@ describe("v6 Phase 2 — Backend Foundation (Counters, Workspaces, BYOC Multi-Do
       return { userId: body.user.id, workspaceId: body.workspace.id, email, cookieHeader };
     }
 
+    it("applies the purchased revision to billing, seat checks, AI and sending until grace ends", async () => {
+      const { workspaceId, cookieHeader } = await seedByocCustomer("PRO");
+      const limits = { seatsLimit: 1, domainsLimit: 2, aliasesLimit: 7, sendsPerDayLimit: 0, aiRequestsPerDay: 1 };
+      await DB.batch([
+        DB.prepare("INSERT INTO plan_revisions VALUES ('pinned','PRO',?,'test',?,'Initial limits')")
+          .bind(JSON.stringify(limits), nowIso()),
+        DB.prepare("INSERT INTO plan_revisions VALUES ('latest','PRO','{}','test',?,'Replacement limits')")
+          .bind(nowIso()),
+        DB.prepare("UPDATE workspace_subscriptions SET plan_version='pinned',status='PAST_DUE',grace_until='2099-01-01' WHERE workspace_id=?")
+          .bind(workspaceId),
+      ]);
+      const read = async (path: string) => (await worker.fetch(saasReq(path, {headers: cookieHeader}), SAAS_ENV, CTX)).json();
+      expect(await read("/api/billing/status")).toMatchObject({
+        effectivePlan: "PRO", planVersion: "pinned", entitlements: limits, usage: { aliases: { limit: 7 } },
+      });
+      const invite = await worker.fetch(saasReq("/api/saas/workspace/members", {
+        method: "POST", headers: cookieHeader, body: JSON.stringify({ email: "member@example.test", role: "member" }),
+      }), SAAS_ENV, CTX);
+      expect(invite.status).toBe(402);
+      const task = vi.fn(async () => ({ sent: true }));
+      await expect(withDailyQuota(SAAS_ENV, workspaceId, null, "sends", task)).rejects.toMatchObject({ status: 402 });
+      await withDailyQuota(SAAS_ENV, workspaceId, null, "ai_requests", task);
+      await expect(withDailyQuota(SAAS_ENV, workspaceId, null, "ai_requests", task)).rejects.toMatchObject({ status: 402 });
+      expect(task).toHaveBeenCalledTimes(1);
+      await DB.prepare("UPDATE workspace_subscriptions SET grace_until='2000-01-01' WHERE workspace_id=?").bind(workspaceId).run();
+      expect(await read("/api/billing/status")).toMatchObject({
+        plan: "PRO", effectivePlan: "FREE", planVersion: null, entitlements: SAAS_PLAN_CATALOG.FREE,
+      });
+      expect(await read("/api/saas/session")).toMatchObject({
+        workspace: { effectivePlan: "FREE" }, workspaces: [{ effectivePlan: "FREE" }],
+      });
+      await withDailyQuota(SAAS_ENV, workspaceId, null, "sends", task);
+      expect(task).toHaveBeenCalledTimes(2);
+    });
+
     it.each(["FREE", "PRO", "TEAM", "AGENCY"] as const)(
       "reserves only one last send and AI slot for %s and releases the original UTC day",
       async (plan) => {

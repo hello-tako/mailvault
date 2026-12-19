@@ -46,6 +46,7 @@ import { Fold } from "../components/mail/Fold";
 import { AttachmentPreviewModal } from "../components/mail/AttachmentPreviewModal";
 import { DeliveryReport } from "../components/mail/DeliveryReport";
 import { UnsubscribeCard, parseUnsubscribe } from "../components/mail/UnsubscribeCard";
+import { ReaderIdentity } from "../components/mail/ReaderIdentity";
 import { AuthVerdict, BulkMessageAction, MessageDirection, SendStatus } from "@mailvault/shared/constants";
 import type { AiGenerationOutcome, Attachment, CalendarRsvpStatus, Label, MessageAiDecision, MessageAssignment, MessageDetail as MessageDetailDto, MessageInternalNote, SharedTicketStatus, SmartReplyOption } from "@mailvault/shared";
 
@@ -177,6 +178,10 @@ export function MessageDetail({
   const [replying, setReplying] = useState(false);
   const [replyAllCcValue, setReplyAllCcValue] = useState("");
   const [smartReplyDraft, setSmartReplyDraft] = useState("");
+  const [aiSummaryOpen, setAiSummaryOpen] = useState(false);
+  const [smartRepliesOpen, setSmartRepliesOpen] = useState(false);
+  const aiSummaryRef = useRef<HTMLDivElement>(null);
+  const smartRepliesRef = useRef<HTMLDivElement>(null);
   const [forwarding, setForwarding] = useState(false);
   // Dual-Brain AI: System 1 (TypeSafe AI Jev) + System 2 (FPT AI Factory + Workers AI)
   const [localDecision, setLocalDecision] = useState<MessageAiDecision | null>(null);
@@ -281,7 +286,9 @@ export function MessageDetail({
     setTrashedUndoId(null);
     setLocalDecision(null);
     setAiSummary(null);
+    setAiSummaryOpen(false);
     setSmartReplies(null);
+    setSmartRepliesOpen(false);
     setSmartReplyDraft("");
     setBimiBroken(false);
     setLabelPanelOpen(false);
@@ -797,10 +804,52 @@ export function MessageDetail({
     setEntitlementErr(null);
     void api
       .summarizeMessage(id, { lang: lang() === "vi" ? "vi" : "en", includeThread: true })
-      .then(setAiSummary)
+      .then((result) => {
+        setAiSummary(result);
+        setSmartRepliesOpen(false);
+        setAiSummaryOpen(true);
+      })
       .catch((e: unknown) => reportActionError(e, "common.error"))
       .finally(() => setSummarizing(false));
   }
+
+  const aiDecision = localDecision ?? data?.aiDecision ?? null;
+  const aiHighRisk = aiDecision ? aiDecision.phishingProb >= 0.45 : false;
+  const renderAiStrip = () => {
+    if (!aiDecision) return null;
+    return (
+      <details className={`banner reader-ai-strip ${aiHighRisk ? "error" : ""} mt`} open={!isMobile || aiHighRisk}>
+        <summary className="reader-ai-summary">
+          <IconSparkles size={14} />
+          <b>{t("ai.jevStripTitle")}</b>
+          <span className="pill accent">{aiDecision.category.toUpperCase()}</span>
+          <span className={`pill ${aiHighRisk ? "error" : "ready"}`}>
+            {t("ai.phishingRisk", { pct: Math.round(aiDecision.phishingProb * 100) })}
+          </span>
+        </summary>
+        <div className="row wrap reader-ai-details">
+          <span className={`pill ${aiDecision.urgencyLabel === "critical" || aiDecision.urgencyLabel === "high" ? "conflict" : "neutral"}`}>
+            {t("ai.urgency", { level: aiDecision.urgencyLabel })}
+          </span>
+          <span className="pill neutral">
+            {aiDecision.needsReply
+              ? t("ai.needsReplyYes", { pct: Math.round(aiDecision.needsReplyProb * 100) })
+              : t("ai.needsReplyNo")}
+          </span>
+          <span className="faint addr" style={{ fontSize: 12 }}>
+            ({aiDecision.engine === "typesafe-jev" ? `TypeSafe ${aiDecision.model}` : "Calibrated Fallback"})
+          </span>
+        </div>
+      </details>
+    );
+  };
+
+  useEffect(() => {
+    if (!isMobile || (!aiSummaryOpen && !smartRepliesOpen)) return;
+    const target = aiSummaryOpen ? aiSummaryRef.current : smartRepliesRef.current;
+    if (!target) return;
+    requestAnimationFrame(() => target.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }, [aiSummary, aiSummaryOpen, isMobile, smartReplies, smartRepliesOpen]);
 
   const isCleanTrusted =
     !!data &&
@@ -844,7 +893,11 @@ export function MessageDetail({
                   setEntitlementErr(null);
                   void api
                     .smartReplyMessage(id, { lang: lang() === "vi" ? "vi" : "en" })
-                    .then(setSmartReplies)
+                    .then((result) => {
+                      setSmartReplies(result);
+                      setAiSummaryOpen(false);
+                      setSmartRepliesOpen(true);
+                    })
                     .catch((e: unknown) => reportActionError(e, "common.error"))
                     .finally(() => setDraftingReplies(false));
                 },
@@ -880,6 +933,33 @@ export function MessageDetail({
                   id: "toggle-dark-canvas",
                   label: t(darkCanvas ? "reader.paperMode" : "reader.darkMode"),
                   onSelect: () => setDarkCanvas((d) => !d),
+                },
+              ]
+            : []),
+          ...(isMobile && html
+            ? [
+                {
+                  id: "toggle-plain",
+                  label: t(showText ? "msg.showHtml" : "msg.showPlain"),
+                  onSelect: () => setShowText((s) => !s),
+                },
+              ]
+            : []),
+          ...(isMobile && html && !remoteImages
+            ? [
+                {
+                  id: "load-images",
+                  label: t("msg.loadImages"),
+                  onSelect: () => setRemoteImages(true),
+                },
+              ]
+            : []),
+          ...(isMobile && remoteImages
+            ? [
+                {
+                  id: "hide-images",
+                  label: t("msg.hideImages"),
+                  onSelect: () => setRemoteImages(false),
                 },
               ]
             : []),
@@ -1153,49 +1233,58 @@ export function MessageDetail({
         <>
           <header className="stack reader-header" style={{ gap: 8 }}>
             <h1 className="reader-subject">{data.subject || t("inbox.noSubject")}</h1>
-            <div className="row wrap muted reader-meta" style={{ gap: 8 }}>
-              {!sent &&
-              data.authVerdict === AuthVerdict.Trusted &&
-              data.bimiLogoUrl &&
-              !bimiBroken ? (
-                <img
-                  src={bimiLogoHref(data.id)}
-                  alt={t("msg.bimiAlt")}
-                  width={20}
-                  height={20}
-                  style={{ borderRadius: 4, verticalAlign: "middle" }}
-                  onError={() => setBimiBroken(true)}
-                />
-              ) : null}
-              <b style={{ color: "var(--text)" }}>
-                {sent ? t("msg.youSent") : senderName(data.headerFrom, data.envelopeFrom)}
-              </b>
-              {!sent && <span className="addr">&lt;{data.envelopeFrom}&gt;</span>}
-              {isCleanTrusted ? (
-                <button
-                  type="button"
-                  className={`auth-inline-pill${authExpanded ? " is-open" : ""}`}
-                  aria-expanded={authExpanded}
-                  title={t("reader.verifiedTitle")}
-                  onClick={() => setAuthExpanded((v) => !v)}
-                >
-                  <IconShieldCheck size={13} />
-                  <span>{t("reader.verifiedShort")}</span>
-                </button>
-              ) : null}
-              <span>{fullTime(data.receivedAt)}</span>
-              <span>
-                {sent
-                  ? t("msg.sentFrom", { address: data.aliasAddress })
-                  : t("msg.arrivedAt", { address: data.aliasAddress })}
-                {data.aliasLabel ? ` (${data.aliasLabel})` : ""}
-              </span>
-              {data.headerTo && (sent || data.headerTo !== data.aliasAddress) ? (
-                <span>
-                  {t("msg.to")} <span className="addr">{data.headerTo}</span>
-                </span>
-              ) : null}
-            </div>
+            <ReaderIdentity
+              sender={sent ? t("msg.youSent") : senderName(data.headerFrom, data.envelopeFrom)}
+              address={sent ? data.aliasAddress : data.envelopeFrom}
+              timeLabel={fullTime(data.receivedAt)}
+              timeIso={data.receivedAt}
+              detailsLabel={t("reader.messageDetails")}
+              open={!isMobile}
+              verifiedNode={
+                <>
+                  {!sent &&
+                  data.authVerdict === AuthVerdict.Trusted &&
+                  data.bimiLogoUrl &&
+                  !bimiBroken ? (
+                    <img
+                      src={bimiLogoHref(data.id)}
+                      alt={t("msg.bimiAlt")}
+                      width={20}
+                      height={20}
+                      className="reader-identity-bimi"
+                      onError={() => setBimiBroken(true)}
+                    />
+                  ) : null}
+                  {isCleanTrusted ? (
+                    <button
+                      type="button"
+                      className={`auth-inline-pill${authExpanded ? " is-open" : ""}`}
+                      aria-expanded={authExpanded}
+                      title={t("reader.verifiedTitle")}
+                      onClick={() => setAuthExpanded((v) => !v)}
+                    >
+                      <IconShieldCheck size={13} />
+                      <span>{t("reader.verifiedShort")}</span>
+                    </button>
+                  ) : null}
+                </>
+              }
+              details={
+                <div className="reader-identity-details-grid">
+                  <span>
+                    {sent
+                      ? t("msg.sentFrom", { address: data.aliasAddress })
+                      : t("msg.arrivedAt", { address: data.aliasAddress })}
+                    {data.aliasLabel ? ` (${data.aliasLabel})` : ""}
+                  </span>
+                  {data.headerTo && (sent || data.headerTo !== data.aliasAddress) ? (
+                    <span>
+                      {t("msg.to")} <span className="addr">{data.headerTo}</span>
+                    </span>
+                  ) : null}
+                </div>
+              }
+            />
             {isCleanTrusted && authExpanded ? (
               <div className="card auth-inline-detail">
                 <AuthDetail verdict={data.authVerdict} auth={data.auth ?? null} />
@@ -1466,100 +1555,9 @@ export function MessageDetail({
             </div>
           ) : null}
 
-          {(() => {
-            const dec = localDecision ?? data.aiDecision ?? null;
-            if (!dec) return null;
-            const highRisk = dec.phishingProb >= 0.45;
-            return (
-              <div className={`banner ${highRisk ? "error" : ""} mt`}>
-                <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
-                  <b>{t("ai.jevStripTitle")}:</b>
-                  <span className="pill accent">{dec.category.toUpperCase()}</span>
-                  <span className={`pill ${dec.urgencyLabel === "critical" || dec.urgencyLabel === "high" ? "conflict" : "neutral"}`}>
-                    {t("ai.urgency", { level: dec.urgencyLabel })}
-                  </span>
-                  <span className={`pill ${highRisk ? "error" : "ready"}`}>
-                    {t("ai.phishingRisk", { pct: Math.round(dec.phishingProb * 100) })}
-                  </span>
-                  <span className="pill neutral">
-                    {dec.needsReply
-                      ? t("ai.needsReplyYes", { pct: Math.round(dec.needsReplyProb * 100) })
-                      : t("ai.needsReplyNo")}
-                  </span>
-                  <span className="faint addr" style={{ fontSize: 12 }}>
-                    ({dec.engine === "typesafe-jev" ? `TypeSafe ${dec.model}` : "Calibrated Fallback"})
-                  </span>
-                </div>
-              </div>
-            );
-          })()}
-
-          {aiSummary ? (
-            <div className="mt">
-              <Fold
-                title={`${t("ai.summaryTitle")} (${aiSummary.provider} - ${aiSummary.latencyMs}ms)`}
-                open
-              >
-                <div className="stack" style={{ gap: 8 }}>
-                  <div>{aiSummary.data.summary}</div>
-                  {aiSummary.data.keyPoints.length > 0 ? (
-                    <div>
-                      <b>{t("ai.keyPoints")}:</b>
-                      <ul style={{ margin: "4px 0 0 18px" }}>
-                        {aiSummary.data.keyPoints.map((pt, idx) => (
-                          <li key={idx}>{pt}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                  {aiSummary.data.actionItems.length > 0 ? (
-                    <div>
-                      <b>{t("ai.actionItems")}:</b>
-                      <ul style={{ margin: "4px 0 0 18px" }}>
-                        {aiSummary.data.actionItems.map((act, idx) => (
-                          <li key={idx}>{act}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                </div>
-              </Fold>
-            </div>
-          ) : null}
-
-          {smartReplies ? (
-            <div className="mt">
-              <Fold
-                title={`${t("ai.smartRepliesTitle")} (${smartReplies.provider} - ${smartReplies.latencyMs}ms)`}
-                open
-              >
-                <div className="stack" style={{ gap: 8 }}>
-                  {smartReplies.data.replies.map((opt, idx) => (
-                    <div key={`${opt.tone}-${idx}`} className="card" style={{ padding: 10 }}>
-                      <div className="row spread wrap" style={{ marginBottom: 6 }}>
-                        <div>
-                          <span className="pill accent">{opt.tone}</span>{" "}
-                          <b>{opt.label}</b>
-                        </div>
-                        <button
-                          type="button"
-                          className="small primary"
-                          disabled={!canReply}
-                          onClick={() => {
-                            setSmartReplyDraft(opt.body);
-                            setReplying(true);
-                          }}
-                        >
-                          {t("ai.useDraft")}
-                        </button>
-                      </div>
-                      <div style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{opt.body}</div>
-                    </div>
-                  ))}
-                </div>
-              </Fold>
-            </div>
-          ) : null}
+          {/* High-risk verdict stays above the message so the reader sees the warning before
+              opening a code, link, or attachment. Low-risk verdicts live below the body. */}
+          {aiHighRisk ? renderAiStrip() : null}
 
           {/* Says why this mail is where it is, in the words the rule had at the time — so an
               archive still explains itself after the rule is edited or deleted. */}
@@ -1692,17 +1690,17 @@ export function MessageDetail({
                     <span>{t(darkCanvas ? "reader.paperMode" : "reader.darkMode")}</span>
                   </button>
                 ) : null}
-                {html && (
+                {html && !isMobile && (
                   <button type="button" className="small ghost" onClick={() => setShowText((s) => !s)}>
                     {t(showText ? "msg.showHtml" : "msg.showPlain")}
                   </button>
                 )}
-                {html && !remoteImages && (
+                {html && !isMobile && !remoteImages && (
                   <button type="button" className="small" onClick={() => setRemoteImages(true)}>
                     {t("msg.loadImages")}
                   </button>
                 )}
-                {remoteImages && (
+                {remoteImages && !isMobile && (
                   <button type="button" className="small ghost" onClick={() => setRemoteImages(false)}>
                     {t("msg.hideImages")}
                   </button>
@@ -1730,6 +1728,75 @@ export function MessageDetail({
             )}
           </section>
           )}
+
+          {!aiHighRisk ? renderAiStrip() : null}
+
+          {aiSummary ? (
+            <div className="mt" ref={aiSummaryRef}>
+              <Fold
+                title={`${t("ai.summaryTitle")} (${aiSummary.provider} - ${aiSummary.latencyMs}ms)`}
+                open={!isMobile || aiSummaryOpen}
+              >
+                <div className="stack" style={{ gap: 8 }}>
+                  <div>{aiSummary.data.summary}</div>
+                  {aiSummary.data.keyPoints.length > 0 ? (
+                    <div>
+                      <b>{t("ai.keyPoints")}:</b>
+                      <ul style={{ margin: "4px 0 0 18px" }}>
+                        {aiSummary.data.keyPoints.map((pt, idx) => (
+                          <li key={idx}>{pt}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {aiSummary.data.actionItems.length > 0 ? (
+                    <div>
+                      <b>{t("ai.actionItems")}:</b>
+                      <ul style={{ margin: "4px 0 0 18px" }}>
+                        {aiSummary.data.actionItems.map((act, idx) => (
+                          <li key={idx}>{act}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              </Fold>
+            </div>
+          ) : null}
+
+          {smartReplies ? (
+            <div className="mt" ref={smartRepliesRef}>
+              <Fold
+                title={`${t("ai.smartRepliesTitle")} (${smartReplies.provider} - ${smartReplies.latencyMs}ms)`}
+                open={!isMobile || smartRepliesOpen}
+              >
+                <div className="stack" style={{ gap: 8 }}>
+                  {smartReplies.data.replies.map((opt, idx) => (
+                    <div key={`${opt.tone}-${idx}`} className="card" style={{ padding: 10 }}>
+                      <div className="row spread wrap" style={{ marginBottom: 6 }}>
+                        <div>
+                          <span className="pill accent">{opt.tone}</span>{" "}
+                          <b>{opt.label}</b>
+                        </div>
+                        <button
+                          type="button"
+                          className="small primary"
+                          disabled={!canReply}
+                          onClick={() => {
+                            setSmartReplyDraft(opt.body);
+                            setReplying(true);
+                          }}
+                        >
+                          {t("ai.useDraft")}
+                        </button>
+                      </div>
+                      <div style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{opt.body}</div>
+                    </div>
+                  ))}
+                </div>
+              </Fold>
+            </div>
+          ) : null}
 
           {!hidingSecrets && data.attachments.length > 0 && (
             <section className="mt">

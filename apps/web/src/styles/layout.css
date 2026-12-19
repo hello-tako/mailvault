@@ -743,6 +743,16 @@
   color: var(--ok);
 }
 
+@media (max-width: 1023px) {
+  /* Alias actions sit in a thumb target on touch layouts. */
+  .mbx-switch-alias-row .mbx-alias-copy {
+    width: var(--tap);
+    height: var(--tap);
+    min-width: var(--tap);
+    min-height: var(--tap);
+  }
+}
+
 .mbx-empty-note {
   padding: 8px 10px;
   font-size: 12px;

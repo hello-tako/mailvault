@@ -255,6 +255,9 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
         receivedAt: "2026-12-19T00:30:00.000Z",
       },
     ];
+    if (url.pathname.endsWith("/messages/bm2")) {
+      return route.fulfill({ json: { ...allItems[1], textBody: "Design handoff", attachments: [], thread: [] } });
+    }
     const items = dom ? allItems.filter((i) => i.mailboxDomain === dom) : allItems;
     return route.fulfill({
       status: 200,
@@ -357,7 +360,42 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
       await expect(page.locator(".mail-body")).toBeInViewport();
     }
   }
-  await page.locator(".byoc-reader-bar").getByRole("button", { name: "Back to inbox" }).click();
+  // The first summary arrives after switching messages and must not replace the second.
+  const back = page.locator(".byoc-reader-bar").getByRole("button", { name: "Back to inbox" });
+  await page.setViewportSize({ width: 412, height: 740 });
+  const mobileMore = page.locator(".byoc-reader-bar").getByRole("button", { name: "More actions" });
+  await expect(mobileMore).toBeVisible();
+  await mobileMore.click();
+  const readerSheet = page.locator(".sheet-panel");
+  await expect(readerSheet).toBeVisible();
+  const summarize = readerSheet.getByRole("menuitem", { name: "AI Summary", exact: true });
+  const firstSummary = "**/api/saas/mailbox/messages/bm1/summarize**";
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/saas/mailbox/messages/*/summarize**", async (route) => {
+    const first = route.request().url().includes("/bm1/");
+    if (first) await held;
+    await route.fulfill({ json: {
+      provider: "test", model: "mock",
+      data: { summary: first ? "Late invoice summary" : "Current design summary", keyPoints: [], actionItems: [] },
+    } });
+  });
+  await Promise.all([page.waitForRequest(firstSummary), summarize.click()]);
+  await back.click();
+  await page.getByText("Design handoff ready").first().click();
+  await expect(page.locator(".reader-subject")).toContainText("Design handoff ready");
+  await mobileMore.click();
+  await expect(readerSheet).toBeVisible();
+  await expect(summarize).toBeEnabled();
+  await summarize.click();
+  await expect(page.getByText("Current design summary")).toBeVisible();
+  const late = page.waitForResponse(firstSummary);
+  release();
+  await (await late).finished();
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await expect(page.getByText("Late invoice summary")).toHaveCount(0);
+  await expect(page.getByText("Current design summary")).toBeVisible();
+  await back.click();
   await expect(page.locator(".byoc-compose")).toBeInViewport();
   await page.locator(".byoc-compose").click();
   const composer = page.locator(".compose-win");
@@ -493,13 +531,21 @@ test("phone: 1-tap mailbox switcher sheet works and reader body begins above the
   // Open a message and assert the slim mobile reader puts email content cleanly above the fold.
   await page.locator(".msg").first().click();
   await expect(page.locator(".mail-body, .email-frame").first()).toBeVisible();
-  const bodyBox = await page.locator(".mail-body, .email-frame").first().boundingBox();
-  expect(bodyBox, "message body must be measurable on mobile").toBeTruthy();
-  expect(bodyBox!.y, "message body must start in upper half of phone viewport").toBeLessThan(430);
+  await expect(page.locator(".mail-body .body-tools button")).toHaveCount(0);
+  for (const width of [320, 390, 412]) {
+    await page.setViewportSize({ width, height: 915 });
+    const bodyBox = await page.locator(".mail-body, .email-frame").first().boundingBox();
+    expect(bodyBox, `message body must be measurable at ${width}px`).toBeTruthy();
+    expect(bodyBox!.y, `message body must start in upper half at ${width}px`).toBeLessThan(430);
+    const { scrollWidth, clientWidth } = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }));
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1);
+  }
 
-  const { scrollWidth, clientWidth } = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    clientWidth: document.documentElement.clientWidth,
-  }));
-  expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1);
+  // Mobile body controls remain available through the compact More sheet.
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.locator(".reader-more-item").filter({ hasText: /Show plain|Show HTML/ })).toBeVisible();
+  await page.keyboard.press("Escape");
 });

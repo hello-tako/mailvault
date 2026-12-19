@@ -471,7 +471,7 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
     });
   });
 
-  it("executes 1-Minute Express BYOC setup (D1 + Schema + R2 + Worker + Domain + Welcome Email) cleanly", async () => {
+  it("completes Express BYOC setup without sending welcome mail by default", async () => {
     const sentEmails: Array<{ to: unknown; subject?: string }> = [];
     const env: Env = {
       ...BASE_ENV,
@@ -598,7 +598,7 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
     expect(workerUploadedAt).toBeGreaterThan(0);
     expect(catchAllSetAt).toBeGreaterThan(workerUploadedAt);
     expect(workersDomainHadZoneId).toBe(true);
-    expect(sentEmails.some((e) => Array.isArray(e.to) && e.to.includes("hello@brand.example"))).toBe(true);
+    expect(sentEmails.some((e) => Array.isArray(e.to) && e.to.includes("hello@brand.example"))).toBe(false);
 
     // Host owner `domains` table must NOT be polluted by customer's external domain
     const hostDomainsCount = await DB.prepare(`SELECT COUNT(*) AS c FROM domains`).first<{ c: number }>();
@@ -760,6 +760,7 @@ describe("Commercial SaaS Launch (mail.tung.codes, Auth, Google OAuth, Dodo Paym
     expect(setupJson.status).toBe("SUCCEEDED");
     expect(setupJson.d1DatabaseId).toBe("free-d1-999");
     expect(setupJson.primaryAlias).toBe("hello@indie.example");
+    expect(sentEmails.some((e) => Array.isArray(e.to) && e.to.includes("hello@indie.example"))).toBe(false);
     // Must NOT bind missing R2 bucket when R2 is disabled on Free account!
     expect(uploadedMetadataBindings.some((b) => b.name === "MAIL_BUCKET")).toBe(false);
     expect(uploadedMetadataBindings.some((b) => b.name === "DB")).toBe(true);

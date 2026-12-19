@@ -400,7 +400,7 @@ export async function sendOutbound(
   );
   const dailyLimit =
     typeof opts.dailyLimitOverride === "number" && Number.isFinite(opts.dailyLimitOverride)
-      ? Math.max(1, Math.min(Math.floor(opts.dailyLimitOverride), 5000))
+      ? Math.max(0, Math.min(Math.floor(opts.dailyLimitOverride), 5000))
       : maxSendsPerDay(env);
   const { job, lease } = await reserveOutbound(db, key, hash, dailyLimit);
   if (!job) return fail("DAILY_LIMIT", "The daily send budget is exhausted.");

@@ -41,13 +41,18 @@ test("the rail narrows the inbox to one mailbox and back", async ({ page }) => {
   await expect(rail.getByRole("button", { name: /^All mailboxes/ })).toHaveClass(/active/);
 });
 
-test("phone: an open tab reaches the live hub and refetches when nudged @mobile", async ({ page }) => {
+test("phone: an open tab reaches the live hub and refetches when nudged @mobile", async ({
+  page,
+}) => {
   const sockets: string[] = [];
   page.on("websocket", (ws) => sockets.push(ws.url()));
 
   await page.goto("/#/inbox");
   await expect
-    .poll(() => sockets.filter((u) => u.endsWith("/api/live")).length, "the app should hold one socket to the hub")
+    .poll(
+      () => sockets.filter((u) => u.endsWith("/api/live")).length,
+      "the app should hold one socket to the hub",
+    )
     .toBeGreaterThan(0);
 
   /*
@@ -85,7 +90,9 @@ test("phone: an open tab reaches the live hub and refetches when nudged @mobile"
   await expect(page.locator(".msg")).toHaveCount(5);
 });
 
-test("phone: the inbox controls stay compact so mail starts near the top @mobile", async ({ page }) => {
+test("phone: the inbox controls stay compact so mail starts near the top @mobile", async ({
+  page,
+}) => {
   await page.goto("/#/inbox");
   await expect(page.locator(".inbox-bar")).toBeVisible();
   await expect(page.locator(".cat-tabs")).toBeVisible();
@@ -99,4 +106,69 @@ test("phone: the inbox controls stay compact so mail starts near the top @mobile
   }));
   expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1);
   await page.screenshot({ path: "e2e-screens/inbox-mailbox.png", fullPage: true });
+});
+
+test("phone: mailbox and alias stay one scope control at narrow widths @mobile", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto("/#/inbox");
+
+  const switcher = page.locator(".mbx-switch-pill");
+  await switcher.click();
+  await page
+    .locator(".sheet-panel .mbx-switch-item")
+    .filter({ hasText: "demo.example" })
+    .first()
+    .click();
+  await switcher.click();
+  await page
+    .locator(".sheet-panel .mbx-switch-alias-btn")
+    .filter({ hasText: "github-x9f2" })
+    .first()
+    .click();
+
+  const clear = page.getByRole("button", {
+    name: /Clear alias filter .*github-x9f2@demo\.example/,
+  });
+  await expect(switcher).toHaveAccessibleName(/github-x9f2@demo\.example/);
+  await expect(page.locator(".msg").first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 390, 412]) {
+    await page.setViewportSize({ width, height: 680 });
+    const metrics = await page.evaluate(() => {
+      const root = document.documentElement;
+      const subject = document.querySelector(".msg-subject")!.getBoundingClientRect();
+      const star = document.querySelector(".msg-row .star")!.getBoundingClientRect();
+      const buttons = [...document.querySelectorAll(".inbox-bar button")].map((el) =>
+        el.getBoundingClientRect(),
+      );
+      const labels = [...document.querySelectorAll(".mbx-switch-label > span")];
+      return {
+        fits:
+          root.scrollWidth <= root.clientWidth &&
+          buttons.every(
+            (b, i) =>
+              b.width >= 44 &&
+              b.height >= 44 &&
+              b.left >= (buttons[i - 1]?.right ?? 0) &&
+              b.right <= root.clientWidth,
+          ),
+        addressVisible: labels.length === 2 && labels.every((el) => el.clientWidth > 0),
+        subjectWidth: subject.width,
+        starClear: subject.right <= star.left,
+      };
+    });
+    expect(metrics, `mailbox layout at ${width}px`).toMatchObject({
+      fits: true,
+      addressVisible: true,
+      starClear: true,
+    });
+    expect(metrics.subjectWidth).toBeGreaterThan(width - 135);
+  }
+  await clear.click();
+  await expect(clear).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/inbox\?domain=[^&]+$/);
+  await expect(switcher).toHaveAccessibleName(/demo\.example/);
+  await expect(page.locator(".msg-list .msg")).toHaveCount(5);
 });

@@ -5,6 +5,7 @@ import {
   BillingReviewActionSchema,
   type BillingReviewItem,
   PlanRevisionSchema,
+  type PaidPlanTier,
   SAAS_PLAN_CATALOG,
 } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
@@ -21,6 +22,7 @@ import {
   processBillingWebhook,
   syncBillingInvoice,
 } from "../saas/billing";
+import { parsePlanLimits } from "../saas/plan-limits";
 import { clearGuards, guard, guardFailed } from "../saas/guards";
 import { newId, nowIso } from "../lib/util";
 import { actorOf, readJson } from "./_helpers";
@@ -39,7 +41,7 @@ export const billingRoute = new Hono<AppEnv>()
     return c.json({
       plans: Object.values(SAAS_PLAN_CATALOG).map((p) => ({
         ...p,
-        ...JSON.parse(results.find((r) => r.plan === p.tier)?.limits_json ?? "{}"),
+        ...parsePlanLimits(results.find((r) => r.plan === p.tier)?.limits_json),
       })),
     });
   })
@@ -123,7 +125,7 @@ export const billingRoute = new Hono<AppEnv>()
       .bind(c.req.query("plan") ?? "")
       .all<{
         version: string;
-        plan: string;
+        plan: PaidPlanTier;
         limits_json: string;
         reason: string;
         created_at: string;
@@ -132,7 +134,7 @@ export const billingRoute = new Hono<AppEnv>()
       items: results.map((r) => ({
         version: r.version,
         plan: r.plan,
-        limits: JSON.parse(r.limits_json),
+        limits: parsePlanLimits(r.limits_json, SAAS_PLAN_CATALOG[r.plan]),
         createdAt: r.created_at,
         reason: r.reason,
       })),
@@ -168,7 +170,8 @@ export const billingRoute = new Hono<AppEnv>()
     const actor = actorOf(c);
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
     const summary = await getWorkspaceBillingSummary(c.env, ws.id, actor);
-    if (ws.role === "member") {
+    c.header("Cache-Control", "private, no-store");
+    if (ws.role === "member" || (!actor.emailVerified && !isDataPlaneOwner(c.env, actor))) {
       summary.invoices = [];
       summary.pendingChangeUrl = null;
       summary.sepayBank = null;
@@ -210,14 +213,18 @@ export const billingRoute = new Hono<AppEnv>()
 
   .post("/api/billing/invoices/:id/sync", async (c) => {
     const actor = actorOf(c);
+    if (!actor.emailVerified && !isDataPlaneOwner(c.env, actor))
+      throw forbidden("Verify your email before syncing billing.");
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
-    if (ws.role === "member") throw forbidden("Billing permissions required.");
+    if (ws.role !== "owner" && ws.role !== "admin") throw forbidden("Billing permissions required.");
     const invoice = await syncBillingInvoice(c.env, ws.id, c.req.param("id"));
     return c.json({ ...invoice, checkoutUrl: null, qrUrl: null, paymentCode: null });
   })
 
   .post("/api/billing/portal", async (c) => {
     const actor = actorOf(c);
+    if (!actor.emailVerified && !isDataPlaneOwner(c.env, actor))
+      throw forbidden("Verify your email before managing billing.");
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
     if (ws.role !== "owner" && ws.role !== "admin") {
       throw forbidden("Only workspace owners or admins can open the billing portal.");
@@ -228,6 +235,8 @@ export const billingRoute = new Hono<AppEnv>()
 
   .post("/api/billing/cancel", async (c) => {
     const actor = actorOf(c);
+    if (!actor.emailVerified && !isDataPlaneOwner(c.env, actor))
+      throw forbidden("Verify your email before managing billing.");
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
     if (ws.role !== "owner" && ws.role !== "admin") {
       throw forbidden("Only workspace owners or admins can cancel a subscription.");
@@ -239,9 +248,11 @@ export const billingRoute = new Hono<AppEnv>()
   /** Public hash-free return handler from hosted checkout; reconciles invoice and redirects to SPA. */
   .get("/api/billing/return", async (c) => {
     const actor = await verifyAccessIdentity(c.env, c.req.raw).catch(() => null);
-    const wsId = actor
-      ? ((await ensureWorkspaceForActor(c.env.DB, actor).catch(() => null))?.id ?? null)
-      : null;
+    let wsId: string | null = null;
+    if (actor && (actor.emailVerified || isDataPlaneOwner(c.env, actor))) {
+      const ws = await ensureWorkspaceForActor(c.env.DB, actor).catch(() => null);
+      if (ws && (ws.role === "owner" || ws.role === "admin")) wsId = ws.id;
+    }
     const redirectUrl = await handleBillingReturn(c.env, c.req.url, wsId);
     return new Response(null, {
       status: 302,

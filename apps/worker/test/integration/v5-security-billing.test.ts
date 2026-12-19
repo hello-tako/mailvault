@@ -9,7 +9,7 @@ import {
   acceptWorkspaceInvitation,
   upsertGoogleSaasUser,
 } from "../../src/db/saas";
-import { checkPendingDodo, billingProvidersReadiness, processBillingWebhook, retryBillingInbox, sweepExpiredBilling } from "../../src/saas/billing";
+import { checkPendingDodo, billingProvidersReadiness, createBillingCheckout, getWorkspaceBillingSummary, handleBillingReturn, processBillingWebhook, retryBillingInbox, sweepExpiredBilling } from "../../src/saas/billing";
 import { connectCustomerCloudflare, provisionCustomerByocStack } from "../../src/saas/byoc";
 import { deployWorkerBundleToCustomer } from "../../src/saas/fleet";
 import { getTestBindings, type TestBindings } from "./_mf";
@@ -436,6 +436,151 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
     expect(await DB.prepare("SELECT status FROM billing_invoices WHERE id='stage-inv'").first("status")).toBe("REFUNDED");
   });
 
+  it("keeps an indeterminate Dodo checkout in review after transport failure", async () => {
+    const reg = await worker.fetch(
+      req("/api/saas/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ email: "checkout-retry@corp.test", password: "SubPassword!1" }),
+      }),
+      BASE_ENV,
+      CTX,
+    );
+    const { workspace } = await reg.json<{ workspace: { id: string } }>();
+    await expect(
+      createBillingCheckout(BASE_ENV, workspace.id, "checkout-retry@corp.test", {
+        plan: "PRO",
+        provider: "dodo",
+      }, { fetchImpl: async () => { throw new Error("offline"); } }),
+    ).rejects.toMatchObject({ status: 502, code: "DODO_UNAVAILABLE" });
+    expect(
+      await DB.prepare("SELECT status,provider_ref,checkout_url FROM billing_invoices WHERE workspace_id=?")
+        .bind(workspace.id).first(),
+    ).toEqual({ status: "PENDING", provider_ref: null, checkout_url: null });
+    const fetchImpl = vi.fn(async () => Response.json({ checkout_url: "https://checkout.test/incomplete" }));
+    const checkout = () => createBillingCheckout(BASE_ENV, workspace.id, "checkout-retry@corp.test", {
+      plan: "PRO", provider: "dodo", idempotencyKey: "retry-test",
+    }, { fetchImpl });
+    const summary = await getWorkspaceBillingSummary(BASE_ENV, workspace.id);
+    expect(summary).toMatchObject({ checkoutReview: true, invoices: [{ checkoutUrl: null }] });
+    await Promise.all([checkout(), checkout()].map(req =>
+      expect(req).rejects.toMatchObject({ status: 409, code: "CHECKOUT_REVIEW" })));
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    await DB.prepare("UPDATE billing_invoices SET expires_at='2000-01-01' WHERE workspace_id=?").bind(workspace.id).run();
+    await expect(checkout()).rejects.toMatchObject({ status: 502, code: "DODO_CHECKOUT_FAILED" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(await getWorkspaceBillingSummary(BASE_ENV, workspace.id)).toMatchObject({
+      checkoutReview: true, invoices: [{ checkoutUrl: null, providerRef: null }, { checkoutUrl: null }],
+    });
+  });
+
+  it("does not reconcile public returns without an authorized owner and preserves owner reconciliation", async () => {
+    const reg = await worker.fetch(
+      req("/api/saas/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ email: "return-owner@corp.test", password: "ReturnOwner!2026" }),
+      }),
+      BASE_ENV,
+      CTX,
+    );
+    const { workspace, user } = await reg.json<{ workspace: { id: string }; user: { id: string } }>();
+    const ownerCookie = { Cookie: `mv_session=${encodeURIComponent(cookieFrom(reg))}` };
+    const invoiceId = "return-security-invoice";
+    await DB.prepare(`INSERT INTO billing_invoices
+      (id,workspace_id,provider,plan,amount_cents,currency,status,provider_ref,checkout_url,created_at,expires_at)
+      VALUES (?1,?2,'dodo','PRO',900,'USD','PENDING','cks_return',?3,?4,'2099-01-01')`)
+      .bind(invoiceId, workspace.id, "https://checkout.dodopayments.com/session/cks_return", new Date().toISOString())
+      .run();
+    await DB.prepare(`INSERT INTO workspace_subscriptions(workspace_id,plan,provider,status,updated_at)
+      VALUES (?,'PRO','manual','ACTIVE',?)`).bind(workspace.id,new Date().toISOString()).run();
+
+    const provider = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ payment_status: "failed" }));
+    const returnUrl = `https://mail.tung.codes/api/billing/return?invoice=${invoiceId}`;
+    const anonymous = await worker.fetch(new Request(returnUrl), BASE_ENV, CTX);
+    expect(anonymous.status).toBe(302);
+    expect(anonymous.headers.get("location")).toContain("result=pending");
+    expect(provider).not.toHaveBeenCalled();
+
+    const wrongWorkspace = await handleBillingReturn(BASE_ENV, returnUrl, "workspace-wrong");
+    expect(wrongWorkspace).toContain("result=pending");
+    expect(provider).not.toHaveBeenCalled();
+
+    const invite = await createWorkspaceInvitation(DB, workspace.id, user.id, {
+      email: "return-member@corp.test",
+      role: "member",
+    });
+    const accepted = await acceptWorkspaceInvitation(DB, invite.rawToken, { password: "ReturnMember!2026" });
+    const memberSession = await createSaasSession(DB, {
+      userId: accepted.user.id,
+      workspaceId: workspace.id,
+    });
+    const member = await worker.fetch(
+      req(`/api/billing/return?invoice=${invoiceId}`, {
+        headers: { Cookie: `mv_session=${encodeURIComponent(memberSession.token)}` },
+      }),
+      BASE_ENV,
+      CTX,
+    );
+    expect(member.status).toBe(302);
+    expect(member.headers.get("location")).toContain("result=pending");
+    expect(provider).not.toHaveBeenCalled();
+
+    const unverified = await worker.fetch(
+      req(`/api/billing/return?invoice=${invoiceId}`, { headers: ownerCookie }),
+      BASE_ENV,
+      CTX,
+    );
+    expect(unverified.status).toBe(302);
+    expect(unverified.headers.get("location")).toContain("result=pending");
+    expect(provider).not.toHaveBeenCalled();
+    const hidden = await worker.fetch(req("/api/billing/status", { headers: ownerCookie }), BASE_ENV, CTX);
+    expect(await hidden.json()).toMatchObject({ invoices: [], pendingChangeUrl: null, canCancel: false, hasCustomerPortal: false });
+    for (const path of [`invoices/${invoiceId}/sync`, "cancel", "portal"]) {
+      const response = await worker.fetch(
+        req(`/api/billing/${path}`, { method: "POST", headers: ownerCookie }), BASE_ENV, CTX,
+      );
+      expect(response.status).toBe(403);
+    }
+    expect(provider).not.toHaveBeenCalled();
+    expect(await DB.prepare("SELECT status FROM billing_invoices WHERE id=?").bind(invoiceId).first("status"))
+      .toBe("PENDING");
+
+    await DB.prepare("UPDATE users SET email_verified_at=?1 WHERE id=?2")
+      .bind(new Date().toISOString(), user.id)
+      .run();
+    provider.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/checkouts/cks_return")) {
+        return Response.json({ payment_status: "succeeded", payment_id: "pay_return" });
+      }
+      if (url.endsWith("/payments/pay_return")) {
+        return Response.json({
+          status: "succeeded",
+          payment_id: "pay_return",
+          total_amount: 900,
+          currency: "USD",
+          product_id: "pdt_pro_v5",
+          metadata: { invoice_id: invoiceId, workspace_id: workspace.id },
+          customer: { customer_id: "cus_return" },
+          subscription_id: "sub_return",
+          next_billing_date: "2099-02-01T00:00:00Z",
+        });
+      }
+      return Response.json({});
+    });
+    const owner = await worker.fetch(
+      req(`/api/billing/return?invoice=${invoiceId}`, { headers: ownerCookie }),
+      BASE_ENV,
+      CTX,
+    );
+    expect(owner.status).toBe(302);
+    expect(owner.headers.get("location")).toContain("result=succeeded");
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(await DB.prepare("SELECT status FROM billing_invoices WHERE id=?").bind(invoiceId).first("status"))
+      .toBe("PAID");
+  });
+
   it("uses Dodo change-plan for active subs, checks return_url, scopes cancel, and sweeps expired records", async () => {
     const reg = await worker.fetch(
       req("/api/saas/auth/register", {
@@ -547,6 +692,11 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
     expect((await webhook("evt_paid", "payment.succeeded", paid)).handled).toBe(false);
     expect(await DB.prepare("SELECT COUNT(*) AS n FROM billing_effects WHERE workspace_id=?").bind(workspace.id).first("n")).toBe(1);
 
+    // Replacing an expired intent must not revive its old payment link.
+    await DB.prepare(`INSERT INTO billing_checkout_intents
+      (workspace_id,id,plan,provider,created_at,expires_at,checkout_url)
+      VALUES (?,'stale','AGENCY','dodo','2000-01-01','2000-01-02','https://checkout.test/stale')`)
+      .bind(workspace.id).run();
     // Upgrading PRO -> TEAM uses change-plan instead of opening a second /checkouts
     const chgRes = await worker.fetch(
       req("/api/billing/checkout", { method: "POST", headers: cookie, body: JSON.stringify({ plan: "TEAM", provider: "dodo" }) }),
@@ -558,7 +708,7 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
     const pending = await (await worker.fetch(req("/api/billing/status", { headers: cookie }), BASE_ENV, CTX))
       .json<{ effectivePlan: string; invoices: unknown[] }>();
     expect(pending.effectivePlan).toBe("PRO");
-    expect(pending).toMatchObject({pendingChange:"TEAM"});
+    expect(pending).toMatchObject({pendingChange:"TEAM", pendingChangeUrl:null, invoices:[{ checkoutUrl:null }]});
     expect(pending.invoices).toHaveLength(1);
 
     const confirmed = JSON.stringify({

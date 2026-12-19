@@ -13,7 +13,7 @@ import {
   toBase64Url,
   verifyPassword,
 } from "../saas/crypto";
-import { currentLimit } from "../saas/entitlements";
+import { currentLimit } from "../saas/plan-limits";
 import { AppError } from "../lib/errors";
 import { clearGuards, guard, guardFailed } from "../saas/guards";
 

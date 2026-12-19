@@ -18,6 +18,7 @@ describe("MessageHtml (iOS WebKit & Mobile Safe Sandbox)", () => {
     expect(srcDoc).not.toContain("filter:invert");
     expect(srcDoc).not.toContain("<base");
     expect(srcDoc).toContain("max-width:100%!important");
+    expect(srcDoc).toContain("img:not([src]){display:none!important;}");
   });
 
   it("allows https: images in iframe CSP only when allowRemoteImages is enabled", () => {

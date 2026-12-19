@@ -8,7 +8,7 @@ import worker from "../../src/index";
 import { resolveAutoTriageAiConfig, resolveWorkspaceAiConfig, updateWorkspaceAiConfig } from "../../src/db/ai";
 import { getDashboardStats } from "../../src/db/dashboard";
 import { listMessages } from "../../src/db/messages";
-import { evaluateOpsGuardrails, evaluateBudgetStatus, sweepExpiredAuthArtifacts } from "../../src/db/ops";
+import { evaluateQueueGuardrail, evaluateOpsGuardrails, evaluateBudgetStatus, sweepExpiredAuthArtifacts } from "../../src/db/ops";
 import { createSaasSession, registerSaasAccount, verifySaasSessionToken } from "../../src/db/saas";
 import { newId, nowIso } from "../../src/lib/util";
 import { sha256Buffer, verifyBackupFile } from "../../../../scripts/ops/d1-restore-verify.mjs";
@@ -100,6 +100,21 @@ describe("observability, ops status, caching & cost guardrails", () => {
     expect(typeof body.readiness.encryptionKeyConfigured).toBe("boolean");
   });
 
+  it("keeps normal five-minute queue checks off D1, ignoring future scheduled sends", async () => {
+    const batch = vi.fn();
+    const metrics = vi.fn(async () => ({
+      backlogCount: 1, backlogBytes: 40, oldestMessageTimestamp: new Date(Date.now() - 60_000),
+    }));
+    const scheduled = vi.fn();
+    expect(await evaluateQueueGuardrail({
+      ...env, DB: { batch } as unknown as D1Database,
+      DELIVERY_METRICS: { metrics }, SCHEDULER_Q: { metrics: scheduled } as unknown as Env["SCHEDULER_Q"],
+    })).toBe(false);
+    expect(metrics).toHaveBeenCalledOnce();
+    expect(scheduled).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+  });
+
   it("reports queue age and independently alerts on stalls, REVIEW and UNKNOWN with cooldown", async () => {
     const kinds:string[] = [];
     const mock = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
@@ -120,6 +135,7 @@ describe("observability, ops status, caching & cost guardrails", () => {
       const tick = {cron:"*/5 * * * *",scheduledTime:Date.parse("2026-01-01T01:15:00Z")} as ScheduledController;
       for (let i=0;i<2;i++) {
         await worker.scheduled(tick,testEnv,CTX);
+        expect(kinds).toContain("queue-backlog");
         await evaluateOpsGuardrails(testEnv);
       }
       expect(kinds.sort()).toEqual(["billing-review","queue-backlog","send-unknown"]);

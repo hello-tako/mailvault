@@ -207,10 +207,12 @@ export function MailboxSwitcherBar({
     }
   }
 
-  const activeCount = activeMailbox ? activeMailbox.unread : totalUnread;
+  const activeCount = activeAlias?.unread ?? activeMailbox?.unread ?? totalUnread;
   const activeTitle = activeMailbox
     ? activeMailbox.displayLabel || activeMailbox.name
     : t("switcher.allMailboxes");
+  const mobileAlias = isMobile && activeAlias;
+  const activeScopeLabel = activeAlias?.address || currentAliasKey || activeTitle;
   const showWorkspaces = Boolean(workspaces && workspaces.length > 1 && onSwitchWorkspace);
 
   const listContent = (
@@ -334,7 +336,11 @@ export function MailboxSwitcherBar({
                 <button
                   type="button"
                   className={`mbx-alias-copy${isCopied ? " is-copied" : ""}`}
-                  aria-label={isCopied ? t("common.copied") : t("common.copy")}
+                  aria-label={
+                    isCopied
+                      ? t("common.copied")
+                      : `${t("common.copyAddress")}: ${a.address}`
+                  }
                   title={a.address}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -383,18 +389,27 @@ export function MailboxSwitcherBar({
         className={`mbx-switch-pill${open ? " is-open" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={t("switcher.mailboxLabel")}
+        aria-label={`${t("switcher.mailboxLabel")}: ${activeScopeLabel}`}
         onClick={() => setOpen((v) => !v)}
       >
-        {activeMailbox ? (
-          <DomainBadge name={activeMailbox.name} accentColor={activeMailbox.accentColor} size="sm" />
-        ) : (
-          <span className="mbx-all-badge" aria-hidden="true">
-            <IconInbox size={13} />
+        {mobileAlias ? (
+          <span className="mbx-switch-label" title={activeAlias.address}>
+            <span>{activeAlias.localPart}</span>
+            <span className="mbx-switch-domain">@{activeAlias.domainName}</span>
           </span>
+        ) : (
+          <>
+            {activeMailbox ? (
+              <DomainBadge name={activeMailbox.name} accentColor={activeMailbox.accentColor} size="sm" />
+            ) : (
+              <span className="mbx-all-badge" aria-hidden="true">
+                <IconInbox size={13} />
+              </span>
+            )}
+            <span className="mbx-switch-label">{activeTitle}</span>
+            {activeCount > 0 ? <span className="mbx-switch-badge">{activeCount}</span> : null}
+          </>
         )}
-        <span className="mbx-switch-label">{activeTitle}</span>
-        {activeCount > 0 ? <span className="mbx-switch-badge">{activeCount}</span> : null}
         <IconChevronDown size={13} className="mbx-switch-caret" />
       </button>
 
@@ -402,16 +417,16 @@ export function MailboxSwitcherBar({
         <button
           type="button"
           className="mbx-alias-chip"
-          aria-label={t("switcher.clearAlias", {
-            domain: activeMailbox?.name || t("switcher.allMailboxes"),
-          })}
+          aria-label={t("switcher.clearAlias", { domain: activeScopeLabel })}
           title={activeAlias?.address || currentAliasKey}
           onClick={clearAlias}
         >
-          <span className="mbx-alias-chip-text">
-            {activeAlias ? `${activeAlias.localPart}@` : currentAliasKey}
-          </span>
-          <IconClose size={11} />
+          {!isMobile && (
+            <span className="mbx-alias-chip-text">
+              {activeAlias ? `${activeAlias.localPart}@` : currentAliasKey}
+            </span>
+          )}
+          <IconClose size={isMobile ? 16 : 11} />
         </button>
       ) : null}
 
@@ -424,7 +439,7 @@ export function MailboxSwitcherBar({
       <BottomSheet
         open={open && isMobile}
         title={t("switcher.mailboxLabel")}
-        subtitle={activeTitle}
+        subtitle={activeScopeLabel}
         onClose={() => setOpen(false)}
       >
         {listContent}

@@ -875,7 +875,11 @@ export const api = {
   cloudflareGetDeployment: (deploymentId: string) =>
     request<ByocDeploymentView>(`/saas/cloudflare/deployments/${encodeURIComponent(deploymentId)}`),
   cloudflareRunDeploymentStep: (deploymentId: string, input: ByocStepInput = {}) =>
-    request<ByocDeploymentView & { done: boolean; result?: ByocExpressSetupResult }>(
+    request<ByocDeploymentView & {
+      done: boolean;
+      oneTimeAccessKey?: string | null;
+      result?: ByocExpressSetupResult;
+    }>(
       `/saas/cloudflare/deployments/${encodeURIComponent(deploymentId)}/step`,
       mutation(input),
     ),

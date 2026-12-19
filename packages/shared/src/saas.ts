@@ -154,7 +154,8 @@ export const ByocExpressSetupInputSchema = z.object({
   /** Must be explicitly opt-in after previewing conflicting MX/catch-all records. */
   allowTakeover: z.boolean().default(false),
   allowCustomDomainTakeover: z.boolean().default(false),
-  sendTestEmail: z.boolean().default(true),
+  // External welcome mail is opt-in. Omitted input must never send to a customer.
+  sendTestEmail: z.boolean().default(false),
   enableSending: z.boolean().default(true),
   /** When true, creates a PENDING/RUNNING deployment and returns immediately for step-by-step execution via POST /deployments/:id/step. */
   resumable: z.boolean().default(false),

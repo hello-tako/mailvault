@@ -86,6 +86,7 @@ import {
   cacheWorkspaceByocAliasCount,
   countWorkspaceSeatsAndInvites,
   getEffectiveWorkspaceEntitlements,
+  type EffectiveEntitlements,
   reserveWorkspaceDomain,
 } from "../saas/entitlements";
 import {
@@ -365,16 +366,19 @@ async function listEnrichedWorkspaces(
   actor: Actor,
   userId: string | null,
   activeWorkspaceId: string,
+  active?: EffectiveEntitlements | null,
 ): Promise<WorkspaceListItem[]> {
   if (!userId) return [];
   const raw = await listUserWorkspaces(c.env.DB, userId, activeWorkspaceId);
   return Promise.all(
     raw.map(async (item) => {
-      const eff = await getEffectiveWorkspaceEntitlements(c.env, item.id, actor).catch(() => null);
+      const eff = item.id === activeWorkspaceId && active !== undefined
+        ? active
+        : await getEffectiveWorkspaceEntitlements(c.env, item.id, actor).catch(() => null);
       return {
         ...item,
         plan: eff?.storedPlan ?? item.plan,
-        effectivePlan: eff?.effectivePlan ?? item.plan,
+        effectivePlan: eff?.effectivePlan ?? "FREE",
       };
     }),
   );
@@ -417,7 +421,7 @@ async function buildSaasSessionView(
     getEffectiveWorkspaceEntitlements(c.env, ws.id, actor).catch(() => null),
   ]);
   const resolvedUserId = profile?.id ?? actor.userId ?? null;
-  const workspaces = await listEnrichedWorkspaces(c, actor, resolvedUserId, ws.id);
+  const workspaces = await listEnrichedWorkspaces(c, actor, resolvedUserId, ws.id, eff);
 
   return {
     authenticated: true,
@@ -444,7 +448,7 @@ async function buildSaasSessionView(
       slug: ws.slug,
       name: ws.name,
       plan: eff?.storedPlan ?? ws.plan,
-      effectivePlan: eff?.effectivePlan ?? ws.plan,
+      effectivePlan: eff?.effectivePlan ?? "FREE",
       role: ws.role,
       mode: ws.mode,
     },
@@ -457,7 +461,7 @@ async function buildSaasSessionView(
               slug: ws.slug,
               name: ws.name,
               plan: eff?.storedPlan ?? ws.plan,
-              effectivePlan: eff?.effectivePlan ?? ws.plan,
+              effectivePlan: eff?.effectivePlan ?? "FREE",
               role: ws.role,
               mode: ws.mode,
               domainsCount: 0,
@@ -472,6 +476,7 @@ export const saasRoute = new Hono<AppEnv>()
   /** Public session introspection: tells the SPA whether Access, SaaS session, Google OAuth, or Sign-Up applies. */
   .get("/api/saas/session", async (c) => {
     const actor = await verifyAccessIdentity(c.env, c.req.raw);
+    c.header("Cache-Control", "private, no-store");
     return c.json(await buildSaasSessionView(c, actor));
   })
 

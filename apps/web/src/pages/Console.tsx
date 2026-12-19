@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { SAAS_PLAN_CATALOG, SAAS_PLAN_ORDER } from "@mailvault/shared/constants";
+import { SAAS_PLAN_CATALOG } from "@mailvault/shared/constants";
 import type {
   BillingInvoice,
   BillingReviewItem,
@@ -8,7 +8,7 @@ import type {
   ByocProbeResult,
   ByocProvisioningEventView,
   FleetNodeHealthResult,
-  PlanEntitlements,
+  WorkspaceBillingSummary,
   PlanRevisionInput,
   SaasSessionView,
   WorkspaceRole,
@@ -69,6 +69,11 @@ export type ConsoleSection =
   | "aliases"
   | "contacts";
 
+function canConfigureMailbox(session: SaasSessionView | null): session is SaasSessionView {
+  return session?.user?.emailVerified === true &&
+    (session.workspace?.role === "owner" || session.workspace?.role === "admin");
+}
+
 function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -115,6 +120,19 @@ function guardrailTone(status: "ok" | "warn" | "critical"): "ok" | "warn" | "dan
   return "ok";
 }
 
+function usageMetrics(b: WorkspaceBillingSummary | null) {
+  if (!b || b.isSelfHostedExempt) return [];
+  const { usage, entitlements } = b;
+  return [
+    { label: t("billing.usageSeats"), value: usage.seats, limit: entitlements.seatsLimit },
+    { label: t("billing.usageDomains"), value: usage.domains, limit: entitlements.domainsLimit },
+    { label: t("billing.usageAliases"), value: usage.aliases?.used ?? 0, limit: entitlements.aliasesLimit },
+    { label: t("billing.usageSends"), value: usage.sendsToday, limit: entitlements.sendsPerDayLimit },
+    { label: t("billing.usageAi"), value: usage.aiRequestsToday, limit: entitlements.aiRequestsPerDay },
+    { label: t("billing.usageTestEmails"), value: usage.testEmailsToday, limit: usage.testEmailsLimit },
+  ].filter(({ value, limit }) => Number.isFinite(value) && Number.isFinite(limit));
+}
+
 function ConsoleOverview({
   session,
   controlPlaneOnly,
@@ -133,18 +151,7 @@ function ConsoleOverview({
   );
   const byoc = session?.byoc;
   const b = billing.data;
-  const aliasesUsed = b?.usage.aliases?.used ?? 0;
-  const aliasesLimit = b?.usage.aliases?.limit ?? b?.entitlements.aliasesLimit ?? 0;
-  const overviewMetrics =
-    b && !b.isSelfHostedExempt
-      ? [
-          { label: t("billing.usageSeats"), value: b.usage.seats, limit: b.entitlements.seatsLimit },
-          { label: t("billing.usageDomains"), value: b.usage.domains, limit: b.entitlements.domainsLimit },
-          { label: t("billing.usageAliases"), value: aliasesUsed, limit: aliasesLimit },
-          { label: t("billing.usageSends"), value: b.usage.sendsToday, limit: b.entitlements.sendsPerDayLimit },
-          { label: t("billing.usageAi"), value: b.usage.aiRequestsToday, limit: b.entitlements.aiRequestsPerDay },
-        ]
-      : [];
+  const overviewMetrics = usageMetrics(b);
   const nearQuotaLimit = overviewMetrics.some((m) => m.limit > 0 && m.value / m.limit >= 0.8);
   const opsData = ops.data;
 
@@ -155,10 +162,12 @@ function ConsoleOverview({
           <h1>{t("console.overviewTitle")}</h1>
           <p>{session?.workspace?.name ?? t("console.workspaceDefault")}</p>
         </div>
-        <Link to="/onboarding" className="btn primary small">
-          <IconSparkles size={14} />
-          <span>{t("console.launch60s")}</span>
-        </Link>
+        {canConfigureMailbox(session) && (
+          <Link to="/onboarding" className="btn primary small">
+            <IconSparkles size={14} />
+            <span>{t("byoc.expressBtn")}</span>
+          </Link>
+        )}
       </div>
 
       {billing.error ? <ErrorBanner message={billing.error} /> : null}
@@ -182,7 +191,7 @@ function ConsoleOverview({
           ) : (
             <>
               <span className="kpi-value">
-                {billing.data?.effectivePlan ?? billing.data?.plan ?? t("common.dash")}
+                {billing.data?.effectivePlan ?? t("common.dash")}
               </span>
               {billing.data ? (
                 <span className="pill ready" style={{ width: "fit-content" }}>
@@ -900,7 +909,9 @@ function ConsoleByoc({
       {warn ? <div className="banner warn" role="status">{warn}</div> : null}
       {errObj ? <EntitlementErrorBanner error={errObj} /> : null}
 
-      <ByocCloudCard
+      {canConfigureMailbox(session) && <ByocCloudCard
+        key={session.workspace?.id}
+        session={session}
         onChanged={() => {
           domains.reload();
           deployments.reload();
@@ -909,13 +920,13 @@ function ConsoleByoc({
           if (eventsLoaded) void loadEvents();
           onSessionRefresh?.();
         }}
-      />
+      />}
 
       {byocConnected || domains.loading || domains.error || (domains.data?.items?.length ?? 0) > 0 ? (
         <div className="card stack" style={{ gap: 12 }}>
           <div className="row spread wrap" style={{ gap: 8 }}>
             <h2 style={{ fontSize: 17, margin: 0 }}>{t("console.connectedDomains")}</h2>
-            {byocConnected ? (
+            {byocConnected && canConfigureMailbox(session) ? (
               <Link to="/onboarding?step=2&addDomain=1" className="btn primary small">
                 {t("console.addDomainBtn")}
               </Link>
@@ -1744,9 +1755,24 @@ function ConsoleBilling({
   const [localInvoice, setPendingInvoice] = useState<BillingInvoice | null>(null);
   const invoices = billing.data?.invoices;
   const pendingInvoice = invoices?.find((inv) => inv.id === localInvoice?.id) ?? localInvoice;
-  const returned = invoices?.find((inv) => inv.id === returnInvoiceId);
+  const canManage = session?.workspace?.role === "owner" || session?.workspace?.role === "admin";
+  const verified = session?.user?.emailVerified === true;
+  const b = billing.data;
+  const vi = lang() === "vi";
+  const isReturn = !!(returnInvoiceId || returnResult || legacySuccess);
+  const returned = canManage && returnInvoiceId ? invoices?.find(inv =>
+    inv.id === returnInvoiceId && inv.provider === "dodo" && inv.workspaceId === session?.workspace?.id,
+  ) : undefined;
   const confirmed = returned?.status === "PAID";
-  const shouldPollReturn = (!returned || returned.status === "PENDING") &&
+  const unverifiedReturn = isReturn && !returned;
+  const awaitingPayment = returned?.status === "PENDING";
+  const [polls, setPolls] = useState(0);
+  const canSyncInvoice = (inv: BillingInvoice | undefined) => Boolean(
+    inv && canManage && verified && inv.status === "PENDING" && inv.provider === "dodo" &&
+    inv.workspaceId === session?.workspace?.id && inv.providerRef,
+  );
+  const shouldPoll = canSyncInvoice(returned) && b?.providersConfigured.dodo &&
+    !b.checkoutReview && !pendingChange && !billing.error && polls < 6 &&
     (returnResult === "pending" || returnResult === "succeeded" || legacySuccess);
   const [copiedCode, setCopiedCode] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1768,38 +1794,22 @@ function ConsoleBilling({
     if (confirmed) onSessionRefresh?.();
   }, [confirmed, returnInvoiceId]);
 
-  // Auto-poll & reconcile when returning from hosted checkout with pending status.
+  // A checkout redirect is only a hint. Serialize sync with manual requests and the status reload.
+  useEffect(() => setPolls(0), [returnInvoiceId]);
   useEffect(() => {
-    if (!shouldPollReturn) return;
-    let tries = 0;
-    let cancelled = false;
-    const timer = setInterval(() => {
-      tries += 1;
-      void (async () => {
-        if (returnInvoiceId) {
-          const synced = await api.billingSyncInvoice(returnInvoiceId).catch(() => null);
-          if (!cancelled && synced?.status === "PAID") {
-            clearInterval(timer);
-            billing.reload();
-            onSessionRefresh?.();
-            return;
-          }
-        }
-        if (!cancelled) billing.reload();
-        if (tries >= 6) clearInterval(timer);
-      })();
+    if (!shouldPoll || billing.loading || busy || syncingId) return;
+    const timer = window.setTimeout(() => {
+      setPolls(n => n + 1);
+      void handleSyncInvoice(returned, true);
     }, 2500);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [shouldPollReturn, returnInvoiceId]);
+    return () => window.clearTimeout(timer);
+  }, [shouldPoll, returnInvoiceId, billing.loading, busy, syncingId, polls]);
 
-  const b = billing.data;
-  const plans: PlanEntitlements[] =
-    plansReq.data?.plans?.length ? plansReq.data.plans : SAAS_PLAN_ORDER.map((k) => SAAS_PLAN_CATALOG[k]);
+  const plans = plansReq.data?.plans ?? [];
   const providersConfigured = b?.providersConfigured ?? { dodo: false, sepay: false };
-  const isPayable = (inv: BillingInvoice) => !b?.checkoutReview && inv.status === "PENDING" &&
+  const isPayable = (inv: BillingInvoice) => canManage && verified && !billing.error &&
+    !unverifiedReturn && !b?.checkoutReview && !pendingChange && inv.status === "PENDING" &&
+    (inv.provider !== "dodo" || (inv.id !== returnInvoiceId && !!inv.providerRef && inv.workspaceId === session?.workspace?.id)) &&
     Date.parse(inv.expiresAt ?? "") > Date.now() &&
     (inv.provider === "dodo" || inv.provider === "sepay") && providersConfigured[inv.provider];
   const openInvoice = pendingInvoice && isPayable(pendingInvoice) ? pendingInvoice : invoices?.find(isPayable);
@@ -1828,7 +1838,7 @@ function ConsoleBilling({
   const hasActiveDodoSub = Boolean(
     b && b.provider === "dodo" && (b.status === "ACTIVE" || b.status === "TRIALING") && b.effectivePlan !== "FREE",
   );
-  const currentTier = b?.effectivePlan ?? b?.plan ?? session?.workspace?.plan ?? "FREE";
+  const currentTier = b?.effectivePlan ?? session?.workspace?.effectivePlan ?? "FREE";
 
   useEffect(() => {
     if (!pendingChange) return;
@@ -1876,25 +1886,30 @@ function ConsoleBilling({
         window.location.assign(inv.checkoutUrl);
       }
     } catch (e) {
+      billing.reload();
       setErr(e instanceof ApiClientError ? e.message : t("common.error"));
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleSyncInvoice(invoiceId: string) {
+  async function handleSyncInvoice(invoice: BillingInvoice | undefined, automatic = false) {
+    if (!invoice || syncingId || busy || billing.loading || billing.error || !canSyncInvoice(invoice)) return;
+    const invoiceId = invoice.id;
     setSyncingId(invoiceId);
-    setErr(null);
-    setNotice(null);
+    if (!automatic) {
+      setErr(null);
+      setNotice(null);
+    }
     try {
       const updated = await api.billingSyncInvoice(invoiceId);
-      setNotice(t("billing.syncDone", { status: updated.status }));
+      if (!automatic) setNotice(t("billing.syncDone", { status: updated.status }));
       if (pendingInvoice?.id === updated.id) setPendingInvoice(updated);
-      billing.reload();
-      if (updated.status === "PAID") onSessionRefresh?.();
+      if (updated.status === "PAID" && updated.id !== returnInvoiceId) onSessionRefresh?.();
     } catch (e) {
-      setErr(e instanceof ApiClientError ? e.message : t("common.error"));
+      if (!automatic) setErr(e instanceof ApiClientError ? e.message : t("common.error"));
     } finally {
+      billing.reload();
       setSyncingId(null);
     }
   }
@@ -1940,26 +1955,40 @@ function ConsoleBilling({
     }
   }
 
-  const usageRows = b
-    ? [
-        { label: t("billing.usageSeats"), used: b.usage.seats, limit: b.entitlements.seatsLimit },
-        { label: t("billing.usageDomains"), used: b.usage.domains, limit: b.entitlements.domainsLimit },
-        {
-          label: t("billing.usageAliases"),
-          used: b.usage.aliases?.used ?? 0,
-          limit: b.usage.aliases?.limit ?? b.entitlements.aliasesLimit,
-        },
-        { label: t("billing.usageSends"), used: b.usage.sendsToday, limit: b.entitlements.sendsPerDayLimit },
-        { label: t("billing.usageAi"), used: b.usage.aiRequestsToday, limit: b.entitlements.aiRequestsPerDay },
-      ]
-    : [];
+  const usageRows = usageMetrics(b);
   const hasOpenInvoice = !!openInvoice || invoices?.some(inv => inv.status === "PENDING" && (!inv.expiresAt || Date.parse(inv.expiresAt) > Date.now()));
-  const cannotBuy = b?.checkoutReview || !plansReq.data?.plans?.length || hasOpenInvoice || session?.user?.emailVerified === false || session?.workspace?.role === "member";
+  const cannotBuy = !b || b.isSelfHostedExempt || !canManage || !verified || billing.loading || !!billing.error || !!syncingId ||
+    !plansReq.data?.plans?.length || !!plansReq.error || b?.checkoutReview || hasOpenInvoice ||
+    unverifiedReturn || awaitingPayment;
   const noCheckoutProviders =
     Boolean(b) &&
     !b?.isSelfHostedExempt &&
     !providersConfigured.dodo &&
     !providersConfigured.sepay;
+
+  function setupAction() {
+    if (!b || billing.error || billing.loading || busy || syncingId || !canManage || !verified ||
+        b.isSelfHostedExempt || b.checkoutReview || pendingChange || hasOpenInvoice ||
+        (b.status !== "ACTIVE" && b.status !== "TRIALING") ||
+        (isReturn && (!confirmed || returned.plan !== b.effectivePlan)) ||
+        (selectedPlan && selectedPlan !== b.effectivePlan)) return null;
+
+    if (session?.controlPlaneOnly) {
+      const byoc = session.byoc;
+      if (!byoc?.connected || byoc.missingRequired?.length || byoc.tokenVerified === false)
+        return { href: "/onboarding", label: vi ? "Kết nối Cloudflare" : "Connect Cloudflare" };
+      if (!b.usage.domains && !byoc.domains?.length && !byoc.primaryDomain)
+        return { href: byoc.hasStoredToken ? "/onboarding?step=2" : "/onboarding",
+          label: vi ? "Chọn tên miền và địa chỉ nhận" : "Choose a domain and mailbox" };
+      return { href: "/console/byoc", label: vi ? "Kiểm tra DNS và thư thử" : "Check DNS and test delivery" };
+    }
+    if (b.usage.domains === 0)
+      return { href: "/console/domains", label: t("switcher.addDomain") };
+    if (b.usage.aliases?.used === 0)
+      return { href: "/console/aliases?new=1", label: vi ? "Tạo bí danh" : "Create alias" };
+    return { href: "/inbox", label: vi ? "Mở hộp thư" : "Open mailbox" };
+  }
+  const nextAction = setupAction();
 
   return (
     <div className="page stack" style={{ gap: 20 }}>
@@ -2005,17 +2034,45 @@ function ConsoleBilling({
           {t("billing.cancelScheduledBanner", { date: formatShortDate(b.currentPeriodEnd) })}
         </div>
       ) : null}
-      {confirmed ? (
+      {billing.error ? (
+        <div className="row wrap">
+          <ErrorBanner message={billing.error} />
+          <button type="button" onClick={billing.reload}>{t("common.retry")}</button>
+        </div>
+      ) : unverifiedReturn && !billing.loading ? (
+        <div className="banner warn row wrap" role="status">
+          {vi ? "Chưa xác minh được hóa đơn trong không gian này. Kiểm tra trước khi thanh toán lại."
+            : "Invoice not verified for this workspace. Check billing before paying again."}
+          <Link to="/console/billing" className="btn small">{t("console.navBilling")}</Link>
+        </div>
+      ) : confirmed ? (
         <div className="banner ok">{t("billing.returnSucceeded")}</div>
-      ) : shouldPollReturn ? (
-        <div className="banner">{t("billing.returnPending")}</div>
       ) : returnResult === "cancelled" ? (
-        <div className="banner">{t("billing.returnCancelled")}</div>
-      ) : returnResult === "failed" || returned?.status === "FAILED" || returned?.status === "EXPIRED" ? (
+        <div className="banner" role="status">{t("billing.returnCancelled")}</div>
+      ) : returnResult === "failed" ? (
+        <ErrorBanner message={t("billing.returnFailed")} />
+      ) : awaitingPayment && !b?.checkoutReview ? (
+        <div className="banner row wrap" role="status">
+          {shouldPoll ? t("billing.returnPending") : vi ? "Chưa xác nhận thanh toán. Kiểm tra hóa đơn trước khi trả tiền lại."
+            : "Payment unconfirmed. Check your invoice before paying again."}
+          {canSyncInvoice(returned) ? (
+            <button type="button" disabled={!!syncingId || billing.loading} onClick={() => void handleSyncInvoice(returned)}>
+              {t("billing.syncStatus")}
+            </button>
+          ) : null}
+        </div>
+      ) : returned?.status === "FAILED" || returned?.status === "EXPIRED" ? (
         <ErrorBanner message={t("billing.returnFailed")} />
       ) : null}
       {notice ? <div className="banner ok">{notice}</div> : null}
       {err ? <ErrorBanner message={err} /> : null}
+
+      {nextAction && (
+        <div className="card row spread wrap" style={{ gap: 12 }}>
+          <b>{vi ? "Bước tiếp theo" : "Next step"}</b>
+          <Link to={nextAction.href} className="btn primary small">{nextAction.label}</Link>
+        </div>
+      )}
 
       {activeDodoPending ? (
         <div className="card row spread wrap" style={{ gap: 12 }}>
@@ -2036,8 +2093,8 @@ function ConsoleBilling({
             <button
               type="button"
               className="small"
-              disabled={syncingId === activeDodoPending.id}
-              onClick={() => void handleSyncInvoice(activeDodoPending.id)}
+              disabled={!!syncingId || billing.loading}
+              onClick={() => void handleSyncInvoice(activeDodoPending)}
             >
               {syncingId === activeDodoPending.id ? t("common.working") : t("billing.syncStatus")}
             </button>
@@ -2045,12 +2102,16 @@ function ConsoleBilling({
         </div>
       ) : null}
 
-      {usageRows.length > 0 && !b?.isSelfHostedExempt ? (
+      {usageRows.length > 0 ? (
         <div className="card stack" style={{ gap: 12 }}>
-          <h2 style={{ fontSize: 16, margin: 0 }}>{t("billing.usageTitle")}</h2>
+          <div className="row spread wrap">
+            <h2 style={{ fontSize: 16, margin: 0 }}>{t("billing.usageTitle")} · {currentTier}</h2>
+            <button type="button" className="small ghost" disabled={billing.loading || busy || !!syncingId}
+              onClick={billing.reload}><IconRefresh size={14} /> {t("common.refresh")}</button>
+          </div>
           <div className="usage-grid">
             {usageRows.map((u) => (
-              <ProgressBar key={u.label} label={u.label} value={u.used} limit={u.limit} />
+              <ProgressBar key={u.label} label={u.label} value={u.value} limit={u.limit} />
             ))}
           </div>
         </div>
@@ -2061,7 +2122,7 @@ function ConsoleBilling({
           <summary>{lang()==="vi" ? "Đối soát thanh toán" : "Payment review"} · REVIEW</summary>
           {showReviews && <ReviewPanel />}
         </details>}
-      {session?.controlPlaneOnly === false && (
+      {session?.isOperator && !session.controlPlaneOnly && (
         <details className="card">
           <summary>{lang() === "vi" ? "Quản lý hạn mức gói" : "Manage plan limits"}</summary>
           <div className="row wrap">
@@ -2086,7 +2147,7 @@ function ConsoleBilling({
       {pendingChange ? (
         <div className="banner row wrap" role="status">
           {t("billing.planChangePending", { plan: pendingChange })}
-          {b?.pendingChangeUrl && isAllowedCheckoutUrl(b.pendingChangeUrl) &&
+          {!billing.error && canManage && verified && !b?.checkoutReview && !unverifiedReturn && b?.pendingChangeUrl && isAllowedCheckoutUrl(b.pendingChangeUrl) &&
             <a className="btn small primary" href={b.pendingChangeUrl} rel="noopener noreferrer">{t("billing.continuePayment")}</a>}
           <button type="button" className="small" onClick={() => billing.reload()}>
             {t("billing.syncStatus")}
@@ -2096,7 +2157,7 @@ function ConsoleBilling({
       {b?.checkoutReview ? <p className="banner warn" role="status">{lang() === "vi"
         ? "Cần đối soát hóa đơn cũ. Hãy đồng bộ trạng thái bên dưới hoặc liên hệ hỗ trợ trước khi trả tiền."
         : "Earlier invoices require review. Sync their status below or contact support before paying."}</p>
-        : hasOpenInvoice && <p role="status">{lang() === "vi"
+        : !awaitingPayment && !unverifiedReturn && hasOpenInvoice && <p role="status">{lang() === "vi"
         ? "Hoàn tất hóa đơn đang chờ hoặc đợi hết hạn trước khi mua gói khác."
         : "Finish your pending payment or wait for it to expire before starting another checkout."}</p>}
       <p className="muted">{t("mkt.faq2A")}</p>
@@ -2105,6 +2166,11 @@ function ConsoleBilling({
           ? "VietQR trả trước 30 ngày. Thẻ Dodo tự gia hạn theo tháng."
           : "VietQR prepays 30 days. Dodo cards renew monthly."}</p>
       )}
+      {plansReq.error && <div className="row wrap">
+        <ErrorBanner message={plansReq.error} />
+        <button type="button" onClick={plansReq.reload}>{t("common.retry")}</button>
+      </div>}
+      {plansReq.loading && !plans.length && <SkeletonCards count={4} />}
       <div className="console-pricing-grid">
         {plans.map((p) => {
           const isCurrent = currentTier === p.tier;
@@ -2119,7 +2185,7 @@ function ConsoleBilling({
               style={{ display: "flex", flexDirection: "column" }}
             >
               <PricingCard
-                plan={p}
+                plan={isCurrent && b ? { ...p, ...b.entitlements } : p}
                 variant="console"
                 isPopular={isPopular}
                 isCurrent={isCurrent}
@@ -2220,7 +2286,7 @@ function ConsoleBilling({
               <tbody>
                 {b!.invoices.map((inv) => {
                   const canPay = isPayable(inv) && isAllowedCheckoutUrl(inv.checkoutUrl);
-                  const canSync = inv.status === "PENDING" && inv.provider === "dodo";
+                  const canSync = canSyncInvoice(inv);
                   return (
                     <tr key={inv.id}>
                       <td><b>{inv.plan}</b></td>
@@ -2262,8 +2328,8 @@ function ConsoleBilling({
                             <button
                               type="button"
                               className="small ghost"
-                              disabled={syncingId === inv.id}
-                              onClick={() => void handleSyncInvoice(inv.id)}
+                              disabled={!!syncingId || billing.loading || !!billing.error}
+                              onClick={() => void handleSyncInvoice(inv)}
                             >
                               {syncingId === inv.id ? t("common.working") : t("billing.syncShort")}
                             </button>
