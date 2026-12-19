@@ -7,10 +7,19 @@
 /* ── Public Shell & Translucent Hairline Navigation ────────────────────────── */
 .mkt-shell {
   min-height: 100dvh;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   display: flex;
   flex-direction: column;
   background: var(--bg);
   color: var(--text);
+}
+
+.mkt-shell > main {
+  flex: 1 0 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .mkt-nav {
@@ -1832,6 +1841,9 @@
 }
 
 .mkt-compare-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   box-shadow: var(--inner-highlight), var(--shadow-1);
 }
 
