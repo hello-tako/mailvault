@@ -27,7 +27,7 @@ Không mở rộng bán hàng hoặc nâng Worker khách khi các cổng P0 chư
 | Backup R2 bytes | Chưa có |
 | Thiết bị thật | Chưa nghiệm thu iOS Safari và Android Chrome |
 | On-call | Chưa chỉ định |
-| Git release | Code deploy từ working tree, chưa có tag release |
+| Git release | Tag cục bộ `mailvault-v6.1.0-production` tại `8e41414`, đã tái tạo bản build sạch |
 
 ## 3. Nguyên tắc triển khai
 
@@ -41,13 +41,44 @@ Không mở rộng bán hàng hoặc nâng Worker khách khi các cổng P0 chư
 
 ## 4. Cổng P0 trước khi nâng cấp lớn
 
+### Kết quả ngày 19/12/2026
+
+Phạm vi đã duyệt hiện tại gồm sửa mã cục bộ và kiểm tra dịch vụ bên ngoài chỉ đọc. Chưa đẩy nhánh, tag hoặc phiên bản nâng cấp lên production. SePay nằm ngoài phạm vi.
+
+| Hạng mục | Kết quả đã kiểm chứng | Còn thiếu trước phát hành |
+| --- | --- | --- |
+| Phát hành | Dựng từ `git archive` của commit `8e41414babd9eebd62333a2f48228374204a3445`. Worker, Sovereign, migration, cấu hình và 48 tệp web khớp bản phát hành. Dùng `git show mailvault-v6.1.0-production` để xem SHA-256 | Bảo vệ `main`, kiểm tra CI từ xa và diễn tập rollback tương thích sổ giao dịch 0039 |
+| Đối soát | 4 hóa đơn Dodo `PENDING` trên 2 workspace, 3 thiếu hạn, 0 sự kiện `REVIEW`. Bản cục bộ bổ sung thống kê riêng cho người vận hành. Không tự đổi trạng thái | Chứng từ cho từng phiên, đối soát quyền và kiểm thử sandbox |
+| Khôi phục | `node scripts/ops/staging.mjs` áp 0039 trên dữ liệu giả, đủ 6 trigger và 0 lỗi khóa ngoại. Khôi phục bản 0038 riêng trong 3,285 giây, giữ 3 bí danh và tệp R2 mẫu | Tài khoản, zone, quyền đọc R2, kho độc lập đã mã hóa và phép đo RPO/RTO thật |
+| Sao lưu | D1 trước 0039 khôi phục ngoại tuyến được 59 bảng, 2.861 dòng, 5 trigger, 1.975 mục FTS và không có lỗi khóa ngoại. Thử riêng trên 1.000 thư giả, đối chiếu đủ 2.000 tệp MIME và JSON, tổng 3.201.000 byte | R2 thật trả 403. Chưa sao lưu nội dung thật hoặc xác nhận hai nguồn cùng mốc |
+| Tìm kiếm | Nếu R2 chưa có dữ liệu, lượt lập chỉ mục tiếp theo xử lý được các thư sau và quay lại thư thiếu. Đã thử với một thư thiếu ở đầu lô | Đối chiếu đủ đối tượng với D1 tại cùng mốc khôi phục |
+| Hộp thư | Lượt gọi bộ đếm giảm từ 11 còn 1 trong ca đứng yên có khoảng chờ 500 ms. Nhận thư mới vẫn cập nhật. Tìm kiếm đợi 250 ms, chờ bộ gõ hoàn tất và hủy truy vấn cũ | Kiểm tra thiết bị thật, chữ hệ thống 200%, VoiceOver, TalkBack và mạng 4G |
+| Vận hành | Bộ đo HTTP ghi mẫu đường dẫn thay cho mã thư trong `blob4`. [Hướng dẫn](./OPS-RUNBOOK.md) | Dữ liệu 7 ngày sau phát hành, kênh báo động và người chịu trách nhiệm |
+| Kiểm thử cục bộ | Worker đạt 726/726 trong 72 tệp, web đạt 141/141. Chrome đạt 75/75 gồm 44 ca máy tính và 31 ca điện thoại mô phỏng. TypeScript, ESLint, kiểm tra CSS và bản dựng web đạt | Thiết bị thật và thử toàn trình với tài khoản độc lập |
+| Giao diện | Nút Viết thư cạnh Lọc, ẩn thông tin miền trùng và phân trang thừa. Đã kiểm tra thanh công cụ ở 320, 375, 390 và 412 px. Mở thư BYOC giữ trang bí danh đã tải, thư bị đánh dấu giả mạo không hiện mã gợi ý | Cần xác nhận bàn phím và cỡ chữ trên hệ điều hành thật |
+| Bản dựng thử | Worker dry-run 969,42 KiB gzip. Hai tệp JavaScript chính của web gồm index và React tổng 103,89 kB gzip theo Vite | Chưa đo thời gian khởi động Worker hoặc tổng lượng tải lần đầu trên 4G |
+
+**Đo truy vấn D1 cục bộ.** Miniflare, 2.000 thư giả cùng thời điểm, 500 hội thoại, lấy 20 hội thoại đầu. Mỗi lượt chạy khởi động 2 lần rồi đo 20 lần. Thứ tự là cũ, mới, mới, cũ. Thời gian gồm đếm, tải danh sách và lấy nhãn. Không bao gồm trình duyệt hoặc độ trễ mạng.
+
+| Lượt | p50 cũ | p50 mới | p95 cũ | p95 mới |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 46,56 ms | 24,93 ms | 55,72 ms | 31,79 ms |
+| 2 | 52,93 ms | 24,27 ms | 61,95 ms | 31,45 ms |
+
+```bash
+pnpm --filter @mailvault/worker exec vitest run test/integration/ops-security-perf.test.ts -t "measures threaded inbox"
+```
+
+Trong lượt kiểm thử toàn bộ Worker, p95 của cùng ca là 61,73 ms. Kết quả phụ thuộc tải máy. Chỉ so các lượt đo riêng bên trên với nhau. Hai ca Miniflare từng báo `ECONNRESET`, sau đó đạt khi chạy lại nhóm 33 ca và chạy toàn bộ 726 ca.
+
+Giới hạn còn lại gồm phân trang theo vị trí cho kết quả có xếp hạng và hội thoại, chưa đo p95 thực tế hoặc tải gấp 10 lần. Xem [bằng chứng theo ca](./MAILVAULT-RELEASE.md) và [các phương án ngoài Cloudflare](./PORTABILITY-PLAN.md).
+
 ### P0.1 Chốt source và phát hành
 
-- Commit toàn bộ thay đổi hiện tại.
-- Tạo tag mailvault-v6.1.0-production.
-- Lưu manifest Worker, SPA, migration, binding, queue và DNS.
-- Ghi commit tương ứng với Worker production.
-- Bật branch protection, required review và environment production.
+- [x] Tái tạo bản production từ commit và tag cục bộ `mailvault-v6.1.0-production`.
+- [x] Đối chiếu mã băm Worker, cấu hình, migration và SPA. Lưu bản xuất DNS riêng.
+- [ ] Bật bảo vệ nhánh, duyệt bắt buộc và chặn tự duyệt trên môi trường production.
+- [ ] Chạy CI từ xa và xác minh quy trình quay lui trên staging.
 
 Tiêu chí đạt là tái tạo đúng artifact từ commit sạch và rollback về tag trước bằng một lệnh đã kiểm chứng.
 
@@ -57,7 +88,7 @@ Tiêu chí đạt là tái tạo đúng artifact từ commit sạch và rollback
 - Đối chiếu session, subscription, currency, amount, tax, discount, refund và period end.
 - Giữ nguyên PENDING khi chưa có bằng chứng.
 - Chỉ đóng invoice khi Dodo xác nhận expired, failed hoặc cancelled.
-- Ghi kết quả vào billing_review_log, không ghi payload thanh toán.
+- Lưu chứng từ đối soát vào phiếu hạn chế truy cập. Chỉ thao tác thử lại hoặc đóng webhook REVIEW mới tạo dòng trong `billing_review_log`.
 
 Tiêu chí đạt là mỗi invoice có một kết luận, một chứng từ tham chiếu và quyền workspace khớp kết luận.
 
@@ -197,7 +228,7 @@ Dùng stepper 5 bước:
 4. Kiểm tra DNS và Email Routing.
 5. Tạo alias, gửi test và xem delivery.
 
-Mỗi bước có điều kiện vào, điều kiện hoàn tất, lỗi có thể sửa và link runbook. Invoice REVIEW, DNS conflict, quota lock và send UNKNOWN phải có màn hình riêng.
+Mỗi bước có điều kiện vào, điều kiện hoàn tất, lỗi có thể sửa và link runbook. Sự kiện thanh toán REVIEW, DNS conflict, quota lock và send UNKNOWN phải có màn hình riêng.
 
 ### 6.6 Cổng nghiệm thu
 
@@ -318,7 +349,7 @@ Các tuần là thứ tự phụ thuộc. Không chuyển phase khi cổng trư�
 - [ ] Cho phép tạo account và zone staging.
 - [ ] Cho phép tạo Dodo Test Mode products.
 - [ ] Cho phép tạo bucket backup độc lập.
-- [ ] Cho phép load test trên dữ liệu giả.
+- [x] Đo cục bộ trên dữ liệu giả. Chưa chạy tải trên staging.
 - [ ] Cho phép nghiệm thu thiết bị thật.
 - [ ] Chọn target ngoài Cloudflare ưu tiên.
 
@@ -333,8 +364,8 @@ Các tuần là thứ tự phụ thuộc. Không chuyển phase khi cổng trư�
 
 ### Phát hành
 
-- [ ] Commit và tag release.
-- [ ] Artifact checksum.
+- [x] Commit và tag cục bộ cho bản production 0039.
+- [x] SHA-256 của bản production 0039.
 - [ ] Migration plan và rollback plan.
 - [ ] Backup receipt.
 - [ ] Test receipt.

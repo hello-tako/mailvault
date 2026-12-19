@@ -529,84 +529,65 @@ export async function listMessages(
   query: ListInput,
 ): Promise<{ items: MessageSummary[]; total: number }> {
   const { where, params, countWhere, countParams, rank } = buildListFilters(query);
-  const inner = `SELECT m.*, ${rank} AS rank, a.label AS alias_label, a.address AS alias_address, d.name AS domain_name
-                 ${SELECT_LIST} ${where}`;
-  const order = `rank ASC, received_at DESC, id DESC`;
+  const source = query.q ? SELECT_LIST : "FROM messages m";
+  const count = query.threaded ? "DISTINCT COALESCE(m.thread_root_id, m.id)" : "*";
+  const total = db
+    .prepare(`SELECT COUNT(${count}) AS c ${source} ${countWhere}`)
+    .bind(...countParams);
+  const order = rank === "0" ? "" : "rank ASC, ";
   const limitAt = params.length + 1;
+  const columns = `m.id, m.alias_id, m.envelope_from, m.header_from, m.header_to, m.subject,
+    m.preview, m.received_at, m.header_date, m.is_read, m.starred, m.archived, m.rule_tag,
+    m.has_attachments, m.attachment_count, m.extracted_codes_json, m.verification_links_json,
+    m.auth_verdict, m.direction, m.thread_root_id, m.send_status, m.cc, m.ai_category,
+    m.ai_phishing_prob, m.ai_urgency, m.ai_needs_reply, m.bimi_logo_url, m.arc_status,
+    m.spoof_risk_json, m.trashed_at, m.is_spam, m.snoozed_until, m.mod_seq,
+    a.label AS alias_label, a.address AS alias_address, d.name AS domain_name`;
 
-  if (query.threaded) {
-    const countRow = await db
-      .prepare(
-        `SELECT COUNT(DISTINCT COALESCE(m.thread_root_id, m.id)) AS c ${SELECT_LIST} ${countWhere}`,
-      )
-      .bind(...countParams)
-      .first<{ c: number }>();
-    // The page is chosen first and only its rows pay for a conversation count. Counting
-    // inside the window pass asked one question per filtered row, and `COALESCE(t.…)` on
-    // the left of the comparison hid thread_root_id from the planner: every row scanned the
-    // whole mailbox. At 1.5k messages that was 2.3M rows read per page — enough to exhaust
-    // D1's resource budget for the window, after which every other request was rejected
-    // with "DB overloaded" and surfaced as a 500.
-    const { results } = await db
-      .prepare(
-        `WITH page AS (
-           SELECT * FROM (
-             SELECT g.*, ROW_NUMBER() OVER w AS rn
-             FROM (${inner}) g
-             WINDOW w AS (PARTITION BY COALESCE(g.thread_root_id, g.id) ORDER BY ${order})
-           )
-           WHERE rn = 1
-           ORDER BY ${order}
-           LIMIT ?${limitAt} OFFSET ?${limitAt + 1}
+  // Sort only keys and rank. Fetch headers and count visible thread members for the page.
+  const cursor = query.before && rank === "0" && !query.threaded;
+  const page = query.threaded
+    ? db
+        .prepare(
+          `WITH page AS (
+           SELECT id, received_at, rank FROM (
+             SELECT g.*, ROW_NUMBER() OVER (
+               PARTITION BY COALESCE(g.thread_root_id, g.id) ORDER BY ${order}received_at DESC, id DESC
+             ) AS rn
+             FROM (SELECT m.id, m.thread_root_id, m.received_at, ${rank} AS rank ${source} ${where}) g
+           ) WHERE rn = 1 ORDER BY ${order}received_at DESC, id DESC LIMIT ?${limitAt} OFFSET ?${limitAt + 1}
          )
-         SELECT page.*,
-                -- The size of the conversation, not of the current result: a search that
-                -- matched one message of a three-message thread still describes a thread of
-                -- three, which is what the badge on the row means. The two branches are the
-                -- COALESCE written so both sides can seek an index — root first, and a
-                -- pre-threading row that is its own root by primary key.
+         SELECT ${columns},
                 (SELECT COUNT(*) FROM messages t
-                  WHERE (t.thread_root_id = COALESCE(page.thread_root_id, page.id)
-                         OR (t.thread_root_id IS NULL AND t.id = COALESCE(page.thread_root_id, page.id)))
+                  WHERE (t.thread_root_id = COALESCE(m.thread_root_id, m.id)
+                         OR (t.thread_root_id IS NULL AND t.id = COALESCE(m.thread_root_id, m.id)))
                     AND ${visibleMessageSql("t")}) AS thread_count
-         FROM page
-         ORDER BY ${order}`,
-      )
-      .bind(...params, query.limit, query.offset)
-      .all<MessageRow & { thread_count?: number }>();
-    const mapped = (results ?? []).map((r) => ({
-      ...toMessageSummary(r),
-      threadCount: Number(r.thread_count ?? 1),
-    }));
-    const labelMap = await listLabelsByMessageIds(db, mapped.map((m) => m.id));
-    return {
-      items: mapped.map((m) => {
-        const tags = labelMap.get(m.id);
-        return tags && tags.length > 0 ? { ...m, labels: tags } : m;
-      }),
-      total: Number(countRow?.c ?? 0),
-    };
-  }
+         ${SELECT_LIST} JOIN page ON page.id = m.id
+         ORDER BY page.rank, page.received_at DESC, page.id DESC`,
+        )
+        .bind(...params, query.limit, query.offset)
+    : db
+        .prepare(
+          `SELECT ${columns}, ${rank} AS rank ${SELECT_LIST} ${where}
+         ORDER BY ${order}m.received_at DESC, m.id DESC LIMIT ?${limitAt}${cursor ? "" : ` OFFSET ?${limitAt + 1}`}`,
+        )
+        .bind(...params, query.limit, ...(cursor ? [] : [query.offset]));
 
-  const countRow = await db
-    .prepare(`SELECT COUNT(*) AS c ${SELECT_LIST} ${countWhere}`)
-    .bind(...countParams)
-    .first<{ c: number }>();
-  // The cursor page needs no OFFSET: the WHERE clause already starts it below the last
-  // row of the previous page, so LIMIT alone is the whole page boundary.
-  const paging = query.before && rank === "0" ? "" : ` OFFSET ?${limitAt + 1}`;
-  const { results } = await db
-    .prepare(`SELECT * FROM (${inner}) ORDER BY ${order} LIMIT ?${limitAt}${paging}`)
-    .bind(...(query.before && rank === "0" ? [...params, query.limit] : [...params, query.limit, query.offset]))
-    .all<MessageRow>();
-  const mapped = (results ?? []).map(toMessageSummary);
+  const [countResult, rows] = await db.batch<MessageRow & { thread_count?: number; c?: number }>([
+    total,
+    page,
+  ]);
+  const mapped = rows!.results.map((r) => ({
+    ...toMessageSummary(r),
+    ...(query.threaded ? { threadCount: Number(r.thread_count ?? 1) } : {}),
+  }));
   const labelMap = await listLabelsByMessageIds(db, mapped.map((m) => m.id));
   return {
     items: mapped.map((m) => {
       const tags = labelMap.get(m.id);
       return tags && tags.length > 0 ? { ...m, labels: tags } : m;
     }),
-    total: Number(countRow?.c ?? 0),
+    total: Number(countResult!.results[0]?.c ?? 0),
   };
 }
 

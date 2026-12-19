@@ -225,7 +225,7 @@ for (const row of triggers) {
 }
 parts.push("PRAGMA foreign_keys=ON;", "");
 const dumpText = parts.join("\n");
-writeFileSync(output, dumpText, "utf-8");
+writeFileSync(output, dumpText, { mode: 0o600, flag: "wx" });
 
 const sha256 = createHash("sha256").update(dumpText, "utf-8").digest("hex");
 const bytes = Buffer.byteLength(dumpText, "utf-8");
@@ -237,10 +237,11 @@ if (manifestOutput) {
     sha256,
     bytes,
     totalRows: counts.reduce((sum, [, n]) => sum + n, 0),
+    triggerCount: triggers.length,
     tables: Object.fromEntries(counts),
     virtualTables,
   };
-  writeFileSync(manifestOutput, `${JSON.stringify(manifest, null, 2)}\n`, "utf-8");
+  writeFileSync(manifestOutput, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   console.log(`d1-offline-backup: wrote manifest ${manifestOutput}`);
 }
 

@@ -2255,14 +2255,10 @@
   }
 
   .msg-code {
-    min-height: 28px;
+    min-height: var(--tap);
     padding: 0 10px;
     font-size: 12px;
     justify-content: center;
-  }
-
-  .pager {
-    padding: 12px 124px 88px 14px;
   }
 
   .star {
@@ -2282,9 +2278,8 @@
     min-height: 24px;
   }
 
-  /* Float sticky bulkbar safely ABOVE the mobile Compose FAB */
   .page .bulkbar {
-    bottom: calc(var(--mobile-nav-h) + 76px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
   }
 
   .compose-dock {
@@ -2339,10 +2334,6 @@
 }
 
 @media (max-width: 1023px) {
-  .gmail-sheet:has(.byoc-split) {
-    padding-bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
-  }
-
   .byoc-msg-row {
     grid-template-columns: var(--tap) minmax(0, 1fr) auto;
     gap: 8px;
@@ -2386,11 +2377,11 @@
     max-width: 40%;
   }
 
-  .byoc-list-toolbar .mbx-switch-pill {
+  .mbx-switch-wrap .mbx-switch-pill {
     max-width: 100%;
   }
 
-  .byoc-list-toolbar :is(.mbx-switch-pill, .inbox-filter-btn, .byoc-compose, .icon-btn),
+  :is(.inbox-bar, .byoc-list-toolbar) :is(.mbx-switch-pill, .inbox-filter-btn, .byoc-compose, .mbx-alias-chip, .icon-btn),
   .byoc-msg-meta .icon-btn {
     min-height: var(--tap);
     min-width: var(--tap);
@@ -2446,7 +2437,7 @@
     flex-wrap: nowrap;
   }
 
-  .gmail-shell:has(.byoc-split) .gmail-topbar-left .gmail-brand,
+  .gmail-topbar:has(.search-pill) :is(.gmail-brand, .theme-toggle),
   .gmail-shell:has(.byoc-split.has-selection .byoc-reader-bar) > :is(.gmail-topbar, .mobile-bottom-nav),
   .gmail-shell:has(.reader-shell) > .gmail-topbar,
   .gmail-shell:has(.reader-shell .reader-mobile-dock) > .mobile-bottom-nav {
@@ -2472,8 +2463,14 @@
     padding-top: calc(5px + env(safe-area-inset-top, 0px));
   }
 
-  .gmail-shell:has(.byoc-split) .theme-toggle {
-    display: none;
+  .gmail-topbar:has(.search-pill) :is(.icon-btn, .search-clear-btn) {
+    min-width: var(--tap);
+    min-height: var(--tap);
+  }
+
+  .gmail-topbar .search-clear-btn {
+    background: transparent;
+    margin-right: -6px;
   }
 
   .gmail-sheet:has(.byoc-split.has-selection .byoc-reader-bar) {
@@ -2508,7 +2505,7 @@
     min-width: 0;
   }
 
-  .byoc-list-toolbar .inbox-bar-right {
+  .inbox-bar-right {
     flex: 0 0 auto;
   }
 
@@ -2518,7 +2515,7 @@
   }
 
   .cat-tab {
-    min-height: 38px;
+    min-height: var(--tap);
     padding: 0 12px;
     font-size: 12.5px;
   }
@@ -2542,7 +2539,7 @@
   }
 
   .pager {
-    padding: 12px 14px 92px;
+    padding: 12px 14px;
     flex-direction: column;
     align-items: flex-start;
   }
@@ -2561,5 +2558,16 @@
   .label-pop {
     right: auto;
     left: 0;
+  }
+}
+
+@media (max-width: 389px) {
+  .inbox-bar .mobile-compose-fab {
+    width: var(--tap);
+    padding: 0;
+  }
+
+  .mobile-compose-fab span {
+    display: none;
   }
 }

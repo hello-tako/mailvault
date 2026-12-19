@@ -7,11 +7,12 @@ import type { Env } from "../../src/env";
 import worker from "../../src/index";
 import { resolveAutoTriageAiConfig, resolveWorkspaceAiConfig, updateWorkspaceAiConfig } from "../../src/db/ai";
 import { getDashboardStats } from "../../src/db/dashboard";
+import { listMessages } from "../../src/db/messages";
 import { evaluateOpsGuardrails, evaluateBudgetStatus, sweepExpiredAuthArtifacts } from "../../src/db/ops";
 import { createSaasSession, registerSaasAccount, verifySaasSessionToken } from "../../src/db/saas";
 import { newId, nowIso } from "../../src/lib/util";
 import { sha256Buffer, verifyBackupFile } from "../../../../scripts/ops/d1-restore-verify.mjs";
-import { buildR2Manifest } from "../../../../scripts/ops/r2-manifest-backup.mjs";
+import { buildR2Manifest, snapshotR2, verifySnapshot } from "../../../../scripts/ops/r2-manifest-backup.mjs";
 import { getTestBindings, type TestBindings } from "./_mf";
 
 let bindings: TestBindings;
@@ -63,6 +64,15 @@ beforeEach(async () => {
 });
 
 describe("observability, ops status, caching & cost guardrails", () => {
+  it("records the route template without identifiers or query strings", async () => {
+    const writeDataPoint = vi.fn();
+    const analytics = { writeDataPoint } as unknown as Env["ANALYTICS"];
+    await worker.fetch(req("/api/messages/sensitive-id?q=private"), { ...env, ANALYTICS: analytics }, CTX);
+    const point = writeDataPoint.mock.calls.find(([p]) => p.blobs[0] === "http_api")?.[0];
+    expect(point.blobs[3]).toBe("/api/messages/:id");
+    expect(JSON.stringify(point)).not.toMatch(/sensitive-id|private/);
+  });
+
   it("attaches X-Request-Id, private no-store default, and fresh billing limits", async () => {
     const plansRes = await worker.fetch(req("/api/billing/plans"), env, CTX);
     expect(plansRes.status).toBe(200);
@@ -118,6 +128,28 @@ describe("observability, ops status, caching & cost guardrails", () => {
       await db.prepare("DELETE FROM billing_inbox WHERE event_id='test'").run();
     }
   });
+
+  it("measures threaded inbox p95 across 2,000 messages with tied timestamps", async () => {
+    await db.prepare(`INSERT INTO domains(id,cloudflare_zone_id,name,zone_status,zone_type)
+      VALUES ('bench','bench','bench.invalid','active','full')`).run();
+    await db.prepare(`WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<1999)
+      INSERT INTO messages(id,domain_id,dedupe_key,received_at,raw_r2_key,thread_root_id,preview)
+      SELECT printf('m%04d',n),'bench','key'||n,'2026-01-01T00:00:00Z','raw/'||n,
+             printf('m%04d',n-n%4),printf('%0400d',n) FROM seq`).run();
+    const samples: number[] = [];
+    for (let i = 0; i < 22; i++) {
+      const start = performance.now();
+      const page = await listMessages(db, {
+        filter: "all", archived: "active", threaded: true, limit: 20, offset: 0,
+      });
+      if (i >= 2) samples.push(performance.now() - start);
+      expect(page.total).toBe(500);
+      expect(page.items.map(m => m.id)).toEqual(Array.from({length:20}, (_,j) => "m"+(1999-4*j)));
+      expect(page.items.every(m => m.threadCount === 4)).toBe(true);
+    }
+    samples.sort((a,b) => a-b);
+    console.log("threaded_local_ms", { p50: samples[9], p95: samples[18], n: samples.length });
+  }, 60_000);
 
   it("measures mailbox p95 on the local fixture without any outbound requests",async()=>{
     const samples:number[]=[];
@@ -391,6 +423,60 @@ describe("D1 query plans & backup restore verification", () => {
 });
 
 describe("offline backup & R2 manifest verification", () => {
+  it("restores byte-checked blobs in isolation and refuses changed, partial or overwritten copies", async () => {
+    const work = mkdtempSync(join(tmpdir(), "mv-r2-"));
+    const directory = join(work, "snapshot");
+    const bytes = Uint8Array.of(0, 1, 127, 255);
+    const object = { key: "../raw/x?1", etag: "v1", size: 4, last_modified: nowIso() };
+    let etag = "v1";
+    let truncated = false;
+    let drift = false;
+    const source = {
+      accountId: "test", bucket: "fixture", token: "mock",
+      fetchImpl: (async (url: string, init: RequestInit) => {
+        expect(init.method).toBe("GET");
+        if (url.includes("/objects?")) return Response.json({
+          success: true, result: [object], result_info: { is_truncated: truncated },
+        });
+        expect(url.endsWith("/objects/..%2Fraw%2Fx%3F1")).toBe(true);
+        if (drift) object.last_modified = "2025-01-01T00:00:00Z";
+        return new Response(bytes, { headers: { etag: '"' + etag + '"', "content-type": "message/rfc822" } });
+      }) as typeof fetch,
+    };
+    try {
+      const digest = await snapshotR2(directory, source);
+      const manifest = await verifySnapshot(directory, digest);
+      expect(manifest.objects[0]).toMatchObject({ key: object.key, contentType: "message/rfc822" });
+      const sql = join(work, "fixture.sql");
+      writeFileSync(sql, `CREATE TABLE messages(id,raw_r2_key,raw_size,parsed_r2_key,deletion_pending);
+        CREATE TABLE attachments(message_id,r2_key,size);
+        INSERT INTO messages VALUES(1,'../raw/x?1',4,NULL,0),(2,'deleted',6,NULL,1);
+        INSERT INTO attachments VALUES(2,'deleted/file',2);`);
+      const checked = verifyBackupFile({ file: sql, snapshotObjects: manifest.objects });
+      expect(checked).toMatchObject({ ok: true, mailReferences: 1 });
+      expect(verifyBackupFile({ file: sql, snapshotObjects: [] }).errors.join()).toContain("missing=1");
+      const short = [{key:object.key,size:3}];
+      expect(verifyBackupFile({ file: sql, snapshotObjects: short }).errors.join()).toContain("size mismatches=1");
+      const file = join(directory, "0.blob");
+      const bucket = bindings.bucket;
+      await bucket.put("restore/mail", new Uint8Array(readFileSync(file)).buffer);
+      expect(new Uint8Array(await (await bucket.get("restore/mail"))!.arrayBuffer())).toEqual(bytes);
+      await expect(snapshotR2(directory, source)).rejects.toThrow(/EEXIST/);
+      await expect(verifySnapshot(directory, "bad")).rejects.toThrow(/Manifest checksum/);
+      writeFileSync(file, "xxxx");
+      await expect(verifySnapshot(directory, digest)).rejects.toThrow(/Object checksum/);
+      etag = "v2";
+      await expect(snapshotR2(join(work, "changed"), source)).rejects.toThrow(/changed object/);
+      etag = "v1";
+      drift = true;
+      await expect(snapshotR2(join(work, "drift"), source)).rejects.toThrow(/inventory changed/);
+      truncated = true;
+      await expect(buildR2Manifest(source)).rejects.toThrow(/pagination/);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
   it("verifies a full SQL backup with triggers placed after INSERTs and catches SHA-256 tampering", () => {
     const work = mkdtempSync(join(tmpdir(), "mv-bak-test-"));
     try {
@@ -419,8 +505,9 @@ describe("offline backup & R2 manifest verification", () => {
 
       // Tamper with manifest SHA-256 -> must fail verification.
       writeFileSync(manifestFile, JSON.stringify({ sha256: "0".repeat(64), tables: { app_settings: 1 } }), "utf8");
-      const badReport = verifyBackupFile({ file: sqlFile, manifest: manifestFile });
+      const badReport = verifyBackupFile({ file: sqlFile, manifest: manifestFile, sqliteBin: "must-not-run" });
       expect(badReport.ok).toBe(false);
+      expect(badReport.integrity).toBe("not run");
       expect(badReport.errors[0]).toContain("SHA-256 mismatch");
     } finally {
       rmSync(work, { recursive: true, force: true });

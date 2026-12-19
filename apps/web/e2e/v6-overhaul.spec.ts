@@ -150,6 +150,10 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
     }),
   );
 
+  let aliasReads = 0;
+  page.on("request", req => {
+    if (new URL(req.url()).pathname === "/api/saas/mailbox/aliases") aliasReads++;
+  });
   await page.route("**/api/saas/mailbox/aliases", (route) =>
     route.fulfill({
       status: 200,
@@ -159,10 +163,18 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
           { address: "hello@acme.io", label: "Primary", status: "ACTIVE", createdAt: "2026-12-01T00:00:00Z" },
           { address: "hi@studio.dev", label: "Studio", status: "ACTIVE", createdAt: "2026-12-02T00:00:00Z" },
         ],
+        total: 3,
         primaryDomain: "acme.io",
         domains: ["acme.io", "studio.dev"],
       }),
     }),
+  );
+
+  await page.route("**/api/saas/mailbox/aliases?after=hi%40studio.dev", (route) =>
+    route.fulfill({ json: {
+      items: [{ address: "team@acme.io", status: "PAUSED", createdAt: "2026-12-03T00:00:00Z" }],
+      total: 3, primaryDomain: "acme.io", domains: ["acme.io", "studio.dev"],
+    } }),
   );
 
   const mailboxes = [
@@ -230,8 +242,9 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
         recipient: "hi@studio.dev",
         mailboxDomain: "studio.dev",
         subject: "Design handoff ready",
-        preview: "Open file",
-        otpCode: null,
+        preview: "Untrusted code 165492",
+        authVerdict: "SPOOFED",
+        otpCode: "165492",
         hasAttachments: false,
         isRead: false,
         starred: false,
@@ -309,6 +322,9 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
   await expect.poll(() => requestedDomains).toContain("studio.dev");
   await expect(page.getByText("Design handoff ready")).toBeVisible();
   await expect(page.getByText("December invoice")).toHaveCount(0);
+  await expect(page.locator(".byoc-msg-row .msg-warn")).toBeVisible();
+  await expect(page.locator(".byoc-msg-row")).not.toContainText("165492");
+  expect(aliasReads).toBe(1);
 
   // Command palette (⌘K / Ctrl+K) is enabled in BYOC mode too.
   await page.keyboard.press("Control+k");
@@ -318,7 +334,15 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
 
   // Switch back to All mailboxes, open bm1, trigger Team/Shared Inbox, and verify contextual 402 upgrade banner links to TEAM checkout.
   await page.locator(".rail-mailboxes").getByRole("button", { name: /^All mailboxes/ }).click();
+  await page.getByRole("button", { name: "Domain Aliases", exact: true }).click();
+  const aliases = page.getByRole("dialog", { name: "Domain Aliases" });
+  await aliases.getByRole("button", { name: /Load more aliases/ }).click();
+  await expect(aliases).toContainText("team@acme.io");
+  await page.keyboard.press("Escape");
+  const refreshed = page.waitForResponse("**/api/saas/mailbox/counters");
   await page.getByText("December invoice").first().click();
+  await refreshed;
+  expect(aliasReads).toBe(2);
   await expect(page.locator(".reader-subject")).toContainText("December invoice");
   const more = page.locator(".byoc-reader-bar").getByRole("button", { name: "More actions" });
   for (const width of [1024, 412, 390, 375, 320]) {
@@ -386,7 +410,7 @@ test("phone: operator reviews one event with a ticket and no payment override @m
     return route.fulfill({json:{items:decision ? [] : [{
       provider:"dodo",eventId:"event-test",revision:0,amount:899,currency:"USD",expected:900,reason:"UNDERPAID",
       receivedAt:new Date().toISOString(),attempts:0,eventType:"payment.succeeded",invoiceId:"inv-1",status:"PENDING",
-    }],next:null}});
+    }],next:null,pendingDodo:{invoices:4,workspaces:2,missingExpiry:3,multiple:1}}});
   });
   await page.goto("/#/console/billing");
   await page.getByText(/Payment review · REVIEW/).click();
@@ -403,6 +427,8 @@ test("phone: operator reviews one event with a ticket and no payment override @m
   await expect(page.getByText(/Queued for recheck/)).toBeVisible();
   expect(decision).toEqual({action:"retry",provider:"dodo",eventId:"event-test",revision:0,ticket:"OPS-123"});
   await expect(page.getByText(/UNDERPAID/)).toHaveCount(0);
+  await expect(page.getByText("Dodo · PENDING · 4 invoices")).toBeVisible();
+  await expect(page.getByText(/3 invoices without valid expiry/)).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
 });
 

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { routePath } from "hono/route";
 import type { AppEnv } from "./app-env";
 import { isDataPlaneOwner, verifyAccessIdentity } from "./auth";
 import { checkCsrf } from "./security/headers";
@@ -124,16 +125,18 @@ export function createApp(): Hono<AppEnv> {
         }
       }
     }
+    const route = routePath(c, -1);
     writeMetric(c.env, "http_api", {
       outcome: status >= 500 ? "error" : status >= 400 ? "client_error" : "ok",
       reason: `${Math.floor(status / 100)}xx`,
+      route,
       commitMs: durationMs,
     });
     if (status >= 500 || durationMs >= 1_000) {
       log[status >= 500 ? "error" : "warn"]("api_request_slow_or_error", {
         requestId,
         method: c.req.method,
-        path: c.req.path,
+        path: route,
         status,
         durationMs,
       });
@@ -161,11 +164,11 @@ export function createApp(): Hono<AppEnv> {
     }
     const actor = await verifyAccessIdentity(c.env, c.req.raw);
     if (!actor) {
-      log.warn("api_unauthorized", { path: c.req.path });
+      log.warn("api_unauthorized", { path: routePath(c, -1) });
       throw unauthorized();
     }
     if (!isDataPlaneOwner(c.env, actor) && !isControlPlaneAllowedPath(c.req.path)) {
-      log.warn("api_control_plane_only", { path: c.req.path, actor: actor.email });
+      log.warn("api_control_plane_only", { path: routePath(c, -1) });
       throw new AppError(
         403,
         "BYOC_CONTROL_PLANE_ONLY",
@@ -187,7 +190,7 @@ export function createApp(): Hono<AppEnv> {
     }
     const res = checkCsrf(c);
     if (!res.ok) {
-      log.warn("api_csrf_rejected", { path: c.req.path, reason: res.reason });
+      log.warn("api_csrf_rejected", { path: routePath(c, -1), reason: res.reason });
       throw badOrigin(res.reason);
     }
     return next();

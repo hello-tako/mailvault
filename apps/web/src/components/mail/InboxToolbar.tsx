@@ -1,20 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { MQ_MOBILE } from "../../lib/breakpoints";
+import { MQ_BELOW_DESKTOP } from "../../lib/breakpoints";
 import { t } from "../../lib/i18n";
 import { useMediaQuery } from "../../lib/useMediaQuery";
 import type { View } from "../../lib/mailviews";
-import { IconCheck, IconFilter, IconMailCheck, IconRefresh } from "../Icons";
+import { IconCheck, IconCompose, IconFilter, IconMailCheck, IconRefresh } from "../Icons";
 import { BottomSheet } from "../ui";
 
-/**
- * Adaptive single-row inbox action bar.
- *
- * - Desktop & Tablet (`>= 640px`): displays `MailboxSwitcherBar` on the left and compact
- *   controls (`Unread`, `Labels`, `Threads`, `Mark all read`, `Refresh`) on the right.
- * - Phone (`< 640px`): keeps the top bar to ONE calm 48px row (`MailboxSwitcherBar` +
- *   `Filter / View` BottomSheet trigger + `Refresh`) so messages start immediately near
- *   the top of the viewport.
- */
 export function InboxToolbar({
   switcher,
   view,
@@ -26,6 +17,7 @@ export function InboxToolbar({
   onToggleUnread,
   onToggleThreaded,
   onMarkAllRead,
+  onCompose,
   onRefresh,
   onClearFilters,
   labelsMenu,
@@ -41,12 +33,13 @@ export function InboxToolbar({
   onToggleUnread: () => void;
   onToggleThreaded: () => void;
   onMarkAllRead: () => void;
+  onCompose: () => void;
   onRefresh: () => void;
   onClearFilters: () => void;
   labelsMenu?: ReactNode;
   mobileLabelsContent?: ReactNode;
 }) {
-  const isMobile = useMediaQuery(MQ_MOBILE);
+  const belowDesktop = useMediaQuery(MQ_BELOW_DESKTOP);
   const [filterOpen, setFilterOpen] = useState(false);
 
   const canToggleUnread = view === "all" || view === "unread";
@@ -57,7 +50,7 @@ export function InboxToolbar({
       <div className="inbox-bar-left">{switcher}</div>
 
       <div className="inbox-bar-right">
-        {!isMobile ? (
+        {!belowDesktop ? (
           <>
             {canToggleUnread ? (
               <button
@@ -124,13 +117,13 @@ export function InboxToolbar({
 
             <button
               type="button"
-              className="icon-btn"
-              onClick={onRefresh}
-              disabled={loading}
-              aria-label={t("common.refresh")}
-              title={t("common.refresh")}
+              className="primary mobile-compose-fab"
+              onClick={onCompose}
+              aria-label={t("inbox.compose")}
+              title={t("inbox.compose")}
             >
-              <IconRefresh size={16} />
+              <IconCompose size={18} />
+              <span>{t("inbox.compose")}</span>
             </button>
 
             <BottomSheet
@@ -141,6 +134,18 @@ export function InboxToolbar({
             >
               <div className="sheet-filter-stack">
                 <div className="sheet-filter-toggles">
+                  <button
+                    type="button"
+                    className="sheet-filter-row"
+                    disabled={loading}
+                    onClick={() => {
+                      onRefresh();
+                      setFilterOpen(false);
+                    }}
+                  >
+                    {t("common.refresh")}
+                    <IconRefresh size={16} />
+                  </button>
                   {canToggleUnread ? (
                     <button
                       type="button"

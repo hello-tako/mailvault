@@ -19,9 +19,9 @@ export interface UseAsyncOptions {
   live?: boolean;
 }
 
-/** Minimal loader keyed by `deps`. `run` must be stable (wrap in useCallback). */
+/** Cancel reads on dependency changes, reload or unmount. */
 export function useAsync<T>(
-  run: () => Promise<T>,
+  run: (signal: AbortSignal) => Promise<T>,
   deps: readonly unknown[],
   opts: UseAsyncOptions = {},
 ): AsyncState<T> {
@@ -39,19 +39,18 @@ export function useAsync<T>(
   }, [opts.live]);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     setLoading(true);
     setError(null);
-    run()
-      .then((d) => !cancelled && setData(d))
+    run(signal)
+      .then((d) => !signal.aborted && setData(d))
       .catch((e: unknown) => {
-        if (cancelled) return;
+        if (signal.aborted) return;
         setError(e instanceof ApiClientError ? e.message : e instanceof Error ? e.message : t("common.error"));
       })
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
+      .finally(() => !signal.aborted && setLoading(false));
+    return () => controller.abort();
   }, [...deps, nonce]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);

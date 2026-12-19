@@ -245,18 +245,28 @@ export function Inbox({
     [view, search, aliasId, domainId, category, labelId, offset, grouped, cursorMode, page.cursor],
   );
 
-  const { data, error, loading, reload } = useAsync(() => api.listMessages(query), [query], { live: true });
-  const isScoped = Boolean(domainId || aliasId);
-  const { data: scopedCounters, reload: reloadScopedCounters } = useAsync(
-    () => (isScoped || globalCounters === undefined ? api.messageCounters(domainId, aliasId) : Promise.resolve(null)),
-    [isScoped, domainId, aliasId, globalCounters === undefined],
+  const { data, error, loading, reload } = useAsync(
+    (signal) => api.listMessages(query, signal),
+    [query],
+    { live: true },
   );
-  const counters = isScoped || globalCounters === undefined ? scopedCounters : globalCounters;
+  const needsScopedCounters = Boolean(domainId || aliasId) || globalCounters === undefined;
+  const { data: scopedCounters, reload: reloadScopedCounters } = useAsync(
+    (signal) =>
+      needsScopedCounters ? api.messageCounters(domainId, aliasId, signal) : Promise.resolve(null),
+    [needsScopedCounters, domainId, aliasId],
+    { live: needsScopedCounters },
+  );
+  const counters = needsScopedCounters ? scopedCounters : globalCounters;
   const { data: labelsData, reload: reloadLabels } = useAsync(() => api.listLabels(), []);
+  useEffect(() => {
+    if (!needsScopedCounters) return;
+    window.addEventListener("mailvault:counters-changed", reloadScopedCounters);
+    return () => window.removeEventListener("mailvault:counters-changed", reloadScopedCounters);
+  }, [needsScopedCounters, reloadScopedCounters]);
   const syncCounters = useCallback(() => {
-    if (isScoped || globalCounters === undefined) reloadScopedCounters();
     window.dispatchEvent(new Event("mailvault:counters-changed"));
-  }, [globalCounters, isScoped, reloadScopedCounters]);
+  }, []);
 
   const outbox = useSharedOutbox() ?? EMPTY_OUTBOX;
 
@@ -395,14 +405,13 @@ export function Inbox({
     const previous = known.current;
     armed.current = false;
     known.current = ids;
-    syncCounters();
     if (!wasArmed || !previous) return;
     const arrived = [...ids].filter((id) => !previous.has(id));
     if (arrived.length === 0) return;
     setFresh(new Set(arrived));
     const timer = setTimeout(() => setFresh(new Set()), 1700);
     return () => clearTimeout(timer);
-  }, [data, syncCounters]);
+  }, [data]);
 
   const runBulk = useCallback(
     async (action: BulkMessageAction) => {
@@ -646,7 +655,7 @@ export function Inbox({
   const hasNext = cursorMode ? !!data?.nextCursor : data ? offset + PAGE < total : false;
 
   const scope = aliasId || domainId || search || view !== "all" || category !== null || labelId !== null;
-  const scoped = !!(aliasId || domainId);
+  const scoped = Boolean(aliasId || domainId) || (belowDesktop && mailboxes.length === 1);
   const activeLabel = (labelsData?.items ?? []).find((l) => l.id === labelId) ?? null;
 
   const labelsControl = (
@@ -1004,7 +1013,7 @@ export function Inbox({
               ))}
             </ul>
           </div>
-          <div className="pager">
+          {(hasPrev || hasNext) && <div className="pager">
             <span className="faint" style={{ fontSize: 13 }}>
               {t("inbox.showing", {
                 from: cursorMode ? page.shown + 1 : offset + 1,
@@ -1036,7 +1045,7 @@ export function Inbox({
                 {t("inbox.older")}
               </button>
             </div>
-          </div>
+          </div>}
         </>
       )}
     </>
@@ -1130,6 +1139,7 @@ export function Inbox({
             onNavigate={(href) => navigate(href)}
           />
         }
+        onCompose={launchCompose}
         view={view}
         total={total}
         unreadCount={counters?.inbox?.unread ?? 0}
@@ -1289,18 +1299,6 @@ export function Inbox({
       ) : (
         list
       )}
-
-      {belowDesktop && !composing ? (
-        <button
-          type="button"
-          className="mobile-compose-fab"
-          onClick={launchCompose}
-          title={outbox.aliases.length === 0 ? t("composer.noAliases") : t("inbox.compose")}
-        >
-          <IconCompose size={18} />
-          <span>{t("inbox.compose")}</span>
-        </button>
-      ) : null}
 
       {deletingLabel ? (
         <ConfirmDialog

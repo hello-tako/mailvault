@@ -81,7 +81,7 @@ export interface ByocSyncPayload {
   counts?: ByocMailboxCounts;
   mailboxes?: ByocMailboxDomainStat[];
   aliasCounts?: ByocAliasCount[];
-  aliases?: ByocMailboxAlias[];
+  aliasPage?: Awaited<ReturnType<typeof api.byocListAliases>>;
   meta?: {
     primaryDomain?: string | null;
     nodeUrl?: string | null;
@@ -447,6 +447,7 @@ export function ByocMailbox({
   aliasFilter,
   searchQuery,
   mailboxes = [],
+  aliasPage,
   onSyncState,
   onSwitchWorkspace,
 }: {
@@ -456,6 +457,7 @@ export function ByocMailbox({
   aliasFilter?: string;
   searchQuery: string;
   mailboxes?: NormalizedMailboxItem[];
+  aliasPage: Awaited<ReturnType<typeof api.byocListAliases>>;
   onSyncState?: (payload: ByocSyncPayload) => void;
   onSwitchWorkspace?: (workspaceId: string) => Promise<void>;
 }) {
@@ -477,10 +479,8 @@ export function ByocMailbox({
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [counts, setCounts] = useState<ByocMailboxCounts>(EMPTY_COUNTS);
   const [meta, setMeta] = useState<ByocListMeta>(EMPTY_META);
-  const [aliases, setAliases] = useState<ByocMailboxAlias[]>([]);
-  const [aliasTotal, setAliasTotal] = useState(0);
+  const { items: aliases, total: aliasTotal, domains: aliasDomains } = aliasPage;
   const [aliasLoading, setAliasLoading] = useState(false);
-  const [aliasDomains, setAliasDomains] = useState<string[]>([]);
   const [threaded, setThreaded] = useState(false);
 
   const [loading, setLoading] = useState(true);
@@ -564,7 +564,7 @@ export function ByocMailbox({
 
   const [confirmState, setConfirmState] = useState<ConfirmState>(null);
 
-  const listSeqRef = useRef(0);
+  const listRequest = useRef<AbortController | null>(null);
   const detailSeqRef = useRef(0);
   const hasLoadedMoreRef = useRef(false);
   const countsRef = useRef<ByocMailboxCounts>(EMPTY_COUNTS);
@@ -624,10 +624,9 @@ export function ByocMailbox({
     onSyncStateRef.current?.({ counts: next });
   }, []);
 
-  const updateAliases = useCallback((next: ByocMailboxAlias[]) => {
-    setAliases(next);
-    onSyncStateRef.current?.({ aliases: next });
-  }, []);
+  function updateAliases(items: ByocMailboxAlias[], total = aliasTotal) {
+    onSyncStateRef.current?.({ aliasPage: { ...aliasPage, items, total } });
+  }
 
   const reportError = useCallback((err: unknown, fallback?: string) => {
     if (parseEntitlementError(err)) {
@@ -663,24 +662,28 @@ export function ByocMailbox({
         setLoading(false);
         return;
       }
-      const seq = ++listSeqRef.current;
+      if (silent && !resetPages && listRequest.current) return;
+      listRequest.current?.abort();
+      const controller = new AbortController();
+      listRequest.current = controller;
+      setLoadingMore(false);
       if (!silent) {
         setLoading(true);
         setError(null);
       }
       try {
-        const [msgRes, aliasRes] = await Promise.all([
-          api.byocListMessages({
+        const msgRes = await api.byocListMessages(
+          {
             folder,
             q: searchQuery.trim() || undefined,
             domain: domainFilter,
             alias: aliasFilter,
             threaded,
             limit: PAGE_LIMIT,
-          }),
-          silent ? null : api.byocListAliases().catch(() => null),
-        ]);
-        if (seq !== listSeqRef.current) return;
+          },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
 
         let resultingIds: Set<string>;
         if (silent && !resetPages && hasLoadedMoreRef.current && msgRes.items.length === PAGE_LIMIT) {
@@ -709,16 +712,10 @@ export function ByocMailbox({
         countsRef.current = msgRes.counts;
         setCounts(msgRes.counts);
         setMeta(msgRes.meta);
-        if (aliasRes) {
-          setAliasTotal(aliasRes.total);
-          setAliases(aliasRes.items);
-          setAliasDomains(aliasRes.domains);
-        }
         onSyncStateRef.current?.({
           counts: msgRes.counts,
           mailboxes: msgRes.mailboxes,
           aliasCounts: msgRes.aliasCounts,
-          ...(aliasRes ? { aliases: aliasRes.items } : {}),
           meta: {
             primaryDomain: msgRes.meta.primaryDomain,
             nodeUrl: msgRes.meta.nodeUrl,
@@ -726,12 +723,13 @@ export function ByocMailbox({
           },
         });
       } catch (err) {
-        if (seq !== listSeqRef.current) return;
+        if (controller.signal.aborted) return;
         if (!silent) {
           setError(err instanceof ApiClientError ? err.message : t("common.error"));
         }
       } finally {
-        if (seq === listSeqRef.current && !silent) {
+        if (!controller.signal.aborted) {
+          listRequest.current = null;
           setLoading(false);
         }
       }
@@ -742,8 +740,6 @@ export function ByocMailbox({
   // Reset per-folder selection and reader state when scope changes (unless URL specifies open)
   useEffect(() => {
     setSelectedIds(new Set());
-    setNextCursor(null);
-    hasLoadedMoreRef.current = false;
     if (!openParam) {
       detailSeqRef.current += 1;
       detailRef.current = null;
@@ -762,13 +758,16 @@ export function ByocMailbox({
     }
   }, [folder, searchQuery, domainFilter, aliasFilter, openParam]);
 
-  useEffect(() => {
-    void loadList();
-  }, [loadList]);
-
   const loadListRef = useRef(loadList);
   useEffect(() => {
     loadListRef.current = loadList;
+    setNextCursor(null);
+    hasLoadedMoreRef.current = false;
+    void loadList();
+    return () => {
+      listRequest.current?.abort();
+      listRequest.current = null;
+    };
   }, [loadList]);
 
   // Smart 15s background polling paused while tab is hidden, with immediate refresh on return
@@ -800,28 +799,36 @@ export function ByocMailbox({
 
   const handleLoadMore = useCallback(async () => {
     if (!nextCursor || loadingMore || loading || !d1Ready || !hasManagedToken) return;
-    const seq = listSeqRef.current;
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
     setLoadingMore(true);
     try {
-      const res = await api.byocListMessages({
-        folder,
-        q: searchQuery.trim() || undefined,
-        domain: domainFilter,
-        alias: aliasFilter,
-        threaded,
-        limit: PAGE_LIMIT,
-        cursor: nextCursor,
-      });
-      if (seq !== listSeqRef.current) return;
+      const res = await api.byocListMessages(
+        {
+          folder,
+          q: searchQuery.trim() || undefined,
+          domain: domainFilter,
+          alias: aliasFilter,
+          threaded,
+          limit: PAGE_LIMIT,
+          cursor: nextCursor,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
       setItems((prev) => mergeUniqueById(prev, res.items));
       setNextCursor(res.nextCursor);
       hasLoadedMoreRef.current = true;
       updateCounts(res.counts);
     } catch (err) {
-      if (seq !== listSeqRef.current) return;
+      if (controller.signal.aborted) return;
       reportError(err);
     } finally {
-      if (seq === listSeqRef.current) setLoadingMore(false);
+      if (!controller.signal.aborted) {
+        listRequest.current = null;
+        setLoadingMore(false);
+      }
     }
   }, [
     nextCursor,
@@ -1007,14 +1014,14 @@ export function ByocMailbox({
         tone: "ok",
         text: t("byocmail.markedAllRead", { n: res.affected }),
       });
-      await loadList({ silent: true, resetPages: true });
+      await loadListRef.current({ silent: true, resetPages: true });
       notifyByocRailRefresh();
     } catch (err) {
       reportError(err);
     } finally {
       setMarkingAllRead(false);
     }
-  }, [domainFilter, aliasFilter, loadList, reportError]);
+  }, [domainFilter, aliasFilter, reportError]);
 
   const closeAliasModal = useCallback(() => {
     if (confirmOpenRef.current) return;
@@ -1172,7 +1179,7 @@ export function ByocMailbox({
           if (selectedId === id) {
             clearReader(true);
           }
-          await loadList({ silent: true, resetPages: true });
+          await loadListRef.current({ silent: true, resetPages: true });
         } else if (detailRef.current?.id === id) {
           setDetail((d) => (d ? { ...d, ...patch } : d));
         }
@@ -1181,7 +1188,7 @@ export function ByocMailbox({
         reportError(err);
       }
     },
-    [clearReader, folder, loadList, reportError, selectedId, updateCounts],
+    [clearReader, folder, reportError, selectedId, updateCounts],
   );
 
   // Keyboard shortcuts (j/k/e/c/r/f/s/u/Esc)
@@ -1291,7 +1298,7 @@ export function ByocMailbox({
         tone: "ok",
         text: bi("Đã xóa thư vĩnh viễn.", "Message deleted permanently."),
       });
-      await loadList({ silent: true, resetPages: true });
+      await loadListRef.current({ silent: true, resetPages: true });
       notifyByocRailRefresh();
     } catch (err) {
       reportError(err);
@@ -1317,7 +1324,7 @@ export function ByocMailbox({
           `Emptied Trash (${res.deleted} message(s)).`,
         ),
       });
-      await loadList({ silent: true, resetPages: true });
+      await loadListRef.current({ silent: true, resetPages: true });
       notifyByocRailRefresh();
     } catch (err) {
       reportError(err);
@@ -1357,7 +1364,7 @@ export function ByocMailbox({
             ? bi(`Đã xóa vĩnh viễn ${res.affected} thư.`, `Deleted ${res.affected} message(s).`)
             : bi(`Đã cập nhật ${res.affected} thư.`, `Updated ${res.affected} message(s).`),
       });
-      await loadList({ silent: true, resetPages: true });
+      await loadListRef.current({ silent: true, resetPages: true });
       notifyByocRailRefresh();
     } catch (err) {
       reportError(err, t("bulk.failed"));
@@ -1484,24 +1491,11 @@ export function ByocMailbox({
     setAliasLoading(true);
     try {
       const page = await api.byocListAliases(aliases.at(-1)?.address);
-      setAliasTotal(page.total);
-      updateAliases([...aliases, ...page.items]);
+      updateAliases([...aliases, ...page.items], page.total);
     } catch (error) {
       reportError(error);
     } finally {
       setAliasLoading(false);
-    }
-  }
-
-  async function refreshAliasesOnly() {
-    try {
-      const aliasRes = await api.byocListAliases();
-      setAliasTotal(aliasRes.total);
-      updateAliases(aliasRes.items);
-      setAliasDomains(aliasRes.domains);
-      notifyByocRailRefresh();
-    } catch {
-      /* keep current aliases */
     }
   }
 
@@ -1537,7 +1531,10 @@ export function ByocMailbox({
       setNewAliasFromName("");
       setNewAliasSignature("");
       setToast({ tone: "ok", text: t("byocmail.aliasCreated", { address: created.address }) });
-      await refreshAliasesOnly();
+      notifyByocRailRefresh();
+      const page = await api.byocListAliases().catch(() => null);
+      if (page) onSyncStateRef.current?.({ aliasPage: page });
+      else setAliasErr(bi("Đã tạo bí danh. Tải lại để cập nhật danh sách.", "Alias created. Reload to update the list."));
     } catch (err) {
       setAliasErr(err instanceof ApiClientError && err.code === "ALIAS_EXISTS"
         ? bi("Bí danh đã tồn tại. Chọn Sửa để thay đổi.", "Alias already exists. Choose Edit to update it.")
@@ -1613,8 +1610,10 @@ export function ByocMailbox({
     setAliasErr(null);
     try {
       await api.byocDeleteAlias(address);
-      updateAliases(aliases.filter((a) => a.address !== address));
-      setAliasTotal(total => Math.max(0, total - 1));
+      updateAliases(
+        aliases.filter((a) => a.address !== address),
+        Math.max(0, aliasTotal - 1),
+      );
       if (editingAlias === address) {
         setEditingAlias(null);
         setEditingAliasLabel("");
@@ -2266,13 +2265,13 @@ export function ByocMailbox({
                             ) : null}
                             <span className="byoc-msg-subj">{subjText}</span>
                           </span>
-                          <span className="byoc-msg-prev">{m.preview}</span>
+                          {!rowSpoofed && <span className="byoc-msg-prev">{m.preview}</span>}
                         </span>
                       </button>
 
                       {m.otpCode || m.hasAttachments || rowSpoofed ? (
                         <div className="byoc-msg-badges">
-                          {m.otpCode ? (
+                          {!rowSpoofed && m.otpCode ? (
                             <button
                               type="button"
                               className={`msg-code${copiedKey === `otp-${m.id}` ? " is-copied" : ""}`}
@@ -2798,7 +2797,7 @@ export function ByocMailbox({
                 ) : (
                   <>
                     {/* Automatic OTP Verification Banner */}
-                    {detail.otpCode ? (
+                    {!detailSpoofed && detail.otpCode ? (
                       <div className="byoc-otp-strip">
                         <div className="stack" style={{ gap: 2 }}>
                           <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--ok)" }}>

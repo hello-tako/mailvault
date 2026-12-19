@@ -366,13 +366,21 @@ describe("search: FTS5 text + code + alias matching", () => {
       filler + " zzqoldbody77 the old sentence.",
       "backfill-1",
     );
-    // Pretend migration 0022 just ran: the row exists, its body is empty.
+    await deliver("backfill@notify.example", "Later mail", filler + " zzqlater88", "backfill-2");
+    // Pretend migration 0022 just ran. Only the first blob is temporarily unavailable.
     await DB.prepare(
-      `UPDATE messages_fts SET body = '' WHERE message_id = (SELECT id FROM messages WHERE provider_message_id = 'backfill-1@github.com')`,
+      `UPDATE messages_fts SET body = '' WHERE message_id IN (SELECT id FROM messages WHERE provider_message_id LIKE 'backfill-%@github.com')`,
     ).run();
     expect((await list("zzqoldbody77")).items).toHaveLength(0);
 
     const { backfillFtsBodies } = await import("../../src/mail/fts-backfill");
+    const unavailable = { get: async () => null } as unknown as R2Bucket;
+    const pending = await backfillFtsBodies(DB, unavailable, 1);
+    expect(pending.processed).toBe(0);
+    expect(pending.remaining).toBe(2);
+    expect(await backfillFtsBodies(DB, BUCKET, 1)).toEqual({ processed: 1, remaining: 1 });
+    expect((await list("zzqlater88")).items).toHaveLength(1);
+    expect((await list("zzqoldbody77")).items).toHaveLength(0);
     const done = await backfillFtsBodies(DB, BUCKET, 10);
     expect(done.remaining).toBe(0);
     expect(done.processed).toBeGreaterThan(0);

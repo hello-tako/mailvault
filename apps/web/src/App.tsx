@@ -2,7 +2,6 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import type {
   Alias,
   ByocAliasCount,
-  ByocMailboxAlias,
   ByocMailboxDomainStat,
   Domain,
   MessageCounters,
@@ -140,7 +139,7 @@ interface SharedMailState {
   ownerCounters: MessageCounters | null;
   ownerMailboxes: NormalizedMailboxItem[];
   byocCounts: ByocMailboxCounts;
-  byocAliases: ByocMailboxAlias[];
+  byocAliasPage: Awaited<ReturnType<typeof api.byocListAliases>>;
   byocDomainStats: ByocMailboxDomainStat[];
   byocMailboxes: NormalizedMailboxItem[];
   byocMeta: {
@@ -174,6 +173,8 @@ function GmailWorkspaceShell({
     }
   });
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchTimer = useRef<number | undefined>(undefined);
+  const composingSearch = useRef(false);
   const [searchInput, setSearchInput] = useState(() => query.get("q") ?? "");
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
@@ -229,8 +230,11 @@ function GmailWorkspaceShell({
   }, [drawerOpen]);
 
   useEffect(() => {
-    setSearchInput(query.get("q") ?? "");
-  }, [query]);
+    const q = query.get("q") ?? "";
+    setSearchInput((prev) => (prev.trim() === q ? prev : q));
+    composingSearch.current = false;
+    return () => window.clearTimeout(searchTimer.current);
+  }, [path, query]);
 
   useEffect(() => {
     if (isControlPlaneOnly) return;
@@ -349,8 +353,21 @@ function GmailWorkspaceShell({
     return qs ? `/inbox?${qs}` : "/inbox";
   }
 
+  function scheduleSearch(value: string) {
+    setSearchInput(value);
+    window.clearTimeout(searchTimer.current);
+    const cleaned = value.trim();
+    if (composingSearch.current || cleaned === (query.get("q") ?? "")) return;
+    searchTimer.current = window.setTimeout(
+      () => navigate(buildSearchUrl(cleaned), query.has("q")),
+      250,
+    );
+  }
+
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (composingSearch.current) return;
+    window.clearTimeout(searchTimer.current);
     navigate(buildSearchUrl(searchInput.trim()));
   }
 
@@ -535,6 +552,7 @@ function GmailWorkspaceShell({
             aliasFilter={activeAlias}
             searchQuery={query.get("q") ?? ""}
             mailboxes={shared.byocMailboxes}
+            aliasPage={shared.byocAliasPage}
             onSyncState={shared.onByocSyncState}
             onSwitchWorkspace={handleSwitchWorkspace}
           />
@@ -619,7 +637,7 @@ function GmailWorkspaceShell({
               type="button"
               className="icon-btn"
               aria-label={t("nav.toggleRail")}
-              aria-expanded={drawerOpen || !railCollapsed}
+              aria-expanded={isDesktop ? !railCollapsed : drawerOpen}
               onClick={toggleNavigation}
             >
               <IconMenu size={20} />
@@ -642,10 +660,20 @@ function GmailWorkspaceShell({
               <input
                 ref={searchInputRef}
                 type="search"
+                enterKeyHint="search"
+                maxLength={200}
                 aria-label={t("inbox.searchPlaceholder")}
                 placeholder={t(isDesktop ? "inbox.searchPlaceholder" : "common.search")}
                 value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
+                onCompositionStart={() => {
+                  composingSearch.current = true;
+                  window.clearTimeout(searchTimer.current);
+                }}
+                onCompositionEnd={(e) => {
+                  composingSearch.current = false;
+                  scheduleSearch(e.currentTarget.value);
+                }}
+                onChange={(e) => scheduleSearch(e.target.value)}
               />
               {searchInput ? (
                 <button
@@ -653,8 +681,10 @@ function GmailWorkspaceShell({
                   className="search-clear-btn"
                   aria-label={t("common.clearSearch")}
                   onClick={() => {
+                    window.clearTimeout(searchTimer.current);
                     setSearchInput("");
                     navigate(buildSearchUrl(""));
+                    searchInputRef.current?.focus();
                   }}
                 >
                   ✕
@@ -911,7 +941,7 @@ function GmailWorkspaceShell({
           controlPlaneOnly={isControlPlaneOnly}
           ownerDomains={shared.ownerMailboxes}
           byocDomains={shared.byocDomainStats}
-          byocAliases={shared.byocAliases}
+          byocAliases={shared.byocAliasPage.items}
           onCompose={!isByocMailSurface || canShowByocCompose ? handleOpenCompose : undefined}
         />
       ) : null}
@@ -929,7 +959,10 @@ function AuthenticatedWorkspace({
   onSignedOut: () => void;
   onSessionRefresh: () => Promise<unknown>;
 }) {
-  const { query } = useRoute();
+  const { path, query } = useRoute();
+  const editingMailboxes = ["domains", "aliases", "byoc"].includes(
+    resolveConsoleSection(path, query) ?? "",
+  );
   const isControlPlaneOnly = Boolean(session.controlPlaneOnly);
   const byocReady = Boolean(session.byoc?.d1DatabaseId && session.byoc?.hasStoredToken);
   const workspaceKey = session.workspace?.id ?? "";
@@ -942,7 +975,13 @@ function AuthenticatedWorkspace({
 
   // BYOC shared mailbox data
   const [byocCounts, setByocCounts] = useState<ByocMailboxCounts>(EMPTY_BYOC_COUNTS);
-  const [byocAliases, setByocAliases] = useState<ByocMailboxAlias[]>([]);
+  const [byocAliasPage, setByocAliasPage] = useState<SharedMailState["byocAliasPage"]>({
+    items: [],
+    total: 0,
+    domains: [],
+    primaryDomain: null,
+  });
+  const byocAliases = byocAliasPage.items;
   const [byocDomainStats, setByocDomainStats] = useState<ByocMailboxDomainStat[]>([]);
   const [byocAliasCounts, setByocAliasCounts] = useState<ByocAliasCount[]>([]);
   const [byocMeta, setByocMeta] = useState<{
@@ -955,78 +994,92 @@ function AuthenticatedWorkspace({
     canSend: false,
   });
 
-  // Owner rail & global counters loader (single source of truth for navigator.setAppBadge)
+  // Refresh the directory after setup. Reading mail only changes the counts.
+  useEffect(() => {
+    if (isControlPlaneOnly || editingMailboxes) return;
+    let stopped = false;
+    void api
+      .listDomains()
+      .then((d) => {
+        if (!stopped) setOwnerDomains(d.items);
+      })
+      .catch(() => null);
+    return () => {
+      stopped = true;
+    };
+  }, [editingMailboxes, isControlPlaneOnly, workspaceKey]);
+
   useEffect(() => {
     if (isControlPlaneOnly) return;
-    let stopped = false;
+    let controller: AbortController | undefined;
     const refresh = () => {
-      void Promise.all([
-        api.messageCounters().catch(() => null),
-        api.listDomains().catch(() => null),
-        api.listAliases(undefined, "active").catch(() => null),
-      ]).then(([c, d, a]) => {
-        if (stopped) return;
-        if (c) {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      // Per-alias unread counts are only available from the aliases endpoint.
+      void api.listAliases(undefined, "active", signal).then((a) => {
+        if (!signal.aborted) setOwnerAliases(a.items);
+      }).catch(() => null);
+      void api
+        .messageCounters(undefined, undefined, signal)
+        .then((c) => {
+          if (signal.aborted) return;
           setOwnerCounters(c);
           if ("setAppBadge" in navigator) {
             const unread = c.inbox?.unread ?? 0;
             if (unread > 0) void navigator.setAppBadge(unread).catch(() => undefined);
             else void navigator.clearAppBadge().catch(() => undefined);
           }
-        }
-        if (d) setOwnerDomains(d.items);
-        if (a) setOwnerAliases(a.items);
-      });
+        })
+        .catch(() => null);
     };
     refresh();
     window.addEventListener(NEW_MAIL_EVENT, refresh);
     window.addEventListener("mailvault:counters-changed", refresh);
     return () => {
-      stopped = true;
+      controller?.abort();
       window.removeEventListener(NEW_MAIL_EVENT, refresh);
       window.removeEventListener("mailvault:counters-changed", refresh);
     };
-  }, [isControlPlaneOnly, workspaceKey]);
+  }, [editingMailboxes, isControlPlaneOnly, workspaceKey]);
 
-  // BYOC rail & global counters loader
+  // Reading mail must not replace paginated aliases with the first page.
   useEffect(() => {
     if (!isControlPlaneOnly || !byocReady) return;
-    let stopped = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let latest = 0;
     const refreshByoc = () => {
-      void Promise.all([
-        api.byocCounters().catch(() => null),
-        api.byocListAliases().catch(() => null),
-      ]).then(([cRes, aRes]) => {
-        if (stopped) return;
-        if (cRes) {
-          setByocCounts(cRes.counts);
-          setByocMeta((prev) => ({ ...prev, canSend: cRes.canSend ?? prev.canSend }));
-          setByocDomainStats(cRes.mailboxes);
-          setByocAliasCounts(cRes.aliasCounts);
-          if ("setAppBadge" in navigator) {
-            const unread = cRes.counts.unread ?? 0;
-            if (unread > 0) void navigator.setAppBadge(unread).catch(() => undefined);
-            else void navigator.clearAppBadge().catch(() => undefined);
-          }
+      const seq = ++latest;
+      void api.byocCounters(undefined, signal).then((res) => {
+        if (signal.aborted || seq !== latest) return;
+        setByocCounts(res.counts);
+        setByocMeta((prev) => ({ ...prev, canSend: res.canSend ?? prev.canSend }));
+        setByocDomainStats(res.mailboxes);
+        setByocAliasCounts(res.aliasCounts);
+        if ("setAppBadge" in navigator) {
+          const unread = res.counts.unread ?? 0;
+          if (unread > 0) void navigator.setAppBadge(unread).catch(() => undefined);
+          else void navigator.clearAppBadge().catch(() => undefined);
         }
-        if (aRes) {
-          setByocAliases(aRes.items);
-        }
-      });
+      }).catch(() => null);
     };
+    void api.byocListAliases("", signal).then((page) => {
+      if (!signal.aborted) setByocAliasPage(page);
+    }).catch(() => null);
     refreshByoc();
     window.addEventListener(BYOC_RAIL_REFRESH_EVENT, refreshByoc);
     return () => {
-      stopped = true;
+      controller.abort();
       window.removeEventListener(BYOC_RAIL_REFRESH_EVENT, refreshByoc);
     };
-  }, [byocReady, isControlPlaneOnly, workspaceKey]);
+  }, [byocReady, editingMailboxes, isControlPlaneOnly, workspaceKey]);
 
   const onByocSyncState = useCallback((payload: ByocSyncPayload) => {
     if (payload.counts) setByocCounts(payload.counts);
     if (payload.mailboxes) setByocDomainStats(payload.mailboxes);
     if (payload.aliasCounts) setByocAliasCounts(payload.aliasCounts);
-    if (payload.aliases) setByocAliases(payload.aliases);
+    if (payload.aliasPage) setByocAliasPage(payload.aliasPage);
     if (payload.meta) {
       setByocMeta((prev) => ({
         primaryDomain: payload.meta?.primaryDomain ?? prev.primaryDomain,
@@ -1081,14 +1134,14 @@ function AuthenticatedWorkspace({
       ownerCounters,
       ownerMailboxes,
       byocCounts,
-      byocAliases,
+      byocAliasPage,
       byocDomainStats,
       byocMailboxes,
       byocMeta,
       onByocSyncState,
     }),
     [
-      byocAliases,
+      byocAliasPage,
       byocCounts,
       byocDomainStats,
       byocMailboxes,

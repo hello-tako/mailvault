@@ -10,27 +10,35 @@
  * Usage:
  *   node scripts/ops/d1-restore-verify.mjs --file=mailvault-2026-12-17.sql [--manifest=mailvault-2026-12-17.manifest.json] [--json]
  */
+import { verifySnapshot } from "./r2-manifest-backup.mjs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export function parseVerifyArgs(argv) {
   let file = "";
   let manifest = "";
+  let snapshot = "";
+  let snapshotHash = "";
   let json = false;
   let sqliteBin = "sqlite3";
   for (const arg of argv) {
+    if (/^--[^=]+=$/.test(arg)) throw new Error("Empty option: " + arg);
     if (arg.startsWith("--file=")) file = arg.slice(7);
     else if (arg.startsWith("--manifest=")) manifest = arg.slice(11);
+    else if (arg.startsWith("--snapshot=")) snapshot = arg.slice(11);
+    else if (arg.startsWith("--snapshot-sha256=")) snapshotHash = arg.slice(18);
     else if (arg.startsWith("--sqlite=")) sqliteBin = arg.slice(9);
     else if (arg === "--json") json = true;
     else if (arg === "--help" || arg === "-h") return { help: true };
     else throw new Error(`Unknown argument: ${arg}`);
   }
-  return { help: false, file, manifest, json, sqliteBin };
+  if (Boolean(snapshot) !== Boolean(snapshotHash) || (snapshot && !manifest))
+    throw new Error("Combined verification requires --manifest, --snapshot and --snapshot-sha256");
+  return { help: false, file, manifest, snapshot, snapshotHash, json, sqliteBin };
 }
 
 export function sha256Buffer(buf) {
@@ -38,19 +46,19 @@ export function sha256Buffer(buf) {
 }
 
 function runSqlite(sqliteBin, dbPath, sql) {
-  const res = spawnSync(sqliteBin, [dbPath], {
+  const res = spawnSync(sqliteBin, ["-safe", "-batch", "-bail", "-init", devNull, dbPath], {
     input: sql,
     encoding: "utf-8",
     maxBuffer: 32 * 1024 * 1024,
   });
   if (res.error) throw new Error(`Failed to run ${sqliteBin}: ${res.error.message}`);
   if (res.status !== 0) {
-    throw new Error(`sqlite3 failed (exit ${res.status}): ${(res.stderr || res.stdout).trim().slice(0, 600)}`);
+    throw new Error(`sqlite3 verification failed (exit ${res.status})`);
   }
   return res.stdout.trim();
 }
 
-export function verifyBackupFile({ file, manifest = "", sqliteBin = "sqlite3" }) {
+export function verifyBackupFile({ file, manifest = "", sqliteBin = "sqlite3", snapshotObjects }) {
   const sqlPath = resolve(file);
   if (!existsSync(sqlPath)) throw new Error(`Backup SQL file not found: ${sqlPath}`);
 
@@ -69,19 +77,26 @@ export function verifyBackupFile({ file, manifest = "", sqliteBin = "sqlite3" })
     const manifestPath = resolve(manifest);
     if (!existsSync(manifestPath)) throw new Error(`Manifest file not found: ${manifestPath}`);
     parsedManifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
-    if (parsedManifest.sha256 && parsedManifest.sha256 !== actualSha) {
-      errors.push(`SHA-256 mismatch: expected ${parsedManifest.sha256}, got ${actualSha}`);
+    if (parsedManifest?.sha256 !== actualSha) {
+      errors.push("SHA-256 mismatch or missing checksum");
     }
-    if (typeof parsedManifest.bytes === "number" && parsedManifest.bytes !== rawBuf.byteLength) {
-      errors.push(`Byte size mismatch: expected ${parsedManifest.bytes}, got ${rawBuf.byteLength}`);
-    }
+    if (parsedManifest?.bytes !== rawBuf.byteLength) errors.push("Byte size mismatch");
+    if (!parsedManifest?.tables || typeof parsedManifest.tables !== "object" ||
+        Array.isArray(parsedManifest.tables) || !Object.keys(parsedManifest.tables).length)
+      errors.push("Missing table counts");
+  }
+  // Never feed a failed checksum to SQLite, even in an isolated restore.
+  if (errors.length) {
+    return { ok: false, errors, file: sqlPath, bytes: rawBuf.byteLength, sha256: actualSha,
+      integrity: "not run", foreignKeysOk: false, tableCount: 0, triggerCount: 0,
+      virtualTables: [], ftsRows: null, totalRows: 0, tables: {} };
   }
 
   const workDir = mkdtempSync(join(tmpdir(), "mv-restore-verify-"));
   const tempDb = join(workDir, "verify.sqlite");
   try {
     // 1. Apply the entire SQL dump into a fresh SQLite DB.
-    runSqlite(sqliteBin, tempDb, `.bail on\n${sqlText}\n`);
+    runSqlite(sqliteBin, tempDb, sqlText);
 
     // 2. Structural & foreign-key checks.
     const integrity = runSqlite(sqliteBin, tempDb, "PRAGMA integrity_check;");
@@ -94,44 +109,22 @@ export function verifyBackupFile({ file, manifest = "", sqliteBin = "sqlite3" })
     }
 
     // 3. Collect regular tables, triggers, virtual tables, and row counts.
-    const schemaOut = runSqlite(
-      sqliteBin,
-      tempDb,
-      "SELECT type, name, COALESCE(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name;",
-    );
-    const virtualTables = [];
-    const regularTables = [];
-    let triggerCount = 0;
-    const rows = schemaOut ? schemaOut.split("\n").filter(Boolean) : [];
-    const parsedRows = rows.map((line) => {
-      const first = line.indexOf("|");
-      const second = line.indexOf("|", first + 1);
-      return {
-        type: line.slice(0, first),
-        name: line.slice(first + 1, second),
-        sql: line.slice(second + 1),
-      };
-    });
-    for (const r of parsedRows) {
-      if (r.type === "table" && /^CREATE VIRTUAL/i.test(r.sql)) virtualTables.push(r.name);
-      else if (r.type === "trigger") triggerCount += 1;
-    }
-    const isShadow = (name) => virtualTables.some((vt) => name.startsWith(`${vt}_`));
-    for (const r of parsedRows) {
-      if (r.type === "table" && !/^CREATE VIRTUAL/i.test(r.sql) && !isShadow(r.name)) {
-        regularTables.push(r.name);
-      }
-    }
-
-    const counts = {};
-    let totalRows = 0;
-    for (const table of regularTables) {
-      const escaped = table.replace(/"/g, '""');
-      const countStr = runSqlite(sqliteBin, tempDb, `SELECT COUNT(*) FROM "${escaped}";`);
-      const n = Number.parseInt(countStr, 10) || 0;
-      counts[table] = n;
-      totalRows += n;
-    }
+    const schema = JSON.parse(runSqlite(sqliteBin, tempDb,
+      `SELECT json_group_array(json_object('type',type,'name',name))
+       FROM pragma_table_list WHERE schema='main' AND type IN ('table','virtual')
+       AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'`));
+    const virtualTables = schema.filter(t => t.type === "virtual").map(t => t.name);
+    const regularTables = schema.filter(t => t.type === "table").map(t => t.name);
+    const triggerCount = Number(runSqlite(sqliteBin, tempDb,
+      "SELECT count(*) FROM sqlite_master WHERE type='trigger'"));
+    if (!regularTables.length) throw new Error("No regular tables restored");
+    const countSql = regularTables.map(name =>
+      `SELECT COUNT(*) FROM "${name.replaceAll('"', '""')}"`).join(" UNION ALL ");
+    const totals = runSqlite(sqliteBin, tempDb, countSql).split("\n").map(Number);
+    if (totals.length !== regularTables.length || !totals.every(Number.isSafeInteger))
+      throw new Error("Invalid restored row counts");
+    const counts = Object.fromEntries(regularTables.map((name, i) => [name, totals[i]]));
+    const totalRows = totals.reduce((sum, n) => sum + n, 0);
 
     // 4. Verify FTS5 readability when messages_fts exists.
     let ftsRows = null;
@@ -142,6 +135,8 @@ export function verifyBackupFile({ file, manifest = "", sqliteBin = "sqlite3" })
 
     // 5. Compare per-table counts against manifest if supplied.
     if (parsedManifest && parsedManifest.tables && typeof parsedManifest.tables === "object") {
+      if (parsedManifest.version === 1 && Object.keys(parsedManifest.tables).length !== regularTables.length)
+        errors.push("Table count mismatch");
       for (const [table, expectedCount] of Object.entries(parsedManifest.tables)) {
         const actualCount = counts[table];
         if (actualCount !== expectedCount) {
@@ -150,8 +145,32 @@ export function verifyBackupFile({ file, manifest = "", sqliteBin = "sqlite3" })
       }
     }
 
+    if (parsedManifest?.totalRows != null && parsedManifest.totalRows !== totalRows)
+      errors.push("Total row count mismatch");
+    if (parsedManifest?.triggerCount != null && parsedManifest.triggerCount !== triggerCount)
+      errors.push("Trigger count mismatch");
+    if (parsedManifest?.virtualTables?.some(name => !virtualTables.includes(name)))
+      errors.push("Missing virtual table");
+
+    // Only committed mail. Pending uploads, cleanup jobs and fleet bundles have separate lifecycles.
+    let mailReferences;
+    if (snapshotObjects) {
+      const inventory = new Map(snapshotObjects.map(o => [o.key, o.size]));
+      const refs = JSON.parse(runSqlite(sqliteBin, tempDb,
+        `SELECT json_group_array(json_array(k, bytes)) FROM (
+          SELECT raw_r2_key AS k, raw_size AS bytes FROM messages WHERE deletion_pending=0
+          UNION ALL SELECT parsed_r2_key, NULL FROM messages WHERE deletion_pending=0 AND parsed_r2_key IS NOT NULL
+          UNION ALL SELECT a.r2_key, a.size FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.deletion_pending=0
+        )`));
+      mailReferences = refs.length;
+      const missing = refs.filter(([key]) => !inventory.has(key)).length;
+      const wrongSize = refs.filter(([key, size]) => size != null && inventory.has(key) && inventory.get(key) !== size).length;
+      if (missing || wrongSize) errors.push(`R2 mail objects missing=${missing}, size mismatches=${wrongSize}`);
+    }
+
     return {
       ok: errors.length === 0,
+      mailReferences,
       file: sqlPath,
       bytes: rawBuf.byteLength,
       sha256: actualSha,
@@ -176,14 +195,17 @@ if (isMain) {
     const opts = parseVerifyArgs(process.argv.slice(2));
     if (opts.help || !opts.file) {
       console.log(
-        "Usage: node scripts/ops/d1-restore-verify.mjs --file=<backup.sql> [--manifest=<file.manifest.json>] [--json]",
+        "Usage: node scripts/ops/d1-restore-verify.mjs --file=<backup.sql> [--manifest=<file.manifest.json>] [--snapshot=<dir> --snapshot-sha256=<hash>] [--json]",
       );
       process.exit(opts.help ? 0 : 2);
     }
-    const report = verifyBackupFile(opts);
+    const snapshot = opts.snapshot ? await verifySnapshot(opts.snapshot, opts.snapshotHash) : null;
+    if (snapshot?.prefix) throw new Error("Combined verification needs an unfiltered snapshot");
+    const report = verifyBackupFile({ ...opts, snapshotObjects: snapshot?.objects });
     if (opts.json) {
       console.log(JSON.stringify(report, null, 2));
     } else if (report.ok) {
+      if (snapshot) console.log("Verified mail references:", report.mailReferences);
       console.log(
         `OK    D1 restore verified: ${report.tableCount} tables, ${report.totalRows} rows, ${report.triggerCount} triggers, fts=${report.ftsRows ?? "n/a"}, sha256=${report.sha256.slice(0, 16)}...`,
       );

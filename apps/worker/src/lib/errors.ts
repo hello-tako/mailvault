@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { routePath } from "hono/route";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ZodError, z } from "zod";
 import { ErrorCodes, type ErrorCode } from "@mailvault/shared";
@@ -67,7 +68,7 @@ export function handleError(err: Error, c: Context): Response {
     // rejection stayed invisible while every screen reported an internal error.
     log.error("unhandled_error", {
       requestId,
-      path: c.req.path,
+      path: routePath(c, -1),
       method: c.req.method,
       errorName: err.name,
       errorMessage: safeErrorMessage(err),

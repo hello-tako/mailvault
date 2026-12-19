@@ -1643,6 +1643,7 @@ function ReviewPanel() {
   const vi = lang() === "vi";
   const [after,setAfter] = useState(0);
   const reviews = useAsync(() => api.billingReview(after),[after]);
+  const pending = !reviews.loading && !reviews.error && reviews.data?.pendingDodo;
   const [busy,setBusy] = useState(false);
   const [notice,setNotice] = useState("");
   const [error,setError] = useState("");
@@ -1676,6 +1677,16 @@ function ReviewPanel() {
       "Match the event with the provider. Enter only the support ticket ID. Omit customer data and secrets."}</p>
     {notice && <p role="status">{notice}</p>}
     {(error || reviews.error) && <ErrorBanner message={error || reviews.error!} />}
+    {pending && pending.invoices > 0 && (
+      <div className="card stack">
+        <strong>Dodo · PENDING · {pending.invoices} {vi ? "hóa đơn" : "invoices"}</strong>
+        <span>{vi
+          ? `${pending.workspaces} workspace. ${pending.missingExpiry} hóa đơn thiếu hạn hợp lệ. ${pending.multiple} workspace có nhiều phiên có thể thu tiền.`
+          : `${pending.workspaces} workspaces. ${pending.missingExpiry} invoices without valid expiry. ${pending.multiple} workspaces with multiple potentially payable sessions.`}</span>
+        <span>{vi ? "Tra từng phiên trên Dodo trước khi mở lại thanh toán. Đóng sự kiện không hủy hóa đơn."
+          : "Verify sessions in Dodo before reopening checkout. Closing an event leaves invoices unchanged."}</span>
+      </div>
+    )}
     {reviews.loading ? <Loading/> : !reviews.error && reviews.data?.items.map(item =>
       <form key={`${item.provider}:${item.eventId}:${item.revision}`} className="card stack"
         onSubmit={e=>{

@@ -64,37 +64,63 @@ CLOUDFLARE_API_TOKEN=... node scripts/ingest-dlq.mjs --replay ...
 
 ### Sao lưu D1 thủ công (kèm manifest SHA-256)
 ```bash
-export CLOUDFLARE_API_TOKEN="<backup-token>"
-export CLOUDFLARE_ACCOUNT_ID="<account-id>"
+umask 077
+base="${BACKUP_ROOT:?}/mailvault-d1-$(date -u +%Y%m%dT%H%M%SZ)"
 node scripts/ops/d1-offline-backup.mjs \
-  --output=mailvault-$(date -u +%F).sql \
-  --manifest=mailvault-$(date -u +%F).manifest.json
+  --output="$base.sql" --manifest="$base.manifest.json"
 ```
-*(Trigger được xuất **sau** toàn bộ `INSERT` và backfill FTS5 để không bị `prevent_deleted_message_resurrection` chặn khi khôi phục.)*
 
-### Kiểm chứng file sao lưu trước khi tin tưởng / khôi phục
+Chọn thư mục riêng đã mã hóa ngoài Git. Cấp quyền đọc D1 qua hồ sơ môi trường. Công cụ từ chối ghi đè và xuất trigger sau khi nạp dữ liệu để các trigger bảo vệ không chặn việc khôi phục. Lưu và bảo vệ manifest D1 riêng với bản SQL.
+
+### Kiểm tra D1 ngoại tuyến
+
 ```bash
-pnpm ops:backup:verify -- \
-  --file=mailvault-2026-12-17.sql \
-  --manifest=mailvault-2026-12-17.manifest.json
+node scripts/ops/d1-restore-verify.mjs \
+  --file="${base:?}.sql" --manifest="$base.manifest.json"
 ```
-Lệnh này dựng một DB SQLite tạm, nạp toàn bộ file `.sql`, chạy `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, kiểm tra bảng `messages_fts`, đối chiếu SHA-256 và số dòng từng bảng theo manifest, rồi xoá DB tạm.
+
+Kiểm tra SHA-256 và kích thước trước khi nạp SQL. Dùng SQLite có FTS5 và chế độ `-safe`. Công cụ dựng DB tạm, chạy `integrity_check`, `foreign_key_check`, đọc chỉ mục tìm kiếm, đối chiếu số dòng và số trigger nếu có trong manifest rồi xóa DB tạm.
 
 ### Khôi phục D1
-- **Lỡ xoá/sửa gần đây (trong 30 ngày):** ưu tiên **Cloudflare D1 Time Travel** (`wrangler d1 time-travel restore mail-vault-db --timestamp=<iso>`).
-- **Mất toàn bộ DB:** tạo DB mới, kiểm chứng `.sql` bằng `ops:backup:verify`, sau đó nạp:
-  ```bash
-  cd apps/worker
-  npx wrangler d1 execute mail-vault-db --remote --file=../../mailvault-2026-12-17.sql
-  ```
-  Khôi phục và đối chiếu R2 trước khi bật cron. Bản xuất đặt cờ `ftsBodyBackfill` hiện có về `pending` để lập lại chỉ mục nội dung và giữ đúng số dòng.
 
-### Kiểm kê R2 (manifest chỉ đọc)
+1. Xác nhận tài khoản, thời điểm, mã DB và kế hoạch quay lui. Trước mọi thay đổi thật, giữ bản sao hiện trạng cùng bookmark Time Travel.
+2. Dựng DB đích **mới và cách ly**, tắt gửi, cron, webhook và consumer. Xác minh tên, ID, cấu hình Wrangler của đích. Tránh lệnh nạp dữ liệu trỏ về DB nguồn.
+3. Nạp bản SQL đã xác minh. Đối chiếu bảng, trigger, khóa ngoại và D1 migrations. Khôi phục R2 vào kho mới, so các tham chiếu và tệp theo cùng mốc trước khi bật lập chỉ mục. `ftsBodyBackfill` còn chờ nếu dữ liệu thiếu. Không đặt thủ công thành `done`.
+
+### Kiểm kê và sao lưu R2
+
+Chỉ sử dụng thư mục mới trên ổ đã mã hóa nằm ngoài Git. Cấp quyền đọc danh sách và nội dung đúng bucket qua hồ sơ môi trường. Công cụ dùng GET, không tự mã hóa. `--dry-run` chỉ kiểm kê. `--output` chỉ lưu danh sách. `--snapshot` tải nội dung tuần tự, ghi thư mục quyền `0700` và tệp `0600`.
+
 ```bash
-node scripts/ops/r2-manifest-backup.mjs \
-  --bucket=mail-vault-storage \
-  --output=r2-manifest-$(date -u +%F).json
+umask 077
+snapshot="${BACKUP_ROOT:?}/mailvault-r2-$(date -u +%Y%m%dT%H%M%SZ)"
+node scripts/ops/r2-manifest-backup.mjs --bucket=mail-vault-storage --dry-run
+node scripts/ops/r2-manifest-backup.mjs --bucket=mail-vault-storage --snapshot="$snapshot"
 ```
+
+Lưu SHA-256 của `manifest.json` vào biên nhận bảo vệ riêng. Trên máy ngoại tuyến, đặt `snapshot` là đường dẫn bản sao, `MANIFEST_SHA256` lấy từ biên nhận. Không tính lại mã kỳ vọng từ chính bản sao đang kiểm tra.
+
+```bash
+node scripts/ops/r2-manifest-backup.mjs --verify "${snapshot:?}" "${MANIFEST_SHA256:?}"
+```
+
+- Manifest v2 ánh xạ từng `objects[i]` với `i.blob`, bắt đầu từ 0. Giữ nguyên khóa object và MIME khi nạp vào kho đích đã cách ly. Không dùng khóa làm đường dẫn tệp. Kiểm lại SHA-256 từ đích trước chuyển lưu lượng.
+- Nếu ETag, kích thước, danh sách hoặc thời gian sửa thay đổi, dừng và giữ bản sao thành công gần nhất. Dùng thư mục mới cho lần thử sau. Hai lượt kiểm kê không bảo đảm ảnh chụp nguyên tử giữa D1 và R2.
+- Bản sao thử dùng dữ liệu giả. Chưa có bản sao R2 production độc lập, chính sách lưu giữ hoặc phép đo RPO/RTO thực tế. Danh sách khóa D1 không chứng minh đối tượng còn tồn tại.
+
+### Đối chiếu D1 với nội dung R2 ngoại tuyến
+
+Dùng bản R2 đủ bucket, không lọc theo tiền tố. Cần manifest D1 tin cậy và SHA-256 của manifest R2 đã lưu riêng.
+
+```bash
+node scripts/ops/d1-restore-verify.mjs \
+  --file="${base:?}.sql" --manifest="$base.manifest.json" \
+  --snapshot="${snapshot:?}" --snapshot-sha256="${MANIFEST_SHA256:?}"
+```
+
+Với mỗi thư có `deletion_pending=0`, đối chiếu khóa MIME, khóa nội dung đã phân tích nếu có và khóa tệp đính kèm. So dung lượng MIME và tệp đính kèm với D1. Mọi tệp R2 phải khớp SHA-256 trong manifest. Nếu thiếu tệp hoặc lệch dung lượng, giữ đích cách ly và lấy lại bản sao phù hợp trước khi tiếp tục.
+
+Phép kiểm tra chỉ bao phủ thư đã ghi nhận. Kiểm kê riêng các tệp đang tải, tác vụ chờ, dữ liệu đánh dấu xóa và gói Worker khách. Việc các mã băm khớp không xác nhận hai nguồn cùng thời điểm hoặc chứng minh RPO.
 
 ---
 
@@ -129,7 +155,7 @@ node scripts/ops/r2-manifest-backup.mjs \
   cd apps/worker && npx wrangler versions list --config wrangler.jsonc
   ```
   Rollback chỉ thay mã Worker. Xác minh bản trước đọc được sổ sự kiện và lệnh gửi của schema hiện hành. Sau 0039, không quay về bản bỏ qua các sổ này khi còn giao dịch dở.
-- **Khuyến nghị bảo mật GitHub Actions:** bật **Required reviewers** trên GitHub environment `production` (Settings -> Environments -> `production`) để duyệt riêng mỗi lần chạy thủ công job `deploy`. Merge vào `main` chỉ chạy kiểm tra. Chỉ `workflow_dispatch` từ `main` với `deploy_production=true` mới cho phép job triển khai.
+- Ngày 19/12, workflow trên `main` từ xa vẫn có thể triển khai khi push. Bản cục bộ chuyển sang `workflow_dispatch` từ `main` với `deploy_production=true`. Trước khi đồng bộ mã, kiểm tra workflow thực tế, bảo vệ nhánh và yêu cầu duyệt độc lập trên environment `production`.
 
 ## 8. Phân công và đối soát sau 0039
 
@@ -143,6 +169,23 @@ Chưa có tên người trực hoặc người duyệt được xác nhận. Tr�
 | Lỗi sau phát hành | Người duyệt cùng trực hạ tầng | Dừng nâng cấp, đối chiếu mã băm bản đã phát hành và phiên bản trước trên từng workspace. Lưu kết quả quay lui và kiểm tra lại nhận, gửi, quyền |
 
 Ba loại cảnh báo trên có khoảng nghỉ riêng 24 giờ sau khi chuyển thành công. Thử cả webhook dự phòng với `OPS_ALERT_WEBHOOK_URL` và đường email đến người trực ở môi trường thử. Dùng `GET /api/ops/status` xem `alertStreaks`, `backlog.queues` và `delivery`. Giá trị `null` là thiếu số liệu. Kiểm tra trực tiếp Cloudflare Queues và DLQ nếu chưa đọc được. Số thư chờ theo lịch bao gồm thư chưa đến hạn.
+
+### Thời gian phản hồi API
+
+Trong bản cục bộ sau tag 0039, sự kiện `http_api` trong Analytics Engine dùng `blob3` cho nhóm HTTP, `blob4` cho mẫu route Hono, `double2` cho thời gian xử lý theo ms. Không nhóm theo địa chỉ, mã thư hoặc chuỗi truy vấn. Khi đã phát hành, dùng dữ liệu mới trong cùng khoảng thời gian và so sánh riêng từng nhóm trạng thái.
+
+```sql
+SELECT blob4 AS route, blob3 AS status_class, SUM(_sample_interval) AS requests,
+       quantileWeighted(0.50)(double2, _sample_interval) AS p50_ms,
+       quantileWeighted(0.95)(double2, _sample_interval) AS p95_ms,
+       quantileWeighted(0.99)(double2, _sample_interval) AS p99_ms
+FROM "mailvault-events"
+WHERE blob1='http_api' AND blob4<>'' AND timestamp >= NOW() - INTERVAL '7' DAY
+GROUP BY blob4, blob3
+ORDER BY requests DESC
+```
+
+Không có dòng sau khi lọc nghĩa là chưa đủ dữ liệu. Đo độ trễ trình duyệt riêng. Mục tiêu p95 cho danh sách dưới 300 ms và cho chi tiết dưới 250 ms.
 
 ### Quyết định REVIEW
 

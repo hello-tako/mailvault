@@ -60,7 +60,18 @@ export const billingRoute = new Hono<AppEnv>()
     )
       .bind(cursor)
       .all<BillingReviewItem & { cursor: number }>();
+    // Legacy checkout links can block a workspace even when no webhook needs review.
+    const pendingDodo = cursor ? null : await c.env.DB.prepare(
+      `SELECT COUNT(*) AS workspaces, COALESCE(SUM(n),0) AS invoices,
+        COALESCE(SUM(missing),0) AS missingExpiry, COALESCE(SUM(payable>1),0) AS multiple
+       FROM (
+         SELECT COUNT(*) AS n, SUM(julianday(expires_at) IS NULL) AS missing,
+           SUM(julianday(expires_at) IS NULL OR julianday(expires_at)>julianday('now')) AS payable
+         FROM billing_invoices WHERE provider='dodo' AND status='PENDING' GROUP BY workspace_id
+       )`,
+    ).first();
     return c.json({
+      pendingDodo,
       items: results.slice(0, 25),
       next: results.length > 25 ? results[24]!.cursor : null,
     });

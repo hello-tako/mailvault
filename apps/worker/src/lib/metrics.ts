@@ -12,7 +12,7 @@ import { log } from "./logging";
  *   blob_1 event    — ingest | ingest_commit | push | watchdog | sending | delivery
  *   blob_2 outcome  — stored | rejected | duplicate | failed | ok | skipped
  *   blob_3 reason   — the rejection or failure reason, from a fixed vocabulary
- *   blob_4 verdict  — sender auth verdict for mail rows, "" otherwise
+ *   blob_4 verdict  — sender auth verdict for mail, registered route template for http_api
  *   dbl_1  stage_ms — parse + R2 writes (ingest only)
  *   dbl_2  commit_ms — D1 commit, or the whole call for the others
  *
@@ -23,6 +23,7 @@ export interface MetricPoint {
   outcome: string;
   reason?: string;
   verdict?: string;
+  route?: string;
   stageMs?: number;
   commitMs?: number;
 }
@@ -33,7 +34,7 @@ export function writeMetric(env: Env, event: string, p: MetricPoint): void {
   if (!ds) return;
   try {
     ds.writeDataPoint({
-      blobs: [event, p.outcome, p.reason ?? "", p.verdict ?? ""],
+      blobs: [event, p.outcome, p.reason ?? "", p.route ?? p.verdict ?? ""],
       doubles: [p.stageMs ?? 0, p.commitMs ?? 0],
     });
   } catch (err) {

@@ -376,8 +376,8 @@ export const api = {
   patchDomain: (id: string, input: UpdateDomainMetadataInput) =>
     request<Domain>(`/domains/${encodeURIComponent(id)}`, mutation(input, "PATCH")),
 
-  listAliases: (q?: string, view: "all" | "active" | "archived" = "active") =>
-    request<{ items: Alias[] }>(`/aliases${qs({ q, view })}`),
+  listAliases: (q?: string, view: "all" | "active" | "archived" = "active", signal?: AbortSignal) =>
+    request<{ items: Alias[] }>(`/aliases${qs({ q, view })}`, { signal }),
   getAlias: (id: string) => request<AliasDetail>(`/aliases/${encodeURIComponent(id)}`),
   updateAlias: (id: string, patch: UpdateAliasInput) =>
     request<Alias>(`/aliases/${encodeURIComponent(id)}`, mutation(patch, "PATCH")),
@@ -409,8 +409,11 @@ export const api = {
       mutation(undefined, "DELETE"),
     ),
 
-  listMessages: (query: Partial<MessageListQuery>) =>
-    request<Paginated<MessageSummary> & { nextCursor: string | null }>(`/messages${qs({ ...query })}`),
+  listMessages: (query: Partial<MessageListQuery>, signal?: AbortSignal) =>
+    request<Paginated<MessageSummary> & { nextCursor: string | null }>(
+      `/messages${qs({ ...query })}`,
+      { signal },
+    ),
   /** One conversation: received and sent rows interleaved, oldest first. */
   thread: (id: string) =>
     request<{ id: string; items: MessageSummary[] }>(`/threads/${encodeURIComponent(id)}`),
@@ -426,8 +429,8 @@ export const api = {
     }),
 
   /** Tab and mailbox badges, counted over the whole mailbox rather than the current page. */
-  messageCounters: (domainId?: string, aliasId?: string) =>
-    request<MessageCounters>(`/messages/counters${qs({ domainId, aliasId })}`),
+  messageCounters: (domainId?: string, aliasId?: string, signal?: AbortSignal) =>
+    request<MessageCounters>(`/messages/counters${qs({ domainId, aliasId })}`, { signal }),
   /**
    * One action over a selection. Also how a single star toggles: a second endpoint for the
    * same flag flip would be two places to keep in step for no gain.
@@ -522,7 +525,11 @@ export const api = {
   planHistory: (plan: string) => request<{items:PlanRevision[]}>(`/billing/revisions?plan=${encodeURIComponent(plan)}`),
   publishPlan: (input:PlanRevisionInput) => request<{version:string}>("/billing/revisions",mutation(input)),
   billingPlans: () => request<{ plans: PlanEntitlements[] }>("/billing/plans"),
-  billingReview: (after: number) => request<{items: BillingReviewItem[]; next: number | null}>(`/billing/review?after=${after}`),
+  billingReview: (after: number) => request<{
+    items: BillingReviewItem[];
+    next: number | null;
+    pendingDodo: { invoices: number; workspaces: number; missingExpiry: number; multiple: number } | null;
+  }>(`/billing/review?after=${after}`),
   resolveReview: (input: BillingReviewAction) => request<{state:"PENDING"|"DONE"}>("/billing/review",mutation(input)),
   billingStatus: () => request<WorkspaceBillingSummary>("/billing/status"),
   billingCheckout: (input: BillingCheckoutInput) =>
@@ -917,6 +924,7 @@ export const api = {
       alias?: string;
       threaded?: boolean;
     } = {},
+    signal?: AbortSignal,
   ) =>
     request<{
       items: ByocMailboxMessage[];
@@ -943,14 +951,15 @@ export const api = {
         alias: opts.alias,
         threaded: opts.threaded ? "1" : undefined,
       })}`,
+      { signal },
     ),
-  byocCounters: (opts: { domain?: string; alias?: string } = {}) =>
+  byocCounters: (opts: { domain?: string; alias?: string } = {}, signal?: AbortSignal) =>
     request<{
       counts: ByocMailboxCounts;
       mailboxes: ByocMailboxDomainStat[];
       aliasCounts: ByocAliasCount[];
       canSend?: boolean;
-    }>(`/saas/mailbox/counters${qs(opts)}`),
+    }>(`/saas/mailbox/counters${qs(opts)}`, { signal }),
   byocMarkAllRead: (input: Partial<ByocMarkAllReadInput> = {}) =>
     request<{ affected: number }>("/saas/mailbox/mark-all-read", mutation(input)),
   byocCorrespondents: (q?: string, limit?: number) =>
@@ -1031,9 +1040,10 @@ export const api = {
       `/saas/mailbox/messages/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}`,
       mutation(undefined, "DELETE"),
     ),
-  byocListAliases: (after = "") =>
+  byocListAliases: (after = "", signal?: AbortSignal) =>
     request<{ items: ByocMailboxAlias[]; total: number; primaryDomain: string | null; domains: string[] }>(
       `/saas/mailbox/aliases${after ? `?after=${encodeURIComponent(after)}` : ""}`,
+      { signal },
     ),
   byocCreateAlias: (input: ByocCreateAliasInput) =>
     request<ByocMailboxAlias>("/saas/mailbox/aliases", mutation(input)),

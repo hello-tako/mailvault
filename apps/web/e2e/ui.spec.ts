@@ -126,6 +126,80 @@ test("phone: text controls are 16px so iOS never zooms on focus @mobile", async 
   expect(parseFloat(size)).toBeGreaterThanOrEqual(16);
   const height = (await input.boundingBox())?.height ?? 0;
   expect(height).toBeGreaterThanOrEqual(44);
+  const menu = page.locator(".gmail-topbar-left button");
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await input.fill("digest");
+  for (const width of [320, 375, 390, 412]) {
+    await page.setViewportSize({ width, height: 680 });
+    await fitsViewport(page, "search " + width);
+    await expect(page.locator(".gmail-topbar :is(.gmail-brand,.theme-toggle):visible")).toHaveCount(0);
+    await expect(page.locator(".inbox-bar .mobile-compose-fab")).toBeVisible();
+    const targets = await page
+      .locator(".gmail-topbar :is(button, input):visible, .inbox-bar button:visible")
+      .evaluateAll((els) =>
+        els.map((el) => {
+          const r = el.getBoundingClientRect();
+          return (
+            r.width >= 44 &&
+            r.height >= 44 &&
+            el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+          );
+        }),
+      );
+    expect(targets.length).toBeGreaterThanOrEqual(6);
+    expect(targets.every(Boolean)).toBe(true);
+    expect((await input.boundingBox())!.width).toBeGreaterThanOrEqual(width - 225);
+  }
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+});
+
+test("phone: idle inbox counters stay quiet and search waits for composition @mobile", async ({
+  page,
+}) => {
+  let counters = 0;
+  const queries: string[] = [];
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    if (url.pathname === "/api/messages/counters") counters++;
+    if (url.pathname === "/api/messages" && url.searchParams.has("q"))
+      queries.push(url.searchParams.get("q")!);
+  });
+  await page.goto("/#/inbox");
+  await expect(page.locator(".msg").first()).toBeVisible();
+  const input = page.locator(".search-pill input");
+  await input.dispatchEvent("compositionstart");
+  await input.fill("dig");
+  await page.waitForTimeout(500);
+  expect(counters).toBe(1);
+  expect(queries).toEqual([]);
+  await input.dispatchEvent("compositionend");
+  await input.fill("digest");
+  await expect(page.locator(".msg")).toHaveCount(1);
+  expect(queries).toEqual(["digest"]);
+  expect(counters).toBe(1);
+  await page.locator(".search-clear-btn").click();
+  await expect(page.locator(".msg")).toHaveCount(5);
+  await page.evaluate(() => window.dispatchEvent(new Event("mailvault:new-mail")));
+  await expect.poll(() => counters).toBe(2);
+});
+
+test("phone: changing a search cancels the previous read @mobile", async ({ page }) => {
+  await page.goto("/#/inbox");
+  await expect(page.locator(".msg")).toHaveCount(5);
+  const input = page.locator(".search-pill input");
+  const slow = /\/api\/messages\?.*q=slow/;
+  await page.route(slow, () => {});
+  const started = page.waitForRequest(slow);
+  const cancelled = page.waitForEvent("requestfailed", (req) => slow.test(req.url()));
+  await input.fill("slow");
+  await started;
+  await input.fill("digest");
+  await cancelled;
+  await expect(page.locator(".msg")).toHaveCount(1);
+  await page.goBack();
+  await expect(input).toHaveValue("");
+  await expect(page.locator(".msg")).toHaveCount(5);
 });
 
 test("phone: the inbox is a card list, searchable, and never shows a forged code @mobile", async ({
@@ -134,6 +208,9 @@ test("phone: the inbox is a card list, searchable, and never shows a forged code
   await openInbox(page);
   await expect(page.locator(".msg")).toHaveCount(5);
   await expect(page.locator(".msg.unread")).toHaveCount(2);
+  await expect(page.locator(".pager")).toHaveCount(0);
+  await expect(page.locator(".msg-domain-chip")).toHaveCount(0);
+  await page.locator(".msg .star").last().click({ trial: true });
 
   const list = page.locator(".msg-list");
   // Trusted mail may surface its code; a spoofed row must show a warning instead of a

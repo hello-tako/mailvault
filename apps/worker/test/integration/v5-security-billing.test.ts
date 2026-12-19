@@ -285,6 +285,15 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
     expect(inv.paymentCode).toBeNull();
 
     await DB.prepare("UPDATE billing_invoices SET expires_at=NULL WHERE id=?").bind(inv.id).run();
+    const reviewSummary = async () => {
+      const res = await worker.fetch(req("/api/billing/review", { headers: cookie }),
+        { ...BASE_ENV, ALLOWED_EMAILS: "buyer@shop.test" }, CTX);
+      expect(res.status).toBe(200);
+      const report = await res.json<{ pendingDodo: unknown }>();
+      expect(JSON.stringify(report)).not.toMatch(/cks_1|buyer@shop|checkout_url/);
+      return report.pendingDodo;
+    };
+    expect(await reviewSummary()).toEqual({ invoices: 1, workspaces: 1, missingExpiry: 1, multiple: 0 });
     const legacy = await worker.fetch(req("/api/billing/status", { headers: cookie }), BASE_ENV, CTX);
     expect(await legacy.json()).toMatchObject({ checkoutReview: true, invoices: [{ checkoutUrl: null, qrUrl: null }] });
     const replay = await worker.fetch(req("/api/billing/checkout", {
@@ -297,6 +306,7 @@ describe("v5 Phase 0-1 security, BYOC isolation, billing lifecycle & entitlement
       VALUES('second-legacy',?,'dodo','TEAM',2900,'USD','PENDING',?,'2099-01-01')`)
       .bind(workspace.id, new Date().toISOString()).run();
     const multiple = await worker.fetch(req("/api/billing/status", { headers: cookie }), BASE_ENV, CTX);
+    expect(await reviewSummary()).toEqual({ invoices: 2, workspaces: 1, missingExpiry: 0, multiple: 1 });
     expect(await multiple.json()).toMatchObject({ checkoutReview: true, invoices: [{ checkoutUrl: null }, { checkoutUrl: null }] });
     await DB.prepare("UPDATE billing_invoices SET status='EXPIRED' WHERE id='second-legacy'").run();
 
