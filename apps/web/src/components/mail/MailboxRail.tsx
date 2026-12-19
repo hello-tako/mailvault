@@ -372,7 +372,10 @@ export function MailboxRail({
                 }
                 onClick={() => selectDomain(m)}
               >
-                <DomainBadge name={m.name} accentColor={m.accentColor} size="sm" />
+                <span className="rail-icon-wrap">
+                  <DomainBadge name={m.name} accentColor={m.accentColor} size="sm" />
+                  {m.unread > 0 ? <span className="rail-unread-dot" aria-hidden="true" /> : null}
+                </span>
                 <span className="mbx-label-wrap">
                   <span className="mbx-name">{primaryTitle}</span>
                   {m.displayLabel && m.displayLabel !== m.name ? (

@@ -38,6 +38,7 @@ afterAll(async () => {
   await bindings?.dispose();
 });
 
+describe("miniflare worker observability, security & query plans", () => {
 beforeEach(async () => {
   for (const table of [
     "rate_limit_buckets",
@@ -312,6 +313,42 @@ describe("D1 query plans & backup restore verification", () => {
     );
   });
 
+  it("handles immutable headers on /api/live 101 upgrades and proxied 200 responses", async () => {
+    const makeImmutable = (status: number) => {
+      const headers = new Headers();
+      headers.set = () => {
+        throw new TypeError("Can't modify immutable headers.");
+      };
+      return { status, statusText: status === 101 ? "Switching Protocols" : "OK", headers, body: null } as unknown as Response;
+    };
+    const stubEnv = (res: Response): Env => ({
+      ...env,
+      MAILBOX_HUB: {
+        idFromName: () => ({ toString: () => "hub" }),
+        get: () => ({ fetch: async () => res }),
+      } as unknown as DurableObjectNamespace,
+    });
+
+    const upgrade = await worker.fetch(
+      req("/api/live", { headers: { upgrade: "websocket" } }),
+      stubEnv(makeImmutable(101)),
+      CTX,
+    );
+    expect(upgrade.status).toBe(101);
+
+    const proxied = await worker.fetch(
+      req("/api/live", { headers: { upgrade: "websocket" } }),
+      stubEnv(makeImmutable(200)),
+      CTX,
+    );
+    expect(proxied.status).toBe(200);
+    expect(proxied.headers.get("X-Request-Id")).toMatch(/^req_/);
+    expect(proxied.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+});
+});
+
+describe("offline backup & R2 manifest verification", () => {
   it("verifies a full SQL backup with triggers placed after INSERTs and catches SHA-256 tampering", () => {
     const work = mkdtempSync(join(tmpdir(), "mv-bak-test-"));
     try {
@@ -379,38 +416,5 @@ describe("D1 query plans & backup restore verification", () => {
     expect(manifest.objectCount).toBe(2);
     expect(manifest.totalBytes).toBe(30);
     expect(manifest.inventorySha256).toMatch(/^[0-9a-f]{64}$/);
-  });
-
-  it("handles immutable headers on /api/live 101 upgrades and proxied 200 responses", async () => {
-    const makeImmutable = (status: number) => {
-      const headers = new Headers();
-      headers.set = () => {
-        throw new TypeError("Can't modify immutable headers.");
-      };
-      return { status, statusText: status === 101 ? "Switching Protocols" : "OK", headers, body: null } as unknown as Response;
-    };
-    const stubEnv = (res: Response): Env => ({
-      ...env,
-      MAILBOX_HUB: {
-        idFromName: () => ({ toString: () => "hub" }),
-        get: () => ({ fetch: async () => res }),
-      } as unknown as DurableObjectNamespace,
-    });
-
-    const upgrade = await worker.fetch(
-      req("/api/live", { headers: { upgrade: "websocket" } }),
-      stubEnv(makeImmutable(101)),
-      CTX,
-    );
-    expect(upgrade.status).toBe(101);
-
-    const proxied = await worker.fetch(
-      req("/api/live", { headers: { upgrade: "websocket" } }),
-      stubEnv(makeImmutable(200)),
-      CTX,
-    );
-    expect(proxied.status).toBe(200);
-    expect(proxied.headers.get("X-Request-Id")).toMatch(/^req_/);
-    expect(proxied.headers.get("Cache-Control")).toBe("private, no-store");
   });
 });

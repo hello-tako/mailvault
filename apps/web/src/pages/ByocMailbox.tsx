@@ -2836,7 +2836,7 @@ export function ByocMailbox({
                               className="ghost small"
                               onClick={() => setShowPlainText((v) => !v)}
                             >
-                              {showPlainText ? t("msg.showHtml") : t("msg.showText")}
+                              {showPlainText ? t("msg.showHtml") : t("msg.showPlain")}
                             </button>
                             {!showPlainText ? (
                               <button

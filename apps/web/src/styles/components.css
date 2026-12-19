@@ -1588,10 +1588,15 @@ tbody tr:last-child td {
     min-height: 44px;
   }
 
+  .search-pill {
+    height: 44px;
+    min-height: 44px;
+  }
+
   .search-pill input:not([type="checkbox"]):not([type="radio"]),
   .palette-input input:not([type="checkbox"]):not([type="radio"]) {
     font-size: 16px;
-    min-height: 42px;
+    min-height: 44px;
   }
 
   .modal {

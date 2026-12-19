@@ -1818,16 +1818,29 @@
 
 .byoc-list-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
   min-height: 50px;
-  padding: 6px 12px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
+}
+
+.byoc-list-toolbar .inbox-bar-left {
+  flex: 0 1 auto;
+  min-width: max-content;
+}
+
+.byoc-list-toolbar .inbox-bar-right {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .byoc-msg-row {
@@ -2318,6 +2331,15 @@
   .inbox-bar-left,
   .inbox-bar-right {
     flex-wrap: nowrap;
+  }
+
+  .byoc-list-toolbar .inbox-bar-left {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .byoc-list-toolbar .inbox-bar-right {
+    flex: 0 0 auto;
   }
 
   .cat-tab {

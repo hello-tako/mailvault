@@ -81,7 +81,8 @@ pre,code{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;font-family:
 blockquote{margin:10px 0;padding-left:12px;border-left:3px solid #d0d7de;color:#57606a;}
 @media (max-width: 520px){
   body{padding:12px;}
-  table,tbody,tr,td,th{max-width:100%!important;}
+  table,table[width]{width:100%!important;max-width:100%!important;table-layout:fixed!important;}
+  tbody,tr,td,th{width:auto!important;min-width:0!important;max-width:100%!important;}
 }
 </style>
 </head>

@@ -938,9 +938,11 @@ function ConsoleByoc({
                         {isPrimary ? (
                           <span className="pill accent">{t("console.primaryBadge")}</span>
                         ) : null}
-                        <span className={`pill ${statusPillTone(dom.zoneStatus)}`}>
-                          {dom.zoneStatus}
-                        </span>
+                        {dom.zoneStatus ? (
+                          <span className={`pill ${statusPillTone(dom.zoneStatus)}`}>
+                            {dom.zoneStatus}
+                          </span>
+                        ) : null}
                         <span className={`pill ${statusPillTone(dom.mailStatus)}`}>
                           {t("console.colMail")}: {dom.mailStatus}
                         </span>
