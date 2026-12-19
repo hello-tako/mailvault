@@ -16,11 +16,15 @@ export type WorkspaceRole = z.infer<typeof WorkspaceRoleSchema>;
 export const ByocStorageModeSchema = z.enum(["MANAGED", "EPHEMERAL"]);
 export type ByocStorageMode = z.infer<typeof ByocStorageModeSchema>;
 
+export const EmailLangSchema = z.enum(["en", "vi"]);
+export type EmailLang = z.infer<typeof EmailLangSchema>;
+
 export const SaasRegisterInputSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   password: z.string().min(8).max(128),
   displayName: z.string().trim().min(1).max(120).optional(),
   workspaceName: z.string().trim().min(1).max(120).optional(),
+  lang: EmailLangSchema.optional(),
 });
 export type SaasRegisterInput = z.infer<typeof SaasRegisterInputSchema>;
 
@@ -32,6 +36,7 @@ export type SaasLoginInput = z.infer<typeof SaasLoginInputSchema>;
 
 export const SaasForgotPasswordInputSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
+  lang: EmailLangSchema.optional(),
 });
 export type SaasForgotPasswordInput = z.infer<typeof SaasForgotPasswordInputSchema>;
 
@@ -56,8 +61,18 @@ export const WorkspaceInviteMemberSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   displayName: z.string().trim().max(120).optional(),
   role: z.enum(["admin", "member"]).default("member"),
+  lang: EmailLangSchema.optional(),
 });
 export type WorkspaceInviteMemberInput = z.infer<typeof WorkspaceInviteMemberSchema>;
+
+export interface WorkspaceInvitationPreview {
+  valid: boolean;
+  expired: boolean;
+  workspaceName: string | null;
+  invitedEmail: string | null;
+  role: "admin" | "member" | null;
+  existingAccount: boolean;
+}
 
 export const WorkspaceAcceptInviteSchema = z.object({
   token: z.string().trim().min(20).max(256),
@@ -133,6 +148,8 @@ export const ByocExpressSetupInputSchema = z.object({
     .regex(/^[a-z0-9][a-z0-9-]{1,61}$/, "Lowercase letters, numbers, and hyphens")
     .default("mail-vault"),
   attachCustomDomain: z.boolean().default(true),
+  /** Optional custom hostname for the Sovereign Worker (defaults to `mail.<domain>`). */
+  customHostname: z.string().trim().toLowerCase().max(253).optional(),
   /** Must be explicitly opt-in after previewing conflicting MX/catch-all records. */
   allowTakeover: z.boolean().default(false),
   allowCustomDomainTakeover: z.boolean().default(false),
@@ -142,8 +159,33 @@ export const ByocExpressSetupInputSchema = z.object({
   resumable: z.boolean().default(false),
   /** Rotate OWNER_ACCESS_KEY instead of reusing the stored key on retry. */
   rotateAccessKey: z.boolean().default(false),
+  lang: EmailLangSchema.optional(),
 });
 export type ByocExpressSetupInput = z.infer<typeof ByocExpressSetupInputSchema>;
+
+export const ByocSelectAccountInputSchema = z.object({
+  accountId: CfHexIdSchema,
+});
+export type ByocSelectAccountInput = z.infer<typeof ByocSelectAccountInputSchema>;
+
+export const ByocProbeModeSchema = z.enum(["bidirectional", "outbound_loopback", "inbound"]);
+export type ByocProbeMode = z.infer<typeof ByocProbeModeSchema>;
+
+export const ByocProbeInputSchema = z.object({
+  to: z.string().trim().email().max(320).optional(),
+  mode: ByocProbeModeSchema.optional(),
+});
+export type ByocProbeInput = z.infer<typeof ByocProbeInputSchema>;
+
+export const FleetRotateKeyInputSchema = z.object({
+  apiToken: z.string().trim().min(20).max(512).optional(),
+  workerName: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9-]{1,61}$/, "Lowercase letters, numbers, and hyphens")
+    .optional(),
+});
+export type FleetRotateKeyInput = z.infer<typeof FleetRotateKeyInputSchema>;
 
 export const ByocPreflightInputSchema = z.object({
   apiToken: z.string().trim().min(20).max(512).optional(),
@@ -250,14 +292,88 @@ export interface ByocProvisioningEventView {
   createdAt: string;
 }
 
+export interface ByocProbeAuthResults {
+  spf: string;
+  dkim: string;
+  dmarc: string;
+  raw?: string | null;
+}
+
 export interface ByocProbeResult {
   probeId: string;
   to: string;
+  recipient?: string;
   sent: boolean;
   arrived: boolean;
+  mode?: ByocProbeMode;
+  latencyMs?: number | null;
+  authVerdict?: string | null;
+  authResults?: ByocProbeAuthResults | null;
   messageId?: string | null;
   receivedAt?: string | null;
+  cleanedUp?: boolean;
   detail?: string | null;
+}
+
+export interface DeliverabilityCheckItem {
+  id: string;
+  label: string;
+  status: "pass" | "warn" | "fail" | "info";
+  summary: string;
+  records?: string[];
+  recommendation?: string;
+}
+
+export interface DeliverabilityDriftItem {
+  id: string;
+  severity: "warn" | "fail";
+  summary: string;
+  recommendation?: string;
+}
+
+export interface ByocDeliverabilityResult {
+  domain: string;
+  zoneId: string;
+  sendingIdentity?: string;
+  score: number;
+  grade: "A" | "B" | "C" | "D" | "F";
+  spfLookups?: number;
+  dmarcPolicy?: string | null;
+  checks: DeliverabilityCheckItem[];
+  recommendations?: string[];
+  driftItems: DeliverabilityDriftItem[];
+  tlsStatus: "ACTIVE" | "PROVISIONING" | "UNCONFIGURED";
+  routingEnabled: boolean;
+  catchAllActive: boolean;
+  sendingStatus: string;
+  mtaStsActive: boolean;
+}
+
+export interface ByocHealResult {
+  ok: boolean;
+  domain: string;
+  zoneId: string;
+  repaired: string[];
+  skipped: string[];
+  errors: string[];
+  deliverability: ByocDeliverabilityResult;
+}
+
+export interface FleetNodeHealthResult {
+  reachable: boolean;
+  tlsOk: boolean;
+  url: string | null;
+  version: string | null;
+  latestVersion: string;
+  updateAvailable: boolean;
+  changelog: string | null;
+  bindings: {
+    d1: boolean;
+    r2: boolean;
+    ai: boolean;
+    email: boolean;
+  };
+  error?: string | null;
 }
 
 export interface ByocExpressSetupResult {
@@ -542,11 +658,27 @@ export interface ByocDomainSummary {
   updatedAt: string;
 }
 
+export type ByocStepErrorCode =
+  | "MISSING_PERMISSION"
+  | "MX_CONFLICT"
+  | "DMARC_CONFLICT"
+  | "SENDING_UNAVAILABLE"
+  | "CLOUDFLARE_API";
+
+export interface ByocStepRemediation {
+  action: string;
+  permissionKey?: string;
+  takeoverField?: "allowTakeover" | "allowCustomDomainTakeover";
+  label?: string;
+}
+
 export interface ByocProvisionStep {
   id: string;
   label: string;
   status: "pending" | "running" | "ok" | "created" | "existing" | "skipped" | "blocked" | "failed";
   detail: string;
+  errorCode?: ByocStepErrorCode;
+  remediation?: ByocStepRemediation;
 }
 
 export interface ByocConnectionSummary {

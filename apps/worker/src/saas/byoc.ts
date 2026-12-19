@@ -7,22 +7,30 @@ import {
   type ByocConnectionSummary,
   type ByocCreateZoneInput,
   type ByocCreateZoneResult,
+  type ByocDeliverabilityResult,
   type ByocDeploymentView,
   type ByocDiscoveredZoneSummary,
   type ByocDomainSummary,
   type ByocExpressSetupInput,
   type ByocExpressSetupResult,
+  type ByocHealResult,
   type ByocPreflightInput,
   type ByocPreflightResult,
+  type ByocProbeAuthResults,
+  type ByocProbeMode,
   type ByocProbeResult,
   type ByocProvisionInput,
   type ByocProvisionStep,
   type ByocProvisioningEventView,
   type ByocRoutingAddressInput,
+  type ByocStepErrorCode,
   type ByocStepInput,
+  type ByocStepRemediation,
   type ByocStorageMode,
   type ByocTokenGuide,
+  type DeliverabilityDriftItem,
   type DiscoveredZone,
+  type EmailLang,
 } from "@mailvault/shared";
 import { createCloudflareClient, type CloudflareClient } from "../cf/api-client";
 import type { CfDnsRecord, CfEnvelope, CfZone } from "../cf/types";
@@ -37,6 +45,7 @@ import { authEmailFrom, type Env } from "../env";
 import { AppError, badRequest, forbidden, notFound } from "../lib/errors";
 import { log } from "../lib/logging";
 import { newId, nowIso, randomToken } from "../lib/util";
+import { assessEmailAuthAlignment } from "../mail/deliverability";
 import { isApexDnsRecord, isCloudflareRoutingMx } from "../provisioning/mx";
 import { preflightZone } from "../provisioning/preflight";
 import { provisionDomain } from "../provisioning/provisioner";
@@ -44,6 +53,7 @@ import { mergeSpfRecords } from "../provisioning/setup";
 import { sendByocWelcomeTestEmail } from "./auth-mail";
 import { byocNodeKeyAad, byocTokenAad, getValidByocToken } from "./cf-oauth";
 import { decryptSecret, encryptSecret, maskSecretHint } from "./crypto";
+import { assertWorkspaceLimit } from "./entitlements";
 import { deployWorkerBundleToCustomer } from "./fleet";
 
 const CF_API_BASE = "https://api.cloudflare.com/client/v4";
@@ -56,10 +66,11 @@ const FREE_PERMS = [
   { key: "account_settings", type: "read" },
   { key: "d1", type: "edit" },
   { key: "workers_scripts", type: "edit" },
-  { key: "zone", type: "read" },
+  { key: "zone", type: "edit" },
   { key: "zone_settings", type: "edit" },
   { key: "dns", type: "edit" },
   { key: "email_routing", type: "edit" },
+  { key: "email_routing_addresses", type: "edit" },
 ] as const;
 
 const FULL_PERMS = [
@@ -67,6 +78,8 @@ const FULL_PERMS = [
   { key: "workers_r2", type: "edit" },
   { key: "email_sending", type: "edit" },
   { key: "queues", type: "edit" },
+  { key: "notifications", type: "edit" },
+  { key: "event_subscriptions", type: "edit" },
 ] as const;
 
 const EXPRESS_STEP_DEFS = [
@@ -116,14 +129,16 @@ export function buildCloudflareTokenGuide(
         "Account -> Account Settings -> Read (Required)",
         "Account -> D1 -> Edit (Required - stores your mailbox)",
         "Account -> Workers Scripts -> Edit (Required - deploys your inbound mail Worker)",
+        "Account -> Email Routing Addresses -> Edit (Required - verified forwarding addresses)",
         "Account -> Workers R2 Storage -> Edit (Optional - stores raw .eml & attachments)",
         "Account -> Email Sending -> Edit (Optional - outbound mail via send.<domain>)",
         "Account -> Queues -> Edit (Optional - Workers Paid plan for delivery events)",
+        "Account -> Notifications / Event Subscriptions -> Edit (Optional - bounce & delivery webhooks)",
       ],
       zonePermissions: [
-        "Zone -> Zone -> Read (Required - discover your domains)",
+        "Zone -> Zone -> Edit (Required - discover and manage your domains)",
         "Zone -> Zone Settings -> Edit (Required - enable Email Routing on the zone)",
-        "Zone -> DNS -> Edit (Required - configure MX/SPF/DKIM/DMARC records)",
+        "Zone -> DNS -> Edit (Required - configure MX/SPF/DKIM/DMARC/MTA-STS records)",
         "Zone -> Email Routing Rules -> Edit (Required - route inbound mail to your Worker)",
       ],
       notes: [
@@ -142,14 +157,16 @@ export function buildCloudflareTokenGuide(
       "Account -> Account Settings -> Read (Bắt buộc)",
       "Account -> D1 -> Edit (Bắt buộc - lưu hộp thư)",
       "Account -> Workers Scripts -> Edit (Bắt buộc - triển khai Worker nhận thư)",
+      "Account -> Email Routing Addresses -> Edit (Bắt buộc - địa chỉ chuyển tiếp xác minh)",
       "Account -> Workers R2 Storage -> Edit (Tùy chọn - lưu bản gốc .eml và tệp đính kèm)",
       "Account -> Email Sending -> Edit (Tùy chọn - gửi thư đi qua send.<domain>)",
       "Account -> Queues -> Edit (Tùy chọn - gói Workers Paid cho sự kiện gửi thư)",
+      "Account -> Notifications / Event Subscriptions -> Edit (Tùy chọn - sự kiện giao thư & cảnh báo)",
     ],
     zonePermissions: [
-      "Zone -> Zone -> Read (Bắt buộc - phát hiện tên miền)",
+      "Zone -> Zone -> Edit (Bắt buộc - phát hiện và quản lý tên miền)",
       "Zone -> Zone Settings -> Edit (Bắt buộc - kích hoạt Email Routing trên tên miền)",
-      "Zone -> DNS -> Edit (Bắt buộc - cấu hình MX/SPF/DKIM/DMARC)",
+      "Zone -> DNS -> Edit (Bắt buộc - cấu hình MX/SPF/DKIM/DMARC/MTA-STS)",
       "Zone -> Email Routing Rules -> Edit (Bắt buộc - định tuyến thư vào Worker)",
     ],
     notes: [
@@ -271,7 +288,11 @@ async function verifyCloudflareToken(
   token: string,
   preferredAccountId: string | undefined,
   fetchImpl: typeof fetch,
-): Promise<{ tokenVerified: boolean; tokenType: "user" | "account" | "unknown" }> {
+): Promise<{
+  tokenVerified: boolean;
+  tokenType: "user" | "account" | "unknown";
+  discoveredAccountId?: string;
+}> {
   const userRes = await cfRaw<{ status?: string }>(
     token,
     "GET",
@@ -287,35 +308,91 @@ async function verifyCloudflareToken(
     return { tokenVerified: parsed.verified, tokenType: parsed.type };
   }
 
-  const canTryAccountVerify =
-    (userRes.status === 400 || userRes.status === 401 || userRes.status === 403) &&
-    Boolean(preferredAccountId && CF_HEX_ID_RE.test(preferredAccountId));
+  const isAuthOrScopeReject =
+    userRes.status === 400 || userRes.status === 401 || userRes.status === 403;
 
-  if (canTryAccountVerify && preferredAccountId) {
-    const accRes = await cfRaw<{ status?: string }>(
-      token,
-      "GET",
-      `/accounts/${encodeURIComponent(preferredAccountId)}/tokens/verify`,
-      undefined,
-      fetchImpl,
-    );
-    if (accRes.ok) {
-      const parsed = interpretVerifyPayload(accRes.result, "account");
-      if (parsed === "inactive") {
+  if (isAuthOrScopeReject) {
+    let candidateAccountId =
+      preferredAccountId && CF_HEX_ID_RE.test(preferredAccountId) ? preferredAccountId : undefined;
+    let listedAccountFromToken = false;
+
+    // Account API Tokens cannot call /user/tokens/verify; auto-discover the accessible account
+    // when preferredAccountId was omitted so first-paste works without manual Account ID entry.
+    if (!candidateAccountId) {
+      const listRes = await cfRaw<Array<{ id?: string; name?: string }>>(
+        token,
+        "GET",
+        "/accounts?per_page=20",
+        undefined,
+        fetchImpl,
+      );
+      if (listRes.status === 401) {
         throw badRequest("Cloudflare API token is invalid or inactive.");
       }
-      return { tokenVerified: parsed.verified, tokenType: parsed.type };
+      if (listRes.ok && Array.isArray(listRes.result)) {
+        const firstAcc = listRes.result.find((a) => a?.id && CF_HEX_ID_RE.test(a.id));
+        if (firstAcc?.id) {
+          candidateAccountId = firstAcc.id;
+          listedAccountFromToken = true;
+        }
+      }
     }
-    if (accRes.status === 401) {
-      throw badRequest("Cloudflare API token is invalid or inactive.");
-    }
-    if (accRes.status === 404) {
+
+    if (candidateAccountId) {
+      const accRes = await cfRaw<{ status?: string }>(
+        token,
+        "GET",
+        `/accounts/${encodeURIComponent(candidateAccountId)}/tokens/verify`,
+        undefined,
+        fetchImpl,
+      );
+      if (accRes.ok) {
+        const parsed = interpretVerifyPayload(accRes.result, "account");
+        if (parsed === "inactive") {
+          throw badRequest("Cloudflare API token is invalid or inactive.");
+        }
+        return {
+          tokenVerified: parsed.verified,
+          tokenType: parsed.type,
+          discoveredAccountId: candidateAccountId,
+        };
+      }
+      if (accRes.status === 401) {
+        throw badRequest("Cloudflare API token is invalid or inactive.");
+      }
+      // Fallback read check on /accounts/:id when /accounts/:id/tokens/verify is unavailable.
+      const readAcc = await cfRaw<{ id?: string; name?: string }>(
+        token,
+        "GET",
+        `/accounts/${encodeURIComponent(candidateAccountId)}`,
+        undefined,
+        fetchImpl,
+      );
+      if (readAcc.ok && readAcc.result?.id) {
+        return {
+          tokenVerified: true,
+          tokenType: "account",
+          discoveredAccountId: readAcc.result.id,
+        };
+      }
+      if (readAcc.status === 401) {
+        throw badRequest("Cloudflare API token is invalid or inactive.");
+      }
+      if (listedAccountFromToken) {
+        return {
+          tokenVerified: true,
+          tokenType: "account",
+          discoveredAccountId: candidateAccountId,
+        };
+      }
+      if (accRes.status === 404) {
+        return { tokenVerified: false, tokenType: "unknown" };
+      }
+      if (userRes.status === 401) {
+        throw badRequest("Cloudflare API token is invalid or inactive.");
+      }
       return { tokenVerified: false, tokenType: "unknown" };
     }
-    if (userRes.status === 401) {
-      throw badRequest("Cloudflare API token is invalid or inactive.");
-    }
-    return { tokenVerified: false, tokenType: "unknown" };
   }
 
   if (userRes.status === 401) {
@@ -334,7 +411,11 @@ export async function inspectCustomerCloudflare(
     throw badRequest("Cloudflare Account ID must be a 32-character hexadecimal string.");
   }
 
-  let { tokenVerified, tokenType } = await verifyCloudflareToken(token, trimmedPreferred, fetchImpl);
+  const verifiedInfo = await verifyCloudflareToken(token, trimmedPreferred, fetchImpl);
+  let tokenVerified = verifiedInfo.tokenVerified;
+  let tokenType = verifiedInfo.tokenType;
+  const { discoveredAccountId } = verifiedInfo;
+  const effectivePreferred = trimmedPreferred || discoveredAccountId;
 
   const accounts: ByocAccountSummary[] = [];
   let accountsOk = false;
@@ -380,18 +461,18 @@ export async function inspectCustomerCloudflare(
     zonesError = err instanceof Error ? err.message : "cannot read zones";
   }
 
-  const matchedAccount = trimmedPreferred
-    ? accounts.find((a) => a.id.toLowerCase() === trimmedPreferred.toLowerCase())
+  const matchedAccount = effectivePreferred
+    ? accounts.find((a) => a.id.toLowerCase() === effectivePreferred.toLowerCase())
     : accounts[0];
-  const zoneAccount = trimmedPreferred
-    ? zones.find((z) => z.account?.id?.toLowerCase() === trimmedPreferred.toLowerCase())?.account
+  const zoneAccount = effectivePreferred
+    ? zones.find((z) => z.account?.id?.toLowerCase() === effectivePreferred.toLowerCase())?.account
     : zones.find((z) => z.account?.id)?.account;
 
-  let accountId = matchedAccount?.id || zoneAccount?.id || "";
+  let accountId = matchedAccount?.id || zoneAccount?.id || discoveredAccountId || "";
   let accountName = matchedAccount?.name ?? zoneAccount?.name ?? null;
-  let accountVerified = Boolean(matchedAccount || zoneAccount);
+  let accountVerified = Boolean(matchedAccount || zoneAccount || discoveredAccountId);
 
-  if (trimmedPreferred && !accountVerified) {
+  if (trimmedPreferred && !matchedAccount && !zoneAccount) {
     const verifyAcc = await cfRaw<{ id?: string; name?: string }>(
       token,
       "GET",
@@ -668,6 +749,85 @@ export async function connectCustomerCloudflare(
     tokenVerified: inspected.tokenVerified,
     tokenType: inspected.tokenType,
     accounts: inspected.accounts,
+  };
+}
+
+/**
+ * Multi-Account Switch: switches the active Cloudflare account for a workspace using its
+ * stored Managed/OAuth token, re-inspects capabilities & zones for that account, and persists.
+ */
+export async function selectCustomerCloudflareAccount(
+  env: Env,
+  workspaceId: string,
+  accountId: string,
+  opts: { isDataPlaneOwner?: boolean } = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<ByocConnectionSummary> {
+  const cleanAccountId = accountId.trim();
+  if (!CF_HEX_ID_RE.test(cleanAccountId)) {
+    throw badRequest("Cloudflare Account ID must be a 32-character hexadecimal string.");
+  }
+  if (isSameHostAccount(env, cleanAccountId) && !opts.isDataPlaneOwner) {
+    throw forbidden("You cannot bind a BYOC workspace to the platform host Cloudflare account.");
+  }
+
+  const token = await getValidByocToken(env, workspaceId, fetchImpl);
+  if (!token) {
+    throw badRequest(
+      "No stored Cloudflare token available for account switching. Connect a Managed API token or Cloudflare OAuth first.",
+    );
+  }
+
+  const inspected = await inspectCustomerCloudflare(token, cleanAccountId, fetchImpl);
+  if (inspected.accountId.toLowerCase() !== cleanAccountId.toLowerCase()) {
+    throw forbidden("Selected Cloudflare account is not accessible by this API token.");
+  }
+
+  const hasAccountScopedZones = inspected.zones.some((z) => Boolean(z.account?.id));
+  const filteredZones = hasAccountScopedZones
+    ? inspected.zones.filter(
+        (z) => !z.account?.id || z.account.id.toLowerCase() === cleanAccountId.toLowerCase(),
+      )
+    : inspected.zones;
+
+  const missingRequired = inspected.capabilities
+    .filter((c) => c.required && !c.ok)
+    .map((c) => c.capability);
+  const dbStatus = missingRequired.length === 0 ? "CONNECTED" : "NEEDS_REAUTH";
+  const zoneSummaries = toZoneSummaries(filteredZones);
+  const now = nowIso();
+
+  await env.DB.prepare(
+    `UPDATE byoc_connections
+        SET cf_account_id = ?2,
+            cf_account_name = ?3,
+            capabilities_json = ?4,
+            zones_json = ?5,
+            status = ?6,
+            last_verified_at = ?7,
+            updated_at = ?7
+      WHERE workspace_id = ?1`,
+  )
+    .bind(
+      workspaceId,
+      inspected.accountId,
+      inspected.accountName,
+      JSON.stringify(inspected.capabilities),
+      JSON.stringify(zoneSummaries),
+      dbStatus,
+      now,
+    )
+    .run();
+
+  const summary = await getByocConnectionSummary(env.DB, workspaceId);
+  return {
+    ...summary,
+    saved: true,
+    missingRequired,
+    tokenVerified: inspected.tokenVerified,
+    tokenType: inspected.tokenType,
+    accounts: inspected.accounts,
+    zones: zoneSummaries,
   };
 }
 
@@ -1172,6 +1332,9 @@ export async function getByocConnectionSummary(
 
   const parsedCaps = parseJsonSafe<unknown>(row.capabilities_json, []);
   const capabilities = Array.isArray(parsedCaps) ? (parsedCaps as ByocCapabilityCheck[]) : [];
+  const missingRequired = capabilities.filter((c) => c.required && !c.ok).map((c) => c.capability);
+  const effectiveStatus =
+    row.status === "NEEDS_REAUTH" && missingRequired.length > 0 ? "NEEDS_PERMISSIONS" : row.status;
   const parsedZones = parseJsonSafe<unknown>(row.zones_json, []);
   const zones = Array.isArray(parsedZones) ? (parsedZones as ByocDiscoveredZoneSummary[]) : [];
   const domains = await listByocDomains(db, workspaceId).catch(() => []);
@@ -1179,13 +1342,14 @@ export async function getByocConnectionSummary(
   return {
     connected: true,
     saved: true,
+    ...(missingRequired.length > 0 ? { missingRequired } : {}),
     cfAccountId: row.cf_account_id,
     cfAccountName: row.cf_account_name,
     authType: row.auth_type === "oauth" ? "oauth" : "api_token",
     storageMode: row.storage_mode,
     hasStoredToken: Boolean(row.encrypted_token),
     tokenHint: row.token_hint,
-    status: row.status,
+    status: effectiveStatus,
     capabilities,
     zones,
     domains,
@@ -2310,7 +2474,8 @@ async function configureZoneSending(
   let sendingQuotaDaily: number | null = null;
 
   try {
-    const sendingDomains = await client.listSendingDomains(zoneId);
+    const sendingDomainsRaw = await client.listSendingDomains(zoneId);
+    const sendingDomains = Array.isArray(sendingDomainsRaw) ? sendingDomainsRaw : [];
     const alreadyEnabled = sendingDomains.find((s) => s.enabled);
 
     let via: string;
@@ -2691,6 +2856,15 @@ interface ByocDeploymentConfig {
   zoneStatus: string | null;
   zoneType: string | null;
   primaryLocal: string;
+  customHostname?: string | null;
+  lang?: EmailLang;
+  enforceDomainLimit?: boolean;
+  preInspected?: {
+    accountId: string;
+    accountName: string | null;
+    zones: ByocDiscoveredZoneSummary[];
+    missingRequired: string[];
+  } | null;
   storageMode: ByocStorageMode;
   workerName: string;
   attachCustomDomain: boolean;
@@ -2701,6 +2875,95 @@ interface ByocDeploymentConfig {
   rotateAccessKey: boolean;
   isDataPlaneOwner: boolean;
   actorEmailVerified: boolean;
+}
+
+function resolveCustomHostname(domainName: string, customHostname?: string | null): string {
+  const domain = normalizeHost(domainName);
+  const raw = customHostname?.trim().toLowerCase().replace(/\.+$/, "") ?? "";
+  if (!raw) return `mail.${domain}`;
+  if (raw !== domain && !raw.endsWith(`.${domain}`)) {
+    throw badRequest(`Custom hostname '${raw}' must be a subdomain of ${domain}.`);
+  }
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(raw)) {
+    throw badRequest(`Invalid custom hostname '${raw}'.`);
+  }
+  return raw;
+}
+
+async function probeCustomDomainTls(
+  hostname: string,
+  fetchImpl: typeof fetch,
+): Promise<"ACTIVE" | "PROVISIONING"> {
+  try {
+    const res = await fetchImpl(`https://${hostname}/api/health`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(2_500),
+    });
+    return res.ok ? "ACTIVE" : "PROVISIONING";
+  } catch {
+    return "PROVISIONING";
+  }
+}
+
+function classifyStepError(
+  stepId: ExpressStepId,
+  message: string,
+  fallback: ByocStepErrorCode = "CLOUDFLARE_API",
+): { errorCode: ByocStepErrorCode; remediation: ByocStepRemediation } {
+  const lower = message.toLowerCase();
+  if (
+    lower.includes("missing required permission") ||
+    lower.includes("401") ||
+    lower.includes("403") ||
+    lower.includes("unauthorized") ||
+    lower.includes("forbidden") ||
+    lower.includes("permission") ||
+    lower.includes("authentication error")
+  ) {
+    const permByStep: Partial<Record<ExpressStepId, string>> = {
+      database: "d1",
+      storage: "workers_r2",
+      worker: "workers_scripts",
+      domain: "dns",
+      routing: "email_routing",
+      sending: "email_sending",
+    };
+    return {
+      errorCode: "MISSING_PERMISSION",
+      remediation: {
+        action: "update_token",
+        permissionKey: permByStep[stepId] ?? "zone",
+        label: "Update Cloudflare token permissions and retry",
+      },
+    };
+  }
+  if (lower.includes("dmarc")) {
+    return {
+      errorCode: "DMARC_CONFLICT",
+      remediation: {
+        action: "heal_dmarc",
+        label: "Auto-heal DMARC DNS record and retry",
+      },
+    };
+  }
+  if (lower.includes("mx") || lower.includes("catch-all") || lower.includes("takeover")) {
+    return {
+      errorCode: "MX_CONFLICT",
+      remediation: {
+        action: "retry_with_takeover",
+        takeoverField: "allowTakeover",
+        label: "Confirm MX & Catch-All takeover",
+      },
+    };
+  }
+  return {
+    errorCode: fallback,
+    remediation: {
+      action: "retry_step",
+      label: "Retry this step",
+    },
+  };
 }
 
 function mapDeploymentRowToView(r: ByocDeploymentRow): ByocDeploymentView {
@@ -2763,12 +3026,24 @@ function buildExpressResultFromView(
   };
 }
 
-function createInitialExpressSteps(domainName: string | null): ByocProvisionStep[] {
+function createInitialExpressSteps(
+  domainName: string | null,
+  customHostname?: string | null,
+): ByocProvisionStep[] {
+  const effectiveCustomHost = domainName
+    ? (() => {
+        try {
+          return resolveCustomHostname(domainName, customHostname);
+        } catch {
+          return `mail.${normalizeHost(domainName)}`;
+        }
+      })()
+    : null;
   return EXPRESS_STEP_DEFS.map((def) => ({
     id: def.id,
     label:
-      def.id === "domain" && domainName
-        ? `Attach custom domain mail.${domainName}`
+      def.id === "domain" && effectiveCustomHost
+        ? `Attach custom domain ${effectiveCustomHost}`
         : def.id === "sending" && domainName
           ? `Configure Email Sending (send.${domainName}) & check sending limits`
           : def.label,
@@ -2862,10 +3137,22 @@ export async function listByocDeployments(
   });
 }
 
-function updateStepLabelsForDomain(steps: ByocProvisionStep[], domainName: string | null): void {
+function updateStepLabelsForDomain(
+  steps: ByocProvisionStep[],
+  domainName: string | null,
+  customHostname?: string | null,
+): void {
   if (!domainName) return;
+  let effectiveCustomHost = `mail.${normalizeHost(domainName)}`;
+  if (customHostname) {
+    try {
+      effectiveCustomHost = resolveCustomHostname(domainName, customHostname);
+    } catch {
+      /* keep default */
+    }
+  }
   for (const s of steps) {
-    if (s.id === "domain") s.label = `Attach custom domain mail.${domainName}`;
+    if (s.id === "domain") s.label = `Attach custom domain ${effectiveCustomHost}`;
     if (s.id === "sending") s.label = `Configure Email Sending (send.${domainName}) & check sending limits`;
   }
 }
@@ -2898,8 +3185,6 @@ export async function runByocDeploymentStep(
   }
 
   const view = mapDeploymentRowToView(row);
-  const steps: ByocProvisionStep[] = view.steps.length > 0 ? view.steps : createInitialExpressSteps(row.target_domain);
-  const resources: Record<string, unknown> = { ...view.resources };
   const parsedCfg = parseJsonSafe<Partial<ByocDeploymentConfig>>(row.config_json, {});
   const config: ByocDeploymentConfig = {
     accountId: parsedCfg.accountId ?? (row.cf_account_id !== "pending" ? row.cf_account_id : null),
@@ -2908,6 +3193,10 @@ export async function runByocDeploymentStep(
     zoneStatus: parsedCfg.zoneStatus ?? null,
     zoneType: parsedCfg.zoneType ?? "full",
     primaryLocal: parsedCfg.primaryLocal || "hello",
+    customHostname: parsedCfg.customHostname ?? null,
+    lang: parsedCfg.lang,
+    enforceDomainLimit: Boolean(parsedCfg.enforceDomainLimit),
+    preInspected: parsedCfg.preInspected ?? null,
     storageMode: parsedCfg.storageMode === "EPHEMERAL" ? "EPHEMERAL" : "MANAGED",
     workerName: parsedCfg.workerName || "mail-vault",
     attachCustomDomain: parsedCfg.attachCustomDomain !== false,
@@ -2920,6 +3209,11 @@ export async function runByocDeploymentStep(
     isDataPlaneOwner: Boolean(parsedCfg.isDataPlaneOwner),
     actorEmailVerified: parsedCfg.actorEmailVerified !== false,
   };
+  const steps: ByocProvisionStep[] =
+    view.steps.length > 0
+      ? view.steps
+      : createInitialExpressSteps(row.target_domain, config.customHostname);
+  const resources: Record<string, unknown> = { ...view.resources };
 
   let targetIdx = -1;
   if (opts.retryStepId) {
@@ -2963,6 +3257,8 @@ export async function runByocDeploymentStep(
   const stepId = targetStep.id as ExpressStepId;
   targetStep.status = "running";
   targetStep.detail = "";
+  delete targetStep.errorCode;
+  delete targetStep.remediation;
   const touchStart = nowIso();
 
   await env.DB.prepare(
@@ -2997,104 +3293,148 @@ export async function runByocDeploymentStep(
 
   try {
     if (stepId === "inspect") {
-      const token = await resolveStepToken();
-      let summary: ByocConnectionSummary;
-      if (opts.apiToken?.trim()) {
-        summary = await connectCustomerCloudflare(
-          env,
-          workspaceId,
-          {
-            apiToken: token,
-            accountId: config.accountId ?? undefined,
-            storageMode: config.storageMode,
-            isDataPlaneOwner: config.isDataPlaneOwner,
-          },
-          fetchImpl,
-        );
-        if (summary.saved === false && (summary.missingRequired?.length ?? 0) > 0) {
-          targetStep.status = "failed";
-          targetStep.detail = `Missing required permissions: ${summary.missingRequired!.join(", ")}`;
-          errorMessage = targetStep.detail;
-        } else {
-          config.accountId = summary.cfAccountId;
-          resources.accountId = summary.cfAccountId;
-          const chosen =
-            (config.zoneId
-              ? summary.zones.find((z) => z.id === config.zoneId)
-              : summary.zones.find((z) => z.status === "active") ?? summary.zones[0]) ?? null;
-          if (chosen) {
-            config.zoneId = chosen.id;
-            config.domainName = chosen.name;
-            config.zoneStatus = chosen.status;
-            config.zoneType = chosen.type || "full";
-            resources.zoneId = chosen.id;
-            resources.domain = chosen.name;
-            resources.zoneStatus = chosen.status;
-            updateStepLabelsForDomain(steps, chosen.name);
+      const applyInspectedZone = async (
+        accountId: string,
+        accountLabel: string | null,
+        zones: ByocDiscoveredZoneSummary[],
+      ): Promise<void> => {
+        config.accountId = accountId;
+        resources.accountId = accountId;
+        const chosen =
+          (config.zoneId
+            ? zones.find((z) => z.id === config.zoneId)
+            : zones.find((z) => z.status === "active") ?? zones[0]) ?? null;
+        if (chosen) {
+          if (config.enforceDomainLimit) {
+            await assertWorkspaceLimit(env, workspaceId, null, "domains", {
+              targetZoneId: chosen.id,
+            });
           }
-          targetStep.status = "ok";
-          targetStep.detail = `${summary.cfAccountName ?? summary.cfAccountId ?? "Connected"}${chosen ? ` (${chosen.name})` : ""}`;
+          config.zoneId = chosen.id;
+          config.domainName = chosen.name;
+          config.zoneStatus = chosen.status;
+          config.zoneType = chosen.type || "full";
+          resources.zoneId = chosen.id;
+          resources.domain = chosen.name;
+          resources.zoneStatus = chosen.status;
+          updateStepLabelsForDomain(steps, chosen.name, config.customHostname);
         }
-      } else {
-        const inspected = await inspectCustomerCloudflare(
-          token,
-          config.accountId ?? undefined,
-          fetchImpl,
-        );
-        if (isSameHostAccount(env, inspected.accountId) && !config.isDataPlaneOwner) {
+        targetStep.status = "ok";
+        targetStep.detail = `${accountLabel ?? accountId}${chosen ? ` (${chosen.name})` : ""}`;
+      };
+
+      if (!opts.retryStepId && !opts.apiToken?.trim() && config.preInspected?.accountId) {
+        // Reuse the upfront connectCustomerCloudflare inspection snapshot (avoids a duplicate API fan-out).
+        const snap = config.preInspected;
+        config.preInspected = null;
+        if (isSameHostAccount(env, snap.accountId) && !config.isDataPlaneOwner) {
           throw forbidden("You cannot bind a BYOC workspace to the platform host Cloudflare account.");
         }
-        const missingRequired = inspected.capabilities
-          .filter((c) => c.required && !c.ok)
-          .map((c) => c.capability);
-        if (missingRequired.length > 0) {
+        if (snap.missingRequired.length > 0) {
           targetStep.status = "failed";
-          targetStep.detail = `Missing required permissions: ${missingRequired.join(", ")}`;
+          targetStep.detail = `Missing required permissions: ${snap.missingRequired.join(", ")}`;
+          targetStep.errorCode = "MISSING_PERMISSION";
+          targetStep.remediation = {
+            action: "update_token",
+            permissionKey: snap.missingRequired[0],
+            label: "Update Cloudflare token permissions and retry",
+          };
           errorMessage = targetStep.detail;
         } else {
-          config.accountId = inspected.accountId;
-          resources.accountId = inspected.accountId;
-          const chosen =
-            (config.zoneId
-              ? inspected.zones.find((z) => z.id === config.zoneId)
-              : inspected.zones.find((z) => z.status === "active") ?? inspected.zones[0]) ?? null;
-          if (chosen) {
-            config.zoneId = chosen.id;
-            config.domainName = chosen.name;
-            config.zoneStatus = chosen.status;
-            config.zoneType = chosen.type || "full";
-            resources.zoneId = chosen.id;
-            resources.domain = chosen.name;
-            resources.zoneStatus = chosen.status;
-            updateStepLabelsForDomain(steps, chosen.name);
+          await applyInspectedZone(snap.accountId, snap.accountName, snap.zones);
+        }
+      } else {
+        const token = await resolveStepToken();
+        if (opts.apiToken?.trim()) {
+          const summary = await connectCustomerCloudflare(
+            env,
+            workspaceId,
+            {
+              apiToken: token,
+              accountId: config.accountId ?? undefined,
+              storageMode: config.storageMode,
+              isDataPlaneOwner: config.isDataPlaneOwner,
+            },
+            fetchImpl,
+          );
+          config.preInspected = null;
+          if (summary.saved === false && (summary.missingRequired?.length ?? 0) > 0) {
+            targetStep.status = "failed";
+            targetStep.detail = `Missing required permissions: ${summary.missingRequired!.join(", ")}`;
+            targetStep.errorCode = "MISSING_PERMISSION";
+            targetStep.remediation = {
+              action: "update_token",
+              permissionKey: summary.missingRequired![0],
+              label: "Update Cloudflare token permissions and retry",
+            };
+            errorMessage = targetStep.detail;
+          } else {
+            await applyInspectedZone(
+              summary.cfAccountId ?? config.accountId ?? "",
+              summary.cfAccountName,
+              summary.zones,
+            );
           }
-          await env.DB.prepare(
-            `UPDATE byoc_connections
-                SET capabilities_json = ?2, zones_json = ?3, last_verified_at = ?4, updated_at = ?4
-              WHERE workspace_id = ?1`,
-          )
-            .bind(
-              workspaceId,
-              JSON.stringify(inspected.capabilities),
-              JSON.stringify(toZoneSummaries(inspected.zones)),
-              nowIso(),
+        } else {
+          const inspected = await inspectCustomerCloudflare(
+            token,
+            config.accountId ?? undefined,
+            fetchImpl,
+          );
+          if (isSameHostAccount(env, inspected.accountId) && !config.isDataPlaneOwner) {
+            throw forbidden("You cannot bind a BYOC workspace to the platform host Cloudflare account.");
+          }
+          const missingRequired = inspected.capabilities
+            .filter((c) => c.required && !c.ok)
+            .map((c) => c.capability);
+          if (missingRequired.length > 0) {
+            targetStep.status = "failed";
+            targetStep.detail = `Missing required permissions: ${missingRequired.join(", ")}`;
+            targetStep.errorCode = "MISSING_PERMISSION";
+            targetStep.remediation = {
+              action: "update_token",
+              permissionKey: missingRequired[0],
+              label: "Update Cloudflare token permissions and retry",
+            };
+            errorMessage = targetStep.detail;
+          } else {
+            const zoneSummaries = toZoneSummaries(inspected.zones);
+            await env.DB.prepare(
+              `UPDATE byoc_connections
+                  SET capabilities_json = ?2, zones_json = ?3, last_verified_at = ?4, updated_at = ?4
+                WHERE workspace_id = ?1`,
             )
-            .run()
-            .catch(() => null);
-          targetStep.status = "ok";
-          targetStep.detail = `${inspected.accountName ?? inspected.accountId}${chosen ? ` (${chosen.name})` : ""}`;
+              .bind(
+                workspaceId,
+                JSON.stringify(inspected.capabilities),
+                JSON.stringify(zoneSummaries),
+                nowIso(),
+              )
+              .run()
+              .catch(() => null);
+            await applyInspectedZone(inspected.accountId, inspected.accountName, zoneSummaries);
+          }
         }
       }
     } else if (stepId === "database") {
       if (inspectFailed || !config.accountId) {
         targetStep.status = "blocked";
         targetStep.detail = "Skipped because token inspection did not succeed";
+        targetStep.errorCode = "MISSING_PERMISSION";
+        targetStep.remediation = {
+          action: "update_token",
+          permissionKey: "d1",
+          label: "Fix token inspection and retry",
+        };
       } else {
         const token = await resolveStepToken();
         const d1 = await ensureCustomerD1(token, config.accountId, fetchImpl);
         if (!d1.ok || !d1.d1DatabaseId) {
           targetStep.status = "failed";
           targetStep.detail = d1.detail;
+          const classified = classifyStepError("database", d1.detail);
+          targetStep.errorCode = classified.errorCode;
+          targetStep.remediation = classified.remediation;
           errorMessage = d1.detail;
         } else {
           resources.d1DatabaseId = d1.d1DatabaseId;
@@ -3108,6 +3448,9 @@ export async function runByocDeploymentStep(
           if (!schema.ok) {
             targetStep.status = "failed";
             targetStep.detail = `${d1.d1DatabaseId}; schema error: ${schema.detail}`;
+            const classified = classifyStepError("database", schema.detail);
+            targetStep.errorCode = classified.errorCode;
+            targetStep.remediation = classified.remediation;
             errorMessage = schema.detail;
           } else {
             resources.schemaVersion = schema.version;
@@ -3147,6 +3490,11 @@ export async function runByocDeploymentStep(
       if (inspectFailed || !config.accountId || !d1DatabaseId) {
         targetStep.status = "blocked";
         targetStep.detail = "Skipped because D1 database provisioning did not succeed";
+        targetStep.errorCode = "CLOUDFLARE_API";
+        targetStep.remediation = {
+          action: "retry_step",
+          label: "Retry D1 database step first",
+        };
       } else {
         const token = await resolveStepToken();
         const isEphemeral = config.storageMode === "EPHEMERAL";
@@ -3251,6 +3599,11 @@ export async function runByocDeploymentStep(
       } else if (!workerUploaded) {
         targetStep.status = "blocked";
         targetStep.detail = "Skipped because Worker upload did not succeed";
+        targetStep.errorCode = "CLOUDFLARE_API";
+        targetStep.remediation = {
+          action: "retry_step",
+          label: "Retry Worker deployment first",
+        };
       } else {
         const token = await resolveStepToken();
         const client = createCloudflareClient({
@@ -3259,7 +3612,7 @@ export async function runByocDeploymentStep(
           fetch: fetchImpl,
           maxRetries: 1,
         });
-        const customHostname = `mail.${normalizeHost(config.domainName)}`;
+        const customHostname = resolveCustomHostname(config.domainName, config.customHostname);
         const encAccountId = encodeURIComponent(config.accountId);
         const workersDevUrl = typeof resources.workersDevUrl === "string" ? resources.workersDevUrl : null;
         const conflicts = await fetchCustomDomainConflicts(client, config.zoneId, customHostname);
@@ -3289,6 +3642,12 @@ export async function runByocDeploymentStep(
           targetStep.detail = workersDevUrl
             ? `Conflicting DNS on ${customHostname} (${summary}); falling back to ${workersDevUrl}`
             : `Conflicting DNS on ${customHostname} (${summary}); enable custom domain takeover to replace`;
+          targetStep.errorCode = "CLOUDFLARE_API";
+          targetStep.remediation = {
+            action: "retry_with_takeover",
+            takeoverField: "allowCustomDomainTakeover",
+            label: `Replace conflicting DNS on ${customHostname}`,
+          };
         } else {
           if (conflicts.length > 0 && !alreadyAttachedToUs && config.allowCustomDomainTakeover) {
             await recordByocEvent(env.DB, {
@@ -3318,7 +3677,9 @@ export async function runByocDeploymentStep(
             fetchImpl,
           );
           if (attachRes.ok) {
+            const tlsStatus = await probeCustomDomainTls(customHostname, fetchImpl);
             resources.customDomain = customHostname;
+            resources.tlsStatus = tlsStatus;
             delete resources.customDomainConflicts;
             const now = nowIso();
             await env.DB.prepare(
@@ -3341,15 +3702,22 @@ export async function runByocDeploymentStep(
               workerName: config.workerName,
               customDomain: customHostname,
               workersDevUrl,
-              tlsStatus: "ACTIVE",
+              tlsStatus,
             }).catch(() => null);
             targetStep.status = alreadyAttachedToUs ? "existing" : "created";
-            targetStep.detail = `https://${customHostname}`;
+            targetStep.detail =
+              tlsStatus === "ACTIVE"
+                ? `https://${customHostname} (TLS active)`
+                : `https://${customHostname} (TLS provisioning)`;
           } else {
+            const errText = attachRes.error ?? `Could not attach ${customHostname}`;
             targetStep.status = "blocked";
             targetStep.detail = workersDevUrl
-              ? `Could not attach ${customHostname} (${attachRes.error ?? "error"}); falling back to ${workersDevUrl}`
-              : (attachRes.error ?? `Could not attach ${customHostname}`);
+              ? `Could not attach ${customHostname} (${errText}); falling back to ${workersDevUrl}`
+              : errText;
+            const classified = classifyStepError("domain", errText);
+            targetStep.errorCode = classified.errorCode;
+            targetStep.remediation = classified.remediation;
           }
         }
       }
@@ -3361,6 +3729,11 @@ export async function runByocDeploymentStep(
       } else if (!workerUploaded) {
         targetStep.status = "blocked";
         targetStep.detail = "Skipped because Worker upload did not succeed";
+        targetStep.errorCode = "CLOUDFLARE_API";
+        targetStep.remediation = {
+          action: "retry_step",
+          label: "Retry Worker deployment first",
+        };
       } else {
         const token = await resolveStepToken();
         const client = createCloudflareClient({
@@ -3442,6 +3815,18 @@ export async function runByocDeploymentStep(
 
         targetStep.status = receiving.status;
         targetStep.detail = routingOk ? `${receiving.detail}; alias ${primaryAlias}` : receiving.detail;
+        if (receiving.status === "blocked") {
+          targetStep.errorCode = "MX_CONFLICT";
+          targetStep.remediation = {
+            action: "retry_with_takeover",
+            takeoverField: "allowTakeover",
+            label: "Confirm MX & Catch-All takeover",
+          };
+        } else if (receiving.status === "failed") {
+          const classified = classifyStepError("routing", receiving.detail);
+          targetStep.errorCode = classified.errorCode;
+          targetStep.remediation = classified.remediation;
+        }
       }
     } else if (stepId === "sending") {
       if (inspectFailed || !config.enableSending || !config.zoneId || !config.domainName || !config.accountId) {
@@ -3503,20 +3888,81 @@ export async function runByocDeploymentStep(
 
         targetStep.status = sending.status;
         targetStep.detail = sending.detail;
+        if (sending.status === "blocked") {
+          targetStep.errorCode = "DMARC_CONFLICT";
+          targetStep.remediation = {
+            action: "heal_dmarc",
+            label: "Auto-heal DMARC DNS record and retry",
+          };
+        } else if (sending.sendingStatus === "UNAVAILABLE") {
+          targetStep.errorCode = "SENDING_UNAVAILABLE";
+          targetStep.remediation = {
+            action: "update_token",
+            permissionKey: "email_sending",
+            label: "Grant Email Sending permission or enable it in Cloudflare",
+          };
+        }
       }
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Step execution failed";
     targetStep.status = "failed";
     targetStep.detail = msg;
+    const classified = classifyStepError(stepId, msg);
+    targetStep.errorCode = classified.errorCode;
+    targetStep.remediation = classified.remediation;
     errorMessage = msg;
-    if (err instanceof AppError && err.status === 403 && stepId === "inspect") {
+    if (err instanceof AppError && (err.status === 402 || (err.status === 403 && stepId === "inspect"))) {
       fatalError = err;
+    }
+  }
+
+  // When a retried step succeeds, unblock downstream steps that were previously blocked on it
+  // so the resumable loop completes worker -> domain -> routing -> sending cleanly.
+  const finalStepStatus = targetStep.status as ByocProvisionStep["status"];
+  const stepSucceeded =
+    finalStepStatus === "ok" ||
+    finalStepStatus === "created" ||
+    finalStepStatus === "existing" ||
+    finalStepStatus === "skipped";
+  if (opts.retryStepId && stepSucceeded && !fatalError) {
+    for (let i = targetIdx + 1; i < steps.length; i += 1) {
+      const downstream = steps[i]!;
+      if (downstream.status === "blocked") {
+        downstream.status = "pending";
+        downstream.detail = "";
+        delete downstream.errorCode;
+        delete downstream.remediation;
+      }
     }
   }
 
   const nextPending = steps.find((s) => s.status === "pending");
   const done = !nextPending || Boolean(fatalError);
+
+  if (done && !fatalError && config.sendTestEmail && config.actorEmailVerified && !resources.welcomeEmailAttempted) {
+    const routingStep = steps.find((s) => s.id === "routing");
+    const routingSucceeded = routingStep?.status === "created" || routingStep?.status === "existing";
+    const resolvedDomain =
+      (typeof resources.domain === "string" ? resources.domain : null) ?? config.domainName;
+    const resolvedAlias =
+      (typeof resources.primaryAlias === "string" ? resources.primaryAlias : null) ??
+      (resolvedDomain ? `${config.primaryLocal}@${resolvedDomain}` : null);
+    const customDomain = typeof resources.customDomain === "string" ? resources.customDomain : null;
+    const workersDevUrl = typeof resources.workersDevUrl === "string" ? resources.workersDevUrl : null;
+    const mailboxUrl = customDomain ? `https://${customDomain}` : workersDevUrl ?? null;
+
+    if (routingSucceeded && resolvedAlias && resolvedDomain && config.zoneStatus === "active") {
+      resources.welcomeEmailAttempted = true;
+      const testSent = await sendByocWelcomeTestEmail(env, {
+        to: resolvedAlias,
+        domainName: resolvedDomain,
+        mailboxUrl,
+        lang: config.lang,
+      }).catch(() => false);
+      resources.welcomeEmailSent = testSent;
+    }
+  }
   const finalStatus: ByocDeploymentView["status"] = fatalError
     ? "FAILED"
     : done
@@ -3587,7 +4033,11 @@ export async function runByocDeploymentStep(
 export async function expressSetupCustomerByoc(
   env: Env,
   workspaceId: string,
-  input: ByocExpressSetupInput & { isDataPlaneOwner?: boolean; actorEmailVerified?: boolean },
+  input: ByocExpressSetupInput & {
+    isDataPlaneOwner?: boolean;
+    actorEmailVerified?: boolean;
+    enforceDomainLimit?: boolean;
+  },
   fetchImpl: typeof fetch = fetch,
 ): Promise<ByocExpressSetupResult> {
   const startedAtMs = Date.now();
@@ -3618,6 +4068,9 @@ export async function expressSetupCustomerByoc(
           zoneStatus: cfg.zoneStatus ?? null,
           zoneType: cfg.zoneType ?? "full",
           primaryLocal: cfg.primaryLocal || "hello",
+          customHostname: cfg.customHostname ?? null,
+          lang: cfg.lang,
+          enforceDomainLimit: Boolean(cfg.enforceDomainLimit),
           storageMode: cfg.storageMode === "EPHEMERAL" ? "EPHEMERAL" : "MANAGED",
           workerName: cfg.workerName || "mail-vault",
           attachCustomDomain: cfg.attachCustomDomain !== false,
@@ -3637,6 +4090,7 @@ export async function expressSetupCustomerByoc(
 
   const rawToken = input.apiToken?.trim() ?? "";
   let existingSummary = await getByocConnectionSummary(env.DB, workspaceId);
+  let preInspected: ByocDeploymentConfig["preInspected"] = null;
 
   if (input.resumable && rawToken) {
     // Store encrypted token (MANAGED) or account/zone metadata only (EPHEMERAL) before returning
@@ -3659,6 +4113,14 @@ export async function expressSetupCustomerByoc(
       );
     }
     existingSummary = connected;
+    if (connected.cfAccountId) {
+      preInspected = {
+        accountId: connected.cfAccountId,
+        accountName: connected.cfAccountName,
+        zones: connected.zones,
+        missingRequired: connected.missingRequired ?? [],
+      };
+    }
   } else if (!rawToken) {
     if (!existingSummary.connected) {
       throw badRequest("Paste your Cloudflare API token to launch the 60-second automatic setup.");
@@ -3675,6 +4137,16 @@ export async function expressSetupCustomerByoc(
     (input.zoneId
       ? existingSummary.zones.find((z) => z.id === input.zoneId)
       : existingSummary.zones.find((z) => z.status === "active") ?? existingSummary.zones[0]) ?? null;
+
+  if (input.enforceDomainLimit && chosenZone) {
+    await assertWorkspaceLimit(env, workspaceId, null, "domains", { targetZoneId: chosenZone.id });
+  }
+
+  const customHostnameInput = input.customHostname?.trim()
+    ? chosenZone?.name
+      ? resolveCustomHostname(chosenZone.name, input.customHostname)
+      : input.customHostname.trim().toLowerCase().replace(/\.+$/, "")
+    : null;
   const workerName = input.workerName?.trim() || "mail-vault";
   const localPart =
     (input.primaryLocal ?? "hello").toLowerCase().replace(/[^a-z0-9._-]/g, "") || "hello";
@@ -3690,6 +4162,10 @@ export async function expressSetupCustomerByoc(
     zoneStatus: chosenZone?.status ?? null,
     zoneType: chosenZone?.type ?? "full",
     primaryLocal: localPart,
+    customHostname: customHostnameInput,
+    lang: input.lang,
+    enforceDomainLimit: Boolean(input.enforceDomainLimit),
+    preInspected,
     storageMode,
     workerName,
     attachCustomDomain: input.attachCustomDomain !== false,
@@ -3702,7 +4178,7 @@ export async function expressSetupCustomerByoc(
     actorEmailVerified: input.actorEmailVerified !== false,
   };
 
-  const initialSteps = createInitialExpressSteps(config.domainName);
+  const initialSteps = createInitialExpressSteps(config.domainName, config.customHostname);
   const initialResources: Record<string, unknown> = {
     ...(initialAccountId ? { accountId: initialAccountId } : {}),
     ...(config.zoneId ? { zoneId: config.zoneId } : {}),
@@ -3781,6 +4257,7 @@ export async function expressSetupCustomerByoc(
     const routingStep = result.steps.find((s) => s.id === "routing");
     const routingSucceeded = routingStep?.status === "created" || routingStep?.status === "existing";
     if (
+      !result.resources.welcomeEmailAttempted &&
       input.sendTestEmail !== false &&
       input.actorEmailVerified !== false &&
       routingSucceeded &&
@@ -3788,10 +4265,12 @@ export async function expressSetupCustomerByoc(
       result.domain &&
       latestCfg.zoneStatus === "active"
     ) {
+      result.resources.welcomeEmailAttempted = true;
       const testSent = await sendByocWelcomeTestEmail(env, {
         to: result.primaryAlias,
         domainName: result.domain,
         mailboxUrl: result.mailboxUrl,
+        lang: input.lang,
       }).catch(() => false);
       result.resources.welcomeEmailSent = testSent;
       await env.DB.prepare(
@@ -3815,7 +4294,656 @@ export async function expressSetupCustomerByoc(
   }
 }
 
-// --- Live BYOC Delivery Probe ---
+// --- Unified BYOC Deliverability Grader, Drift Detection & 1-Click Auto-Heal ---
+
+const CLOUDFLARE_DEFAULT_MX = [
+  { content: "route1.mx.cloudflare.net", priority: 86 },
+  { content: "route2.mx.cloudflare.net", priority: 62 },
+  { content: "route3.mx.cloudflare.net", priority: 17 },
+] as const;
+
+async function resolveByocDomainTarget(
+  db: D1Database,
+  workspaceId: string,
+  zoneIdOrId: string,
+): Promise<{
+  zoneId: string;
+  domain: string;
+  accountId: string;
+  workerName: string;
+  customDomain: string | null;
+  workersDevUrl: string | null;
+  sendingDomain: string | null;
+  sendingStatus: string;
+  zoneStatus: string;
+}> {
+  const conn = await db
+    .prepare(
+      `SELECT cf_account_id, zone_id, primary_domain, worker_name, custom_domain, workers_dev_url,
+              sending_domain, sending_status
+         FROM byoc_connections
+        WHERE workspace_id = ?1
+        LIMIT 1`,
+    )
+    .bind(workspaceId)
+    .first<{
+      cf_account_id: string;
+      zone_id: string | null;
+      primary_domain: string | null;
+      worker_name: string | null;
+      custom_domain: string | null;
+      workers_dev_url: string | null;
+      sending_domain: string | null;
+      sending_status: string | null;
+    }>();
+
+  if (!conn?.cf_account_id) {
+    throw badRequest("Connect a Cloudflare account first.");
+  }
+
+  const domRow = await db
+    .prepare(
+      `SELECT cf_zone_id, name, zone_status, worker_name, custom_domain, workers_dev_url,
+              sending_domain, sending_status
+         FROM byoc_domains
+        WHERE workspace_id = ?1 AND (cf_zone_id = ?2 OR id = ?2)
+        LIMIT 1`,
+    )
+    .bind(workspaceId, zoneIdOrId)
+    .first<{
+      cf_zone_id: string;
+      name: string;
+      zone_status: string;
+      worker_name: string;
+      custom_domain: string | null;
+      workers_dev_url: string | null;
+      sending_domain: string | null;
+      sending_status: string;
+    }>();
+
+  if (domRow) {
+    return {
+      zoneId: domRow.cf_zone_id,
+      domain: normalizeHost(domRow.name),
+      accountId: conn.cf_account_id,
+      workerName: domRow.worker_name || conn.worker_name || "mail-vault",
+      customDomain: domRow.custom_domain ?? conn.custom_domain ?? null,
+      workersDevUrl: domRow.workers_dev_url ?? conn.workers_dev_url ?? null,
+      sendingDomain: domRow.sending_domain ?? null,
+      sendingStatus: domRow.sending_status || "UNCONFIGURED",
+      zoneStatus: domRow.zone_status || "active",
+    };
+  }
+
+  if (conn.zone_id && conn.primary_domain && conn.zone_id === zoneIdOrId) {
+    return {
+      zoneId: conn.zone_id,
+      domain: normalizeHost(conn.primary_domain),
+      accountId: conn.cf_account_id,
+      workerName: conn.worker_name || "mail-vault",
+      customDomain: conn.custom_domain ?? null,
+      workersDevUrl: conn.workers_dev_url ?? null,
+      sendingDomain: conn.sending_domain ?? null,
+      sendingStatus: conn.sending_status || "UNCONFIGURED",
+      zoneStatus: "active",
+    };
+  }
+
+  throw notFound("BYOC domain not found in this workspace.");
+}
+
+export async function auditByocDomainDeliverability(
+  env: Env,
+  workspaceId: string,
+  zoneIdOrId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ByocDeliverabilityResult> {
+  const target = await resolveByocDomainTarget(env.DB, workspaceId, zoneIdOrId);
+  const token = await getValidByocToken(env, workspaceId, fetchImpl);
+  if (!token) {
+    throw badRequest("No stored Cloudflare token available to audit deliverability.");
+  }
+
+  const client = createCloudflareClient({
+    token,
+    accountId: target.accountId,
+    fetch: fetchImpl,
+    maxRetries: 1,
+  });
+  const encZoneId = encodeURIComponent(target.zoneId);
+  const encAccountId = encodeURIComponent(target.accountId);
+
+  const [dnsRecords, routingSettingsRes, catchAll, sendingDomains, workerDomainsRes, tlsStatus] =
+    await Promise.all([
+      client.listDnsRecords(target.zoneId).catch(() => [] as CfDnsRecord[]),
+      cfRaw<{ enabled?: boolean }>(
+        token,
+        "GET",
+        `/zones/${encZoneId}/email/routing`,
+        undefined,
+        fetchImpl,
+      ),
+      client.getCatchAll(target.zoneId).catch(() => null),
+      client.listSendingDomains(target.zoneId).catch(() => []),
+      cfRaw<Array<{ hostname?: string; service?: string }>>(
+        token,
+        "GET",
+        `/accounts/${encAccountId}/workers/domains?zone_id=${encZoneId}`,
+        undefined,
+        fetchImpl,
+      ),
+      target.customDomain
+        ? probeCustomDomainTls(target.customDomain, fetchImpl)
+        : Promise.resolve<"UNCONFIGURED">("UNCONFIGURED"),
+    ]);
+
+  const sendingDomainsList = Array.isArray(sendingDomains) ? sendingDomains : [];
+  const enabledSending = sendingDomainsList.find((s) => s.enabled) ?? null;
+  const effectiveSendingDomain = enabledSending?.name ?? target.sendingDomain;
+  const effectiveSendingStatus = enabledSending ? "ENABLED" : target.sendingStatus;
+
+  const report = assessEmailAuthAlignment({
+    domain: target.domain,
+    sendingVia: effectiveSendingDomain,
+    records: dnsRecords.map((r) => ({
+      type: r.type,
+      name: r.name,
+      content: r.content,
+      priority: r.priority ?? null,
+    })),
+  });
+
+  const catchAllActive = Boolean(
+    catchAll?.enabled &&
+      catchAll.actions?.some(
+        (a) =>
+          a.type === "worker" &&
+          (a.value ?? []).some((v) => v.toLowerCase() === target.workerName.toLowerCase()),
+      ),
+  );
+  const routingEnabled = routingSettingsRes.ok
+    ? Boolean(routingSettingsRes.result?.enabled)
+    : catchAllActive || dnsRecords.some((r) => r.type.toUpperCase() === "MX" && isCloudflareRoutingMx(r.content));
+
+  const workerDomains = workerDomainsRes.ok && Array.isArray(workerDomainsRes.result) ? workerDomainsRes.result : [];
+  const hasMtaStsTxt = dnsRecords.some(
+    (r) =>
+      r.type.toUpperCase() === "TXT" &&
+      normalizeHost(r.name) === `_mta-sts.${target.domain}` &&
+      /^"?v=STSv1\b/i.test((r.content ?? "").trim()),
+  );
+  const hasMtaStsDomain = workerDomains.some(
+    (d) =>
+      normalizeHost(d.hostname) === `mta-sts.${target.domain}` &&
+      (d.service ?? "").toLowerCase() === target.workerName.toLowerCase(),
+  );
+  const mtaStsActive = hasMtaStsTxt && hasMtaStsDomain;
+
+  const driftItems: DeliverabilityDriftItem[] = [];
+  for (const check of report.checks) {
+    if (check.status === "fail" || check.status === "warn") {
+      driftItems.push({
+        id: check.id,
+        severity: check.status,
+        summary: check.summary,
+        ...(check.recommendation ? { recommendation: check.recommendation } : {}),
+      });
+    }
+  }
+  if (!routingEnabled) {
+    driftItems.push({
+      id: "email_routing",
+      severity: "fail",
+      summary: "Cloudflare Email Routing is disabled on this zone.",
+      recommendation: "Run 1-Click Auto-Heal to enable Email Routing.",
+    });
+  }
+  if (!catchAllActive) {
+    driftItems.push({
+      id: "catch_all",
+      severity: "fail",
+      summary: `Email Routing catch-all is not forwarding to Worker '${target.workerName}'.`,
+      recommendation: `Run 1-Click Auto-Heal to point catch-all to '${target.workerName}'.`,
+    });
+  }
+  if (!target.customDomain) {
+    driftItems.push({
+      id: "custom_domain",
+      severity: "warn",
+      summary: `Custom mailbox domain mail.${target.domain} is not attached.`,
+      recommendation: `Attach mail.${target.domain} to Worker '${target.workerName}'.`,
+    });
+  } else if (tlsStatus !== "ACTIVE") {
+    driftItems.push({
+      id: "tls",
+      severity: "warn",
+      summary: `Custom domain https://${target.customDomain} TLS status is ${tlsStatus}.`,
+      recommendation: "Wait for Cloudflare edge TLS issuance or re-run Auto-Heal.",
+    });
+  }
+  if (!mtaStsActive) {
+    driftItems.push({
+      id: "mta_sts",
+      severity: "warn",
+      summary: hasMtaStsTxt
+        ? `mta-sts.${target.domain} Workers Custom Domain is not bound to '${target.workerName}'.`
+        : `_mta-sts.${target.domain} TXT policy and mta-sts.${target.domain} host are not fully active.`,
+      recommendation: "Run 1-Click Auto-Heal to publish _mta-sts TXT and bind mta-sts.<domain>.",
+    });
+  }
+
+  return {
+    domain: target.domain,
+    zoneId: target.zoneId,
+    sendingIdentity: report.sendingIdentity,
+    score: report.score,
+    grade: report.grade,
+    spfLookups: report.spfLookups,
+    dmarcPolicy: report.dmarcPolicy,
+    checks: report.checks,
+    recommendations: report.recommendations,
+    driftItems,
+    tlsStatus,
+    routingEnabled,
+    catchAllActive,
+    sendingStatus: effectiveSendingStatus,
+    mtaStsActive,
+  };
+}
+
+export async function healByocDomain(
+  env: Env,
+  workspaceId: string,
+  zoneIdOrId: string,
+  opts: { allowTakeover?: boolean } = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<ByocHealResult> {
+  const target = await resolveByocDomainTarget(env.DB, workspaceId, zoneIdOrId);
+  const token = await getValidByocToken(env, workspaceId, fetchImpl);
+  if (!token) {
+    throw badRequest("No stored Cloudflare token available to heal this domain.");
+  }
+
+  const client = createCloudflareClient({
+    token,
+    accountId: target.accountId,
+    fetch: fetchImpl,
+    maxRetries: 1,
+  });
+  const encAccountId = encodeURIComponent(target.accountId);
+  const encZoneId = encodeURIComponent(target.zoneId);
+  const repaired: string[] = [];
+  const skipped: string[] = [];
+  const errors: string[] = [];
+
+  // 1. Enable Email Routing + point catch-all to customer Sovereign Worker
+  try {
+    try {
+      await client.enableEmailRouting(target.zoneId);
+    } catch (enableErr) {
+      const msg = enableErr instanceof Error ? enableErr.message.toLowerCase() : "";
+      if (!msg.includes("already") && !msg.includes("enabled")) {
+        throw enableErr;
+      }
+    }
+    const catchAll = await client.getCatchAll(target.zoneId).catch(() => null);
+    const catchAllOurs = Boolean(
+      catchAll?.enabled &&
+        catchAll.actions?.some(
+          (a) =>
+            a.type === "worker" &&
+            (a.value ?? []).some((v) => v.toLowerCase() === target.workerName.toLowerCase()),
+        ),
+    );
+    if (!catchAllOurs) {
+      await client.setCatchAllWorker(target.zoneId, target.workerName);
+      repaired.push("email_routing_catch_all");
+    } else {
+      skipped.push("email_routing_catch_all");
+    }
+  } catch (err) {
+    errors.push(`email_routing: ${err instanceof Error ? err.message : "failed"}`);
+  }
+
+  // Fetch all zone DNS records once after enabling Email Routing
+  let allRecords = await client.listDnsRecords(target.zoneId).catch(() => [] as CfDnsRecord[]);
+
+  // 2. Ensure Cloudflare MX records are present (preserve foreign MX unless allowTakeover is set)
+  try {
+    const apexMx = allRecords.filter(
+      (r) => r.type.toUpperCase() === "MX" && isApexDnsRecord(r.name, target.domain),
+    );
+    const cfMxSet = new Set(
+      apexMx
+        .filter((r) => isCloudflareRoutingMx(r.content))
+        .map((r) => normalizeHost(r.content)),
+    );
+    const foreignMx = apexMx.filter((r) => !isCloudflareRoutingMx(r.content));
+
+    if (foreignMx.length > 0 && !opts.allowTakeover) {
+      skipped.push("mx_foreign_preserved");
+    } else {
+      let createdAnyMx = false;
+      for (const mx of CLOUDFLARE_DEFAULT_MX) {
+        if (!cfMxSet.has(mx.content)) {
+          await client.createDnsRecord(target.zoneId, {
+            type: "MX",
+            name: target.domain,
+            content: mx.content,
+            priority: mx.priority,
+          });
+          createdAnyMx = true;
+        }
+      }
+      if (createdAnyMx) {
+        repaired.push("mx_records");
+      } else {
+        skipped.push("mx_records");
+      }
+      if (foreignMx.length > 0 && opts.allowTakeover) {
+        await recordByocEvent(env.DB, {
+          workspaceId,
+          cfZoneId: target.zoneId,
+          domainName: target.domain,
+          eventType: "heal_mx_backup",
+          detail: { deleted: foreignMx.map((r) => ({ id: r.id, name: r.name, content: r.content, priority: r.priority })) },
+        }).catch(() => null);
+        for (const rec of foreignMx) {
+          if (rec.id) await client.deleteDnsRecord(target.zoneId, rec.id);
+        }
+        repaired.push("mx_foreign_removed");
+      }
+    }
+  } catch (err) {
+    errors.push(`mx: ${err instanceof Error ? err.message : "failed"}`);
+  }
+
+  // 3. Merge duplicate apex SPF records or create baseline SPF
+  try {
+    const spf = allRecords.filter(
+      (r) =>
+        r.type.toUpperCase() === "TXT" &&
+        isApexDnsRecord(r.name, target.domain) &&
+        /^"?v=spf1(?:\s|"$|$)/i.test((r.content ?? "").trim()),
+    );
+    if (spf.length >= 2) {
+      const mergedRaw = mergeSpfRecords(spf.map((r) => r.content ?? ""));
+      const merged = mergedRaw
+        ? /include:_spf\.mx\.cloudflare\.net/i.test(mergedRaw)
+          ? mergedRaw
+          : mergedRaw.replace(/\s+([+\-~?]?all)\s*$/i, " include:_spf.mx.cloudflare.net $1")
+        : "v=spf1 include:_spf.mx.cloudflare.net ~all";
+      await recordByocEvent(env.DB, {
+        workspaceId,
+        cfZoneId: target.zoneId,
+        domainName: target.domain,
+        eventType: "heal_spf_merge_backup",
+        detail: { removing: spf.map((r) => ({ id: r.id, content: r.content })), creating: merged },
+      }).catch(() => null);
+      await client.createDnsRecord(target.zoneId, { type: "TXT", name: target.domain, content: merged });
+      for (const oldRec of spf) {
+        if (oldRec.id) await client.deleteDnsRecord(target.zoneId, oldRec.id);
+      }
+      repaired.push("spf_merged");
+    } else if (spf.length === 0) {
+      await client.createDnsRecord(target.zoneId, {
+        type: "TXT",
+        name: target.domain,
+        content: "v=spf1 include:_spf.mx.cloudflare.net ~all",
+      });
+      repaired.push("spf_created");
+    } else {
+      skipped.push("spf");
+    }
+  } catch (err) {
+    errors.push(`spf: ${err instanceof Error ? err.message : "failed"}`);
+  }
+
+  // 4. Publish _dmarc.<domain> TXT if missing
+  try {
+    const dmarcHost = `_dmarc.${target.domain}`;
+    const hasDmarc = allRecords.some(
+      (r) =>
+        r.type.toUpperCase() === "TXT" &&
+        normalizeHost(r.name) === dmarcHost &&
+        /^"?v=DMARC1\b/i.test((r.content ?? "").trim()),
+    );
+    if (!hasDmarc) {
+      await client.createDnsRecord(target.zoneId, {
+        type: "TXT",
+        name: dmarcHost,
+        content: `v=DMARC1; p=quarantine; rua=mailto:dmarc@${target.domain}; adkim=r; aspf=r; pct=100`,
+      });
+      repaired.push("dmarc_txt");
+    } else {
+      skipped.push("dmarc_txt");
+    }
+  } catch (err) {
+    errors.push(`dmarc: ${err instanceof Error ? err.message : "failed"}`);
+  }
+
+  // 5. Publish _mta-sts.<domain> TXT + bind mta-sts.<domain> Workers Custom Domain
+  const workerDomainsRes = await cfRaw<Array<{ hostname?: string; service?: string }>>(
+    token,
+    "GET",
+    `/accounts/${encAccountId}/workers/domains?zone_id=${encZoneId}`,
+    undefined,
+    fetchImpl,
+  );
+  const existingWorkerDomains =
+    workerDomainsRes.ok && Array.isArray(workerDomainsRes.result) ? workerDomainsRes.result : [];
+
+  try {
+    const mtaStsTxtHost = `_mta-sts.${target.domain}`;
+    const hasMtaStsTxt = allRecords.some(
+      (r) =>
+        r.type.toUpperCase() === "TXT" &&
+        normalizeHost(r.name) === mtaStsTxtHost &&
+        /^"?v=STSv1\b/i.test((r.content ?? "").trim()),
+    );
+    if (!hasMtaStsTxt) {
+      const stsId = new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14);
+      await client.createDnsRecord(target.zoneId, {
+        type: "TXT",
+        name: mtaStsTxtHost,
+        content: `v=STSv1; id=${stsId}`,
+      });
+      repaired.push("mta_sts_txt");
+    } else {
+      skipped.push("mta_sts_txt");
+    }
+
+    const mtaStsHost = `mta-sts.${target.domain}`;
+    const mtaStsBound = existingWorkerDomains.some(
+      (d) =>
+        normalizeHost(d.hostname) === mtaStsHost &&
+        (d.service ?? "").toLowerCase() === target.workerName.toLowerCase(),
+    );
+    if (!mtaStsBound) {
+      const attachSts = await cfRaw<unknown>(
+        token,
+        "PUT",
+        `/accounts/${encAccountId}/workers/domains`,
+        { hostname: mtaStsHost, service: target.workerName, zone_id: target.zoneId },
+        fetchImpl,
+      );
+      if (attachSts.ok) {
+        repaired.push("mta_sts_domain");
+      } else {
+        errors.push(`mta_sts_domain: ${attachSts.error ?? "failed to bind mta-sts custom domain"}`);
+      }
+    } else {
+      skipped.push("mta_sts_domain");
+    }
+  } catch (err) {
+    errors.push(`mta_sts: ${err instanceof Error ? err.message : "failed"}`);
+  }
+
+  // 6. Publish _smtp._tls.<domain> TLS-RPT TXT if missing
+  try {
+    const tlsRptHost = `_smtp._tls.${target.domain}`;
+    const hasTlsRpt = allRecords.some(
+      (r) =>
+        r.type.toUpperCase() === "TXT" &&
+        normalizeHost(r.name) === tlsRptHost &&
+        /^"?v=TLSRPTv1\b/i.test((r.content ?? "").trim()),
+    );
+    if (!hasTlsRpt) {
+      await client.createDnsRecord(target.zoneId, {
+        type: "TXT",
+        name: tlsRptHost,
+        content: `v=TLSRPTv1; rua=mailto:tls-rpt@${target.domain}`,
+      });
+      repaired.push("tls_rpt_txt");
+    } else {
+      skipped.push("tls_rpt_txt");
+    }
+  } catch (err) {
+    errors.push(`tls_rpt: ${err instanceof Error ? err.message : "failed"}`);
+  }
+
+  // 7. Ensure mail.<domain> (or configured customDomain) Workers Custom Domain is bound
+  const desiredCustomDomain = target.customDomain || `mail.${target.domain}`;
+  try {
+    const customBound = existingWorkerDomains.some(
+      (d) =>
+        normalizeHost(d.hostname) === normalizeHost(desiredCustomDomain) &&
+        (d.service ?? "").toLowerCase() === target.workerName.toLowerCase(),
+    );
+    if (!customBound) {
+      const attachMail = await cfRaw<unknown>(
+        token,
+        "PUT",
+        `/accounts/${encAccountId}/workers/domains`,
+        { hostname: desiredCustomDomain, service: target.workerName, zone_id: target.zoneId },
+        fetchImpl,
+      );
+      if (attachMail.ok) {
+        repaired.push("custom_domain");
+        const now = nowIso();
+        await env.DB.prepare(
+          `UPDATE byoc_connections SET custom_domain = COALESCE(custom_domain, ?2), updated_at = ?3 WHERE workspace_id = ?1`,
+        )
+          .bind(workspaceId, desiredCustomDomain, now)
+          .run()
+          .catch(() => null);
+        await upsertByocDomain(env.DB, {
+          workspaceId,
+          cfZoneId: target.zoneId,
+          name: target.domain,
+          zoneStatus: target.zoneStatus,
+          workerName: target.workerName,
+          customDomain: desiredCustomDomain,
+        }).catch(() => null);
+      } else {
+        errors.push(`custom_domain: ${attachMail.error ?? "failed to bind custom domain"}`);
+      }
+    } else {
+      skipped.push("custom_domain");
+    }
+  } catch (err) {
+    errors.push(`custom_domain: ${err instanceof Error ? err.message : "failed"}`);
+  }
+
+  // 8. Retry Email Sending activation if supported
+  try {
+    const sending = await configureZoneSending(env, client, {
+      token,
+      accountId: target.accountId,
+      zoneId: target.zoneId,
+      domainName: target.domain,
+      hostDomainId: null,
+      fetchImpl,
+    });
+    if (sending.status === "created") {
+      repaired.push("email_sending");
+    } else {
+      skipped.push(`email_sending:${sending.sendingStatus.toLowerCase()}`);
+    }
+    await upsertByocDomain(env.DB, {
+      workspaceId,
+      cfZoneId: target.zoneId,
+      name: target.domain,
+      zoneStatus: target.zoneStatus,
+      workerName: target.workerName,
+      sendingDomain: sending.sendingDomain,
+      sendingStatus: sending.sendingStatus,
+    }).catch(() => null);
+    if (sending.sendingStatus === "ENABLED") {
+      await env.DB.prepare(
+        `UPDATE byoc_connections
+            SET sending_domain = COALESCE(?2, sending_domain),
+                sending_status = 'ENABLED',
+                updated_at = ?3
+          WHERE workspace_id = ?1`,
+      )
+        .bind(workspaceId, sending.sendingDomain, nowIso())
+        .run()
+        .catch(() => null);
+    }
+  } catch (err) {
+    errors.push(`email_sending: ${err instanceof Error ? err.message : "failed"}`);
+  }
+
+  // Re-audit after healing to compute live post-heal score and update DB state
+  const deliverability = await auditByocDomainDeliverability(env, workspaceId, target.zoneId, fetchImpl);
+  await upsertByocDomain(env.DB, {
+    workspaceId,
+    cfZoneId: target.zoneId,
+    name: target.domain,
+    zoneStatus: target.zoneStatus,
+    workerName: target.workerName,
+    customDomain: desiredCustomDomain,
+    mailStatus: deliverability.routingEnabled && deliverability.catchAllActive ? "READY" : "NEEDS_ATTENTION",
+    tlsStatus: deliverability.tlsStatus,
+  }).catch(() => null);
+
+  await recordByocEvent(env.DB, {
+    workspaceId,
+    cfZoneId: target.zoneId,
+    domainName: target.domain,
+    eventType: "domain_healed",
+    detail: { repaired, skipped, errors, score: deliverability.score, grade: deliverability.grade },
+  }).catch(() => null);
+
+  // Refresh reference unused-variable prevention
+  allRecords = [];
+
+  return {
+    ok: errors.length === 0,
+    domain: target.domain,
+    zoneId: target.zoneId,
+    repaired,
+    skipped,
+    errors,
+    deliverability,
+  };
+}
+
+// --- Live BYOC Bidirectional Delivery Probe ---
+
+function parseByocProbeAuthResults(rawJson: string | null | undefined): ByocProbeAuthResults | null {
+  if (!rawJson) return null;
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+    const norm = (val: unknown): string => {
+      if (typeof val === "string" && val.trim()) return val.trim().toLowerCase();
+      if (val && typeof val === "object" && typeof (val as { status?: unknown }).status === "string") {
+        return ((val as { status: string }).status).trim().toLowerCase();
+      }
+      return "none";
+    };
+    return {
+      spf: norm(parsed.spf),
+      dkim: norm(parsed.dkim),
+      dmarc: norm(parsed.dmarc),
+      raw: typeof parsed.raw === "string" ? parsed.raw : null,
+    };
+  } catch {
+    return null;
+  }
+}
 
 async function resolveProbeSender(env: Env): Promise<{ sendingAddress: string; replyTo: string }> {
   const configured = authEmailFrom(env);
@@ -3844,14 +4972,29 @@ async function resolveProbeSender(env: Env): Promise<{ sendingAddress: string; r
 export async function sendByocProbe(
   env: Env,
   workspaceId: string,
-  to?: string,
-  _fetchImpl: typeof fetch = fetch,
+  toOrOpts?: string | { to?: string; mode?: ByocProbeMode },
+  fetchImpl: typeof fetch = fetch,
 ): Promise<ByocProbeResult> {
+  const to = typeof toOrOpts === "string" ? toOrOpts : toOrOpts?.to;
+  const requestedMode = typeof toOrOpts === "string" ? undefined : toOrOpts?.mode;
+
   const conn = await env.DB.prepare(
-    `SELECT primary_domain, primary_alias FROM byoc_connections WHERE workspace_id = ?1 LIMIT 1`,
+    `SELECT primary_domain, primary_alias, custom_domain, workers_dev_url,
+            encrypted_node_key, sending_status, sending_domain
+       FROM byoc_connections
+      WHERE workspace_id = ?1
+      LIMIT 1`,
   )
     .bind(workspaceId)
-    .first<{ primary_domain: string | null; primary_alias: string | null }>();
+    .first<{
+      primary_domain: string | null;
+      primary_alias: string | null;
+      custom_domain: string | null;
+      workers_dev_url: string | null;
+      encrypted_node_key: string | null;
+      sending_status: string | null;
+      sending_domain: string | null;
+    }>();
   const domains = await listByocDomains(env.DB, workspaceId).catch(() => []);
   const allowedDomains = new Set<string>();
   if (conn?.primary_domain) allowedDomains.add(normalizeHost(conn.primary_domain));
@@ -3874,19 +5017,128 @@ export async function sendByocProbe(
     throw badRequest("Probe recipient must belong to a domain configured in your workspace.");
   }
 
+  const targetDomMeta = domains.find((d) => normalizeHost(d.name) === targetDomain) ?? null;
+  const customerSendingEnabled =
+    targetDomMeta?.sendingStatus === "ENABLED" || conn?.sending_status === "ENABLED";
+  const nodeBaseUrl = conn?.custom_domain
+    ? `https://${conn.custom_domain}`
+    : conn?.workers_dev_url?.replace(/\/+$/, "") ?? null;
+  const nodeKey =
+    conn?.encrypted_node_key && nodeBaseUrl
+      ? await decryptSecret(env, conn.encrypted_node_key, byocNodeKeyAad(workspaceId)).catch(() => null)
+      : null;
+
   const probeId = randomToken(12);
+  const sentAt = nowIso();
+
+  const tryCustomerLoopback = async (
+    modeLabel: ByocProbeMode,
+  ): Promise<{ ok: boolean; error?: string; mode: ByocProbeMode }> => {
+    if (!nodeBaseUrl || !nodeKey) {
+      return { ok: false, error: "Customer Sovereign Worker endpoint or access key is unavailable.", mode: modeLabel };
+    }
+    try {
+      const res = await fetchImpl(`${nodeBaseUrl}/api/send`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${nodeKey}`,
+        },
+        body: JSON.stringify({
+          from: target,
+          to: [target],
+          subject: `[MailVault Probe ${probeId}]`,
+          text: `MailVault ${modeLabel} delivery probe ${probeId} sent at ${sentAt}.`,
+          html: `<p>MailVault ${modeLabel} delivery probe <code>${probeId}</code> sent at ${sentAt}.</p>`,
+        }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!res.ok) {
+        const bodyText = await res.text().catch(() => "");
+        return {
+          ok: false,
+          error: `Customer Worker /api/send returned HTTP ${res.status}${bodyText ? `: ${bodyText.slice(0, 120)}` : ""}`,
+          mode: modeLabel,
+        };
+      }
+      return { ok: true, mode: modeLabel };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to call customer Worker /api/send",
+        mode: modeLabel,
+      };
+    }
+  };
+
+  const recordDispatch = async (mode: ByocProbeMode): Promise<void> => {
+    await recordByocEvent(env.DB, {
+      workspaceId,
+      cfZoneId: targetDomMeta?.cfZoneId ?? null,
+      domainName: targetDomain,
+      eventType: "probe_dispatched",
+      detail: { probeId, mode, to: target, sentAt },
+    }).catch(() => null);
+  };
+
+  // Mode resolution:
+  // 1. Explicit outbound_loopback -> Sovereign Worker /api/send -> self
+  // 2. Default or bidirectional when customer sending is enabled -> Sovereign Worker /api/send -> self
+  //    (labelled "outbound_loopback" when host env.EMAIL is unbound, or "bidirectional" when both outbound & inbound are tested)
+  // 3. Otherwise (or fallback) -> host env.EMAIL inbound probe
+  if (
+    requestedMode === "outbound_loopback" ||
+    ((requestedMode === undefined || requestedMode === "bidirectional") &&
+      customerSendingEnabled &&
+      nodeBaseUrl &&
+      nodeKey)
+  ) {
+    const chosenMode: ByocProbeMode =
+      requestedMode === "outbound_loopback"
+        ? "outbound_loopback"
+        : env.EMAIL
+          ? "bidirectional"
+          : "outbound_loopback";
+    const loopback = await tryCustomerLoopback(chosenMode);
+    if (loopback.ok) {
+      await recordDispatch(chosenMode);
+      return {
+        probeId,
+        to: target,
+        recipient: target,
+        sent: true,
+        arrived: false,
+        mode: chosenMode,
+        detail: `Probe dispatched via ${nodeBaseUrl}/api/send (${chosenMode}) to ${target}`,
+      };
+    }
+    if (requestedMode === "outbound_loopback" || !env.EMAIL) {
+      return {
+        probeId,
+        to: target,
+        recipient: target,
+        sent: false,
+        arrived: false,
+        mode: chosenMode,
+        detail: loopback.error ?? "Customer outbound loopback probe failed.",
+      };
+    }
+    // Fall through to host inbound probe when host env.EMAIL is available
+  }
+
   if (!env.EMAIL) {
     return {
       probeId,
       to: target,
+      recipient: target,
       sent: false,
       arrived: false,
+      mode: requestedMode ?? "inbound",
       detail: "Email Sending binding is not configured in this environment.",
     };
   }
 
   const { sendingAddress, replyTo } = await resolveProbeSender(env);
-  const sentAt = nowIso();
   try {
     await env.EMAIL.send({
       from: { email: sendingAddress, name: "MailVault" },
@@ -3896,19 +5148,24 @@ export async function sendByocProbe(
       text: `MailVault live delivery probe ${probeId} sent at ${sentAt}.`,
       html: `<p>MailVault live delivery probe <code>${probeId}</code> sent at ${sentAt}.</p>`,
     });
+    await recordDispatch("inbound");
     return {
       probeId,
       to: target,
+      recipient: target,
       sent: true,
       arrived: false,
+      mode: "inbound",
       detail: `Probe email dispatched to ${target}`,
     };
   } catch (err) {
     return {
       probeId,
       to: target,
+      recipient: target,
       sent: false,
       arrived: false,
+      mode: "inbound",
       detail: err instanceof Error ? err.message : "Failed to dispatch probe email",
     };
   }
@@ -3918,8 +5175,12 @@ export async function checkByocProbe(
   env: Env,
   workspaceId: string,
   probeId: string,
-  fetchImpl: typeof fetch = fetch,
+  optsOrFetch?: { cleanup?: boolean } | typeof fetch,
+  maybeFetch?: typeof fetch,
 ): Promise<ByocProbeResult> {
+  const cleanup = typeof optsOrFetch === "object" && optsOrFetch !== null ? Boolean(optsOrFetch.cleanup) : false;
+  const fetchImpl = typeof optsOrFetch === "function" ? optsOrFetch : (maybeFetch ?? fetch);
+
   const cleanId = probeId.trim();
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(cleanId)) {
     throw badRequest("Invalid probe ID.");
@@ -3939,24 +5200,111 @@ export async function checkByocProbe(
   }
 
   const escaped = cleanId.replace(/[\\%_]/g, "\\$&");
-  const res = await queryCustomerD1Raw<{ id?: string; recipient?: string; received_at?: string }>(
+  type ProbeMsgRow = {
+    id?: string;
+    recipient?: string;
+    received_at?: string;
+    auth_verdict?: string | null;
+    auth_results_json?: string | null;
+  };
+  let res = await queryCustomerD1Raw<ProbeMsgRow>(
     token,
     conn.cf_account_id,
     conn.d1_database_id,
-    `SELECT id, recipient, received_at FROM byoc_messages WHERE subject LIKE ?1 ESCAPE '\\' ORDER BY received_at DESC LIMIT 1`,
+    `SELECT id, recipient, received_at, auth_verdict, auth_results_json FROM byoc_messages WHERE subject LIKE ?1 ESCAPE '\\' ORDER BY received_at DESC LIMIT 1`,
     [`%${escaped}%`],
     fetchImpl,
   );
+  if (!res.ok && /no such column/i.test(res.error ?? "")) {
+    // Safe fallback for v2 customer D1 schemas that predate auth_results_json.
+    res = await queryCustomerD1Raw<ProbeMsgRow>(
+      token,
+      conn.cf_account_id,
+      conn.d1_database_id,
+      `SELECT id, recipient, received_at FROM byoc_messages WHERE subject LIKE ?1 ESCAPE '\\' ORDER BY received_at DESC LIMIT 1`,
+      [`%${escaped}%`],
+      fetchImpl,
+    );
+  }
   if (!res.ok) {
     throw new AppError(502, "BYOC_D1_ERROR", res.error ?? "Failed to query customer D1 database.");
   }
+
+  // Best-effort lookup of probe dispatch metadata for mode & latency calculation
+  let dispatchMode: ByocProbeMode | undefined;
+  let dispatchSentAt: string | null = null;
+  let dispatchTo: string | null = null;
+  try {
+    const evRows = await env.DB.prepare(
+      `SELECT detail_json, created_at FROM byoc_provisioning_events
+        WHERE workspace_id = ?1 AND event_type = 'probe_dispatched'
+        ORDER BY created_at DESC LIMIT 10`,
+    )
+      .bind(workspaceId)
+      .all<{ detail_json: string; created_at: string }>();
+    for (const ev of evRows.results ?? []) {
+      const parsed = parseJsonSafe<Record<string, unknown>>(ev.detail_json, {});
+      if (parsed.probeId === cleanId) {
+        if (
+          parsed.mode === "bidirectional" ||
+          parsed.mode === "outbound_loopback" ||
+          parsed.mode === "inbound"
+        ) {
+          dispatchMode = parsed.mode;
+        }
+        dispatchSentAt = typeof parsed.sentAt === "string" ? parsed.sentAt : ev.created_at;
+        dispatchTo = typeof parsed.to === "string" ? parsed.to : null;
+        break;
+      }
+    }
+  } catch {
+    /* optional telemetry */
+  }
+
   const row = res.rows[0];
+  const recipient = row?.recipient ?? dispatchTo ?? conn.primary_alias ?? "";
+  const authResults = parseByocProbeAuthResults(row?.auth_results_json);
+  const authVerdict =
+    row?.auth_verdict ??
+    (authResults
+      ? authResults.dmarc === "pass" || (authResults.spf === "pass" && authResults.dkim === "pass")
+        ? "pass"
+        : authResults.dmarc === "fail" || authResults.spf === "fail"
+          ? "fail"
+          : "neutral"
+      : null);
+
+  let latencyMs: number | null = null;
+  if (row?.received_at && dispatchSentAt) {
+    const diff = Date.parse(row.received_at) - Date.parse(dispatchSentAt);
+    if (Number.isFinite(diff)) latencyMs = Math.max(0, diff);
+  }
+
+  let cleanedUp: boolean | undefined;
+  if (cleanup && row?.id) {
+    const delRes = await queryCustomerD1Raw(
+      token,
+      conn.cf_account_id,
+      conn.d1_database_id,
+      `DELETE FROM byoc_messages WHERE id = ?1`,
+      [row.id],
+      fetchImpl,
+    );
+    cleanedUp = delRes.ok;
+  }
+
   return {
     probeId: cleanId,
-    to: row?.recipient ?? conn.primary_alias ?? "",
+    to: recipient,
+    recipient,
     sent: true,
     arrived: Boolean(row),
+    ...(dispatchMode ? { mode: dispatchMode } : {}),
+    latencyMs,
+    authVerdict,
+    authResults,
     messageId: row?.id ?? null,
     receivedAt: row?.received_at ?? null,
+    ...(cleanedUp !== undefined ? { cleanedUp } : {}),
   };
 }

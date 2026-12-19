@@ -26,7 +26,9 @@ export const DEFAULT_CF_OAUTH_SCOPES = [
   "workers:write",
   "workers_r2:write",
   "d1:write",
+  "queues:write",
   "zone:read",
+  "zone:edit",
   "zone_settings:write",
   "dns:write",
   "email_routing:write",
@@ -153,6 +155,8 @@ export async function completeCloudflareOAuth(
   workspaceId: string;
   accountId: string;
   zonesCount: number;
+  status: "CONNECTED" | "NEEDS_PERMISSIONS";
+  missingRequired: string[];
 }> {
   if (!cloudflareOAuthConfigured(env)) {
     throw badRequest("Cloudflare OAuth is not configured on this server.");
@@ -254,6 +258,14 @@ export async function completeCloudflareOAuth(
     type: z.type,
     ...(z.account?.id ? { accountId: z.account.id } : {}),
   }));
+  const missingRequired = inspected.capabilities
+    .filter((c) => c.required && !c.ok)
+    .map((c) => c.capability);
+  const connectionStatus: "CONNECTED" | "NEEDS_PERMISSIONS" =
+    missingRequired.length === 0 ? "CONNECTED" : "NEEDS_PERMISSIONS";
+  // byoc_connections.status has CHECK (status IN ('CONNECTED','EPHEMERAL_READY','NEEDS_REAUTH','ERROR'));
+  // persist NEEDS_REAUTH alongside capabilities_json so getByocConnectionSummary surfaces NEEDS_PERMISSIONS.
+  const dbStatus = connectionStatus === "CONNECTED" ? "CONNECTED" : "NEEDS_REAUTH";
   const savedAt = nowIso();
 
   await env.DB
@@ -262,7 +274,7 @@ export async function completeCloudflareOAuth(
          (id, workspace_id, cf_account_id, cf_account_name, auth_type, storage_mode,
           encrypted_token, encrypted_refresh_token, token_expires_at, oauth_scope,
           token_hint, capabilities_json, zones_json, status, last_verified_at, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, 'oauth', 'MANAGED', ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'CONNECTED', ?12, ?12, ?12)
+       VALUES (?1, ?2, ?3, ?4, 'oauth', 'MANAGED', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13)
        ON CONFLICT(workspace_id) DO UPDATE SET
          id = COALESCE(byoc_connections.id, excluded.id),
          cf_account_id = excluded.cf_account_id,
@@ -276,7 +288,7 @@ export async function completeCloudflareOAuth(
          token_hint = excluded.token_hint,
          capabilities_json = excluded.capabilities_json,
          zones_json = excluded.zones_json,
-         status = 'CONNECTED',
+         status = excluded.status,
          last_verified_at = excluded.last_verified_at,
          updated_at = excluded.updated_at`,
     )
@@ -292,18 +304,24 @@ export async function completeCloudflareOAuth(
       tokenHint,
       JSON.stringify(inspected.capabilities),
       JSON.stringify(zoneSummaries),
+      dbStatus,
       savedAt,
     )
     .run();
 
   const baseDest = row.return_to ?? "/onboarding";
   const sep = baseDest.includes("?") ? "&" : "?";
-  const redirectUrl = `${row.redirect_origin}/#${baseDest}${sep}cfConnected=1`;
+  const redirectUrl =
+    connectionStatus === "CONNECTED"
+      ? `${row.redirect_origin}/#${baseDest}${sep}cfConnected=1`
+      : `${row.redirect_origin}/#${baseDest}${sep}cfConnected=1&cfStatus=needs_permissions`;
 
   log.info("cf_oauth_connected", {
     workspaceId,
     accountId: inspected.accountId,
     zonesCount: inspected.zones.length,
+    status: connectionStatus,
+    missingRequired,
   });
 
   return {
@@ -312,6 +330,8 @@ export async function completeCloudflareOAuth(
     workspaceId,
     accountId: inspected.accountId,
     zonesCount: inspected.zones.length,
+    status: connectionStatus,
+    missingRequired,
   };
 }
 

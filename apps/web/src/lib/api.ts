@@ -10,9 +10,12 @@ import type {
   BillingProvider,
   BulkMessageAction,
   BulkMessageResult,
+  ByocAliasCount,
+  ByocAssignment,
   ByocBulkMessagesInput,
   ByocConnectInput,
   ByocConnectionSummary,
+  ByocCorrespondent,
   ByocCreateAliasInput,
   ByocCreateZoneInput,
   ByocCreateZoneResult,
@@ -20,10 +23,14 @@ import type {
   ByocDomainSummary,
   ByocExpressSetupInput,
   ByocExpressSetupResult,
+  ByocInternalNote,
   ByocMailboxAlias,
   ByocMailboxCounts,
+  ByocMailboxDomainStat,
   ByocMailboxMessage,
+  ByocMarkAllReadInput,
   ByocPatchAliasInput,
+  ByocPatchDomainInput,
   ByocPatchMessageInput,
   ByocPreflightInput,
   ByocPreflightResult,
@@ -103,6 +110,7 @@ import type {
   UpdateAiConfigInput,
   UpdateAliasInput,
   UpdateContactInput,
+  UpdateDomainMetadataInput,
   UpdateLabelInput,
   UpdateMailTemplateInput,
   UploadPgpKeyInput,
@@ -111,6 +119,7 @@ import type {
   WorkspaceBillingSummary,
   WorkspaceInvitationView,
   WorkspaceInviteMemberInput,
+  WorkspaceListItem,
   WorkspaceRole,
 } from "@mailvault/shared";
 import { grantHeaders } from "./grant";
@@ -341,6 +350,8 @@ export const api = {
       `/domains/${encodeURIComponent(zoneId)}/auth-policy`,
       mutation({ policy }, "PATCH"),
     ),
+  patchDomain: (id: string, input: UpdateDomainMetadataInput) =>
+    request<Domain>(`/domains/${encodeURIComponent(id)}`, mutation(input, "PATCH")),
 
   listAliases: (q?: string, view: "all" | "active" | "archived" = "active") =>
     request<{ items: Alias[] }>(`/aliases${qs({ q, view })}`),
@@ -392,8 +403,8 @@ export const api = {
     }),
 
   /** Tab and mailbox badges, counted over the whole mailbox rather than the current page. */
-  messageCounters: (domainId?: string) =>
-    request<MessageCounters>(`/messages/counters${qs({ domainId })}`),
+  messageCounters: (domainId?: string, aliasId?: string) =>
+    request<MessageCounters>(`/messages/counters${qs({ domainId, aliasId })}`),
   /**
    * One action over a selection. Also how a single star toggles: a second endpoint for the
    * same flag flip would be two places to keep in step for no gain.
@@ -811,12 +822,38 @@ export const api = {
     request<ByocProbeResult>("/saas/cloudflare/probe", mutation(to ? { to } : {})),
   cloudflareCheckProbe: (probeId: string) =>
     request<ByocProbeResult>(`/saas/cloudflare/probe/${encodeURIComponent(probeId)}`),
+  listWorkspaces: () =>
+    request<{ items: WorkspaceListItem[]; activeWorkspaceId: string }>("/saas/workspaces"),
+  switchWorkspace: (id: string) =>
+    request<SaasSessionView>(`/saas/workspaces/${encodeURIComponent(id)}/switch`, mutation({})),
+  patchByocDomain: (id: string, input: ByocPatchDomainInput) =>
+    request<{ domain: ByocDomainSummary }>(
+      `/saas/cloudflare/domains/${encodeURIComponent(id)}`,
+      mutation(input, "PATCH"),
+    ),
+  deleteByocDomain: (id: string) =>
+    request<{ removed: true; id: string; name: string }>(
+      `/saas/cloudflare/domains/${encodeURIComponent(id)}`,
+      mutation(undefined, "DELETE"),
+    ),
   // Live Sovereign BYOC Mailbox (queries customer's own Cloudflare D1 / Worker)
-  byocListMessages: (opts: { folder?: string; q?: string; limit?: number; cursor?: string } = {}) =>
+  byocListMessages: (
+    opts: {
+      folder?: string;
+      q?: string;
+      limit?: number;
+      cursor?: string;
+      domain?: string;
+      alias?: string;
+      threaded?: boolean;
+    } = {},
+  ) =>
     request<{
       items: ByocMailboxMessage[];
       nextCursor: string | null;
       counts: ByocMailboxCounts;
+      mailboxes: ByocMailboxDomainStat[];
+      aliasCounts: ByocAliasCount[];
       meta: {
         primaryDomain: string | null;
         primaryAlias: string | null;
@@ -826,7 +863,27 @@ export const api = {
         domains: string[];
         canSend: boolean;
       };
-    }>(`/saas/mailbox/messages${qs(opts)}`),
+    }>(
+      `/saas/mailbox/messages${qs({
+        folder: opts.folder,
+        q: opts.q,
+        limit: opts.limit,
+        cursor: opts.cursor,
+        domain: opts.domain,
+        alias: opts.alias,
+        threaded: opts.threaded ? "1" : undefined,
+      })}`,
+    ),
+  byocCounters: (opts: { domain?: string; alias?: string } = {}) =>
+    request<{
+      counts: ByocMailboxCounts;
+      mailboxes: ByocMailboxDomainStat[];
+      aliasCounts: ByocAliasCount[];
+    }>(`/saas/mailbox/counters${qs(opts)}`),
+  byocMarkAllRead: (input: Partial<ByocMarkAllReadInput> = {}) =>
+    request<{ affected: number }>("/saas/mailbox/mark-all-read", mutation(input)),
+  byocCorrespondents: (q?: string, limit?: number) =>
+    request<{ items: ByocCorrespondent[] }>(`/saas/mailbox/correspondents${qs({ q, limit })}`),
   byocGetMessage: (id: string, opts: { remoteImages?: boolean } = {}) =>
     request<ByocMailboxMessage>(
       `/saas/mailbox/messages/${encodeURIComponent(id)}${opts.remoteImages ? "?remoteImages=1" : ""}`,
@@ -857,10 +914,51 @@ export const api = {
     `/api/saas/mailbox/messages/${encodeURIComponent(id)}/raw`,
   byocAttachmentHref: (id: string, attId: string) =>
     `/api/saas/mailbox/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attId)}`,
+  byocAttachmentInlineHref: (id: string, attId: string) =>
+    `/api/saas/mailbox/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attId)}?inline=1`,
   byocSummarizeMessage: (id: string, lang: "vi" | "en" | "ja" = "vi") =>
     request<AiGenerationOutcome<{ summary: string; keyPoints: string[]; actionItems: string[] }>>(
       `/saas/mailbox/messages/${encodeURIComponent(id)}/summarize?lang=${lang}`,
       mutation({}),
+    ),
+  byocSmartReply: (
+    id: string,
+    input: { lang?: "vi" | "en" | "ja"; instruction?: string } = {},
+  ) =>
+    request<AiGenerationOutcome<{ replies: SmartReplyOption[] }>>(
+      `/saas/mailbox/messages/${encodeURIComponent(id)}/smart-reply`,
+      mutation(input),
+    ),
+  byocAnalyze: (id: string) =>
+    request<{ decision: MessageAiDecision; persisted: boolean }>(
+      `/saas/mailbox/messages/${encodeURIComponent(id)}/analyze`,
+      mutation({}),
+    ),
+  byocGetAssignment: (id: string) =>
+    request<{ assignment: ByocAssignment | null }>(
+      `/saas/mailbox/messages/${encodeURIComponent(id)}/assignment`,
+    ),
+  byocSetAssignment: (
+    id: string,
+    input: { assigneeEmail?: string | null; status?: ByocAssignment["status"] },
+  ) =>
+    request<{ assignment: ByocAssignment }>(
+      `/saas/mailbox/messages/${encodeURIComponent(id)}/assignment`,
+      mutation(input, "PUT"),
+    ),
+  byocListNotes: (id: string) =>
+    request<{ items: ByocInternalNote[] }>(
+      `/saas/mailbox/messages/${encodeURIComponent(id)}/notes`,
+    ),
+  byocAddNote: (id: string, body: string) =>
+    request<{ note: ByocInternalNote }>(
+      `/saas/mailbox/messages/${encodeURIComponent(id)}/notes`,
+      mutation({ body }),
+    ),
+  byocDeleteNote: (id: string, noteId: string) =>
+    request<{ deleted: true; id: string }>(
+      `/saas/mailbox/messages/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}`,
+      mutation(undefined, "DELETE"),
     ),
   byocListAliases: () =>
     request<{ items: ByocMailboxAlias[]; primaryDomain: string | null; domains: string[] }>(

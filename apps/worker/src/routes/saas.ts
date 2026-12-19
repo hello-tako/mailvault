@@ -12,11 +12,14 @@ import {
   ByocPatchDomainInputSchema,
   ByocPatchMessageInputSchema,
   ByocPreflightInputSchema,
+  ByocProbeInputSchema,
   ByocProvisionInputSchema,
   ByocRoutingAddressInputSchema,
+  ByocSelectAccountInputSchema,
   ByocSendEmailInputSchema,
   ByocStepInputSchema,
   CfHexIdSchema,
+  EmailLangSchema,
   SaasChangePasswordInputSchema,
   SaasForgotPasswordInputSchema,
   SaasLoginInputSchema,
@@ -27,7 +30,9 @@ import {
   WorkspaceInviteMemberSchema,
   WorkspaceUpdateMemberRoleSchema,
   type SaasSessionView,
+  type WorkspaceInvitationPreview,
   type WorkspaceListItem,
+  type WorkspaceRole,
 } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
 import {
@@ -62,18 +67,23 @@ import {
   switchUserSessionWorkspace,
   updateWorkspaceMemberRole,
 } from "../db/saas";
-import { cloudflareOAuthConfigured, googleOAuthConfigured, isDevelopment, isPublicSaasRequest } from "../env";
+import { cloudflareOAuthConfigured, googleOAuthConfigured, isPublicSaasRequest } from "../env";
 import { AppError, badRequest, forbidden, notFound, rateLimited } from "../lib/errors";
 import { log } from "../lib/logging";
 import { checkRateLimit, clientIpFromHeaders, rateLimitHeaders } from "../lib/rate-limit";
+import { randomToken } from "../lib/util";
 import {
+  resolveEmailLang,
   sendPasswordResetEmail,
   sendVerificationEmail,
   sendWorkspaceInviteEmail,
 } from "../saas/auth-mail";
+import { sha256HexToken } from "../saas/crypto";
 import {
   assertDailyQuota,
   assertFeatureEntitlement,
+  assertWorkspaceLimit,
+  cacheWorkspaceByocAliasCount,
   countWorkspaceByocDomains,
   countWorkspaceSeatsAndInvites,
   getEffectiveWorkspaceEntitlements,
@@ -82,6 +92,7 @@ import {
   requiredPlanFor,
 } from "../saas/entitlements";
 import {
+  auditByocDomainDeliverability,
   buildCloudflareTokenGuide,
   checkByocProbe,
   checkCustomerZoneActivation,
@@ -93,6 +104,7 @@ import {
   expressSetupCustomerByoc,
   getByocConnectionSummary,
   getByocDeployment,
+  healByocDomain,
   listByocDeployments,
   listByocDomains,
   listByocProvisioningEvents,
@@ -100,6 +112,7 @@ import {
   preflightCustomerZone,
   provisionCustomerByocStack,
   runByocDeploymentStep,
+  selectCustomerCloudflareAccount,
   sendByocProbe,
 } from "../saas/byoc";
 import {
@@ -200,6 +213,94 @@ const PutAssignmentBodySchema = z.object({
 const CreateNoteBodySchema = z.object({
   body: z.string().trim().min(1).max(4000),
 });
+const ResendInviteBodySchema = z.object({
+  lang: EmailLangSchema.optional(),
+});
+const ByocHealBodySchema = z.object({
+  allowTakeover: z.boolean().optional(),
+});
+
+/**
+ * Public unauthenticated preview of a workspace invitation token.
+ * Safe to invoke directly from the Worker entry point before session auth so
+ * invitees can inspect the workspace name, invited email, and role before signing in.
+ */
+export async function handleInvitationPreviewRequest(
+  request: Request,
+  env: AppEnv["Bindings"],
+): Promise<Response> {
+  const rl = await checkRateLimit(env.DB, {
+    key: `ws:invprev:ip:${clientIpFromHeaders(request.headers)}`,
+    limit: 30,
+    windowSeconds: 60,
+    failClosed: true,
+  });
+  const headers = new Headers({
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "private, no-store",
+    ...rateLimitHeaders(rl),
+  });
+  if (!rl.allowed) {
+    headers.set("Retry-After", String(rl.retryAfterSeconds));
+    return new Response(
+      JSON.stringify({
+        error: { code: "RATE_LIMITED", message: "Too many requests. Please try again shortly." },
+      }),
+      { status: 429, headers },
+    );
+  }
+
+  const invalid: WorkspaceInvitationPreview = {
+    valid: false,
+    expired: false,
+    workspaceName: null,
+    invitedEmail: null,
+    role: null,
+    existingAccount: false,
+  };
+
+  const url = new URL(request.url);
+  const rawToken = url.searchParams.get("token")?.trim() ?? "";
+  if (rawToken.length < 10 || rawToken.length > 256) {
+    return new Response(JSON.stringify(invalid), { status: 200, headers });
+  }
+
+  const tokenHash = await sha256HexToken(rawToken);
+  const row = await env.DB.prepare(
+    `SELECT i.email, i.role, i.expires_at, i.accepted_at, i.revoked_at, w.name AS workspace_name
+       FROM workspace_invitations i
+       JOIN workspaces w ON w.id = i.workspace_id
+      WHERE i.token_hash = ?1
+      LIMIT 1`,
+  )
+    .bind(tokenHash)
+    .first<{
+      email: string;
+      role: WorkspaceRole;
+      expires_at: string;
+      accepted_at: string | null;
+      revoked_at: string | null;
+      workspace_name: string;
+    }>();
+
+  if (!row || row.accepted_at || row.revoked_at) {
+    return new Response(JSON.stringify(invalid), { status: 200, headers });
+  }
+
+  const expiresMs = Date.parse(row.expires_at);
+  const expired = !Number.isFinite(expiresMs) || expiresMs <= Date.now();
+  const existingUser = await findSaasUserByEmail(env.DB, row.email).catch(() => null);
+
+  const payload: WorkspaceInvitationPreview = {
+    valid: !expired,
+    expired,
+    workspaceName: row.workspace_name,
+    invitedEmail: row.email,
+    role: row.role === "admin" || row.role === "member" ? row.role : "member",
+    existingAccount: Boolean(existingUser),
+  };
+  return new Response(JSON.stringify(payload), { status: 200, headers });
+}
 
 async function readOptionalJson<T extends z.ZodTypeAny>(
   c: Context<AppEnv>,
@@ -427,10 +528,15 @@ export const saasRoute = new Hono<AppEnv>()
     if (verifyTok && c.env.EMAIL) {
       const origin = resolveAllowedAppOrigin(c.env, c.req.url);
       const verifyUrl = `${origin}/#/verify-email?token=${encodeURIComponent(verifyTok.token)}`;
+      const lang = resolveEmailLang({
+        lang: body.lang,
+        acceptLanguage: c.req.header("accept-language"),
+      });
       verificationEmailSent = await sendVerificationEmail(c.env, {
         to: user.email,
         displayName: user.displayName,
         verifyUrl,
+        lang,
       });
     }
 
@@ -514,10 +620,15 @@ export const saasRoute = new Hono<AppEnv>()
     }
     const origin = resolveAllowedAppOrigin(c.env, c.req.url);
     const verifyUrl = `${origin}/#/verify-email?token=${encodeURIComponent(tok.token)}`;
+    const lang = resolveEmailLang({
+      lang: c.req.query("lang"),
+      acceptLanguage: c.req.header("accept-language"),
+    });
     const sent = await sendVerificationEmail(c.env, {
       to: user.email,
       displayName: user.displayName,
       verifyUrl,
+      lang,
     });
     return c.json({ sent });
   })
@@ -532,10 +643,15 @@ export const saasRoute = new Hono<AppEnv>()
       if (tok) {
         const origin = resolveAllowedAppOrigin(c.env, c.req.url);
         const resetUrl = `${origin}/#/reset-password?token=${encodeURIComponent(tok.token)}`;
+        const lang = resolveEmailLang({
+          lang: body.lang,
+          acceptLanguage: c.req.header("accept-language"),
+        });
         await sendPasswordResetEmail(c.env, {
           to: user.email,
           displayName: user.displayName,
           resetUrl,
+          lang,
         });
         log.info("saas_password_reset_requested", { userId: user.id });
       }
@@ -674,12 +790,17 @@ export const saasRoute = new Hono<AppEnv>()
     const { invitation, rawToken } = await createWorkspaceInvitation(c.env.DB, ws.id, inviterId, body);
     const origin = resolveAllowedAppOrigin(c.env, c.req.url);
     const inviteUrl = `${origin}/#/accept-invite?token=${encodeURIComponent(rawToken)}`;
+    const lang = resolveEmailLang({
+      lang: body.lang,
+      acceptLanguage: c.req.header("accept-language"),
+    });
     const emailSent = await sendWorkspaceInviteEmail(c.env, {
       to: invitation.email,
       workspaceName: ws.name,
       inviterEmail: actor.email,
       role: invitation.role,
       inviteUrl,
+      lang,
     });
     log.info("saas_member_invited", {
       workspaceId: ws.id,
@@ -691,10 +812,84 @@ export const saasRoute = new Hono<AppEnv>()
       {
         ...invitation,
         emailSent,
-        ...(!emailSent && isDevelopment(c.env) ? { inviteUrl } : {}),
+        inviteUrl,
       },
       201,
     );
+  })
+
+  .get("/api/saas/workspace/invitations/preview", (c) =>
+    handleInvitationPreviewRequest(c.req.raw, c.env),
+  )
+
+  .post("/api/saas/workspace/invitations/:id/resend", async (c) => {
+    const { actor, ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `ws:invresend:${ws.id}`, 15, 300);
+    const parsedId = SlugIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) throw badRequest("Invalid invitation ID.");
+    const body = await readOptionalJson(c, ResendInviteBodySchema, AUTH_JSON_CAP);
+
+    const existing = await c.env.DB.prepare(
+      `SELECT id, email, display_name, role
+         FROM workspace_invitations
+        WHERE id = ?1 AND workspace_id = ?2 AND accepted_at IS NULL AND revoked_at IS NULL
+        LIMIT 1`,
+    )
+      .bind(parsedId.data, ws.id)
+      .first<{
+        id: string;
+        email: string;
+        display_name: string | null;
+        role: WorkspaceRole;
+      }>();
+
+    if (!existing) {
+      throw notFound("Invitation not found or is no longer pending.");
+    }
+
+    const rawToken = `mv_inv_${randomToken(32)}`;
+    const tokenHash = await sha256HexToken(rawToken);
+    const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
+
+    await c.env.DB.prepare(
+      `UPDATE workspace_invitations
+          SET token_hash = ?3, expires_at = ?4
+        WHERE id = ?1 AND workspace_id = ?2 AND accepted_at IS NULL AND revoked_at IS NULL`,
+    )
+      .bind(existing.id, ws.id, tokenHash, expiresAt)
+      .run();
+
+    const origin = resolveAllowedAppOrigin(c.env, c.req.url);
+    const inviteUrl = `${origin}/#/accept-invite?token=${encodeURIComponent(rawToken)}`;
+    const lang = resolveEmailLang({
+      lang: body.lang,
+      acceptLanguage: c.req.header("accept-language"),
+    });
+    const emailSent = await sendWorkspaceInviteEmail(c.env, {
+      to: existing.email,
+      workspaceName: ws.name,
+      inviterEmail: actor.email,
+      role: existing.role,
+      inviteUrl,
+      lang,
+    });
+
+    log.info("saas_invitation_resent", {
+      workspaceId: ws.id,
+      invitationId: existing.id,
+      emailSent,
+    });
+
+    return c.json({
+      id: existing.id,
+      email: existing.email,
+      displayName: existing.display_name,
+      role: existing.role,
+      status: "PENDING",
+      expiresAt,
+      emailSent,
+      inviteUrl,
+    });
   })
 
   .delete("/api/saas/workspace/invitations/:id", async (c) => {
@@ -837,6 +1032,21 @@ export const saasRoute = new Hono<AppEnv>()
     return c.json({ removed });
   })
 
+  .post("/api/saas/cloudflare/select-account", async (c) => {
+    const { actor, ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `byoc:selacc:${ws.id}`, 15, 300);
+    const body = await readJson(c, ByocSelectAccountInputSchema, AUTH_JSON_CAP);
+    const summary = await selectCustomerCloudflareAccount(c.env, ws.id, body.accountId, {
+      isDataPlaneOwner: isDataPlaneOwner(c.env, actor),
+    });
+    log.info("byoc_cloudflare_account_selected", {
+      workspaceId: ws.id,
+      cfAccountId: summary.cfAccountId,
+      zones: summary.zones.length,
+    });
+    return c.json(summary);
+  })
+
   .post("/api/saas/cloudflare/provision", async (c) => {
     const { actor, ws } = await requireAdminWorkspace(c);
     await enforceAuthRateLimit(c, `byoc:prov:${ws.id}`, 8, 300);
@@ -887,38 +1097,33 @@ export const saasRoute = new Hono<AppEnv>()
     await enforceAuthRateLimit(c, `byoc:express:${ws.id}`, 6, 300);
     const body = await readJson(c, ByocExpressSetupInputSchema, AUTH_JSON_CAP);
     const eff = await getEffectiveWorkspaceEntitlements(c.env, ws.id, actor);
-    if (!eff.isSelfHostedExempt && body.zoneId) {
-      const alreadyTracked = await c.env.DB.prepare(
-        `SELECT 1 FROM byoc_domains WHERE workspace_id = ?1 AND cf_zone_id = ?2
-         UNION ALL
-         SELECT 1 FROM byoc_connections WHERE workspace_id = ?1 AND zone_id = ?2
-         LIMIT 1`,
-      )
-        .bind(ws.id, body.zoneId)
-        .first();
-      if (!alreadyTracked) {
-        const currentDomains = await countWorkspaceByocDomains(c.env.DB, ws.id);
-        if (currentDomains >= eff.entitlements.domainsLimit) {
-          throw planLimitError(
-            `Domain limit reached (${currentDomains}/${eff.entitlements.domainsLimit}) for your ${eff.effectivePlan} plan.`,
-            {
-              feature: "domainsLimit",
-              currentPlan: eff.effectivePlan,
-              requiredPlan: requiredPlanFor((e) => e.domainsLimit > currentDomains),
-              limit: eff.entitlements.domainsLimit,
-              current: currentDomains,
-            },
-          );
+    if (!eff.isSelfHostedExempt) {
+      if (body.zoneId) {
+        await assertWorkspaceLimit(c.env, ws.id, actor, "domains", { targetZoneId: body.zoneId });
+      } else if (!body.apiToken) {
+        // When zoneId is omitted and a stored connection is used, enforce domain limit
+        // against the auto-selected candidate zone before spawning a deployment.
+        const connSummary = await getByocConnectionSummary(c.env.DB, ws.id);
+        const candidate =
+          connSummary.zones.find((z) => z.status === "active") ?? connSummary.zones[0] ?? null;
+        if (candidate?.id) {
+          await assertWorkspaceLimit(c.env, ws.id, actor, "domains", { targetZoneId: candidate.id });
         }
       }
     }
+    const lang = resolveEmailLang({
+      lang: body.lang,
+      acceptLanguage: c.req.header("accept-language"),
+    });
     const result = await expressSetupCustomerByoc(
       c.env,
       ws.id,
       {
         ...body,
+        lang,
         isDataPlaneOwner: isDataPlaneOwner(c.env, actor),
         actorEmailVerified: Boolean(actor.emailVerified || isDataPlaneOwner(c.env, actor)),
+        enforceDomainLimit: !eff.isSelfHostedExempt,
       },
     );
     log.info("byoc_express_setup_completed", {
@@ -1043,6 +1248,31 @@ export const saasRoute = new Hono<AppEnv>()
     return c.json(await deleteByocDomain(c.env.DB, ws.id, parsedId.data));
   })
 
+  .get("/api/saas/cloudflare/domains/:zoneId/deliverability", async (c) => {
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+    const parsedId = MailboxItemIdSchema.safeParse(c.req.param("zoneId"));
+    if (!parsedId.success) throw badRequest("Invalid zone or domain ID.");
+    return c.json(await auditByocDomainDeliverability(c.env, ws.id, parsedId.data));
+  })
+
+  .post("/api/saas/cloudflare/domains/:zoneId/heal", async (c) => {
+    const { ws } = await requireAdminWorkspace(c);
+    await enforceAuthRateLimit(c, `byoc:heal:${ws.id}`, 10, 300);
+    const parsedId = MailboxItemIdSchema.safeParse(c.req.param("zoneId"));
+    if (!parsedId.success) throw badRequest("Invalid zone or domain ID.");
+    const body = await readOptionalJson(c, ByocHealBodySchema, AUTH_JSON_CAP);
+    const result = await healByocDomain(c.env, ws.id, parsedId.data, {
+      allowTakeover: body.allowTakeover,
+    });
+    log.info("byoc_domain_healed", {
+      workspaceId: ws.id,
+      zoneId: result.zoneId,
+      repairedCount: result.repaired.length,
+      score: result.deliverability.score,
+    });
+    return c.json(result);
+  })
+
   .get("/api/saas/cloudflare/events", async (c) => {
     const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
     const limitRaw = Number(c.req.query("limit") || 30);
@@ -1057,8 +1287,8 @@ export const saasRoute = new Hono<AppEnv>()
     }
     await enforceAuthRateLimit(c, `byoc:probe:${ws.id}`, 6, 300);
     await assertDailyQuota(c.env, ws.id, actor, "test_emails", 1);
-    const body = await readOptionalJson(c, TestEmailBodySchema, 8 * 1024);
-    const out = await sendByocProbe(c.env, ws.id, body.to);
+    const body = await readOptionalJson(c, ByocProbeInputSchema, 8 * 1024);
+    const out = await sendByocProbe(c.env, ws.id, { to: body.to, mode: body.mode });
     if (out.sent) {
       await incrementDailyUsage(c.env.DB, ws.id, "test_emails", 1);
     }
@@ -1069,7 +1299,9 @@ export const saasRoute = new Hono<AppEnv>()
     const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
     const parsedId = ProbeIdSchema.safeParse(c.req.param("id"));
     if (!parsedId.success) throw badRequest("Invalid probe ID.");
-    return c.json(await checkByocProbe(c.env, ws.id, parsedId.data));
+    const cleanupRaw = (c.req.query("cleanup") ?? "").toLowerCase();
+    const cleanup = cleanupRaw === "1" || cleanupRaw === "true";
+    return c.json(await checkByocProbe(c.env, ws.id, parsedId.data, { cleanup }));
   })
 
   // --- Sovereign BYOC Live Mailbox API (queries customer's own Cloudflare D1 directly) ---
@@ -1321,17 +1553,22 @@ export const saasRoute = new Hono<AppEnv>()
 
   .get("/api/saas/mailbox/aliases", async (c) => {
     const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
-    return c.json(await listByocAliases(c.env, ws.id));
+    const data = await listByocAliases(c.env, ws.id);
+    await cacheWorkspaceByocAliasCount(c.env.DB, ws.id, data.items.length);
+    return c.json(data);
   })
 
   .post("/api/saas/mailbox/aliases", async (c) => {
     const { actor, ws } = await requireAdminWorkspace(c);
     const body = await readJson(c, ByocCreateAliasInputSchema, AUTH_JSON_CAP);
     const eff = await getEffectiveWorkspaceEntitlements(c.env, ws.id, actor);
+    let knownAliasCount: number | null = null;
+    let alreadyExists = false;
     if (!eff.isSelfHostedExempt) {
       const existing = await listByocAliases(c.env, ws.id);
+      knownAliasCount = existing.items.length;
       const targetDomain = (body.domain ?? existing.primaryDomain ?? "").toLowerCase();
-      const alreadyExists = existing.items.some(
+      alreadyExists = existing.items.some(
         (a) => a.address.toLowerCase() === `${body.localPart}@${targetDomain}`.toLowerCase(),
       );
       if (!alreadyExists && existing.items.length >= eff.entitlements.aliasesLimit) {
@@ -1348,6 +1585,13 @@ export const saasRoute = new Hono<AppEnv>()
       }
     }
     const alias = await createByocAlias(c.env, ws.id, body);
+    if (knownAliasCount !== null) {
+      await cacheWorkspaceByocAliasCount(
+        c.env.DB,
+        ws.id,
+        alreadyExists ? knownAliasCount : knownAliasCount + 1,
+      );
+    }
     return c.json(alias, 201);
   })
 
@@ -1365,6 +1609,10 @@ export const saasRoute = new Hono<AppEnv>()
     const parsedAddr = MailboxAliasAddressSchema.safeParse(c.req.param("address"));
     if (!parsedAddr.success) throw badRequest("Invalid alias address.");
     const out = await deleteByocAlias(c.env, ws.id, parsedAddr.data);
+    const refreshed = await listByocAliases(c.env, ws.id).catch(() => null);
+    if (refreshed) {
+      await cacheWorkspaceByocAliasCount(c.env.DB, ws.id, refreshed.items.length);
+    }
     return c.json(out);
   })
 

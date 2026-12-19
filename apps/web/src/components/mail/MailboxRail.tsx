@@ -1,95 +1,463 @@
-import { useEffect, useMemo } from "react";
-import type { MessageCounters } from "@mailvault/shared";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { SaasSessionView, WorkspaceListItem } from "@mailvault/shared";
 import { api } from "../../lib/api";
-import { useAsync } from "../../lib/useAsync";
-import { selectableMailboxes } from "../../lib/mailboxes";
-import { navigate } from "../../lib/router";
+import { MQ_MOBILE } from "../../lib/breakpoints";
+import { copyText } from "../../lib/clipboard";
 import { t } from "../../lib/i18n";
-import { NEW_MAIL_EVENT } from "../../lib/live";
-import { IconGlobe, IconInbox } from "../Icons";
+import {
+  buildMailboxScopeHref,
+  type MailMode,
+  type NormalizedAliasItem,
+  type NormalizedMailboxItem,
+} from "../../lib/mail-adapter";
+import { Link } from "../../lib/router";
+import { useMediaQuery } from "../../lib/useMediaQuery";
+import {
+  IconCheck,
+  IconChevronDown,
+  IconChevronRight,
+  IconCopy,
+  IconInbox,
+  IconPlus,
+  IconSliders,
+  IconSwitch,
+} from "../Icons";
+import { BottomSheet, DomainBadge, Monogram } from "../ui";
 
 /**
- * The mailboxes, in the rail, where switching between them is navigation.
- *
- * They used to sit in a dropdown inside the inbox toolbar, which meant the thing the owner
- * does most — "show me this domain's mail" — was filed under filtering beside the search box,
- * and could only carry a name because a `select` sizes itself to its longest option. As a
- * list they can carry the unread count too, which is the fact the dropdown was hiding.
- *
- * Only domains that can actually receive are offered: an empty list for a broken mailbox is a
- * mystery, while a missing entry with a reason on the Domains screen is not.
+ * Workspace switcher anchored at the top of the left rail.
+ * Supports switching across `session.workspaces` via `POST /api/saas/workspaces/:id/switch`
+ * plus direct shortcuts to Admin Console and Onboarding / Add domain.
  */
-export function MailboxRail({
-  current,
-  counters: externalCounters,
+export function WorkspaceSwitcher({
+  session,
+  collapsed,
+  isByoc,
+  onSwitchWorkspace,
+  onNavigate,
 }: {
-  current?: string;
-  counters?: MessageCounters | null;
+  session: SaasSessionView | null;
+  collapsed?: boolean;
+  isByoc?: boolean;
+  onSwitchWorkspace: (workspaceId: string) => Promise<void>;
+  onNavigate: (href: string) => void;
 }) {
-  const domains = useAsync(() => api.listDomains(), []);
-  const fetchedCounters = useAsync(
-    () => (externalCounters !== undefined ? Promise.resolve(externalCounters) : api.messageCounters()),
-    [externalCounters !== undefined],
-  );
-  const countersData = externalCounters !== undefined ? externalCounters : fetchedCounters.data;
+  const isMobile = useMediaQuery(MQ_MOBILE);
+  const [open, setOpen] = useState(false);
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [switchError, setSwitchError] = useState<string | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  const activeWs = session?.workspace ?? null;
+  const wsName = activeWs?.name || t("console.workspaceDefault");
+  const wsPlan = activeWs?.effectivePlan ?? activeWs?.plan ?? "FREE";
+  const workspaces: WorkspaceListItem[] = useMemo(() => {
+    if (session?.workspaces && session.workspaces.length > 0) return session.workspaces;
+    if (!activeWs) return [];
+    return [
+      {
+        id: activeWs.id,
+        slug: activeWs.slug,
+        name: activeWs.name,
+        plan: activeWs.plan,
+        effectivePlan: activeWs.effectivePlan ?? activeWs.plan,
+        role: activeWs.role,
+        mode: activeWs.mode,
+        domainsCount: session?.byoc?.domains?.length ?? 0,
+        active: true,
+      },
+    ];
+  }, [activeWs, session?.byoc?.domains?.length, session?.workspaces]);
 
   useEffect(() => {
-    if (externalCounters !== undefined) return;
-    const refresh = () => fetchedCounters.reload();
-    window.addEventListener(NEW_MAIL_EVENT, refresh);
-    window.addEventListener("mailvault:counters-changed", refresh);
-    return () => {
-      window.removeEventListener(NEW_MAIL_EVENT, refresh);
-      window.removeEventListener("mailvault:counters-changed", refresh);
+    if (!open || isMobile) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
     };
-  }, [externalCounters !== undefined, fetchedCounters.reload]);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDocDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [isMobile, open]);
 
-  const mailboxes = useMemo(
-    () =>
-      selectableMailboxes(
-        (domains.data?.items ?? []).map((d) => ({ domainId: d.id, name: d.name, mailStatus: d.mailStatus })),
-        current,
-      ),
-    [domains.data, current],
-  );
+  if (!session?.authenticated) return null;
 
-  if (mailboxes.length === 0) return null;
-  const totalUnread = countersData?.inbox.unread ?? 0;
+  async function pickWorkspace(ws: WorkspaceListItem) {
+    if (ws.active || ws.id === activeWs?.id) {
+      setOpen(false);
+      return;
+    }
+    setSwitchingId(ws.id);
+    setSwitchError(null);
+    try {
+      await onSwitchWorkspace(ws.id);
+      setOpen(false);
+    } catch (err) {
+      setSwitchError(err instanceof Error ? err.message : t("common.error"));
+    } finally {
+      setSwitchingId(null);
+    }
+  }
 
-  return (
-    <nav className="rail-mailboxes" aria-label={t("rail.mailboxes")}>
-      <span className="rail-heading">{t("rail.mailboxes")}</span>
-      <ul>
-        <li>
-          <button
-            type="button"
-            className={current ? "" : "active"}
-            aria-current={current ? undefined : "page"}
-            onClick={() => navigate("/inbox")}
-          >
-            <IconInbox size={14} />
-            <span className="mbx-name">{t("inbox.allMailboxes")}</span>
-            {totalUnread > 0 ? <span className="mbx-count">{totalUnread}</span> : null}
-          </button>
-        </li>
-        {mailboxes.map((m) => {
-          const unread = countersData?.mailboxes.find((b) => b.domainId === m.domainId)?.unread ?? 0;
+  const addDomainHref = isByoc ? "/onboarding?step=2&addDomain=1" : "/console/domains";
+
+  const panelBody = (
+    <div className="ws-pop-body">
+      <div className="ws-pop-heading">{t("switcher.workspaces")}</div>
+      {switchError ? <div className="ws-pop-err">{switchError}</div> : null}
+      <div className="ws-pop-list" role="menu" aria-label={t("workspace.switchLabel")}>
+        {workspaces.map((ws) => {
+          const isCurrent = ws.active || ws.id === activeWs?.id;
+          const busy = switchingId === ws.id;
           return (
-            <li key={m.domainId}>
-              <button
-                type="button"
-                className={current === m.domainId ? "active" : ""}
-                aria-current={current === m.domainId ? "page" : undefined}
-                onClick={() => navigate(`/inbox?domain=${m.domainId}`)}
-              >
-                <IconGlobe size={14} />
-                <span className="mbx-name">{m.name}</span>
-                {unread > 0 ? <span className="mbx-count">{unread}</span> : null}
-              </button>
-            </li>
+            <button
+              key={ws.id}
+              type="button"
+              role="menuitem"
+              className={`ws-pop-item${isCurrent ? " is-active" : ""}`}
+              disabled={switchingId !== null}
+              onClick={() => void pickWorkspace(ws)}
+            >
+              <Monogram name={ws.name} />
+              <span className="ws-pop-item-meta">
+                <span className="ws-pop-item-name">{ws.name}</span>
+                <span className="ws-pop-item-sub">
+                  {busy
+                    ? t("workspace.switching")
+                    : `${ws.effectivePlan || ws.plan} · ${t(
+                        ws.domainsCount === 1 ? "console.domainsCount" : "console.domainsCountPlural",
+                        { n: ws.domainsCount },
+                      )}`}
+                </span>
+              </span>
+              {isCurrent ? <IconCheck size={14} className="ws-pop-check" /> : null}
+            </button>
           );
         })}
-      </ul>
-    </nav>
+      </div>
+      <div className="ws-pop-footer">
+        <button
+          type="button"
+          className="ws-pop-action"
+          onClick={() => {
+            setOpen(false);
+            onNavigate("/console");
+          }}
+        >
+          <IconSliders size={14} />
+          <span>{t("console.title")}</span>
+        </button>
+        <button
+          type="button"
+          className="ws-pop-action"
+          onClick={() => {
+            setOpen(false);
+            onNavigate(addDomainHref);
+          }}
+        >
+          <IconPlus size={14} />
+          <span>{t("switcher.addDomain")}</span>
+        </button>
+      </div>
+    </div>
   );
+
+  return (
+    <div className="ws-switcher" ref={wrapRef}>
+      <button
+        type="button"
+        className={`ws-trigger${open ? " is-open" : ""}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t("workspace.switchLabel")}
+        title={`${wsName} (${wsPlan})`}
+        onClick={() => {
+          setSwitchError(null);
+          setOpen((v) => !v);
+        }}
+      >
+        <Monogram name={wsName} />
+        {!collapsed ? (
+          <>
+            <span className="ws-trigger-meta">
+              <span className="ws-trigger-name">{wsName}</span>
+              <span className="ws-trigger-plan">{wsPlan}</span>
+            </span>
+            <IconSwitch size={13} className="ws-trigger-caret" />
+          </>
+        ) : null}
+      </button>
+
+      {open && !isMobile ? <div className="ws-pop">{panelBody}</div> : null}
+
+      <BottomSheet
+        open={open && isMobile}
+        title={t("workspace.switchLabel")}
+        subtitle={wsName}
+        onClose={() => setOpen(false)}
+      >
+        {panelBody}
+      </BottomSheet>
+    </div>
+  );
+}
+
+/**
+ * First-class color-coded Mailbox + Expandable Alias Switcher rendered inside `.gmail-rail`
+ * for BOTH Owner and BYOC modes.
+ *
+ * Scales smoothly from 1 to 250+ domains (auto-enables quick filter when > 5 domains) and
+ * collapses gracefully into clickable colored `DomainBadge` monograms in the 68px mini-rail.
+ */
+export function MailboxRail({
+  mode,
+  mailboxes,
+  totalUnread,
+  currentDomainKey,
+  currentAliasKey,
+  currentSearch,
+  collapsed,
+  addDomainHref,
+  onNavigate,
+  onCopied,
+}: {
+  mode: MailMode;
+  mailboxes: NormalizedMailboxItem[];
+  totalUnread: number;
+  currentDomainKey?: string;
+  currentAliasKey?: string;
+  currentSearch: string;
+  collapsed?: boolean;
+  addDomainHref: string;
+  onNavigate: (href: string) => void;
+  onCopied?: (address: string) => void;
+}) {
+  const [filter, setFilter] = useState("");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [copiedAddr, setCopiedAddr] = useState<string | null>(null);
+
+  const normalizedDomain = currentDomainKey?.toLowerCase() ?? "";
+  const normalizedAlias = currentAliasKey?.toLowerCase() ?? "";
+
+  // Auto-expand the domain that owns the currently filtered alias so context is always visible.
+  useEffect(() => {
+    if (!normalizedAlias) return;
+    const owner = mailboxes.find((m) =>
+      m.aliases.some((a) => a.key.toLowerCase() === normalizedAlias),
+    );
+    if (owner) {
+      setExpanded((prev) => (prev[owner.key] ? prev : { ...prev, [owner.key]: true }));
+    }
+  }, [mailboxes, normalizedAlias]);
+
+  const filtered = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (!q) return mailboxes;
+    return mailboxes.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        (m.displayLabel ?? "").toLowerCase().includes(q) ||
+        m.aliases.some(
+          (a) =>
+            a.address.toLowerCase().includes(q) || (a.label ?? "").toLowerCase().includes(q),
+        ),
+    );
+  }, [filter, mailboxes]);
+
+  function selectAll() {
+    onNavigate(
+      buildMailboxScopeHref({
+        mode,
+        currentSearch,
+        domain: null,
+        alias: null,
+      }),
+    );
+  }
+
+  function selectDomain(m: NormalizedMailboxItem) {
+    onNavigate(
+      buildMailboxScopeHref({
+        mode,
+        currentSearch,
+        domain: m.key,
+        alias: null,
+      }),
+    );
+  }
+
+  function selectAlias(m: NormalizedMailboxItem, a: NormalizedAliasItem) {
+    onNavigate(
+      buildMailboxScopeHref({
+        mode,
+        currentSearch,
+        domain: m.key,
+        alias: a.key,
+      }),
+    );
+  }
+
+  function copyAlias(address: string) {
+    void copyText(address).then((ok) => {
+      if (!ok) return;
+      setCopiedAddr(address);
+      onCopied?.(address);
+      window.setTimeout(() => {
+        setCopiedAddr((cur) => (cur === address ? null : cur));
+      }, 1500);
+    });
+  }
+
+  function toggleDomainExpand(key: string) {
+    setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  const allActive = !normalizedDomain && !normalizedAlias;
+
+  return (
+    <div className="rail-mailboxes" aria-label={t("rail.mailboxes")}>
+      <div className="rail-section-label">{t("rail.mailboxes")}</div>
+
+      {mailboxes.length > 5 && !collapsed ? (
+        <div className="mbx-filter-wrap">
+          <input
+            type="search"
+            className="mbx-filter-input"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder={t("switcher.searchPlaceholder")}
+            aria-label={t("switcher.searchPlaceholder")}
+          />
+        </div>
+      ) : null}
+
+      <button
+        type="button"
+        className={`mbx-btn mbx-all-btn${allActive ? " active" : ""}`}
+        aria-current={allActive ? "page" : undefined}
+        title={t("inbox.allMailboxes")}
+        onClick={selectAll}
+      >
+        <span className="mbx-all-badge" aria-hidden="true">
+          <IconInbox size={14} />
+        </span>
+        <span className="mbx-name">{t("inbox.allMailboxes")}</span>
+        {totalUnread > 0 ? <span className="mbx-count">{totalUnread}</span> : null}
+      </button>
+
+      {filtered.map((m) => {
+        const isDomainSelected =
+          normalizedDomain === m.key.toLowerCase() || normalizedDomain === m.name.toLowerCase();
+        const isDomainActive = isDomainSelected && !normalizedAlias;
+        const isExpanded = Boolean(expanded[m.key]);
+        const primaryTitle = m.displayLabel && m.displayLabel !== m.name ? m.displayLabel : m.name;
+        const hasAliasList = m.aliases.length > 0;
+
+        return (
+          <div key={m.key} className="mbx-group">
+            <div className={`mbx-row${isDomainActive ? " is-active" : ""}`}>
+              <button
+                type="button"
+                className={`mbx-btn${isDomainActive ? " active" : ""}`}
+                aria-current={isDomainActive ? "page" : undefined}
+                title={
+                  m.displayLabel && m.displayLabel !== m.name
+                    ? `${m.displayLabel} (${m.name})`
+                    : m.name
+                }
+                onClick={() => selectDomain(m)}
+              >
+                <DomainBadge name={m.name} accentColor={m.accentColor} size="sm" />
+                <span className="mbx-label-wrap">
+                  <span className="mbx-name">{primaryTitle}</span>
+                  {m.displayLabel && m.displayLabel !== m.name ? (
+                    <span className="mbx-subname">{m.name}</span>
+                  ) : null}
+                </span>
+                {m.canSend ? (
+                  <span
+                    className="mbx-send-dot"
+                    title={t("rail.sendingReady")}
+                    aria-hidden="true"
+                  />
+                ) : null}
+                {m.unread > 0 ? <span className="mbx-count">{m.unread}</span> : null}
+              </button>
+
+              {hasAliasList && !collapsed ? (
+                <button
+                  type="button"
+                  className="mbx-expand-btn"
+                  aria-expanded={isExpanded}
+                  aria-label={t("rail.toggleAliases")}
+                  onClick={() => toggleDomainExpand(m.key)}
+                >
+                  {isExpanded ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
+                </button>
+              ) : null}
+            </div>
+
+            {hasAliasList && isExpanded && !collapsed ? (
+              <div className="mbx-alias-list">
+                {m.aliases.map((a) => {
+                  const isAliasActive =
+                    normalizedAlias === a.key.toLowerCase() ||
+                    normalizedAlias === a.address.toLowerCase();
+                  const isCopied = copiedAddr === a.address;
+                  return (
+                    <div key={a.key} className={`mbx-alias-row${isAliasActive ? " is-active" : ""}`}>
+                      <button
+                        type="button"
+                        className={`mbx-alias-btn${isAliasActive ? " active" : ""}`}
+                        aria-current={isAliasActive ? "page" : undefined}
+                        title={a.address}
+                        onClick={() => selectAlias(m, a)}
+                      >
+                        <span className="mbx-alias-local">
+                          {a.localPart}
+                          <span className="mbx-alias-at">@</span>
+                        </span>
+                        {a.label ? <span className="mbx-alias-tag">{a.label}</span> : null}
+                        {a.unread > 0 ? <span className="mbx-count">{a.unread}</span> : null}
+                      </button>
+                      <button
+                        type="button"
+                        className={`mbx-alias-copy${isCopied ? " is-copied" : ""}`}
+                        aria-label={isCopied ? t("common.copied") : t("common.copy")}
+                        title={a.address}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          copyAlias(a.address);
+                        }}
+                      >
+                        {isCopied ? <IconCheck size={12} /> : <IconCopy size={12} />}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+
+      {filtered.length === 0 && filter.trim() ? (
+        <div className="mbx-empty-note">{t("switcher.noMatches")}</div>
+      ) : null}
+
+      <Link className="mbx-add-link" to={addDomainHref} title={t("switcher.addDomain")}>
+        <IconPlus size={14} />
+        <span className="mbx-add-label">{t("switcher.addDomain")}</span>
+      </Link>
+    </div>
+  );
+}
+
+export async function switchWorkspaceSession(workspaceId: string): Promise<SaasSessionView> {
+  return api.switchWorkspace(workspaceId);
 }

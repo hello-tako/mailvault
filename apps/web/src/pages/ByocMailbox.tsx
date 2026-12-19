@@ -1,40 +1,95 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
+  AiGenerationOutcome,
+  ByocAliasCount,
+  ByocAssignment,
   ByocBulkMessagesInput,
+  ByocInternalNote,
   ByocMailboxAlias,
+  ByocMailboxAttachment,
   ByocMailboxCounts,
+  ByocMailboxDomainStat,
   ByocMailboxMessage,
   ByocPatchMessageInput,
+  MessageAiDecision,
   SaasSessionView,
+  SmartReplyOption,
 } from "@mailvault/shared";
 import { api, ApiClientError } from "../lib/api";
-import { MQ_BELOW_DESKTOP } from "../lib/breakpoints";
+import { MQ_BELOW_DESKTOP, MQ_MOBILE } from "../lib/breakpoints";
 import { copyText } from "../lib/clipboard";
+import { useComposeDock } from "../lib/composeDock";
+import { domainHueClass } from "../lib/domainIdentity";
+import { parseEntitlementError } from "../lib/entitlementError";
 import { formatBytes, fullTime } from "../lib/format";
 import { lang, t, useLang } from "../lib/i18n";
-import { Link } from "../lib/router";
+import {
+  buildFolderHref,
+  extractDomainFromAddress,
+  notifyByocRailRefresh,
+  type NormalizedMailboxItem,
+} from "../lib/mail-adapter";
+import { Link, navigate, useRoute } from "../lib/router";
+import { theme } from "../lib/theme";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import {
   IconAlias,
   IconArchive,
   IconArrowLeft,
+  IconCheck,
   IconCheckCircle,
   IconCloud,
   IconCompose,
+  IconFilter,
   IconInbox,
+  IconMailCheck,
+  IconMoon,
+  IconMoreHorizontal,
+  IconPaperclip,
   IconRefresh,
+  IconReply,
   IconSearch,
   IconSent,
   IconShieldAlert,
+  IconShieldCheck,
   IconSparkles,
   IconStar,
+  IconSun,
   IconTrash,
+  IconUsers,
 } from "../components/Icons";
 import { MessageHtml } from "../components/MessageHtml";
-import { ConfirmDialog, CopyButton, ErrorBanner, Modal, SkeletonList } from "../components/ui";
+import { MailboxSwitcherBar } from "../components/mail/MailboxSwitcherBar";
+import {
+  AiButton,
+  BottomSheet,
+  ConfirmDialog,
+  CopyButton,
+  EntitlementErrorBanner,
+  ErrorBanner,
+  Loading,
+  Menu,
+  Modal,
+  SkeletonList,
+  type MenuItem,
+} from "../components/ui";
 
 export type ByocFolder = "inbox" | "unread" | "starred" | "sent" | "archived" | "spam" | "trash";
 export type { ByocMailboxCounts } from "@mailvault/shared";
+
+export interface ByocSyncPayload {
+  counts?: ByocMailboxCounts;
+  mailboxes?: ByocMailboxDomainStat[];
+  aliasCounts?: ByocAliasCount[];
+  aliases?: ByocMailboxAlias[];
+  meta?: {
+    primaryAlias?: string | null;
+    primaryDomain?: string | null;
+    nodeUrl?: string | null;
+    canSend?: boolean;
+    domains?: string[];
+  };
+}
 
 interface ByocListMeta {
   primaryDomain: string | null;
@@ -51,20 +106,6 @@ interface ToastState {
   text: string;
 }
 
-interface ComposeState {
-  open: boolean;
-  mode: "new" | "reply" | "replyAll" | "forward";
-  from: string;
-  to: string;
-  cc: string;
-  bcc: string;
-  showCcBcc: boolean;
-  subject: string;
-  body: string;
-  inReplyTo: string | null;
-  references: string[];
-}
-
 type ConfirmState =
   | { kind: "deleteMessage"; id: string; subject: string }
   | { kind: "bulkDelete"; count: number }
@@ -77,6 +118,11 @@ const POLL_INTERVAL_MS = 15_000;
 const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const LOCAL_PART_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const REMOTE_IMAGE_RE = /<img\b|\bsrc\s*=|\burl\s*\(/i;
+const RASTER_RE = /^image\/(png|jpeg|gif|webp|avif)$/i;
+const TEXT_RE = /^(text\/|application\/json|application\/xml|message\/rfc822)/i;
+const TEXT_EXT_RE = /\.(txt|md|csv|json|xml|log|eml|ics|vcf)$/i;
+const MAX_PREVIEW_BYTES = 10 * 1024 * 1024;
+const MQ_NARROW_BYOC = "(max-width: 899px)";
 
 const ALL_FOLDERS: readonly ByocFolder[] = [
   "inbox",
@@ -106,20 +152,6 @@ const EMPTY_META: ByocListMeta = {
   nodeUrl: null,
   domains: [],
   canSend: false,
-};
-
-const INITIAL_COMPOSE: ComposeState = {
-  open: false,
-  mode: "new",
-  from: "",
-  to: "",
-  cc: "",
-  bcc: "",
-  showCcBcc: false,
-  subject: "",
-  body: "",
-  inReplyTo: null,
-  references: [],
 };
 
 function bi(viText: string, enText: string): string {
@@ -153,6 +185,11 @@ function toHttpsUrl(raw: string): string {
 function isSpoofedOrFail(verdict: string | null | undefined): boolean {
   const v = (verdict ?? "").toUpperCase();
   return v === "SPOOFED" || v === "FAIL";
+}
+
+function isAuthenticatedVerdict(verdict: string | null | undefined): boolean {
+  const v = (verdict ?? "").toUpperCase();
+  return v === "PASS" || v === "TRUSTED";
 }
 
 function hasRemoteImageMarkup(html: string): boolean {
@@ -244,25 +281,6 @@ function applyCountDelta(
   return next;
 }
 
-function folderLabel(folder: ByocFolder): string {
-  switch (folder) {
-    case "inbox":
-      return t("byocmail.navInbox");
-    case "unread":
-      return t("byocmail.navUnread");
-    case "starred":
-      return t("byocmail.navStarred");
-    case "sent":
-      return t("inbox.sentTab");
-    case "archived":
-      return t("byocmail.navArchived");
-    case "spam":
-      return t("inbox.spamTab");
-    case "trash":
-      return t("byocmail.navTrash");
-  }
-}
-
 function emptyFolderCopy(folder: ByocFolder, primaryAddr: string): { title: string; desc: string } {
   switch (folder) {
     case "inbox":
@@ -315,61 +333,183 @@ function emptyFolderCopy(folder: ByocFolder, primaryAddr: string): { title: stri
   }
 }
 
+function ByocAttachmentPreviewModal({
+  messageId,
+  attachment,
+  onClose,
+}: {
+  messageId: string;
+  attachment: ByocMailboxAttachment;
+  onClose: () => void;
+}) {
+  const mime = (attachment.contentType || "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const withinLimit = attachment.size <= MAX_PREVIEW_BYTES;
+  const isImage = withinLimit && RASTER_RE.test(mime);
+  const isPdf = withinLimit && (mime === "application/pdf" || /\.pdf$/i.test(attachment.filename));
+  const isText = withinLimit && (TEXT_RE.test(mime) || TEXT_EXT_RE.test(attachment.filename));
+
+  const [loading, setLoading] = useState(isPdf || isText);
+  const [textContent, setTextContent] = useState<string | null>(null);
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isPdf && !isText) return;
+    let active = true;
+    let createdBlobUrl: string | null = null;
+    setLoading(true);
+    setError(null);
+    const href = api.byocAttachmentInlineHref(messageId, attachment.id);
+
+    void fetch(href)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (isPdf) {
+          const buf = await res.arrayBuffer();
+          if (!active) return;
+          const header = new TextDecoder("ascii").decode(
+            new Uint8Array(buf, 0, Math.min(5, buf.byteLength)),
+          );
+          if (header !== "%PDF-") {
+            throw new Error(t("msg.previewUnsupported"));
+          }
+          createdBlobUrl = URL.createObjectURL(new Blob([buf], { type: "application/pdf" }));
+          setPdfUrl(createdBlobUrl);
+        } else {
+          const txt = await res.text();
+          if (active) setTextContent(txt.slice(0, 120_000));
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : t("common.error"));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
+    };
+  }, [messageId, attachment.id, isPdf, isText]);
+
+  const inlineUrl = api.byocAttachmentInlineHref(messageId, attachment.id);
+  const downloadUrl = api.byocAttachmentHref(messageId, attachment.id);
+
+  return (
+    <Modal title={t("msg.previewTitle", { name: attachment.filename })} onClose={onClose}>
+      <div className="stack" style={{ gap: 12 }}>
+        {loading ? <Loading /> : null}
+        {error ? <ErrorBanner message={error} /> : null}
+
+        {isImage ? (
+          <div style={{ textAlign: "center", overflow: "auto", maxHeight: "70dvh" }}>
+            <img
+              src={inlineUrl}
+              alt={attachment.filename}
+              style={{ maxWidth: "100%", height: "auto", borderRadius: 8 }}
+            />
+          </div>
+        ) : isPdf && pdfUrl ? (
+          <object
+            className="preview-frame"
+            data={pdfUrl}
+            type="application/pdf"
+            aria-label={attachment.filename}
+          >
+            <p className="muted">{t("msg.previewUnsupported")}</p>
+          </object>
+        ) : isText && textContent !== null ? (
+          <pre
+            className="text-plain"
+            style={{ maxHeight: "65dvh", overflow: "auto", margin: 0, whiteSpace: "pre-wrap" }}
+          >
+            {textContent}
+          </pre>
+        ) : !loading && !error ? (
+          <p className="muted">{t("msg.previewUnsupported")}</p>
+        ) : null}
+
+        <div className="row-end">
+          <a className="btn small primary" href={downloadUrl} download={attachment.filename}>
+            {t("msg.download")}
+          </a>
+          <button type="button" className="small" onClick={onClose}>
+            {t("common.close")}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 export function ByocMailbox({
   session,
   folder,
+  domainFilter,
+  aliasFilter,
   searchQuery,
-  onCountsChange,
-  onAliasesChange,
-  onMetaChange,
-  triggerAddAliasSignal = 0,
-  triggerComposeSignal = 0,
-  triggerTestEmailSignal = 0,
+  mailboxes = [],
+  onSyncState,
+  onSwitchWorkspace,
 }: {
   session: SaasSessionView | null;
   folder: ByocFolder;
+  domainFilter?: string;
+  aliasFilter?: string;
   searchQuery: string;
-  onCountsChange?: (counts: ByocMailboxCounts) => void;
-  onAliasesChange?: (aliases: ByocMailboxAlias[]) => void;
-  onMetaChange?: (meta: {
-    primaryAlias: string | null;
-    primaryDomain: string | null;
-    nodeUrl: string | null;
-  }) => void;
-  triggerAddAliasSignal?: number;
-  triggerComposeSignal?: number;
-  triggerTestEmailSignal?: number;
+  mailboxes?: NormalizedMailboxItem[];
+  onSyncState?: (payload: ByocSyncPayload) => void;
+  onSwitchWorkspace?: (workspaceId: string) => Promise<void>;
 }) {
   useLang();
+  const { query } = useRoute();
+  const { openCompose } = useComposeDock();
+  const isMobile = useMediaQuery(MQ_MOBILE);
   const belowDesktop = useMediaQuery(MQ_BELOW_DESKTOP);
+  const isNarrowSplit = useMediaQuery(MQ_NARROW_BYOC);
+
   const byoc = session?.byoc ?? null;
   const d1Ready = Boolean(byoc?.d1DatabaseId);
   const hasManagedToken = Boolean(byoc?.hasStoredToken);
   const isManagedMode = byoc?.storageMode === "MANAGED";
+  const openParam = query.get("open") ?? null;
+  const searchString = query.toString();
 
   const [items, setItems] = useState<ByocMailboxMessage[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [counts, setCounts] = useState<ByocMailboxCounts>(EMPTY_COUNTS);
   const [meta, setMeta] = useState<ByocListMeta>(EMPTY_META);
-  const [metaLoaded, setMetaLoaded] = useState(false);
   const [aliases, setAliases] = useState<ByocMailboxAlias[]>([]);
   const [aliasDomains, setAliasDomains] = useState<string[]>([]);
+  const [threaded, setThreaded] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [entitlementErr, setEntitlementErr] = useState<unknown>(null);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [markingAllRead, setMarkingAllRead] = useState(false);
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(openParam);
   const [detail, setDetail] = useState<ByocMailboxMessage | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [allowRemoteImages, setAllowRemoteImages] = useState(false);
   const [lastRemoteImages, setLastRemoteImages] = useState(false);
   const [revealSpoofed, setRevealSpoofed] = useState(false);
+  const [showPlainText, setShowPlainText] = useState(false);
+  const [darkCanvas, setDarkCanvas] = useState(() => theme() === "graphite");
+  const [authExpanded, setAuthExpanded] = useState(false);
+  const [previewAttachment, setPreviewAttachment] = useState<ByocMailboxAttachment | null>(null);
 
+  // Mobile sheets
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+
+  // Dual-Brain AI
   const [aiBusy, setAiBusy] = useState(false);
   const [aiSummary, setAiSummary] = useState<{
     summary: string;
@@ -377,24 +517,41 @@ export function ByocMailbox({
     actionItems: string[];
     provider: string;
   } | null>(null);
+  const [smartReplyBusy, setSmartReplyBusy] = useState(false);
+  const [smartReplies, setSmartReplies] = useState<
+    AiGenerationOutcome<{ replies: SmartReplyOption[] }> | null
+  >(null);
+  const [analyzeBusy, setAnalyzeBusy] = useState(false);
+  const [aiDecision, setAiDecision] = useState<MessageAiDecision | null>(null);
+
+  // Shared Inbox Team & Notes
+  const [teamOpen, setTeamOpen] = useState(false);
+  const [teamLoading, setTeamLoading] = useState(false);
+  const [teamBusy, setTeamBusy] = useState(false);
+  const [assignment, setAssignment] = useState<ByocAssignment | null>(null);
+  const [assigneeInput, setAssigneeInput] = useState("");
+  const [ticketStatus, setTicketStatus] = useState<ByocAssignment["status"]>("OPEN");
+  const [notes, setNotes] = useState<ByocInternalNote[]>([]);
+  const [noteDraft, setNoteDraft] = useState("");
 
   const [toast, setToast] = useState<ToastState | null>(null);
   const [sendingTest, setSendingTest] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const [compose, setCompose] = useState<ComposeState>(INITIAL_COMPOSE);
-  const [composeBusy, setComposeBusy] = useState(false);
-  const [composeErr, setComposeErr] = useState<string | null>(null);
-
+  // Alias manager modal
   const [aliasModalOpen, setAliasModalOpen] = useState(false);
   const [newAliasLocal, setNewAliasLocal] = useState("");
   const [newAliasDomain, setNewAliasDomain] = useState("");
   const [newAliasLabel, setNewAliasLabel] = useState("");
+  const [newAliasFromName, setNewAliasFromName] = useState("");
+  const [newAliasSignature, setNewAliasSignature] = useState("");
   const [aliasBusy, setAliasBusy] = useState(false);
-  const [aliasErr, setAliasErr] = useState<string | null>(null);
+  const [aliasErr, setAliasErr] = useState<unknown>(null);
   const [aliasRowBusy, setAliasRowBusy] = useState<string | null>(null);
   const [editingAlias, setEditingAlias] = useState<string | null>(null);
   const [editingAliasLabel, setEditingAliasLabel] = useState("");
+  const [editingAliasFromName, setEditingAliasFromName] = useState("");
+  const [editingAliasSignature, setEditingAliasSignature] = useState("");
 
   const [confirmState, setConfirmState] = useState<ConfirmState>(null);
 
@@ -405,13 +562,12 @@ export function ByocMailbox({
   const itemsRef = useRef<ByocMailboxMessage[]>([]);
   const detailRef = useRef<ByocMailboxMessage | null>(null);
   const confirmOpenRef = useRef(false);
+  const touchSwipeRef = useRef<{ id: string; x: number; y: number } | null>(null);
 
   const timersRef = useRef<Set<number>>(new Set());
   const copyTimerRef = useRef<number | null>(null);
-
-  const lastAddAliasSignalRef = useRef(0);
-  const lastComposeSignalRef = useRef(0);
-  const lastTestSignalRef = useRef(0);
+  const onSyncStateRef = useRef(onSyncState);
+  onSyncStateRef.current = onSyncState;
 
   const scheduleTimer = useCallback((fn: () => void, ms: number) => {
     const id = window.setTimeout(() => {
@@ -442,22 +598,38 @@ export function ByocMailbox({
     confirmOpenRef.current = confirmState !== null;
   }, [confirmState]);
 
-  const updateCounts = useCallback(
-    (next: ByocMailboxCounts) => {
-      countsRef.current = next;
-      setCounts(next);
-      onCountsChange?.(next);
+  const setOpenQuery = useCallback(
+    (id: string | null) => {
+      const sp = new URLSearchParams(searchString);
+      if (id) sp.set("open", id);
+      else sp.delete("open");
+      const next = sp.toString();
+      navigate(next ? `/inbox?${next}` : "/inbox", true);
     },
-    [onCountsChange],
+    [searchString],
   );
 
-  const updateAliases = useCallback(
-    (next: ByocMailboxAlias[]) => {
-      setAliases(next);
-      onAliasesChange?.(next);
-    },
-    [onAliasesChange],
-  );
+  const updateCounts = useCallback((next: ByocMailboxCounts) => {
+    countsRef.current = next;
+    setCounts(next);
+    onSyncStateRef.current?.({ counts: next });
+  }, []);
+
+  const updateAliases = useCallback((next: ByocMailboxAlias[]) => {
+    setAliases(next);
+    onSyncStateRef.current?.({ aliases: next });
+  }, []);
+
+  const reportError = useCallback((err: unknown, fallback?: string) => {
+    if (parseEntitlementError(err)) {
+      setEntitlementErr(err);
+      return;
+    }
+    setToast({
+      tone: "error",
+      text: err instanceof ApiClientError ? err.message : fallback ?? t("common.error"),
+    });
+  }, []);
 
   const availableDomains = useMemo(() => {
     const set = new Set<string>();
@@ -465,12 +637,14 @@ export function ByocMailbox({
       const clean = d?.trim().toLowerCase();
       if (clean) set.add(clean);
     };
+    if (domainFilter) add(domainFilter);
     add(meta.primaryDomain);
     add(byoc?.primaryDomain);
     for (const d of meta.domains) add(d);
     for (const d of aliasDomains) add(d);
+    for (const m of mailboxes) add(m.name);
     return Array.from(set);
-  }, [meta.primaryDomain, meta.domains, aliasDomains, byoc?.primaryDomain]);
+  }, [domainFilter, meta.primaryDomain, meta.domains, aliasDomains, byoc?.primaryDomain, mailboxes]);
 
   const fromOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -513,6 +687,9 @@ export function ByocMailbox({
           api.byocListMessages({
             folder,
             q: searchQuery.trim() || undefined,
+            domain: domainFilter,
+            alias: aliasFilter,
+            threaded,
             limit: PAGE_LIMIT,
           }),
           api.byocListAliases().catch(() => null),
@@ -543,18 +720,26 @@ export function ByocMailbox({
           return changed ? next : prev;
         });
 
-        updateCounts(msgRes.counts);
+        countsRef.current = msgRes.counts;
+        setCounts(msgRes.counts);
         setMeta(msgRes.meta);
-        setMetaLoaded(true);
-        onMetaChange?.({
-          primaryAlias: msgRes.meta.primaryAlias,
-          primaryDomain: msgRes.meta.primaryDomain,
-          nodeUrl: msgRes.meta.nodeUrl,
-        });
         if (aliasRes) {
-          updateAliases(aliasRes.items);
+          setAliases(aliasRes.items);
           setAliasDomains(aliasRes.domains);
         }
+        onSyncStateRef.current?.({
+          counts: msgRes.counts,
+          mailboxes: msgRes.mailboxes,
+          aliasCounts: msgRes.aliasCounts,
+          ...(aliasRes ? { aliases: aliasRes.items } : {}),
+          meta: {
+            primaryAlias: msgRes.meta.primaryAlias,
+            primaryDomain: msgRes.meta.primaryDomain,
+            nodeUrl: msgRes.meta.nodeUrl,
+            canSend: msgRes.meta.canSend,
+            domains: msgRes.meta.domains,
+          },
+        });
       } catch (err) {
         if (seq !== listSeqRef.current) return;
         if (!silent) {
@@ -566,24 +751,31 @@ export function ByocMailbox({
         }
       }
     },
-    [d1Ready, hasManagedToken, folder, searchQuery, updateCounts, updateAliases, onMetaChange],
+    [d1Ready, hasManagedToken, folder, searchQuery, domainFilter, aliasFilter, threaded],
   );
 
-  // Reset per-folder selection and reader state when folder or search changes
+  // Reset per-folder selection and reader state when scope changes (unless URL specifies open)
   useEffect(() => {
-    detailSeqRef.current += 1;
-    detailRef.current = null;
-    setSelectedId(null);
-    setDetail(null);
-    setDetailError(null);
-    setDetailLoading(false);
-    setAiSummary(null);
-    setRevealSpoofed(false);
-    setAllowRemoteImages(false);
     setSelectedIds(new Set());
     setNextCursor(null);
     hasLoadedMoreRef.current = false;
-  }, [folder, searchQuery]);
+    if (!openParam) {
+      detailSeqRef.current += 1;
+      detailRef.current = null;
+      setSelectedId(null);
+      setDetail(null);
+      setDetailError(null);
+      setDetailLoading(false);
+      setAiSummary(null);
+      setSmartReplies(null);
+      setAiDecision(null);
+      setTeamOpen(false);
+      setRevealSpoofed(false);
+      setAllowRemoteImages(false);
+      setAuthExpanded(false);
+      setShowPlainText(false);
+    }
+  }, [folder, searchQuery, domainFilter, aliasFilter, openParam]);
 
   useEffect(() => {
     void loadList();
@@ -629,6 +821,9 @@ export function ByocMailbox({
       const res = await api.byocListMessages({
         folder,
         q: searchQuery.trim() || undefined,
+        domain: domainFilter,
+        alias: aliasFilter,
+        threaded,
         limit: PAGE_LIMIT,
         cursor: nextCursor,
       });
@@ -639,14 +834,24 @@ export function ByocMailbox({
       updateCounts(res.counts);
     } catch (err) {
       if (seq !== listSeqRef.current) return;
-      setToast({
-        tone: "error",
-        text: err instanceof ApiClientError ? err.message : t("common.error"),
-      });
+      reportError(err);
     } finally {
       if (seq === listSeqRef.current) setLoadingMore(false);
     }
-  }, [nextCursor, loadingMore, loading, d1Ready, hasManagedToken, folder, searchQuery, updateCounts]);
+  }, [
+    nextCursor,
+    loadingMore,
+    loading,
+    d1Ready,
+    hasManagedToken,
+    folder,
+    searchQuery,
+    domainFilter,
+    aliasFilter,
+    threaded,
+    updateCounts,
+    reportError,
+  ]);
 
   const copyValue = useCallback(
     async (key: string, val: string) => {
@@ -675,27 +880,60 @@ export function ByocMailbox({
     setAliasErr(null);
     setEditingAlias(null);
     setEditingAliasLabel("");
-    setNewAliasDomain(availableDomains[0] ?? "");
+    setEditingAliasFromName("");
+    setEditingAliasSignature("");
+    setNewAliasDomain(domainFilter?.toLowerCase() || availableDomains[0] || "");
     setAliasModalOpen(true);
-  }, [availableDomains]);
+  }, [availableDomains, domainFilter]);
 
-  const openCompose = useCallback(
-    (opts: { mode: ComposeState["mode"]; message?: ByocMailboxMessage }) => {
-      const defaultFrom = fromOptions[0] ?? "";
-      setComposeErr(null);
+  const launchCompose = useCallback(
+    (opts: {
+      mode: "new" | "reply" | "replyAll" | "forward";
+      message?: ByocMailboxMessage;
+      draftText?: string;
+    }) => {
+      const scopedFrom =
+        (aliasFilter && fromOptions.includes(aliasFilter.toLowerCase())
+          ? aliasFilter.toLowerCase()
+          : undefined) ??
+        (domainFilter
+          ? fromOptions.find((a) => a.endsWith(`@${domainFilter.toLowerCase()}`))
+          : undefined) ??
+        fromOptions[0] ??
+        "";
+
+      const aliasFromNameFor = (addr: string) =>
+        aliases.find((a) => a.address.toLowerCase() === addr.toLowerCase())?.fromName ??
+        session?.user?.displayName ??
+        undefined;
+
+      const onSentCallback = () => {
+        setToast({
+          tone: "ok",
+          text:
+            opts.mode === "reply" || opts.mode === "replyAll"
+              ? t("msg.replySent")
+              : opts.mode === "forward"
+                ? t("msg.forwardSent")
+                : bi("Đã gửi thư thành công.", "Message sent."),
+        });
+        void loadListRef.current({ silent: true, resetPages: true });
+        notifyByocRailRefresh();
+      };
+
       if (opts.mode === "new" || !opts.message) {
-        setCompose({
-          ...INITIAL_COMPOSE,
-          open: true,
-          mode: "new",
-          from: defaultFrom,
+        openCompose({
+          initialFrom: scopedFrom || undefined,
+          initialFromName: scopedFrom ? aliasFromNameFor(scopedFrom) : undefined,
+          onByocSent: onSentCallback,
         });
         return;
       }
+
       const msg = opts.message;
       const isOut = msg.direction === "OUT";
       const preferredFrom = isOut ? extractEmail(msg.sender) : extractEmail(msg.recipient);
-      const from = preferredFrom && fromOptions.includes(preferredFrom) ? preferredFrom : defaultFrom;
+      const from = preferredFrom && fromOptions.includes(preferredFrom) ? preferredFrom : scopedFrom;
       const when = fullTime(msg.receivedAt);
       const who = msg.senderName || msg.sender;
       const rawBody = msg.textBody || msg.preview || "";
@@ -709,18 +947,12 @@ export function ByocMailbox({
           `Subject: ${msg.subject}`,
           `To: ${msg.recipient}`,
         ].join("\n");
-        setCompose({
-          open: true,
-          mode: "forward",
-          from,
-          to: "",
-          cc: "",
-          bcc: "",
-          showCcBcc: false,
-          subject,
-          body: `\n\n${fwdHeader}\n\n${rawBody}`,
-          inReplyTo: null,
-          references: [],
+        openCompose({
+          initialFrom: from || undefined,
+          initialFromName: from ? aliasFromNameFor(from) : undefined,
+          initialSubject: subject,
+          initialBody: `\n\n${fwdHeader}\n\n${rawBody}`,
+          onByocSent: onSentCallback,
         });
         return;
       }
@@ -737,27 +969,28 @@ export function ByocMailbox({
       const refs: string[] = [];
       if (msg.inReplyTo) refs.push(msg.inReplyTo);
       if (msg.messageIdHeader && !refs.includes(msg.messageIdHeader)) refs.push(msg.messageIdHeader);
+      const quoted = `${t("composer.quotedFrom", { when, who })}:\n${quoteBody(rawBody)}`;
+      const body = opts.draftText ? `${opts.draftText}\n\n${quoted}` : `\n\n${quoted}`;
 
-      setCompose({
-        open: true,
-        mode: opts.mode,
-        from,
-        to: toAddr,
-        cc: extraCc.join(", "),
-        bcc: "",
-        showCcBcc: extraCc.length > 0,
-        subject,
-        body: `\n\n${t("composer.quotedFrom", { when, who })}:\n${quoteBody(rawBody)}`,
-        inReplyTo: msg.messageIdHeader ?? null,
-        references: refs,
+      openCompose({
+        initialFrom: from || undefined,
+        initialFromName: from ? aliasFromNameFor(from) : undefined,
+        initialTo: toAddr,
+        initialCc: extraCc.join(", ") || undefined,
+        initialSubject: subject,
+        initialBody: body,
+        inReplyTo: msg.messageIdHeader ?? undefined,
+        references: refs.length > 0 ? refs : undefined,
+        onByocSent: onSentCallback,
       });
     },
-    [fromOptions],
+    [aliasFilter, domainFilter, fromOptions, aliases, session?.user?.displayName, openCompose],
   );
 
   const handleSendTest = useCallback(async () => {
     setSendingTest(true);
     setToast(null);
+    setEntitlementErr(null);
     try {
       const res = await api.byocSendTestEmail();
       if (res.sent === false) {
@@ -775,57 +1008,31 @@ export function ByocMailbox({
         void loadListRef.current({ silent: true });
       }, 3500);
     } catch (err) {
-      setToast({
-        tone: "error",
-        text: err instanceof ApiClientError ? err.message : t("common.error"),
-      });
+      reportError(err);
     } finally {
       setSendingTest(false);
     }
-  }, [scheduleTimer]);
+  }, [reportError, scheduleTimer]);
 
-  // Keep imperative action refs current before evaluating parent signal ticks
-  const openAliasModalRef = useRef(openAliasModal);
-  const openComposeRef = useRef(openCompose);
-  const sendTestRef = useRef(handleSendTest);
-  useEffect(() => {
-    openAliasModalRef.current = openAliasModal;
-    openComposeRef.current = openCompose;
-    sendTestRef.current = handleSendTest;
-  });
-
-  useEffect(() => {
-    if (triggerAddAliasSignal > lastAddAliasSignalRef.current) {
-      lastAddAliasSignalRef.current = triggerAddAliasSignal;
-      openAliasModalRef.current();
+  const handleMarkAllRead = useCallback(async () => {
+    setMarkingAllRead(true);
+    try {
+      const res = await api.byocMarkAllRead({
+        ...(domainFilter ? { domain: domainFilter } : {}),
+        ...(aliasFilter ? { alias: aliasFilter } : {}),
+      });
+      setToast({
+        tone: "ok",
+        text: t("byocmail.markedAllRead", { n: res.affected }),
+      });
+      await loadList({ silent: true, resetPages: true });
+      notifyByocRailRefresh();
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setMarkingAllRead(false);
     }
-  }, [triggerAddAliasSignal]);
-
-  useEffect(() => {
-    if (triggerComposeSignal > lastComposeSignalRef.current) {
-      lastComposeSignalRef.current = triggerComposeSignal;
-      openComposeRef.current({ mode: "new" });
-    }
-  }, [triggerComposeSignal]);
-
-  useEffect(() => {
-    if (triggerTestEmailSignal > lastTestSignalRef.current) {
-      lastTestSignalRef.current = triggerTestEmailSignal;
-      void sendTestRef.current();
-    }
-  }, [triggerTestEmailSignal]);
-
-  useEffect(() => {
-    const fallbackFrom = fromOptions[0];
-    if (compose.open && !compose.from && fallbackFrom) {
-      setCompose((prev) => (prev.open && !prev.from ? { ...prev, from: fallbackFrom } : prev));
-    }
-  }, [compose.open, compose.from, fromOptions]);
-
-  const closeComposeModal = useCallback(() => {
-    setCompose((prev) => ({ ...prev, open: false }));
-    setComposeErr(null);
-  }, []);
+  }, [domainFilter, aliasFilter, loadList, reportError]);
 
   const closeAliasModal = useCallback(() => {
     if (confirmOpenRef.current) return;
@@ -838,29 +1045,70 @@ export function ByocMailbox({
     setConfirmState(null);
   }, []);
 
+  const clearReader = useCallback(
+    (syncUrl = true) => {
+      detailSeqRef.current += 1;
+      detailRef.current = null;
+      setSelectedId(null);
+      setDetail(null);
+      setDetailError(null);
+      setDetailLoading(false);
+      setAiSummary(null);
+      setSmartReplies(null);
+      setAiDecision(null);
+      setTeamOpen(false);
+      setMobileMoreOpen(false);
+      setAuthExpanded(false);
+      if (syncUrl) setOpenQuery(null);
+    },
+    [setOpenQuery],
+  );
+
   const openMessage = useCallback(
-    async (id: string, remoteImages = false) => {
+    async (id: string, opts?: { remoteImages?: boolean; syncUrl?: boolean }) => {
+      const remoteImages = Boolean(opts?.remoteImages);
+      const syncUrl = opts?.syncUrl !== false;
       const seq = ++detailSeqRef.current;
       const existing = itemsRef.current.find((m) => m.id === id) ?? null;
       const existingThread = detailRef.current?.thread?.find((th) => th.id === id) ?? null;
       const wasUnread = existing ? !existing.isRead : existingThread ? !existingThread.isRead : false;
 
       setSelectedId(id);
+      if (syncUrl && openParam !== id) setOpenQuery(id);
       setDetailLoading(true);
       setDetailError(null);
+      setEntitlementErr(null);
       setAiSummary(null);
+      setSmartReplies(null);
+      setTeamOpen(false);
+      setMobileMoreOpen(false);
       setAllowRemoteImages(remoteImages);
       setLastRemoteImages(remoteImages);
+      setAuthExpanded(false);
       if (detailRef.current?.id !== id) {
         detailRef.current = null;
         setDetail(null);
         setRevealSpoofed(false);
+        setShowPlainText(false);
+        setAiDecision(existing?.aiDecision ?? null);
       }
       try {
         const msg = await api.byocGetMessage(id, { remoteImages });
         if (seq !== detailSeqRef.current) return;
         detailRef.current = msg;
         setDetail(msg);
+        setAiDecision(msg.aiDecision ?? null);
+        if (msg.assignment) {
+          setAssignment(msg.assignment);
+          setAssigneeInput(msg.assignment.assigneeEmail ?? "");
+          setTicketStatus(msg.assignment.status);
+        } else {
+          setAssignment(null);
+          setAssigneeInput("");
+          setTicketStatus("OPEN");
+        }
+        if (msg.notes) setNotes(msg.notes);
+        else setNotes([]);
 
         if (wasUnread || (!existing && !existingThread && !msg.isRead)) {
           const before: ByocMailboxMessage = existing ?? { ...msg, isRead: false };
@@ -879,6 +1127,7 @@ export function ByocMailbox({
               return next;
             });
           }
+          notifyByocRailRefresh();
         } else {
           setItems((prev) => prev.map((m) => (m.id === id ? { ...m, isRead: true } : m)));
         }
@@ -891,54 +1140,151 @@ export function ByocMailbox({
         if (seq === detailSeqRef.current) setDetailLoading(false);
       }
     },
-    [folder, updateCounts],
+    [folder, openParam, setOpenQuery, updateCounts],
   );
 
-  async function patchSelected(id: string, patch: ByocPatchMessageInput) {
-    try {
-      await api.byocPatchMessage(id, patch);
-      const current =
-        itemsRef.current.find((m) => m.id === id) ??
-        (detailRef.current?.id === id ? detailRef.current : null);
-      if (current) {
-        const updated: ByocMailboxMessage = { ...current, ...patch };
-        updateCounts(applyCountDelta(countsRef.current, current, updated));
-        const keepInFolder = matchesFolder(updated, folder);
-        setItems((prev) => {
-          const mapped = prev.map((m) => (m.id === id ? { ...m, ...patch } : m));
-          return keepInFolder ? mapped : mapped.filter((m) => m.id !== id);
-        });
-        if (!keepInFolder) {
-          setSelectedIds((prev) => {
-            if (!prev.has(id)) return prev;
-            const next = new Set(prev);
-            next.delete(id);
-            return next;
+  // Sync URL `?open=<id>` changes (e.g., from CommandPalette or browser back/forward)
+  const openMessageRef = useRef(openMessage);
+  openMessageRef.current = openMessage;
+  useEffect(() => {
+    if (!d1Ready || !hasManagedToken) return;
+    if (openParam) {
+      if (detailRef.current?.id !== openParam && selectedId !== openParam) {
+        void openMessageRef.current(openParam, { syncUrl: false });
+      } else if (!detailRef.current && selectedId === openParam && !detailLoading && !detailError) {
+        void openMessageRef.current(openParam, { syncUrl: false });
+      }
+    } else if (selectedId !== null) {
+      clearReader(false);
+    }
+  }, [openParam, d1Ready, hasManagedToken, selectedId, detailLoading, detailError, clearReader]);
+
+  const patchSelected = useCallback(
+    async (id: string, patch: ByocPatchMessageInput) => {
+      try {
+        await api.byocPatchMessage(id, patch);
+        const current =
+          itemsRef.current.find((m) => m.id === id) ??
+          (detailRef.current?.id === id ? detailRef.current : null);
+        if (current) {
+          const updated: ByocMailboxMessage = { ...current, ...patch };
+          updateCounts(applyCountDelta(countsRef.current, current, updated));
+          const keepInFolder = matchesFolder(updated, folder);
+          setItems((prev) => {
+            const mapped = prev.map((m) => (m.id === id ? { ...m, ...patch } : m));
+            return keepInFolder ? mapped : mapped.filter((m) => m.id !== id);
           });
+          if (!keepInFolder) {
+            setSelectedIds((prev) => {
+              if (!prev.has(id)) return prev;
+              const next = new Set(prev);
+              next.delete(id);
+              return next;
+            });
+          }
         }
+
+        const movesFolder =
+          patch.archived !== undefined || patch.trashed !== undefined || patch.isSpam !== undefined;
+        if (movesFolder) {
+          if (selectedId === id) {
+            clearReader(true);
+          }
+          await loadList({ silent: true, resetPages: true });
+        } else if (detailRef.current?.id === id) {
+          setDetail((d) => (d ? { ...d, ...patch } : d));
+        }
+        notifyByocRailRefresh();
+      } catch (err) {
+        reportError(err);
+      }
+    },
+    [clearReader, folder, loadList, reportError, selectedId, updateCounts],
+  );
+
+  // Keyboard shortcuts (j/k/e/c/r/f/s/u/Esc)
+  useEffect(() => {
+    if (!d1Ready || !hasManagedToken) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (aliasModalOpen || confirmOpenRef.current || previewAttachment || mobileFilterOpen || mobileMoreOpen) {
+        return;
+      }
+      const el = document.activeElement;
+      if (
+        el instanceof HTMLInputElement ||
+        el instanceof HTMLTextAreaElement ||
+        el instanceof HTMLSelectElement ||
+        (el instanceof HTMLElement && el.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === "c" && isManagedMode) {
+        e.preventDefault();
+        launchCompose({ mode: "new" });
+        return;
+      }
+      if (key === "escape" && selectedId) {
+        e.preventDefault();
+        clearReader(true);
+        return;
+      }
+      const list = itemsRef.current;
+      if (list.length === 0) return;
+      const curIdx = selectedId ? list.findIndex((m) => m.id === selectedId) : -1;
+
+      if (key === "j" || key === "k") {
+        e.preventDefault();
+        const nextIdx =
+          key === "j"
+            ? curIdx < 0
+              ? 0
+              : Math.min(list.length - 1, curIdx + 1)
+            : curIdx < 0
+              ? 0
+              : Math.max(0, curIdx - 1);
+        const target = list[nextIdx];
+        if (target) void openMessage(target.id);
+        return;
       }
 
-      const movesFolder =
-        patch.archived !== undefined || patch.trashed !== undefined || patch.isSpam !== undefined;
-      if (movesFolder) {
-        if (selectedId === id) {
-          detailSeqRef.current += 1;
-          detailRef.current = null;
-          setSelectedId(null);
-          setDetail(null);
-          setDetailError(null);
-        }
-        await loadList({ silent: true, resetPages: true });
-      } else if (detailRef.current?.id === id) {
-        setDetail((d) => (d ? { ...d, ...patch } : d));
+      const activeMsg = detailRef.current ?? (curIdx >= 0 ? list[curIdx] : null);
+      if (!activeMsg) return;
+
+      if (key === "e" && !activeMsg.trashed) {
+        e.preventDefault();
+        void patchSelected(activeMsg.id, { archived: !activeMsg.archived });
+      } else if (key === "s") {
+        e.preventDefault();
+        void patchSelected(activeMsg.id, { starred: !activeMsg.starred });
+      } else if (key === "u") {
+        e.preventDefault();
+        void patchSelected(activeMsg.id, { isRead: !activeMsg.isRead });
+      } else if (key === "r" && detailRef.current) {
+        e.preventDefault();
+        launchCompose({ mode: "reply", message: detailRef.current });
+      } else if (key === "f" && detailRef.current) {
+        e.preventDefault();
+        launchCompose({ mode: "forward", message: detailRef.current });
       }
-    } catch (err) {
-      setToast({
-        tone: "error",
-        text: err instanceof ApiClientError ? err.message : t("common.error"),
-      });
-    }
-  }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [
+    d1Ready,
+    hasManagedToken,
+    aliasModalOpen,
+    previewAttachment,
+    mobileFilterOpen,
+    mobileMoreOpen,
+    isManagedMode,
+    selectedId,
+    launchCompose,
+    clearReader,
+    openMessage,
+    patchSelected,
+  ]);
 
   async function deleteForever(id: string) {
     try {
@@ -957,22 +1303,16 @@ export function ByocMailbox({
         return next;
       });
       if (selectedId === id) {
-        detailSeqRef.current += 1;
-        detailRef.current = null;
-        setSelectedId(null);
-        setDetail(null);
-        setDetailError(null);
+        clearReader(true);
       }
       setToast({
         tone: "ok",
         text: bi("Đã xóa thư vĩnh viễn.", "Message deleted permanently."),
       });
       await loadList({ silent: true, resetPages: true });
+      notifyByocRailRefresh();
     } catch (err) {
-      setToast({
-        tone: "error",
-        text: err instanceof ApiClientError ? err.message : t("common.error"),
-      });
+      reportError(err);
     }
   }
 
@@ -985,11 +1325,7 @@ export function ByocMailbox({
         setItems([]);
         setNextCursor(null);
         hasLoadedMoreRef.current = false;
-        detailSeqRef.current += 1;
-        detailRef.current = null;
-        setSelectedId(null);
-        setDetail(null);
-        setDetailError(null);
+        clearReader(true);
       }
       updateCounts({ ...countsRef.current, trash: 0 });
       setToast({
@@ -1000,11 +1336,9 @@ export function ByocMailbox({
         ),
       });
       await loadList({ silent: true, resetPages: true });
+      notifyByocRailRefresh();
     } catch (err) {
-      setToast({
-        tone: "error",
-        text: err instanceof ApiClientError ? err.message : t("common.error"),
-      });
+      reportError(err);
     } finally {
       setBulkBusy(false);
     }
@@ -1027,11 +1361,7 @@ export function ByocMailbox({
         action === "delete";
       if (selectedId && ids.includes(selectedId)) {
         if (removesSelection) {
-          detailSeqRef.current += 1;
-          detailRef.current = null;
-          setSelectedId(null);
-          setDetail(null);
-          setDetailError(null);
+          clearReader(true);
         } else if (action === "read" || action === "unread") {
           setDetail((d) => (d ? { ...d, isRead: action === "read" } : d));
         } else if (action === "star" || action === "unstar") {
@@ -1046,11 +1376,9 @@ export function ByocMailbox({
             : bi(`Đã cập nhật ${res.affected} thư.`, `Updated ${res.affected} message(s).`),
       });
       await loadList({ silent: true, resetPages: true });
+      notifyByocRailRefresh();
     } catch (err) {
-      setToast({
-        tone: "error",
-        text: err instanceof ApiClientError ? err.message : t("bulk.failed"),
-      });
+      reportError(err, t("bulk.failed"));
     } finally {
       setBulkBusy(false);
     }
@@ -1058,6 +1386,7 @@ export function ByocMailbox({
 
   async function runAiSummary(id: string) {
     setAiBusy(true);
+    setEntitlementErr(null);
     try {
       const res = await api.byocSummarizeMessage(id, lang() === "en" ? "en" : "vi");
       setAiSummary({
@@ -1067,86 +1396,105 @@ export function ByocMailbox({
         provider: `${res.provider} (${res.model})`,
       });
     } catch (err) {
-      setToast({
-        tone: "error",
-        text: err instanceof ApiClientError ? err.message : t("common.error"),
-      });
+      reportError(err);
     } finally {
       setAiBusy(false);
     }
   }
 
-  async function handleSendCompose(e: React.FormEvent) {
-    e.preventDefault();
-    if (!meta.canSend) {
-      setComposeErr(
-        bi(
-          "Chưa thể gửi thư. Hãy triển khai Worker node độc lập kèm khóa truy cập trước.",
-          "Sending is not available yet. Deploy your standalone Worker node with an access key first.",
-        ),
-      );
-      return;
-    }
-    const toParsed = parseRecipients(compose.to);
-    const ccParsed = compose.cc.trim() ? parseRecipients(compose.cc) : { valid: [], invalid: [] };
-    const bccParsed = compose.bcc.trim() ? parseRecipients(compose.bcc) : { valid: [], invalid: [] };
-
-    if (toParsed.valid.length === 0 && toParsed.invalid.length === 0) {
-      setComposeErr(t("send.err.noRecipients"));
-      return;
-    }
-    if (toParsed.invalid.length > 0 || ccParsed.invalid.length > 0 || bccParsed.invalid.length > 0) {
-      setComposeErr(t("send.err.badAddress"));
-      return;
-    }
-    if (toParsed.valid.length + ccParsed.valid.length + bccParsed.valid.length > 50) {
-      setComposeErr(t("send.err.tooMany"));
-      return;
-    }
-    if (!compose.from || !EMAIL_RE.test(compose.from)) {
-      setComposeErr(t("send.err.badAddress"));
-      return;
-    }
-
-    setComposeBusy(true);
-    setComposeErr(null);
+  async function runSmartReply(id: string) {
+    setSmartReplyBusy(true);
+    setEntitlementErr(null);
     try {
-      const res = await api.byocSendEmail({
-        from: compose.from,
-        ...(session?.user?.displayName ? { fromName: session.user.displayName } : {}),
-        to: toParsed.valid,
-        ...(ccParsed.valid.length > 0 ? { cc: ccParsed.valid } : {}),
-        ...(bccParsed.valid.length > 0 ? { bcc: bccParsed.valid } : {}),
-        subject: compose.subject.trim(),
-        text: compose.body,
-        ...(compose.inReplyTo ? { inReplyTo: compose.inReplyTo } : {}),
-        ...(compose.references.length > 0 ? { references: compose.references } : {}),
-      });
-      if (!res.sent) {
-        setComposeErr(
-          bi(
-            "Thư chưa được gửi đi. Vui lòng kiểm tra cấu hình gửi thư và thử lại.",
-            "Message was not sent. Check your sending configuration and try again.",
-          ),
-        );
-        return;
-      }
-      const mode = compose.mode;
-      setCompose(INITIAL_COMPOSE);
-      setToast({
-        tone: "ok",
-        text:
-          mode === "reply" || mode === "replyAll"
-            ? t("msg.replySent")
-            : mode === "forward"
-              ? t("msg.forwardSent")
-              : bi("Đã gửi thư thành công.", "Message sent."),
-      });
-      await loadList({ silent: true, resetPages: true });
+      const res = await api.byocSmartReply(id, { lang: lang() === "en" ? "en" : "vi" });
+      setSmartReplies(res);
     } catch (err) {
-      setComposeErr(err instanceof ApiClientError ? err.message : t("common.error"));
+      reportError(err);
     } finally {
-      setComposeBusy(false);
+      setSmartReplyBusy(false);
+    }
+  }
+
+  async function runJevAnalyze(id: string) {
+    setAnalyzeBusy(true);
+    setEntitlementErr(null);
+    try {
+      const res = await api.byocAnalyze(id);
+      setAiDecision(res.decision);
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setAnalyzeBusy(false);
+    }
+  }
+
+  async function toggleTeamPanel(id: string) {
+    const nextOpen = !teamOpen;
+    setTeamOpen(nextOpen);
+    if (!nextOpen) return;
+    setTeamLoading(true);
+    setEntitlementErr(null);
+    try {
+      const [assignRes, notesRes] = await Promise.all([
+        api.byocGetAssignment(id),
+        api.byocListNotes(id),
+      ]);
+      setAssignment(assignRes.assignment);
+      setAssigneeInput(assignRes.assignment?.assigneeEmail ?? "");
+      setTicketStatus(assignRes.assignment?.status ?? "OPEN");
+      setNotes(notesRes.items);
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setTeamLoading(false);
+    }
+  }
+
+  async function handleSaveAssignment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!detail) return;
+    setTeamBusy(true);
+    setEntitlementErr(null);
+    try {
+      const res = await api.byocSetAssignment(detail.id, {
+        assigneeEmail: assigneeInput.trim() || null,
+        status: ticketStatus,
+      });
+      setAssignment(res.assignment);
+      setToast({ tone: "ok", text: bi("Đã lưu phân công.", "Assignment saved.") });
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setTeamBusy(false);
+    }
+  }
+
+  async function handleAddNote(e: React.FormEvent) {
+    e.preventDefault();
+    if (!detail || !noteDraft.trim()) return;
+    setTeamBusy(true);
+    setEntitlementErr(null);
+    try {
+      const res = await api.byocAddNote(detail.id, noteDraft.trim());
+      setNotes((prev) => [...prev, res.note]);
+      setNoteDraft("");
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setTeamBusy(false);
+    }
+  }
+
+  async function handleDeleteNote(noteId: string) {
+    if (!detail) return;
+    setTeamBusy(true);
+    try {
+      await api.byocDeleteNote(detail.id, noteId);
+      setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setTeamBusy(false);
     }
   }
 
@@ -1155,6 +1503,7 @@ export function ByocMailbox({
       const aliasRes = await api.byocListAliases();
       updateAliases(aliasRes.items);
       setAliasDomains(aliasRes.domains);
+      notifyByocRailRefresh();
     } catch {
       /* keep current aliases */
     }
@@ -1184,13 +1533,17 @@ export function ByocMailbox({
         localPart: local,
         ...(targetDomain ? { domain: targetDomain } : {}),
         ...(newAliasLabel.trim() ? { label: newAliasLabel.trim() } : {}),
+        ...(newAliasFromName.trim() ? { fromName: newAliasFromName.trim() } : {}),
+        ...(newAliasSignature.trim() ? { signatureHtml: newAliasSignature.trim() } : {}),
       });
       setNewAliasLocal("");
       setNewAliasLabel("");
+      setNewAliasFromName("");
+      setNewAliasSignature("");
       setToast({ tone: "ok", text: t("byocmail.aliasCreated", { address: created.address }) });
       await refreshAliasesOnly();
     } catch (err) {
-      setAliasErr(err instanceof ApiClientError ? err.message : t("common.error"));
+      setAliasErr(err);
     } finally {
       setAliasBusy(false);
     }
@@ -1205,6 +1558,7 @@ export function ByocMailbox({
       updateAliases(
         aliases.map((a) => (a.address === alias.address ? { ...a, status: nextStatus } : a)),
       );
+      notifyByocRailRefresh();
       setToast({
         tone: "ok",
         text:
@@ -1213,25 +1567,44 @@ export function ByocMailbox({
             : bi(`Đã kích hoạt lại bí danh ${alias.address}.`, `Resumed alias ${alias.address}.`),
       });
     } catch (err) {
-      setAliasErr(err instanceof ApiClientError ? err.message : t("common.error"));
+      setAliasErr(err);
     } finally {
       setAliasRowBusy(null);
     }
   }
 
-  async function handleSaveAliasLabel(address: string) {
-    const trimmed = editingAliasLabel.trim();
+  async function handleSaveAliasDetails(address: string) {
+    const trimmedLabel = editingAliasLabel.trim();
+    const trimmedFromName = editingAliasFromName.trim();
+    const trimmedSignature = editingAliasSignature.trim();
     setAliasRowBusy(address);
     setAliasErr(null);
     try {
-      await api.byocPatchAlias(address, { label: trimmed || null });
+      await api.byocPatchAlias(address, {
+        label: trimmedLabel || null,
+        fromName: trimmedFromName || null,
+        signatureHtml: trimmedSignature || null,
+      });
       updateAliases(
-        aliases.map((a) => (a.address === address ? { ...a, label: trimmed || null } : a)),
+        aliases.map((a) =>
+          a.address === address
+            ? {
+                ...a,
+                label: trimmedLabel || null,
+                fromName: trimmedFromName || null,
+                signatureHtml: trimmedSignature || null,
+              }
+            : a,
+        ),
       );
       setEditingAlias(null);
       setEditingAliasLabel("");
+      setEditingAliasFromName("");
+      setEditingAliasSignature("");
+      setToast({ tone: "ok", text: t("byocmail.aliasUpdated", { address }) });
+      notifyByocRailRefresh();
     } catch (err) {
-      setAliasErr(err instanceof ApiClientError ? err.message : t("common.error"));
+      setAliasErr(err);
     } finally {
       setAliasRowBusy(null);
     }
@@ -1246,13 +1619,16 @@ export function ByocMailbox({
       if (editingAlias === address) {
         setEditingAlias(null);
         setEditingAliasLabel("");
+        setEditingAliasFromName("");
+        setEditingAliasSignature("");
       }
       setToast({
         tone: "ok",
         text: bi(`Đã xóa bí danh ${address}.`, `Deleted alias ${address}.`),
       });
+      notifyByocRailRefresh();
     } catch (err) {
-      setAliasErr(err instanceof ApiClientError ? err.message : t("common.error"));
+      setAliasErr(err);
     } finally {
       setAliasRowBusy(null);
     }
@@ -1352,7 +1728,9 @@ export function ByocMailbox({
   }
 
   const primaryAddr =
-    meta.primaryAlias ?? byoc?.primaryAlias ?? `hello@${meta.primaryDomain ?? byoc?.primaryDomain ?? "yourdomain.com"}`;
+    meta.primaryAlias ??
+    byoc?.primaryAlias ??
+    `hello@${meta.primaryDomain ?? byoc?.primaryDomain ?? "yourdomain.com"}`;
   const trimmedSearch = searchQuery.trim();
   const folderTotal = counts[folder];
 
@@ -1395,6 +1773,7 @@ export function ByocMailbox({
 
   const emptyCopy = emptyFolderCopy(folder, primaryAddr);
   const detailSpoofed = detail ? isSpoofedOrFail(detail.authVerdict) : false;
+  const detailAuthenticated = detail ? isAuthenticatedVerdict(detail.authVerdict) : false;
   const hidingSpoofed = detailSpoofed && !revealSpoofed;
   const showLoadImagesBtn = Boolean(
     detail?.htmlBody && !allowRemoteImages && hasRemoteImageMarkup(detail.htmlBody),
@@ -1411,14 +1790,87 @@ export function ByocMailbox({
         ? "banner warn"
         : "banner ok";
 
-  const composeTitle =
-    compose.mode === "reply"
-      ? t("composer.replyTitle")
-      : compose.mode === "replyAll"
-        ? t("msg.replyAll")
-        : compose.mode === "forward"
-          ? t("composer.forwardTitle")
-          : t("composer.title");
+  const hasActiveFilter = folder === "unread" || threaded;
+
+  const readerMoreItems: MenuItem[] = detail
+    ? [
+        {
+          id: "reply-all",
+          label: t("msg.replyAll"),
+          onSelect: () => launchCompose({ mode: "replyAll", message: detail }),
+        },
+        {
+          id: "forward",
+          label: t("msg.forward"),
+          onSelect: () => launchCompose({ mode: "forward", message: detail }),
+        },
+        {
+          id: "smart-reply",
+          label: t("ai.smartReplyBtn"),
+          disabled: smartReplyBusy,
+          onSelect: () => void runSmartReply(detail.id),
+        },
+        {
+          id: "jev-triage",
+          label: t("ai.analyzeBtn"),
+          disabled: analyzeBusy,
+          onSelect: () => void runJevAnalyze(detail.id),
+        },
+        {
+          id: "team-notes",
+          label: t("team.btn"),
+          onSelect: () => void toggleTeamPanel(detail.id),
+        },
+        {
+          id: "toggle-read",
+          label: detail.isRead ? t("byocmail.markUnread") : t("msg.markRead"),
+          onSelect: () => void patchSelected(detail.id, { isRead: !detail.isRead }),
+        },
+        ...(detail.isSpam
+          ? [
+              {
+                id: "not-spam",
+                label: t("msg.notSpam"),
+                onSelect: () => void patchSelected(detail.id, { isSpam: false, archived: false }),
+              },
+            ]
+          : !detail.trashed
+            ? [
+                {
+                  id: "report-spam",
+                  label: t("msg.reportSpam"),
+                  onSelect: () => void patchSelected(detail.id, { isSpam: true }),
+                },
+              ]
+            : []),
+        ...(detail.trashed
+          ? [
+              {
+                id: "delete-forever",
+                label: t("byocmail.deleteForever"),
+                danger: true,
+                onSelect: () =>
+                  setConfirmState({
+                    kind: "deleteMessage",
+                    id: detail.id,
+                    subject: detail.subject || t("inbox.noSubject"),
+                  }),
+              },
+            ]
+          : []),
+        ...(detail.rawKey
+          ? [
+              {
+                id: "download-eml",
+                label: t("msg.downloadEml"),
+                onSelect: () => {
+                  window.location.href = api.byocRawMessageHref(detail.id);
+                },
+              },
+            ]
+          : []),
+      ]
+    : [];
 
   return (
     <>
@@ -1441,12 +1893,27 @@ export function ByocMailbox({
       ) : null}
 
       <div className={`byoc-split${selectedId ? " has-selection" : ""}`}>
-        {/* LEFT PANE: Gmail-Style Message List */}
+        {/* LEFT PANE: Adaptive 1-Row Switcher + Message List */}
         <section className="byoc-list-pane" aria-label={t("byocmail.messagesLabel")}>
-          <div className="byoc-list-toolbar" style={{ flexWrap: "wrap" }}>
-            <div className="row" style={{ gap: 8, minWidth: 0 }}>
-              <b style={{ fontSize: 15 }}>{folderLabel(folder)}</b>
-              <span className="pill">{folderTotal}</span>
+          <div className="byoc-list-toolbar">
+            <div className="inbox-bar-left">
+              <MailboxSwitcherBar
+                mode="byoc"
+                mailboxes={mailboxes}
+                totalUnread={counts.unread}
+                currentDomainKey={domainFilter}
+                currentAliasKey={aliasFilter}
+                currentSearch={searchString}
+                addDomainHref="/onboarding?step=2&addDomain=1"
+                manageDomainsHref="/console/byoc"
+                workspaces={session?.workspaces}
+                activeWorkspaceId={session?.workspace?.id}
+                onSwitchWorkspace={onSwitchWorkspace}
+                onNavigate={(href) => navigate(href)}
+                onCopied={(address) =>
+                  setToast({ tone: "ok", text: `${t("common.copied")}: ${address}` })
+                }
+              />
               {trimmedSearch ? (
                 <span
                   className="pill accent"
@@ -1457,47 +1924,108 @@ export function ByocMailbox({
                 </span>
               ) : null}
             </div>
-            <div className="row wrap" style={{ gap: 4 }}>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={t("common.refresh")}
-                title={t("common.refresh")}
-                onClick={() => void loadList()}
-              >
-                <IconRefresh size={17} />
-              </button>
-              <button
-                type="button"
-                className="tonal small"
-                onClick={() => openCompose({ mode: "new" })}
-              >
-                <IconCompose size={14} />
-                <span>{t("inbox.compose")}</span>
-              </button>
-              {isManagedMode ? (
+
+            {isMobile ? (
+              <div className="inbox-bar-right">
+                <button
+                  type="button"
+                  className={`inbox-filter-btn${hasActiveFilter ? " is-active" : ""}`}
+                  aria-expanded={mobileFilterOpen}
+                  onClick={() => setMobileFilterOpen(true)}
+                >
+                  <IconFilter size={14} />
+                  <span>{t("inbox.filterShort")}</span>
+                  {hasActiveFilter ? <span className="inbox-filter-dot" aria-hidden="true" /> : null}
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={t("common.refresh")}
+                  title={t("common.refresh")}
+                  onClick={() => void loadList()}
+                >
+                  <IconRefresh size={16} />
+                </button>
+              </div>
+            ) : (
+              <div className="inbox-bar-right">
+                {folder === "inbox" || folder === "unread" ? (
+                  <button
+                    type="button"
+                    className={folder === "unread" ? "tonal small" : "ghost small"}
+                    aria-pressed={folder === "unread"}
+                    onClick={() =>
+                      navigate(
+                        buildFolderHref("byoc", searchString, folder === "unread" ? "inbox" : "unread"),
+                      )
+                    }
+                  >
+                    {t("inbox.unreadOnly")}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={threaded ? "tonal small" : "ghost small"}
+                  aria-pressed={threaded}
+                  onClick={() => setThreaded((v) => !v)}
+                >
+                  {t("inbox.threaded")}
+                </button>
+                {counts.unread > 0 && (folder === "inbox" || folder === "unread") ? (
+                  <button
+                    type="button"
+                    className="ghost small"
+                    disabled={markingAllRead}
+                    title={t("inbox.markAllRead")}
+                    aria-label={t("inbox.markAllRead")}
+                    onClick={() => void handleMarkAllRead()}
+                  >
+                    <IconMailCheck size={15} />
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="ghost small"
-                  disabled={sendingTest}
-                  onClick={() => void handleSendTest()}
+                  title={t("byocmail.aliasesHeading")}
+                  aria-label={t("byocmail.aliasesHeading")}
+                  onClick={openAliasModal}
                 >
-                  <IconSent size={14} />
-                  <span>{sendingTest ? "..." : t("byocmail.sendTestBtn")}</span>
+                  <IconAlias size={15} />
                 </button>
-              ) : null}
-              {folder === "trash" && (counts.trash > 0 || items.length > 0) ? (
+                {isManagedMode && folder === "inbox" ? (
+                  <button
+                    type="button"
+                    className="ghost small"
+                    disabled={sendingTest}
+                    title={t("byocmail.sendTestBtn")}
+                    onClick={() => void handleSendTest()}
+                  >
+                    <IconSent size={14} />
+                  </button>
+                ) : null}
+                {folder === "trash" && (counts.trash > 0 || items.length > 0) ? (
+                  <button
+                    type="button"
+                    className="danger small"
+                    disabled={bulkBusy}
+                    onClick={() => setConfirmState({ kind: "emptyTrash" })}
+                  >
+                    <IconTrash size={14} />
+                    <span>{t("trash.emptyBtn")}</span>
+                  </button>
+                ) : null}
+                <span className="inbox-bar-count faint">{folderTotal}</span>
                 <button
                   type="button"
-                  className="danger small"
-                  disabled={bulkBusy}
-                  onClick={() => setConfirmState({ kind: "emptyTrash" })}
+                  className="icon-btn"
+                  aria-label={t("common.refresh")}
+                  title={t("common.refresh")}
+                  onClick={() => void loadList()}
                 >
-                  <IconTrash size={14} />
-                  <span>{t("trash.emptyBtn")}</span>
+                  <IconRefresh size={16} />
                 </button>
-              ) : null}
-            </div>
+              </div>
+            )}
           </div>
 
           {!loading && !error && items.length > 0 ? (
@@ -1619,21 +2147,43 @@ export function ByocMailbox({
                   ? `${t("msg.toPrefix")}: ${m.recipient}`
                   : m.senderName || m.sender;
                 const seed = isOut ? m.recipient : m.sender;
-                const initial = ((isOut ? m.recipient : m.senderName || m.sender)[0] || "M").toUpperCase();
+                const initial = (
+                  (isOut ? m.recipient : m.senderName || m.sender)[0] || "M"
+                ).toUpperCase();
                 const avClass = `byoc-av c${avatarColorIndex(seed)}`;
                 const isSel = selectedId === m.id;
                 const isChecked = selectedIds.has(m.id);
                 const rowSpoofed = isSpoofedOrFail(m.authVerdict);
                 const subjText = m.subject || t("inbox.noSubject");
+                const rowDomain =
+                  !domainFilter
+                    ? m.mailboxDomain || extractDomainFromAddress(m.mailboxAddress || m.recipient)
+                    : "";
 
                 return (
                   <div
                     key={m.id}
                     className={`byoc-msg-row${!m.isRead ? " is-unread" : ""}${isSel ? " is-selected" : ""}`}
-                    style={{
-                      gridTemplateColumns: "22px minmax(0, 1fr) auto",
-                      cursor: "default",
-                      gap: 10,
+                    onTouchStart={(e) => {
+                      const touch = e.touches[0];
+                      if (touch) {
+                        touchSwipeRef.current = { id: m.id, x: touch.clientX, y: touch.clientY };
+                      }
+                    }}
+                    onTouchEnd={(e) => {
+                      const start = touchSwipeRef.current;
+                      touchSwipeRef.current = null;
+                      const touch = e.changedTouches[0];
+                      if (!start || start.id !== m.id || !touch) return;
+                      const dx = touch.clientX - start.x;
+                      const dy = touch.clientY - start.y;
+                      if (Math.abs(dy) > 40) return;
+                      if (dx < -72) {
+                        if (m.trashed) void patchSelected(m.id, { trashed: false });
+                        else void patchSelected(m.id, { archived: !m.archived });
+                      } else if (dx > 72) {
+                        void patchSelected(m.id, { isRead: !m.isRead });
+                      }
                     }}
                   >
                     <input
@@ -1644,96 +2194,74 @@ export function ByocMailbox({
                       style={{ marginTop: 9 }}
                     />
 
-                    <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+                    <div className="byoc-msg-body-col">
                       <button
                         type="button"
+                        className="byoc-msg-open"
                         aria-current={isSel ? "true" : undefined}
                         onClick={() => void openMessage(m.id)}
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns: "38px minmax(0, 1fr)",
-                          alignItems: "flex-start",
-                          gap: 10,
-                          width: "100%",
-                          minWidth: 0,
-                          minHeight: 0,
-                          padding: 0,
-                          margin: 0,
-                          border: 0,
-                          borderRadius: 6,
-                          background: "transparent",
-                          boxShadow: "none",
-                          textAlign: "left",
-                          whiteSpace: "normal",
-                          font: "inherit",
-                          color: "inherit",
-                          transform: "none",
-                        }}
                       >
                         <span className={avClass} aria-hidden="true">
                           {initial}
                         </span>
                         <span className="byoc-msg-main">
-                          <span className="byoc-msg-sender">{displayParty}</span>
-                          <span className="byoc-msg-subj">{subjText}</span>
+                          <span className="byoc-msg-head-line">
+                            <span className="byoc-msg-sender">{displayParty}</span>
+                            {m.threadCount && m.threadCount > 1 ? (
+                              <span className="msg-thread-count">{m.threadCount}</span>
+                            ) : null}
+                          </span>
+                          <span className="byoc-msg-subj-line">
+                            {rowDomain ? (
+                              <span className={`msg-domain-chip ${domainHueClass(rowDomain)}`}>
+                                {rowDomain}
+                              </span>
+                            ) : null}
+                            <span className="byoc-msg-subj">{subjText}</span>
+                          </span>
                           <span className="byoc-msg-prev">{m.preview}</span>
                         </span>
                       </button>
 
                       {m.otpCode || m.hasAttachments || rowSpoofed ? (
-                        <div className="row wrap" style={{ gap: 6, paddingLeft: 48 }}>
+                        <div className="byoc-msg-badges">
                           {m.otpCode ? (
                             <button
                               type="button"
-                              className="pill ready"
-                              style={{
-                                minHeight: 24,
-                                padding: "2px 9px",
-                                fontSize: 11.5,
-                                fontFamily: "var(--mono)",
-                                fontWeight: 700,
-                                boxShadow: "none",
-                              }}
+                              className={`msg-code${copiedKey === `otp-${m.id}` ? " is-copied" : ""}`}
                               aria-label={t("common.copyX", { what: `OTP ${m.otpCode}` })}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 void copyValue(`otp-${m.id}`, m.otpCode!);
                               }}
                             >
-                              {copiedKey === `otp-${m.id}` ? t("common.copied") : `OTP: ${m.otpCode}`}
+                              {copiedKey === `otp-${m.id}` ? (
+                                <>
+                                  <IconCheck size={12} />
+                                  <span>{t("common.copied")}</span>
+                                </>
+                              ) : (
+                                `OTP: ${m.otpCode}`
+                              )}
                             </button>
                           ) : null}
                           {m.hasAttachments ? (
-                            <span
-                              className="pill neutral"
-                              style={{ fontSize: 11, padding: "2px 8px" }}
-                            >
-                              {t("msg.attachments")}
+                            <span className="msg-file" title={t("msg.attachments")}>
+                              <IconPaperclip size={12} />
                             </span>
                           ) : null}
                           {rowSpoofed ? (
-                            <span
-                              className="pill danger"
-                              style={{ fontSize: 11, padding: "2px 8px" }}
-                            >
-                              {t("inbox.spoofed")}
-                            </span>
+                            <span className="msg-warn">{t("inbox.spoofed")}</span>
                           ) : null}
                         </div>
                       ) : null}
                     </div>
 
-                    <div className="stack" style={{ alignItems: "flex-end", gap: 6 }}>
-                      <span className="faint" style={{ fontSize: 11.5, whiteSpace: "nowrap" }}>
-                        {formatShortTime(m.receivedAt)}
-                      </span>
+                    <div className="byoc-msg-meta">
+                      <span className="msg-time">{formatShortTime(m.receivedAt)}</span>
                       <button
                         type="button"
-                        className="icon-btn"
-                        style={{
-                          color: m.starred ? "var(--warn)" : "var(--faint)",
-                          margin: "-6px -8px -6px 0",
-                        }}
+                        className={`icon-btn${m.starred ? " is-starred" : ""}`}
                         aria-label={m.starred ? t("msg.unstar") : t("byocmail.starAction")}
                         aria-pressed={m.starred}
                         onClick={(e) => {
@@ -1749,16 +2277,14 @@ export function ByocMailbox({
               })}
 
               {nextCursor ? (
-                <div style={{ padding: 16, display: "flex", justifyContent: "center" }}>
+                <div className="pager" style={{ justifyContent: "center" }}>
                   <button
                     type="button"
                     className="tonal small"
                     disabled={loadingMore}
                     onClick={() => void handleLoadMore()}
                   >
-                    {loadingMore
-                      ? t("common.loading")
-                      : bi("Tải thêm thư", "Load more")}
+                    {loadingMore ? t("common.loading") : bi("Tải thêm thư", "Load more")}
                   </button>
                 </div>
               ) : null}
@@ -1766,7 +2292,7 @@ export function ByocMailbox({
           )}
         </section>
 
-        {/* RIGHT PANE: Clean Spacious Gmail-Grade Reading View */}
+        {/* RIGHT PANE: Flagship Mobile-First Reading View */}
         <section className="byoc-reader-pane" aria-label={t("byocmail.readerLabel")}>
           {!selectedId ? (
             <div className="byoc-empty-state">
@@ -1790,22 +2316,18 @@ export function ByocMailbox({
             </div>
           ) : detailError ? (
             <>
-              {belowDesktop ? (
-                <div className="byoc-reader-bar">
-                  <button
-                    type="button"
-                    className="ghost small"
-                    onClick={() => {
-                      detailSeqRef.current += 1;
-                      detailRef.current = null;
-                      setSelectedId(null);
-                      setDetail(null);
-                      setDetailError(null);
-                    }}
-                  >
-                    <IconArrowLeft size={16} />
-                    <span>{t("byocmail.backToList")}</span>
-                  </button>
+              {isNarrowSplit ? (
+                <div className="reader-bar byoc-reader-bar">
+                  <div className="reader-bar-left">
+                    <button
+                      type="button"
+                      className="ghost small"
+                      onClick={() => clearReader(true)}
+                    >
+                      <IconArrowLeft size={16} />
+                      <span>{t("byocmail.backToList")}</span>
+                    </button>
+                  </div>
                 </div>
               ) : null}
               <div className="byoc-reader-body">
@@ -1814,7 +2336,12 @@ export function ByocMailbox({
                   <button
                     type="button"
                     className="primary small"
-                    onClick={() => void openMessage(selectedId, lastRemoteImages)}
+                    onClick={() =>
+                      void openMessage(selectedId, {
+                        remoteImages: lastRemoteImages,
+                        syncUrl: false,
+                      })
+                    }
                   >
                     {t("common.retry")}
                   </button>
@@ -1830,7 +2357,12 @@ export function ByocMailbox({
                 <button
                   type="button"
                   className="primary small"
-                  onClick={() => void openMessage(selectedId, lastRemoteImages)}
+                  onClick={() =>
+                    void openMessage(selectedId, {
+                      remoteImages: lastRemoteImages,
+                      syncUrl: false,
+                    })
+                  }
                 >
                   {t("common.retry")}
                 </button>
@@ -1838,19 +2370,14 @@ export function ByocMailbox({
             </div>
           ) : (
             <>
-              <div className="byoc-reader-bar">
-                <div className="row" style={{ gap: 6 }}>
-                  {belowDesktop ? (
+              {/* Slim Sticky 48px Reader Action Bar */}
+              <div className="reader-bar byoc-reader-bar">
+                <div className="reader-bar-left">
+                  {isNarrowSplit ? (
                     <button
                       type="button"
                       className="ghost small"
-                      onClick={() => {
-                        detailSeqRef.current += 1;
-                        detailRef.current = null;
-                        setSelectedId(null);
-                        setDetail(null);
-                        setDetailError(null);
-                      }}
+                      onClick={() => clearReader(true)}
                     >
                       <IconArrowLeft size={16} />
                       <span>{t("byocmail.backToList")}</span>
@@ -1858,157 +2385,147 @@ export function ByocMailbox({
                   ) : null}
                 </div>
 
-                <div className="row wrap" style={{ gap: 6 }}>
-                  <button
-                    type="button"
-                    className="small"
-                    onClick={() => openCompose({ mode: "reply", message: detail })}
-                  >
-                    {t("msg.reply")}
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost small"
-                    onClick={() => openCompose({ mode: "replyAll", message: detail })}
-                  >
-                    {t("msg.replyAll")}
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost small"
-                    onClick={() => openCompose({ mode: "forward", message: detail })}
-                  >
-                    {t("msg.forward")}
-                  </button>
-                  <button
-                    type="button"
-                    className="tonal small"
-                    disabled={aiBusy}
-                    onClick={() => void runAiSummary(detail.id)}
-                  >
-                    <IconSparkles size={15} />
-                    <span>{aiBusy ? t("byocmail.aiSummarizing") : t("byocmail.aiSummarize")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost small"
-                    aria-label={detail.starred ? t("msg.unstar") : t("msg.star")}
-                    aria-pressed={detail.starred}
-                    onClick={() => void patchSelected(detail.id, { starred: !detail.starred })}
-                  >
-                    <IconStar
-                      size={15}
-                      style={{ color: detail.starred ? "var(--warn)" : undefined }}
-                      fill={detail.starred ? "currentColor" : "none"}
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost small"
-                    onClick={() => void patchSelected(detail.id, { isRead: !detail.isRead })}
-                  >
-                    {detail.isRead ? t("byocmail.markUnread") : t("msg.markRead")}
-                  </button>
+                <div className="reader-bar-actions">
+                  {!isMobile ? (
+                    <button
+                      type="button"
+                      className="small"
+                      onClick={() => launchCompose({ mode: "reply", message: detail })}
+                    >
+                      <IconReply size={14} />
+                      <span>{t("msg.reply")}</span>
+                    </button>
+                  ) : null}
+
                   {!detail.trashed ? (
                     <button
                       type="button"
-                      className="ghost small"
-                      onClick={() => void patchSelected(detail.id, { archived: !detail.archived })}
+                      className="icon-btn"
+                      aria-label={detail.archived ? t("byocmail.unarchive") : t("byocmail.archive")}
+                      title={detail.archived ? t("byocmail.unarchive") : t("byocmail.archive")}
+                      onClick={() =>
+                        void patchSelected(detail.id, { archived: !detail.archived })
+                      }
                     >
-                      <IconArchive size={15} />
-                      <span>{detail.archived ? t("byocmail.unarchive") : t("byocmail.archive")}</span>
+                      <IconArchive size={17} />
                     </button>
                   ) : null}
-                  {detail.isSpam ? (
-                    <button
-                      type="button"
-                      className="ghost small"
-                      onClick={() => void patchSelected(detail.id, { isSpam: false, archived: false })}
-                    >
-                      <IconShieldAlert size={15} />
-                      <span>{t("msg.notSpam")}</span>
-                    </button>
-                  ) : !detail.trashed ? (
-                    <button
-                      type="button"
-                      className="ghost small"
-                      onClick={() => void patchSelected(detail.id, { isSpam: true })}
-                    >
-                      <IconShieldAlert size={15} />
-                      <span>{t("bulk.spam")}</span>
-                    </button>
-                  ) : null}
+
                   {detail.trashed ? (
+                    <button
+                      type="button"
+                      className="small"
+                      onClick={() => void patchSelected(detail.id, { trashed: false })}
+                    >
+                      {t("byocmail.restore")}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={t("byocmail.moveToTrash")}
+                      title={t("byocmail.moveToTrash")}
+                      onClick={() => void patchSelected(detail.id, { trashed: true })}
+                    >
+                      <IconTrash size={17} />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className={`icon-btn${detail.starred ? " is-starred" : ""}`}
+                    aria-label={detail.starred ? t("msg.unstar") : t("msg.star")}
+                    title={detail.starred ? t("msg.unstar") : t("msg.star")}
+                    aria-pressed={detail.starred}
+                    onClick={() => void patchSelected(detail.id, { starred: !detail.starred })}
+                  >
+                    <IconStar size={17} fill={detail.starred ? "currentColor" : "none"} />
+                  </button>
+
+                  {!isMobile ? (
                     <>
-                      <button
-                        type="button"
-                        className="ghost small"
-                        onClick={() => void patchSelected(detail.id, { trashed: false })}
+                      <AiButton
+                        className="small"
+                        disabled={aiBusy}
+                        onClick={() => void runAiSummary(detail.id)}
                       >
-                        {t("byocmail.restore")}
-                      </button>
-                      <button
-                        type="button"
-                        className="danger small"
-                        onClick={() =>
-                          setConfirmState({
-                            kind: "deleteMessage",
-                            id: detail.id,
-                            subject: detail.subject || t("inbox.noSubject"),
-                          })
-                        }
-                      >
-                        <IconTrash size={15} />
-                        <span>{t("byocmail.deleteForever")}</span>
-                      </button>
+                        <IconSparkles size={14} />
+                        <span>{aiBusy ? t("byocmail.aiSummarizing") : t("ai.summarizeBtn")}</span>
+                      </AiButton>
+                      <Menu
+                        ariaLabel={t("reader.compactMore")}
+                        triggerClassName="icon-btn"
+                        label={<IconMoreHorizontal size={18} />}
+                        items={readerMoreItems}
+                      />
                     </>
                   ) : (
                     <button
                       type="button"
-                      className="ghost small"
-                      onClick={() => void patchSelected(detail.id, { trashed: true })}
+                      className="icon-btn"
+                      aria-label={t("reader.compactMore")}
+                      aria-expanded={mobileMoreOpen}
+                      onClick={() => setMobileMoreOpen(true)}
                     >
-                      <IconTrash size={15} />
-                      <span>{t("byocmail.moveToTrash")}</span>
+                      <IconMoreHorizontal size={18} />
                     </button>
                   )}
-                  {detail.rawKey ? (
-                    <a
-                      className="btn small ghost"
-                      href={api.byocRawMessageHref(detail.id)}
-                      download
-                    >
-                      {t("msg.downloadEml")}
-                    </a>
-                  ) : null}
                 </div>
               </div>
 
-              <div className="byoc-reader-body">
-                <div className="stack" style={{ gap: 10 }}>
-                  <h1 style={{ fontSize: 21, lineHeight: 1.3, margin: 0 }}>
-                    {detail.subject || t("inbox.noSubject")}
-                  </h1>
-                  <div className="row spread wrap" style={{ gap: 10 }}>
-                    <div className="row" style={{ gap: 10, minWidth: 0 }}>
-                      <span className={`byoc-av c${avatarColorIndex(detail.sender)}`} aria-hidden="true">
+              <div className={`byoc-reader-body${isMobile ? " has-mobile-dock" : ""}`}>
+                {entitlementErr ? <EntitlementErrorBanner error={entitlementErr} /> : null}
+
+                {/* Compact Sender & Subject Header with Inline Verified Pill */}
+                <div className="reader-header">
+                  <h1 className="reader-subject">{detail.subject || t("inbox.noSubject")}</h1>
+                  <div className="reader-meta">
+                    <div className="row" style={{ gap: 10, minWidth: 0, flex: "1 1 220px" }}>
+                      <span
+                        className={`byoc-av c${avatarColorIndex(detail.sender)}`}
+                        aria-hidden="true"
+                      >
                         {((detail.senderName || detail.sender)[0] || "M").toUpperCase()}
                       </span>
-                      <div className="stack" style={{ gap: 1, minWidth: 0 }}>
+                      <div className="stack" style={{ gap: 2, minWidth: 0 }}>
                         <b style={{ fontSize: 14, overflowWrap: "anywhere" }}>
                           {detail.senderName
                             ? `${detail.senderName} <${detail.sender}>`
                             : detail.sender}
                         </b>
-                        <span className="muted" style={{ fontSize: 12.5, overflowWrap: "anywhere" }}>
+                        <span
+                          className="muted"
+                          style={{ fontSize: 12.5, overflowWrap: "anywhere" }}
+                        >
                           → {detail.recipient}
                         </span>
                       </div>
                     </div>
-                    <span className="faint" style={{ fontSize: 12.5 }}>
-                      {fullTime(detail.receivedAt)}
-                    </span>
+                    <div className="row wrap" style={{ gap: 6 }}>
+                      {detailAuthenticated ? (
+                        <button
+                          type="button"
+                          className="auth-inline-pill"
+                          aria-expanded={authExpanded}
+                          title={t("reader.verifiedTitle")}
+                          onClick={() => setAuthExpanded((v) => !v)}
+                        >
+                          <IconShieldCheck size={13} />
+                          <span>{t("reader.verifiedShort")}</span>
+                        </button>
+                      ) : null}
+                      <span className="faint" style={{ fontSize: 12.5 }}>
+                        {fullTime(detail.receivedAt)}
+                      </span>
+                    </div>
                   </div>
+                  {authExpanded && detailAuthenticated ? (
+                    <div className="auth-inline-detail">
+                      <span>SPF: {detail.authResults?.spf ?? "pass"}</span>
+                      <span>DKIM: {detail.authResults?.dkim ?? "pass"}</span>
+                      <span>DMARC: {detail.authResults?.dmarc ?? "pass"}</span>
+                    </div>
+                  ) : null}
                 </div>
 
                 {/* Spam / Trash folder status banner */}
@@ -2018,7 +2535,9 @@ export function ByocMailbox({
                     <button
                       type="button"
                       className="small"
-                      onClick={() => void patchSelected(detail.id, { isSpam: false, archived: false })}
+                      onClick={() =>
+                        void patchSelected(detail.id, { isSpam: false, archived: false })
+                      }
                     >
                       {t("msg.notSpam")}
                     </button>
@@ -2050,15 +2569,49 @@ export function ByocMailbox({
                   </div>
                 ) : null}
 
+                {/* System-1 Jev Triage Decision Strip */}
+                {aiDecision ? (
+                  <div className="byoc-ai-box">
+                    <div className="row spread wrap" style={{ gap: 8 }}>
+                      <b className="row" style={{ gap: 6, color: "var(--ai)", fontSize: 13 }}>
+                        <IconSparkles size={14} />
+                        <span>{t("ai.jevStripTitle")}</span>
+                      </b>
+                      <span className="pill ai">{aiDecision.category}</span>
+                    </div>
+                    <div className="row wrap" style={{ gap: 6 }}>
+                      <span
+                        className={`pill ${aiDecision.phishingProb >= 0.6 ? "danger" : aiDecision.phishingProb >= 0.3 ? "warn" : "ok"}`}
+                      >
+                        {t("ai.phishingRisk", {
+                          pct: Math.round(aiDecision.phishingProb * 100),
+                        })}
+                      </span>
+                      <span className="pill neutral">
+                        {t("ai.urgency", { level: aiDecision.urgencyScore })}
+                      </span>
+                      <span className="pill info">
+                        {aiDecision.needsReply
+                          ? t("ai.needsReplyYes", {
+                              pct: Math.round((aiDecision.needsReplyProb ?? 0.8) * 100),
+                            })
+                          : t("ai.needsReplyNo")}
+                      </span>
+                    </div>
+                  </div>
+                ) : null}
+
                 {/* Dual-Brain AI Summary Panel */}
                 {aiSummary ? (
                   <div className="byoc-ai-box">
                     <div className="row spread wrap" style={{ gap: 8 }}>
-                      <b className="row" style={{ gap: 6, color: "var(--accent)", fontSize: 13.5 }}>
+                      <b className="row" style={{ gap: 6, color: "var(--ai)", fontSize: 13.5 }}>
                         <IconSparkles size={15} />
-                        <span>{t("byocmail.aiSummarize")}</span>
+                        <span>{t("ai.summaryTitle")}</span>
                       </b>
-                      <span className="faint" style={{ fontSize: 11.5 }}>{aiSummary.provider}</span>
+                      <span className="faint" style={{ fontSize: 11.5 }}>
+                        {aiSummary.provider}
+                      </span>
                     </div>
                     <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55 }}>{aiSummary.summary}</p>
                     {aiSummary.keyPoints.length > 0 ? (
@@ -2082,6 +2635,155 @@ export function ByocMailbox({
                       </div>
                     ) : null}
                   </div>
+                ) : null}
+
+                {/* AI Smart Reply Drafts */}
+                {smartReplies && smartReplies.data.replies.length > 0 ? (
+                  <div className="byoc-ai-box">
+                    <div className="row spread wrap" style={{ gap: 8 }}>
+                      <b className="row" style={{ gap: 6, color: "var(--ai)", fontSize: 13.5 }}>
+                        <IconSparkles size={15} />
+                        <span>{t("ai.smartRepliesTitle")}</span>
+                      </b>
+                      <span className="faint" style={{ fontSize: 11.5 }}>
+                        {smartReplies.provider}
+                      </span>
+                    </div>
+                    <div className="stack" style={{ gap: 8 }}>
+                      {smartReplies.data.replies.map((opt, idx) => (
+                        <div key={`${idx}-${opt.label}`} className="byoc-smart-card">
+                          <div className="row spread wrap" style={{ gap: 6 }}>
+                            <span className="pill accent">{opt.label || opt.tone}</span>
+                            <button
+                              type="button"
+                              className="small primary"
+                              onClick={() =>
+                                launchCompose({
+                                  mode: "reply",
+                                  message: detail,
+                                  draftText: opt.body,
+                                })
+                              }
+                            >
+                              {t("ai.useDraft")}
+                            </button>
+                          </div>
+                          <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5 }}>
+                            {opt.body}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Shared Inbox Assignment & Internal Notes Panel */}
+                {teamOpen ? (
+                  <section className="byoc-team-box" aria-label={t("team.title")}>
+                    <div className="row spread wrap" style={{ gap: 8 }}>
+                      <b className="row" style={{ gap: 6, fontSize: 13.5 }}>
+                        <IconUsers size={15} />
+                        <span>{t("team.title")}</span>
+                      </b>
+                      {assignment ? (
+                        <span className="pill info">{assignment.status}</span>
+                      ) : null}
+                    </div>
+                    {teamLoading ? (
+                      <Loading />
+                    ) : (
+                      <>
+                        <form
+                          className="row wrap"
+                          style={{ gap: 8 }}
+                          onSubmit={(e) => void handleSaveAssignment(e)}
+                        >
+                          <input
+                            type="email"
+                            placeholder={t("team.assignee")}
+                            aria-label={t("team.assignee")}
+                            value={assigneeInput}
+                            disabled={teamBusy}
+                            onChange={(e) => setAssigneeInput(e.target.value)}
+                            style={{ flex: "1 1 180px" }}
+                          />
+                          <select
+                            aria-label={t("console.colStatus")}
+                            value={ticketStatus}
+                            disabled={teamBusy}
+                            onChange={(e) =>
+                              setTicketStatus(e.target.value as ByocAssignment["status"])
+                            }
+                            style={{ width: "auto", minWidth: 124 }}
+                          >
+                            <option value="OPEN">OPEN</option>
+                            <option value="PENDING">PENDING</option>
+                            <option value="RESOLVED">RESOLVED</option>
+                          </select>
+                          <button type="submit" className="small primary" disabled={teamBusy}>
+                            {t("team.saveAssign")}
+                          </button>
+                        </form>
+
+                        {notes.length === 0 ? (
+                          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                            {t("team.noNotes")}
+                          </p>
+                        ) : (
+                          <div className="stack" style={{ gap: 6 }}>
+                            {notes.map((n) => (
+                              <div key={n.id} className="byoc-note-item">
+                                <div className="row spread wrap" style={{ gap: 6 }}>
+                                  <b style={{ fontSize: 12.5 }}>
+                                    {n.authorName || n.authorEmail}
+                                  </b>
+                                  <div className="row" style={{ gap: 6 }}>
+                                    <span className="faint" style={{ fontSize: 11.5 }}>
+                                      {fullTime(n.createdAt)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="ghost small"
+                                      disabled={teamBusy}
+                                      onClick={() => void handleDeleteNote(n.id)}
+                                    >
+                                      {t("common.delete")}
+                                    </button>
+                                  </div>
+                                </div>
+                                <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5 }}>
+                                  {n.body}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <form
+                          className="row wrap"
+                          style={{ gap: 8 }}
+                          onSubmit={(e) => void handleAddNote(e)}
+                        >
+                          <input
+                            type="text"
+                            placeholder={t("team.notePlaceholder")}
+                            aria-label={t("team.notePlaceholder")}
+                            value={noteDraft}
+                            disabled={teamBusy}
+                            onChange={(e) => setNoteDraft(e.target.value)}
+                            style={{ flex: "1 1 200px" }}
+                          />
+                          <button
+                            type="submit"
+                            className="small"
+                            disabled={teamBusy || !noteDraft.trim()}
+                          >
+                            {t("team.addNote")}
+                          </button>
+                        </form>
+                      </>
+                    )}
+                  </section>
                 ) : null}
 
                 {hidingSpoofed ? (
@@ -2124,45 +2826,63 @@ export function ByocMailbox({
                       </div>
                     ) : null}
 
-                    {/* Sandboxed HTML or Clean Text Body */}
-                    {detail.htmlBody ? (
-                      <div className="stack" style={{ gap: 10 }}>
-                        {showLoadImagesBtn ? (
-                          <div>
+                    {/* Sandboxed HTML or Clean Text Body with Slim Bar */}
+                    <div className="mail-body">
+                      {detail.htmlBody ? (
+                        <div className="row spread wrap body-bar">
+                          <div className="row wrap body-tools">
                             <button
                               type="button"
                               className="ghost small"
-                              onClick={() => void openMessage(detail.id, true)}
+                              onClick={() => setShowPlainText((v) => !v)}
                             >
-                              {t("byocmail.loadImages")}
+                              {showPlainText ? t("msg.showHtml") : t("msg.showText")}
                             </button>
+                            {!showPlainText ? (
+                              <button
+                                type="button"
+                                className="ghost small"
+                                aria-pressed={darkCanvas}
+                                onClick={() => setDarkCanvas((v) => !v)}
+                              >
+                                {darkCanvas ? <IconSun size={14} /> : <IconMoon size={14} />}
+                                <span>
+                                  {darkCanvas ? t("reader.paperMode") : t("reader.darkMode")}
+                                </span>
+                              </button>
+                            ) : null}
+                            {showLoadImagesBtn && !showPlainText ? (
+                              <button
+                                type="button"
+                                className="ghost small"
+                                onClick={() =>
+                                  void openMessage(detail.id, {
+                                    remoteImages: true,
+                                    syncUrl: false,
+                                  })
+                                }
+                              >
+                                {t("byocmail.loadImages")}
+                              </button>
+                            ) : null}
                           </div>
-                        ) : null}
+                        </div>
+                      ) : null}
+
+                      {detail.htmlBody && !showPlainText ? (
                         <MessageHtml
                           html={detail.htmlBody}
                           allowRemoteImages={allowRemoteImages}
+                          darkCanvas={darkCanvas}
                         />
-                      </div>
-                    ) : (
-                      <pre
-                        style={{
-                          margin: 0,
-                          padding: 18,
-                          borderRadius: 14,
-                          background: "var(--sunken)",
-                          border: "1px solid var(--border-soft)",
-                          whiteSpace: "pre-wrap",
-                          overflowWrap: "anywhere",
-                          fontFamily: "var(--sans)",
-                          fontSize: 14.5,
-                          lineHeight: 1.65,
-                        }}
-                      >
-                        {detail.textBody || detail.preview || t("msg.noBody")}
-                      </pre>
-                    )}
+                      ) : (
+                        <pre className="text-body" style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+                          {detail.textBody || detail.preview || t("msg.noBody")}
+                        </pre>
+                      )}
+                    </div>
 
-                    {/* Attachments */}
+                    {/* Attachments with Inline Preview + Download */}
                     {detail.attachments && detail.attachments.length > 0 ? (
                       <section className="stack" style={{ gap: 8 }}>
                         <h2 style={{ fontSize: 15, margin: 0 }}>{t("msg.attachments")}</h2>
@@ -2173,6 +2893,13 @@ export function ByocMailbox({
                               <span className="faint file-size">
                                 {att.contentType} - {formatBytes(att.size)}
                               </span>
+                              <button
+                                type="button"
+                                className="small"
+                                onClick={() => setPreviewAttachment(att)}
+                              >
+                                {t("msg.preview")}
+                              </button>
                               <a
                                 className="btn small"
                                 href={api.byocAttachmentHref(detail.id, att.id)}
@@ -2228,141 +2955,168 @@ export function ByocMailbox({
                   </section>
                 ) : null}
               </div>
+
+              {/* Sticky Mobile Reader Bottom Dock */}
+              {isMobile ? (
+                <div className="reader-mobile-dock">
+                  <button
+                    type="button"
+                    className="primary reader-mobile-dock-btn"
+                    onClick={() => launchCompose({ mode: "reply", message: detail })}
+                  >
+                    <IconReply size={16} />
+                    <span>{t("msg.reply")}</span>
+                  </button>
+                  <AiButton
+                    className="reader-mobile-dock-btn"
+                    disabled={aiBusy}
+                    onClick={() => void runAiSummary(detail.id)}
+                  >
+                    <IconSparkles size={15} />
+                    <span>{aiBusy ? t("byocmail.aiSummarizing") : t("ai.summarizeBtn")}</span>
+                  </AiButton>
+                </div>
+              ) : null}
             </>
           )}
         </section>
       </div>
 
-      {/* Compose / Reply / Forward Modal */}
-      {compose.open ? (
-        <Modal title={composeTitle} onClose={closeComposeModal}>
-          <form onSubmit={(e) => void handleSendCompose(e)} className="stack" style={{ gap: 12 }}>
-            {metaLoaded && !meta.canSend ? (
-              <ErrorBanner
-                message={bi(
-                  "Chưa thể gửi thư từ hộp thư này. Hãy triển khai Worker node độc lập kèm khóa truy cập (access key) trước.",
-                  "Sending is not enabled yet. Deploy your standalone Worker node with an access key first.",
-                )}
-              />
-            ) : null}
-            {composeErr ? <ErrorBanner message={composeErr} /> : null}
-
-            <div className="field">
-              <label htmlFor="byoc-compose-from">{t("composer.from")}</label>
-              <select
-                id="byoc-compose-from"
-                value={compose.from}
-                disabled={composeBusy || fromOptions.length === 0}
-                onChange={(e) => setCompose((prev) => ({ ...prev, from: e.target.value }))}
-              >
-                {fromOptions.length === 0 ? (
-                  <option value="">{primaryAddr}</option>
-                ) : (
-                  fromOptions.map((addr) => (
-                    <option key={addr} value={addr}>
-                      {addr}
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
-
-            <div className="field">
-              <div className="row spread">
-                <label
-                  htmlFor="byoc-compose-to"
-                  style={{ fontSize: 13.5, fontWeight: 650, color: "var(--text)" }}
-                >
-                  {t("composer.to")}
-                </label>
-                <button
-                  type="button"
-                  className="ghost small"
-                  style={{ minHeight: 28, padding: "0 10px", fontSize: 12 }}
-                  onClick={() => setCompose((prev) => ({ ...prev, showCcBcc: !prev.showCcBcc }))}
-                >
-                  {t("composer.ccBcc")}
-                </button>
-              </div>
-              <input
-                id="byoc-compose-to"
-                type="text"
-                placeholder="alice@example.com, bob@example.com"
-                value={compose.to}
-                disabled={composeBusy}
-                onChange={(e) => setCompose((prev) => ({ ...prev, to: e.target.value }))}
-                required
-              />
-            </div>
-
-            {compose.showCcBcc ? (
-              <>
-                <div className="field">
-                  <label htmlFor="byoc-compose-cc">{t("composer.cc")}</label>
-                  <input
-                    id="byoc-compose-cc"
-                    type="text"
-                    placeholder="cc@example.com"
-                    value={compose.cc}
-                    disabled={composeBusy}
-                    onChange={(e) => setCompose((prev) => ({ ...prev, cc: e.target.value }))}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="byoc-compose-bcc">{t("composer.bcc")}</label>
-                  <input
-                    id="byoc-compose-bcc"
-                    type="text"
-                    placeholder="bcc@example.com"
-                    value={compose.bcc}
-                    disabled={composeBusy}
-                    onChange={(e) => setCompose((prev) => ({ ...prev, bcc: e.target.value }))}
-                  />
-                </div>
-              </>
-            ) : null}
-
-            <div className="field">
-              <label htmlFor="byoc-compose-subject">{t("composer.subject")}</label>
-              <input
-                id="byoc-compose-subject"
-                type="text"
-                value={compose.subject}
-                disabled={composeBusy}
-                onChange={(e) => setCompose((prev) => ({ ...prev, subject: e.target.value }))}
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="byoc-compose-body">{t("composer.body")}</label>
-              <textarea
-                id="byoc-compose-body"
-                rows={8}
-                placeholder={t("composer.bodyHint")}
-                value={compose.body}
-                disabled={composeBusy}
-                onChange={(e) => setCompose((prev) => ({ ...prev, body: e.target.value }))}
-              />
-            </div>
-
-            <div className="row-end" style={{ marginTop: 4 }}>
-              <button type="button" className="ghost" onClick={closeComposeModal}>
-                {t("common.cancel")}
-              </button>
-              <button
-                type="submit"
-                className="primary"
-                disabled={composeBusy || !meta.canSend || !compose.from || !compose.to.trim()}
-              >
-                <IconSent size={15} />
-                <span>{composeBusy ? t("composer.sending") : t("composer.send")}</span>
-              </button>
-            </div>
-          </form>
-        </Modal>
+      {/* Mobile Compose FAB (only when list is visible on <1024px) */}
+      {belowDesktop && !selectedId && isManagedMode && hasManagedToken ? (
+        <button
+          type="button"
+          className="mobile-compose-fab"
+          onClick={() => launchCompose({ mode: "new" })}
+        >
+          <IconCompose size={18} />
+          <span>{t("inbox.compose")}</span>
+        </button>
       ) : null}
 
-      {/* Create & Manage Domain Aliases Modal */}
+      {/* Mobile List Filter & View BottomSheet */}
+      <BottomSheet
+        open={mobileFilterOpen}
+        title={t("inbox.filterView")}
+        onClose={() => setMobileFilterOpen(false)}
+      >
+        <div className="sheet-filter-stack">
+          <div className="sheet-filter-toggles">
+            {folder === "inbox" || folder === "unread" ? (
+              <button
+                type="button"
+                className={folder === "unread" ? "tonal" : ""}
+                aria-pressed={folder === "unread"}
+                onClick={() => {
+                  setMobileFilterOpen(false);
+                  navigate(
+                    buildFolderHref("byoc", searchString, folder === "unread" ? "inbox" : "unread"),
+                  );
+                }}
+              >
+                {t("inbox.unreadOnly")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={threaded ? "tonal" : ""}
+              aria-pressed={threaded}
+              onClick={() => setThreaded((v) => !v)}
+            >
+              {t("inbox.threads")}
+            </button>
+          </div>
+          {counts.unread > 0 && (folder === "inbox" || folder === "unread") ? (
+            <button
+              type="button"
+              className="sheet-filter-row"
+              disabled={markingAllRead}
+              onClick={() => {
+                setMobileFilterOpen(false);
+                void handleMarkAllRead();
+              }}
+            >
+              <IconMailCheck size={16} />
+              <span>{t("inbox.markAllRead")}</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="sheet-filter-row"
+            onClick={() => {
+              setMobileFilterOpen(false);
+              openAliasModal();
+            }}
+          >
+            <IconAlias size={16} />
+            <span>{t("byocmail.aliasesHeading")}</span>
+          </button>
+          {isManagedMode ? (
+            <button
+              type="button"
+              className="sheet-filter-row"
+              disabled={sendingTest}
+              onClick={() => {
+                setMobileFilterOpen(false);
+                void handleSendTest();
+              }}
+            >
+              <IconSent size={16} />
+              <span>{sendingTest ? t("byocmail.sendingTest") : t("byocmail.sendTestBtn")}</span>
+            </button>
+          ) : null}
+          {folder === "trash" && (counts.trash > 0 || items.length > 0) ? (
+            <button
+              type="button"
+              className="sheet-filter-row danger"
+              disabled={bulkBusy}
+              onClick={() => {
+                setMobileFilterOpen(false);
+                setConfirmState({ kind: "emptyTrash" });
+              }}
+            >
+              <IconTrash size={16} />
+              <span>{t("trash.emptyBtn")}</span>
+            </button>
+          ) : null}
+        </div>
+      </BottomSheet>
+
+      {/* Mobile Reader More Actions BottomSheet */}
+      <BottomSheet
+        open={mobileMoreOpen && Boolean(detail)}
+        title={t("reader.compactMore")}
+        onClose={() => setMobileMoreOpen(false)}
+      >
+        <div className="reader-more-menu" role="menu">
+          {readerMoreItems.map((item, idx) => (
+            <button
+              key={item.id ?? `${item.label}-${idx}`}
+              type="button"
+              role="menuitem"
+              className={`reader-more-item${item.danger ? " danger" : ""}`}
+              disabled={item.disabled}
+              onClick={() => {
+                setMobileMoreOpen(false);
+                item.onSelect();
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </BottomSheet>
+
+      {/* Inline Attachment Preview Modal */}
+      {previewAttachment && detail ? (
+        <ByocAttachmentPreviewModal
+          messageId={detail.id}
+          attachment={previewAttachment}
+          onClose={() => setPreviewAttachment(null)}
+        />
+      ) : null}
+
+      {/* Create & Manage Domain Aliases Modal (with fromName & HTML signature) */}
       {aliasModalOpen ? (
         <Modal title={t("byocmail.aliasesHeading")} onClose={closeAliasModal}>
           <form onSubmit={(e) => void handleCreateAlias(e)} className="stack" style={{ gap: 12 }}>
@@ -2409,7 +3163,27 @@ export function ByocMailbox({
               value={newAliasLabel}
               onChange={(e) => setNewAliasLabel(e.target.value)}
             />
-            {aliasErr ? <ErrorBanner message={aliasErr} /> : null}
+            <input
+              type="text"
+              aria-label={t("byocmail.aliasFromName")}
+              placeholder={t("byocmail.aliasFromNamePlaceholder")}
+              value={newAliasFromName}
+              onChange={(e) => setNewAliasFromName(e.target.value)}
+            />
+            <textarea
+              rows={2}
+              aria-label={t("alias.signature")}
+              placeholder={t("alias.signaturePlaceholder")}
+              value={newAliasSignature}
+              onChange={(e) => setNewAliasSignature(e.target.value)}
+            />
+            {aliasErr ? (
+              typeof aliasErr === "string" ? (
+                <ErrorBanner message={aliasErr} />
+              ) : (
+                <EntitlementErrorBanner error={aliasErr} />
+              )
+            ) : null}
             <div className="row-end">
               <button
                 type="submit"
@@ -2478,7 +3252,7 @@ export function ByocMailbox({
                       </div>
 
                       {isEditing ? (
-                        <div className="row wrap" style={{ gap: 6 }}>
+                        <div className="stack" style={{ gap: 8 }}>
                           <input
                             type="text"
                             aria-label={t("alias.label")}
@@ -2486,33 +3260,57 @@ export function ByocMailbox({
                             value={editingAliasLabel}
                             disabled={rowBusy}
                             onChange={(e) => setEditingAliasLabel(e.target.value)}
-                            style={{ flex: "1 1 160px", minHeight: 36 }}
                           />
-                          <button
-                            type="button"
-                            className="primary small"
+                          <input
+                            type="text"
+                            aria-label={t("byocmail.aliasFromName")}
+                            placeholder={t("byocmail.aliasFromNamePlaceholder")}
+                            value={editingAliasFromName}
                             disabled={rowBusy}
-                            onClick={() => void handleSaveAliasLabel(al.address)}
-                          >
-                            {t("common.save")}
-                          </button>
-                          <button
-                            type="button"
-                            className="ghost small"
+                            onChange={(e) => setEditingAliasFromName(e.target.value)}
+                          />
+                          <textarea
+                            rows={2}
+                            aria-label={t("alias.signature")}
+                            placeholder={t("alias.signaturePlaceholder")}
+                            value={editingAliasSignature}
                             disabled={rowBusy}
-                            onClick={() => {
-                              setEditingAlias(null);
-                              setEditingAliasLabel("");
-                            }}
-                          >
-                            {t("common.cancel")}
-                          </button>
+                            onChange={(e) => setEditingAliasSignature(e.target.value)}
+                          />
+                          <div className="row-end" style={{ gap: 6 }}>
+                            <button
+                              type="button"
+                              className="ghost small"
+                              disabled={rowBusy}
+                              onClick={() => {
+                                setEditingAlias(null);
+                                setEditingAliasLabel("");
+                                setEditingAliasFromName("");
+                                setEditingAliasSignature("");
+                              }}
+                            >
+                              {t("common.cancel")}
+                            </button>
+                            <button
+                              type="button"
+                              className="primary small"
+                              disabled={rowBusy}
+                              onClick={() => void handleSaveAliasDetails(al.address)}
+                            >
+                              {t("byocmail.aliasSaveBtn")}
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <div className="row spread wrap" style={{ gap: 6 }}>
-                          <span className="faint" style={{ fontSize: 12.5 }}>
-                            {al.label || t("aliases.noLabel")}
-                          </span>
+                          <div className="row wrap" style={{ gap: 6 }}>
+                            <span className="faint" style={{ fontSize: 12.5 }}>
+                              {al.label || t("aliases.noLabel")}
+                            </span>
+                            {al.fromName ? (
+                              <span className="pill neutral">{al.fromName}</span>
+                            ) : null}
+                          </div>
                           <div className="row wrap" style={{ gap: 4 }}>
                             <button
                               type="button"
@@ -2521,9 +3319,11 @@ export function ByocMailbox({
                               onClick={() => {
                                 setEditingAlias(al.address);
                                 setEditingAliasLabel(al.label ?? "");
+                                setEditingAliasFromName(al.fromName ?? "");
+                                setEditingAliasSignature(al.signatureHtml ?? "");
                               }}
                             >
-                              {bi("Đổi nhãn", "Rename")}
+                              {t("byocmail.aliasEditBtn")}
                             </button>
                             <button
                               type="button"

@@ -1,24 +1,56 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
+import { z } from "zod";
 import {
   FleetDeployInputSchema,
   FleetRolloutInputSchema,
+  FleetRotateKeyInputSchema,
   PublishFleetReleaseInputSchema,
 } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
 import { isDataPlaneOwner } from "../auth";
 import { ensureWorkspaceForActor } from "../db/saas";
-import { forbidden } from "../lib/errors";
+import { AppError, badRequest, forbidden } from "../lib/errors";
 import { assertFeatureEntitlement } from "../saas/entitlements";
 import {
+  checkFleetNodeHealth,
   deployWorkerBundleToCustomer,
   getWorkspaceFleetNode,
   listFleetNodes,
   listFleetReleases,
   publishFleetRelease,
+  rotateFleetNodeAccessKey,
   runRollingFleetUpgrade,
 } from "../saas/fleet";
 import { actorOf, readJson } from "./_helpers";
+
+async function readOptionalJson<T extends z.ZodTypeAny>(
+  c: Context<AppEnv>,
+  schema: T,
+  maxBytes = 64 * 1024,
+): Promise<z.output<T>> {
+  const declaredLen = Number(c.req.header("content-length") ?? "0");
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    throw new AppError(413, "PAYLOAD_TOO_LARGE", "Request body exceeds maximum size");
+  }
+  const text = await c.req.text();
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    throw new AppError(413, "PAYLOAD_TOO_LARGE", "Request body exceeds maximum size");
+  }
+  let raw: unknown = {};
+  if (text.trim()) {
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw badRequest("Request body must be valid JSON");
+    }
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    throw badRequest("Validation failed", z.flattenError(parsed.error).fieldErrors);
+  }
+  return parsed.data as z.output<T>;
+}
 
 async function requireOwnerOrAdmin(c: Context<AppEnv>) {
   const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
@@ -41,17 +73,55 @@ function requirePlatformOperator(c: Context<AppEnv>): void {
   }
 }
 
-/** Phase 5: BYOC Worker Bundle Uploader & Rolling Fleet Auto-Updater routes. */
+async function handleFleetStatus(c: Context<AppEnv>) {
+  const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+  const [node, releases, nodes] = await Promise.all([
+    getWorkspaceFleetNode(c.env.DB, ws.id),
+    listFleetReleases(c.env.DB),
+    isPlatformOperator(c) ? listFleetNodes(c.env.DB, 50) : Promise.resolve([]),
+  ]);
+  return c.json({ node, releases, fleetNodes: nodes });
+}
+
+async function handleFleetHealth(c: Context<AppEnv>) {
+  const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+  return c.json(await checkFleetNodeHealth(c.env, ws.id));
+}
+
+async function handleFleetDeploy(c: Context<AppEnv>) {
+  const actor = actorOf(c);
+  const ws = await requireOwnerOrAdmin(c);
+  const input = await readJson(c, FleetDeployInputSchema);
+  const existingNode = await getWorkspaceFleetNode(c.env.DB, ws.id);
+  // Enforce entitlement whenever pinning a version OR upgrading an already-deployed node.
+  if (input.version || existingNode?.currentVersion) {
+    await assertFeatureEntitlement(c.env, ws.id, actor, "byocFleetAutoUpdate");
+  }
+  const report = await deployWorkerBundleToCustomer(c.env, ws.id, {
+    ...input,
+    isDataPlaneOwner: isDataPlaneOwner(c.env, actor),
+  });
+  return c.json(report, 200);
+}
+
+async function handleFleetRotateKey(c: Context<AppEnv>) {
+  const actor = actorOf(c);
+  const ws = await requireOwnerOrAdmin(c);
+  const input = await readOptionalJson(c, FleetRotateKeyInputSchema);
+  const report = await rotateFleetNodeAccessKey(c.env, ws.id, {
+    ...input,
+    isDataPlaneOwner: isDataPlaneOwner(c.env, actor),
+  });
+  return c.json(report, 200);
+}
+
+/** Phase 5: BYOC Worker Bundle Uploader, Node Health, Key Rotation & Rolling Fleet Auto-Updater routes. */
 export const fleetRoute = new Hono<AppEnv>()
-  .get("/api/fleet/status", async (c) => {
-    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
-    const [node, releases, nodes] = await Promise.all([
-      getWorkspaceFleetNode(c.env.DB, ws.id),
-      listFleetReleases(c.env.DB),
-      isPlatformOperator(c) ? listFleetNodes(c.env.DB, 50) : Promise.resolve([]),
-    ]);
-    return c.json({ node, releases, fleetNodes: nodes });
-  })
+  .get("/api/fleet/status", handleFleetStatus)
+  .get("/api/saas/fleet/status", handleFleetStatus)
+
+  .get("/api/fleet/health", handleFleetHealth)
+  .get("/api/saas/fleet/health", handleFleetHealth)
 
   .post("/api/fleet/releases", async (c) => {
     requirePlatformOperator(c);
@@ -61,19 +131,11 @@ export const fleetRoute = new Hono<AppEnv>()
     return c.json(release, 201);
   })
 
-  .post("/api/fleet/deploy", async (c) => {
-    const actor = actorOf(c);
-    const ws = await requireOwnerOrAdmin(c);
-    const input = await readJson(c, FleetDeployInputSchema);
-    if (input.version) {
-      await assertFeatureEntitlement(c.env, ws.id, actor, "byocFleetAutoUpdate");
-    }
-    const report = await deployWorkerBundleToCustomer(c.env, ws.id, {
-      ...input,
-      isDataPlaneOwner: isDataPlaneOwner(c.env, actor),
-    });
-    return c.json(report, 200);
-  })
+  .post("/api/fleet/deploy", handleFleetDeploy)
+  .post("/api/saas/fleet/deploy", handleFleetDeploy)
+
+  .post("/api/fleet/rotate-key", handleFleetRotateKey)
+  .post("/api/saas/fleet/rotate-key", handleFleetRotateKey)
 
   .post("/api/fleet/rollout", async (c) => {
     requirePlatformOperator(c);

@@ -238,18 +238,236 @@ export async function countWorkspaceByocDomains(
   return legacy?.primary_domain ? 1 : 0;
 }
 
+export interface WorkspaceUsageSnapshot {
+  seats: number;
+  domains: number;
+  sendsToday: number;
+  aiRequestsToday: number;
+  aliases: {
+    used: number;
+    limit: number;
+  };
+}
+
+export async function incrementWorkspaceAiUsage(
+  db: D1Database,
+  workspaceId: string,
+  amount = 1,
+  day = utcDayKey(),
+): Promise<number> {
+  return incrementDailyUsage(db, workspaceId, "ai_requests", amount, day);
+}
+
+export async function cacheWorkspaceByocAliasCount(
+  db: D1Database,
+  workspaceId: string,
+  count: number,
+): Promise<void> {
+  const safeCount = Math.max(0, Math.floor(count));
+  await db
+    .prepare(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES (?1, ?2, ?3)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(`byoc_alias_count:${workspaceId}`, String(safeCount), nowIso())
+    .run()
+    .catch(() => null);
+}
+
+export async function countWorkspaceAliases(
+  db: D1Database,
+  workspaceId: string,
+  mode?: "BYOC" | "SELF_HOSTED",
+): Promise<number> {
+  let wsMode = mode;
+  if (!wsMode) {
+    const wsRow = await db
+      .prepare(`SELECT mode FROM workspaces WHERE id = ?1 LIMIT 1`)
+      .bind(workspaceId)
+      .first<{ mode: "BYOC" | "SELF_HOSTED" }>()
+      .catch(() => null);
+    wsMode = wsRow?.mode ?? "BYOC";
+  }
+
+  if (wsMode === "SELF_HOSTED") {
+    const hostRow = await db
+      .prepare(`SELECT COUNT(*) AS c FROM aliases WHERE status = 'ACTIVE'`)
+      .first<{ c: number }>()
+      .catch(() => null);
+    return Number(hostRow?.c ?? 0);
+  }
+
+  const [connRow, cachedRow, domainAliasRes] = await Promise.all([
+    db
+      .prepare(`SELECT primary_alias FROM byoc_connections WHERE workspace_id = ?1 LIMIT 1`)
+      .bind(workspaceId)
+      .first<{ primary_alias: string | null }>()
+      .catch(() => null),
+    db
+      .prepare(`SELECT value FROM app_settings WHERE key = ?1 LIMIT 1`)
+      .bind(`byoc_alias_count:${workspaceId}`)
+      .first<{ value: string | null }>()
+      .catch(() => null),
+    db
+      .prepare(
+        `SELECT LOWER(TRIM(primary_alias)) AS addr
+           FROM byoc_domains
+          WHERE workspace_id = ?1 AND primary_alias IS NOT NULL AND TRIM(primary_alias) <> ''`,
+      )
+      .bind(workspaceId)
+      .all<{ addr: string }>()
+      .catch(() => ({ results: [] as Array<{ addr: string }> })),
+  ]);
+
+  const knownAliases = new Set<string>();
+  for (const r of domainAliasRes.results ?? []) {
+    if (r.addr) knownAliases.add(r.addr);
+  }
+  const connAlias = connRow?.primary_alias?.trim().toLowerCase();
+  if (connAlias) knownAliases.add(connAlias);
+
+  const cachedParsed = cachedRow?.value != null ? Number.parseInt(cachedRow.value, 10) : Number.NaN;
+  if (Number.isFinite(cachedParsed) && cachedParsed >= 0) {
+    return Math.max(cachedParsed, knownAliases.size);
+  }
+  if (!connRow && knownAliases.size === 0) {
+    return 0;
+  }
+  return knownAliases.size;
+}
+
+function resolveEffectivePlanFromSub(
+  subRow: {
+    plan: SaasPlanTier;
+    status: "ACTIVE" | "TRIALING" | "PAST_DUE" | "CANCELLED";
+    current_period_end: string | null;
+    grace_until: string | null;
+  } | null,
+  nowMs = Date.now(),
+): SaasPlanTier {
+  const storedPlan: SaasPlanTier = subRow?.plan ?? "FREE";
+  if (storedPlan === "FREE") return "FREE";
+  const status = subRow?.status ?? "ACTIVE";
+  const periodEndMs = subRow?.current_period_end ? Date.parse(subRow.current_period_end) : Number.NaN;
+  const graceMs = subRow?.grace_until
+    ? Date.parse(subRow.grace_until)
+    : Number.isFinite(periodEndMs)
+      ? periodEndMs + PAST_DUE_GRACE_MS
+      : Number.NaN;
+  if (status === "ACTIVE" || status === "TRIALING") {
+    return !Number.isFinite(periodEndMs) || periodEndMs > nowMs ? storedPlan : "FREE";
+  }
+  if (status === "PAST_DUE") {
+    return Number.isFinite(graceMs) && graceMs > nowMs ? storedPlan : "FREE";
+  }
+  return "FREE";
+}
+
 export async function getWorkspaceUsageSnapshot(
   db: D1Database,
   workspaceId: string,
-): Promise<{ seats: number; domains: number; sendsToday: number; aiRequestsToday: number }> {
+): Promise<WorkspaceUsageSnapshot> {
   const day = utcDayKey();
-  const [seats, domains, sendsToday, aiRequestsToday] = await Promise.all([
+  const [wsRow, subRow, seats, domains, sendsToday, aiRequestsToday] = await Promise.all([
+    db
+      .prepare(`SELECT mode, plan FROM workspaces WHERE id = ?1 LIMIT 1`)
+      .bind(workspaceId)
+      .first<{ mode: "BYOC" | "SELF_HOSTED"; plan: SaasPlanTier }>()
+      .catch(() => null),
+    db
+      .prepare(
+        `SELECT plan, status, current_period_end, grace_until
+           FROM workspace_subscriptions
+          WHERE workspace_id = ?1 LIMIT 1`,
+      )
+      .bind(workspaceId)
+      .first<{
+        plan: SaasPlanTier;
+        status: "ACTIVE" | "TRIALING" | "PAST_DUE" | "CANCELLED";
+        current_period_end: string | null;
+        grace_until: string | null;
+      }>()
+      .catch(() => null),
     countWorkspaceSeatsAndInvites(db, workspaceId).then((r) => r.total),
     countWorkspaceByocDomains(db, workspaceId),
     getDailyUsage(db, workspaceId, "sends", day),
     getDailyUsage(db, workspaceId, "ai_requests", day),
   ]);
-  return { seats, domains, sendsToday, aiRequestsToday };
+  const mode = wsRow?.mode ?? "BYOC";
+  const effectivePlan = resolveEffectivePlanFromSub(subRow);
+  const aliasesUsed = await countWorkspaceAliases(db, workspaceId, mode);
+  const aliasesLimit =
+    mode === "SELF_HOSTED"
+      ? SELF_HOSTED_OPERATOR_ENTITLEMENTS.aliasesLimit
+      : SAAS_PLAN_CATALOG[effectivePlan].aliasesLimit;
+
+  return {
+    seats,
+    domains,
+    sendsToday,
+    aiRequestsToday,
+    aliases: {
+      used: aliasesUsed,
+      limit: aliasesLimit,
+    },
+  };
+}
+
+export async function assertWorkspaceLimit(
+  env: Env,
+  workspaceId: string,
+  actor: Actor | null,
+  resource: "domains" | "seats",
+  opts: { targetZoneId?: string | null } = {},
+): Promise<EffectiveEntitlements> {
+  const eff = await getEffectiveWorkspaceEntitlements(env, workspaceId, actor);
+  if (eff.isSelfHostedExempt) return eff;
+
+  if (resource === "domains") {
+    if (opts.targetZoneId) {
+      const alreadyTracked = await env.DB.prepare(
+        `SELECT 1 FROM byoc_domains WHERE workspace_id = ?1 AND cf_zone_id = ?2
+         UNION ALL
+         SELECT 1 FROM byoc_connections WHERE workspace_id = ?1 AND zone_id = ?2
+         LIMIT 1`,
+      )
+        .bind(workspaceId, opts.targetZoneId)
+        .first();
+      if (alreadyTracked) return eff;
+    }
+    const currentDomains = await countWorkspaceByocDomains(env.DB, workspaceId);
+    if (currentDomains >= eff.entitlements.domainsLimit) {
+      throw planLimitError(
+        `Domain limit reached (${currentDomains}/${eff.entitlements.domainsLimit}) for your ${eff.effectivePlan} plan.`,
+        {
+          feature: "domainsLimit",
+          currentPlan: eff.effectivePlan,
+          requiredPlan: requiredPlanFor((e) => e.domainsLimit > currentDomains),
+          limit: eff.entitlements.domainsLimit,
+          current: currentDomains,
+        },
+      );
+    }
+    return eff;
+  }
+
+  const counts = await countWorkspaceSeatsAndInvites(env.DB, workspaceId);
+  if (counts.total >= eff.entitlements.seatsLimit) {
+    throw planLimitError(
+      `Seat limit reached (${counts.total}/${eff.entitlements.seatsLimit}) for your ${eff.effectivePlan} plan.`,
+      {
+        feature: "seatsLimit",
+        currentPlan: eff.effectivePlan,
+        requiredPlan: requiredPlanFor((e) => e.seatsLimit > counts.total),
+        limit: eff.entitlements.seatsLimit,
+        current: counts.total,
+      },
+    );
+  }
+  return eff;
 }
 
 export async function assertDailyQuota(

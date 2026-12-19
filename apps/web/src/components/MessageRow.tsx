@@ -1,10 +1,12 @@
 import { useEffect, useState, useRef } from "react";
 import { bimiLogoHref } from "../lib/api";
 import { Link } from "../lib/router";
+import { domainHueClass } from "../lib/domainIdentity";
 import { relativeTime, senderName } from "../lib/format";
 import { copyText } from "../lib/clipboard";
 import { t } from "../lib/i18n";
 import { Monogram } from "./ui";
+import { IconCheck, IconPaperclip, IconStar } from "./Icons";
 import { AuthVerdict, MessageDirection } from "@mailvault/shared/constants";
 import type { MessageSummary } from "@mailvault/shared";
 
@@ -29,7 +31,11 @@ function CodeChip({ code }: { code: string }) {
       }}
     >
       {code}
-      {copied ? <span aria-hidden="true">✓</span> : null}
+      {copied ? (
+        <span aria-hidden="true">
+          <IconCheck size={12} />
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -41,6 +47,7 @@ function CodeChip({ code }: { code: string }) {
  */
 export function MsgItem({
   m,
+  scoped,
   fresh,
   active,
   wide,
@@ -142,7 +149,7 @@ export function MsgItem({
           }}
         >
           {selected ? (
-            "✓"
+            <IconCheck size={14} />
           ) : showBimi ? (
             <img
               src={bimiLogoHref(m.id)}
@@ -170,7 +177,7 @@ export function MsgItem({
               onStar(m);
             }}
           >
-            {m.starred ? "★" : "☆"}
+            <IconStar size={15} fill={m.starred ? "currentColor" : "none"} />
           </button>
         ) : (
           <span className="star" aria-hidden="true" />
@@ -194,6 +201,11 @@ export function MsgItem({
               }
             }}
           >
+            {!scoped && m.domainName ? (
+              <span className={`msg-domain-chip ${domainHueClass(m.domainName)}`}>
+                {m.domainName}
+              </span>
+            ) : null}
             {m.threadCount && m.threadCount > 1 ? (
               <span className="msg-thread-count" title={t("inbox.nInThread", { n: m.threadCount })}>
                 {m.threadCount}
@@ -210,7 +222,11 @@ export function MsgItem({
           {!spoofed && !sent && m.primaryCode ? <CodeChip code={m.primaryCode} /> : null}
           {!spoofed && m.attachmentCount > 0 ? (
             <span className="msg-file" title={t("inbox.nAttachments", { n: m.attachmentCount })}>
-              📎 {m.attachmentCount}
+              <IconPaperclip size={12} />
+              <span className="sr-only" aria-hidden="true">
+                📎
+              </span>{" "}
+              {m.attachmentCount}
             </span>
           ) : null}
         </span>

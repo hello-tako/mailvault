@@ -227,3 +227,43 @@ export const PushOutcomeSchema = z.object({
   skipped: z.enum(["not-configured", "no-subscribers"]).optional(),
 });
 export type PushOutcome = z.infer<typeof PushOutcomeSchema>;
+
+export interface OwnerProbeAuthResults {
+  spf: string;
+  dkim: string;
+  dmarc: string;
+}
+
+export interface OwnerProbeCheckResult {
+  arrived: boolean;
+  messageId?: string;
+  receivedAt?: string | null;
+  authVerdict?: string | null;
+  authResults?: OwnerProbeAuthResults | null;
+}
+
+export interface OwnerDomainHealResult {
+  ok: boolean;
+  domain: string;
+  zoneId: string;
+  repaired: string[];
+  skipped: string[];
+  errors: string[];
+  deliverability: {
+    domain: string;
+    sendingIdentity: string;
+    score: number;
+    grade: "A" | "B" | "C" | "D" | "F";
+    spfLookups: number;
+    dmarcPolicy: string | null;
+    checks: Array<{
+      id: string;
+      label: string;
+      status: "pass" | "warn" | "fail" | "info";
+      summary: string;
+      records?: string[];
+      recommendation?: string;
+    }>;
+    recommendations: string[];
+  };
+}
