@@ -936,22 +936,6 @@ button.primary.wizard-cta,
   box-shadow: var(--focus-ring, 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent));
 }
 :where(button, a):disabled { cursor: not-allowed; }
-.signal-status {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 28px;
-  padding: 0 9px; border: 1px solid var(--status-neutral-line);
-  border-radius: var(--radius-pill); background: var(--status-neutral-tint);
-  color: var(--status-neutral); font-size: var(--text-xs); font-weight: 700;
-}
-.signal-status::before { width: 6px; height: 6px; border-radius: 50%; background: currentColor; content: ""; }
-.signal-status.is-ok { color: var(--ok); background: var(--ok-tint); border-color: var(--ok-line); }
-.signal-status.is-warn { color: var(--warn); background: var(--warn-tint); border-color: var(--warn-line); }
-.signal-status.is-danger { color: var(--danger); background: var(--danger-tint); border-color: var(--danger-line); }
-.quiet-skeleton {
-  min-height: 12px; border-radius: var(--radius-xs);
-  background: linear-gradient(100deg, var(--skel-base) 20%, var(--skel-shine) 38%, var(--skel-base) 56%);
-  background-size: 220% 100%; animation: quiet-skeleton 1.4s var(--ease-signal) infinite;
-}
-@keyframes quiet-skeleton { to { background-position-x: -220%; } }
 @media (prefers-reduced-motion: reduce) {
   :where(*, *::before, *::after) {
     animation-duration: 0.001ms !important; animation-iteration-count: 1 !important;
@@ -962,3 +946,8 @@ button.primary.wizard-cta,
   .console-content { padding-bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px) + 16px); }
   .settings-page .page-head { align-items: flex-start; gap: 12px; }
 }
+
+
+/* Console section hooks used by the Quiet Signal overview surfaces. */
+.console-overview,
+.console-byoc { min-width: 0; }
