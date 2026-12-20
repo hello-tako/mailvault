@@ -2388,3 +2388,60 @@
     left: 0;
   }
 }
+
+/* ── Quiet Signal inbox / reader treatment ─────────────────────────────────── */
+.quiet-inbox-surface {
+  background:
+    radial-gradient(ellipse 56% 20% at 82% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 72%),
+    var(--bg);
+}
+.quiet-inbox-surface .inbox-toolbar,
+.quiet-inbox-surface .cat-tabs {
+  border-color: color-mix(in srgb, var(--accent) 16%, var(--border-soft));
+}
+.quiet-inbox-surface .msg-list {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--inner-highlight), var(--shadow-1);
+  overflow: clip;
+}
+.quiet-inbox-surface .msg-list > li {
+  transition: background var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.quiet-inbox-surface .msg-list > li:focus-within {
+  background: var(--accent-tint);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.quiet-inbox-split {
+  gap: 1px;
+  background: var(--border-soft);
+}
+.quiet-inbox-split .inbox-pane-list,
+.quiet-inbox-split .inbox-pane-reader {
+  background: var(--surface);
+}
+.quiet-reader-shell {
+  background:
+    radial-gradient(ellipse 48% 24% at 92% 0%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 74%),
+    var(--surface);
+}
+.quiet-reader-shell .reader-bar {
+  border-bottom-color: color-mix(in srgb, var(--accent) 18%, var(--border-soft));
+}
+.quiet-reader-shell .reader-subject {
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
+}
+.quiet-reader-shell.is-pane {
+  border-left: 1px solid var(--border-soft);
+}
+@media (max-width: 639px) {
+  .quiet-inbox-surface .msg-list {
+    border-radius: var(--radius);
+    border-inline: 0;
+  }
+  .quiet-reader-shell .reader-bar {
+    min-height: 52px;
+  }
+}
