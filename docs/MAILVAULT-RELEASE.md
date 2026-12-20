@@ -12,6 +12,14 @@ Chưa có staging Cloudflare/BYOC thật, thiết bị iOS/Android thật hoặc
 
 **Cập nhật sửa khoảng trắng ảnh.** Ngày `2026-12-19T18:54:10Z`, Worker `3de13ffa-7986-40cb-91dc-311e3e27ae72` được deploy production ở cả ba custom domain. Heuristic chiều cao iframe chỉ tính ảnh có nguồn được CSP cho phép, ảnh bị chặn hoặc thiếu `src` không còn tạo khoảng trống 140px. Vitest web `147/147`, mobile regression Chromium `1/1`, WebKit `1/1`, `pnpm ops:verify` `9/9` đạt.
 
+## Release 2026-12-20 — upstream v7 security and programmable mail
+
+- Source merge commit `8aeb347`, parent upstream `f09df4c`.
+- D1 migration `0040_v7_supermail_programmable_collab_e2ee.sql` applied remotely after a verified offline backup. Backup SHA-256 `80eb5a8d474566daebeaff7e98523c31f01232d9fe89c45b14476dc7a9c9fe84`, 71 tables, 3,116 rows.
+- Production Worker version `43e5f510-dfbb-4b87-b419-12768a0fc228`, deployed 2026-12-20 15:01 UTC to `mail.tung.codes`, `mail.tungjp.store`, and `mail.omnipos.tech`.
+- Validation passed. Typecheck, lint, CSS contract, build, worker `736/736`, web `147/147`, restore verification, `ops:verify 9/9`, and live `/api/health` on all three domains.
+- Scope limits. No staging account, BYOC customer account, Dodo sandbox, real payment, real outbound mail, or physical iOS/Android device validation. `origin/brand-redesign` remains excluded from this release.
+
 ## A. Đối chiếu môi trường
 
 - Wrangler dùng hồ sơ riêng `mailvault`. Bản trước `c2537ce2-39e9-42fa-867e-0cd489ef7b6b` được lưu để quay lui. Bản production hiện tại là Worker `3de13ffa-7986-40cb-91dc-311e3e27ae72`, 100% traffic, triển khai lúc `2026-12-19T18:54:10Z`. D1 `mail-vault-db` đã ở 0039. [0039](../apps/worker/migrations/0039_commercial_reliability.sql) đã áp dụng.
