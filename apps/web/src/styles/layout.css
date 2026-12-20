@@ -1082,3 +1082,13 @@
     display: none;
   }
 }
+
+/* Keep the collapsed rail deterministic even when flex sizing is recalculated. */
+@media (min-width: 1024px) {
+  .gmail-shell.is-rail-collapsed .gmail-rail {
+    width: var(--rail-mini-w);
+    min-width: var(--rail-mini-w);
+    max-width: var(--rail-mini-w);
+    flex: 0 0 var(--rail-mini-w);
+  }
+}
