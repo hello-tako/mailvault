@@ -917,3 +917,49 @@ button.primary.wizard-cta,
   border-color: var(--accent-line);
   box-shadow: var(--inner-highlight), var(--shadow-2), var(--ring);
 }
+
+/* ── Quiet Signal onboarding refinements ───────────────────────────────────── */
+.wizard-page[data-onboarding-step="4"] .wizard-card {
+  border-color: var(--ok-line);
+  background:
+    radial-gradient(ellipse 70% 36% at 90% 0%, color-mix(in srgb, var(--ok) 10%, transparent), transparent 70%),
+    var(--surface);
+}
+.wizard-rail-step[aria-current="step"] {
+  position: relative;
+}
+.wizard-rail-step[aria-current="step"]::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: calc(var(--radius) + 4px);
+  pointer-events: none;
+}
+@media (max-width: 639px) {
+  .wizard-shell { gap: 16px; }
+  .wizard-topo {
+    padding: 10px 12px;
+    gap: 6px;
+    justify-content: flex-start;
+  }
+  .wizard-topo-node {
+    min-height: 32px;
+    padding: 5px 8px;
+    font-size: 11.5px;
+  }
+  .wizard-rail {
+    gap: 8px;
+  }
+  .wizard-rail-step {
+    min-height: 52px;
+    padding: 10px;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .wizard-card {
+    border-radius: 18px;
+    padding: 20px 16px;
+    gap: 18px;
+  }
+}
