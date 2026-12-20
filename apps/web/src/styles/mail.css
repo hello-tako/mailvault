@@ -2417,3 +2417,13 @@
     line-height: 1.2;
   }
 }
+
+
+/* Final phone fold trim: preserve 44px actions while removing toolbar slack. */
+@media (max-width: 639px) {
+  .inbox-bar {
+    min-height: 32px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
