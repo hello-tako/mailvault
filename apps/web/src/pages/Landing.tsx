@@ -66,8 +66,8 @@ const DEMO_MESSAGES: DemoMessage[] = [
     },
     otp: "482 910",
     aiSummary: {
-      en: "One-time verification code 482 910 issued by Cloudflare for your sovereign D1 vault. Expires in 10 minutes.",
-      vi: "Mã xác minh một lần 482 910 do Cloudflare cấp cho kho D1 độc lập của bạn. Hiệu lực 10 phút.",
+      en: "One-time verification code 482 910 issued by Cloudflare for your private MailVault inbox. Expires in 10 minutes.",
+      vi: "Mã xác minh một lần 482 910 do Cloudflare cấp cho inbox MailVault riêng của bạn. Hiệu lực 10 phút.",
     },
   },
   {
@@ -100,8 +100,8 @@ const DEMO_MESSAGES: DemoMessage[] = [
     time: { en: "42m", vi: "42p" },
     unread: true,
     subject: {
-      en: "Sovereign Worker v3.4 signed & deployed",
-      vi: "Sovereign Worker v3.4 đã ký số & triển khai",
+      en: "MailVault Worker v3.4 signed & deployed",
+      vi: "MailVault Worker v3.4 đã ký số & triển khai",
     },
     aiSummary: {
       en: "SHA-256 signed Worker bundle rolled out across your edge account. All health checks passed in 9ms.",
@@ -175,7 +175,7 @@ function HeroWorkspaceShowcase({ isVi }: { isVi: boolean }) {
           </div>
           <span className="mkt-stage-status">
             <span className="mkt-live-dot" aria-hidden="true" />
-            <span>{isVi ? "D1 Chủ quyền" : "D1 Sovereign"}</span>
+            <span>{isVi ? "D1 riêng tư" : "Private D1"}</span>
           </span>
         </div>
 
@@ -402,7 +402,7 @@ function ByocArchitectureDiagram({ isVi }: { isVi: boolean }) {
             <IconShieldCheck size={18} />
           </div>
           <div className="mkt-pipe-body">
-            <strong>{isVi ? "Sovereign Worker của bạn" : "Your Sovereign Worker"}</strong>
+            <strong>{isVi ? "Worker MailVault của bạn" : "Your MailVault Worker"}</strong>
             <span>
               {isVi
                 ? "Lọc HTMLRewriter XSS, tách OTP và xác thực SPF/DKIM"
@@ -771,7 +771,7 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
         <section className="mkt-showcase-section">
           <div className="mkt-container">
             <div className="mkt-showcase-stack">
-              {/* Showcase 1: Sovereign Cloudflare BYOC Architecture Diagram */}
+              {/* Showcase 1: Private Cloudflare BYOC architecture diagram */}
               <div className="mkt-showcase-row">
                 <div className="mkt-showcase-media">
                   <ByocArchitectureDiagram isVi={isVi} />
@@ -897,7 +897,7 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
           </div>
         </section>
 
-        {/* High-Contrast Sovereign Obsidian Bottom CTA Banner */}
+        {/* High-contrast private MailVault CTA banner */}
         <section className="mkt-cta-band">
           <div className="mkt-container">
             <div className="mkt-cta-card">
