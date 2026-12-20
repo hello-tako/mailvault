@@ -29,7 +29,7 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
   const [insights, setInsights] = useState(() => insightsOpen());
 
   return (
-    <div className="card">
+    <div className="card settings-card">
       <h2 style={{ fontSize: 17, marginBottom: 4 }}>{t("set.appearanceTitle")}</h2>
 
       <div className="setting-row">
