@@ -147,7 +147,7 @@ function ConsoleOverview({
   const opsData = ops.data;
 
   return (
-    <div className="page stack" style={{ gap: 20 }}>
+    <div className="page stack console-overview" style={{ gap: 20 }}>
       <div className="page-head">
         <div>
           <h1>{t("console.overviewTitle")}</h1>
@@ -870,7 +870,7 @@ function ConsoleByoc({
   const health = fleetHealth.data;
 
   return (
-    <div className="page stack" style={{ gap: 16 }}>
+    <div className="page stack console-byoc" style={{ gap: 16 }}>
       <div className="page-head">
         <div>
           <h1>{t("console.navByoc")}</h1>
