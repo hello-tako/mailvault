@@ -10,6 +10,7 @@ import { getDomainById } from "../db/domains";
 import { isMessageDeletionTombstoned } from "../db/deletions";
 import { listEnabledRules } from "../db/rules";
 import { applyRules, NO_RULES, type AppliedRules } from "./rules";
+import { dispatchProgrammableRules } from "./programmable";
 import { insertMessage, findThreadRoot } from "../db/messages";
 import type { InsertMessageInput, InsertAttachmentInput } from "../db/messages";
 import { bumpMessagesSync } from "../db/sync";
@@ -777,6 +778,21 @@ export async function commitIngest(
         hasAttachment: staged.attachments.length > 0,
         authVerdict: auth.verdict,
       });
+      if (filed.ruleIds.length > 0) {
+        const matchedRules = rules.filter((r) => filed.ruleIds.includes(r.id));
+        await dispatchProgrammableRules(
+          db,
+          job.messageId,
+          matchedRules,
+          {
+            subject: staged.subject,
+            text: ftsBody,
+            from: staged.from,
+            receivedAt: staged.receivedAt,
+          },
+          env?.ENCRYPTION_MASTER_KEY ?? "",
+        );
+      }
     }
     await commitIngestRules(db, job.messageId, filed);
     record = await findIngestById(db, job.messageId);

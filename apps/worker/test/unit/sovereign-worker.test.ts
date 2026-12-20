@@ -111,6 +111,9 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
       .all<{ name: string }>();
     for (const t of tables.results ?? []) {
       if (t.name === "byoc_meta") continue;
+      // SQLite FTS5 shadow tables are maintained by the virtual table and cannot
+      // be written directly during test cleanup.
+      if (t.name.startsWith("byoc_messages_fts_")) continue;
       await db.prepare(`DELETE FROM ${t.name}`).run();
     }
     const listed = await bucket.list();
@@ -129,7 +132,7 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
   }
 
   it("emits a self-contained single-module ESM bundle passing publishFleetRelease checks", () => {
-    expect(SOVEREIGN_WORKER_VERSION).toBe("3.1.1-sovereign");
+    expect(SOVEREIGN_WORKER_VERSION).toBe("4.0.0-sovereign");
     expect(BYOC_SOVEREIGN_WORKER_MJS.length).toBeGreaterThan(5_000);
     expect(BYOC_SOVEREIGN_WORKER_MJS).toMatch(/OWNER_ACCESS_KEY/);
     expect(BYOC_SOVEREIGN_WORKER_MJS).toMatch(/\basync\s+fetch\s*\(|\bfetch\s*:\s*async\s*\(|\bfetch\s*\(/);
@@ -151,7 +154,7 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
     expect(healthJson).toEqual({
       ok: true,
       service: "mailvault-sovereign",
-      version: "3.1.1-sovereign",
+      version: "4.0.0-sovereign",
       d1: true,
       r2: true,
       ai: true,

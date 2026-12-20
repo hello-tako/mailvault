@@ -1,11 +1,28 @@
 import PostalMime, { type Address, type Attachment as PmAttachment } from "postal-mime";
 import {
-  type AuthResults,
-  type AuthResultStatus,
-  type AuthVerdict,
   type ParsedAttachment,
   type ParsedInboundEmail,
 } from "./types";
+import {
+  escapeHtml,
+  extractAuthVerdict,
+  isTrustedAuthReporter,
+  parseAuthenticationResults,
+  sanitizeEmailHtmlBasic,
+  sanitizeEmailHtmlStrict,
+  stripControlChars,
+  truncateCharsSafe,
+} from "./security";
+
+export {
+  escapeHtml,
+  extractAuthVerdict,
+  isTrustedAuthReporter,
+  parseAuthenticationResults,
+  sanitizeEmailHtmlBasic,
+  sanitizeEmailHtmlStrict,
+  truncateCharsSafe,
+};
 
 export const MAX_TEXT_BYTES = 512 * 1024;
 export const MAX_HTML_BYTES = 1024 * 1024;
@@ -13,23 +30,6 @@ export const MAX_ATTACHMENTS = 25;
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 const textEncoder = new TextEncoder();
-
-export function escapeHtml(input: unknown): string {
-  return String(input ?? "").replace(/[&<>"']/g, (ch) => {
-    switch (ch) {
-      case "&":
-        return "&amp;";
-      case "<":
-        return "&lt;";
-      case ">":
-        return "&gt;";
-      case '"':
-        return "&quot;";
-      default:
-        return "&#39;";
-    }
-  });
-}
 
 export function truncateUtf8Safe(value: string, maxBytes: number): string {
   if (maxBytes <= 0 || value.length === 0) return "";
@@ -46,28 +46,6 @@ export function truncateUtf8Safe(value: string, maxBytes: number): string {
     i += step;
   }
   return value.slice(0, i);
-}
-
-export function truncateCharsSafe(value: string, maxChars: number): string {
-  if (maxChars <= 0 || value.length === 0) return "";
-  if (value.length <= maxChars) return value;
-  let end = maxChars;
-  const last = value.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) {
-    end -= 1;
-  }
-  return value.slice(0, Math.max(0, end));
-}
-
-function stripControlChars(input: string): string {
-  let out = "";
-  for (let i = 0; i < input.length; i += 1) {
-    const code = input.charCodeAt(i);
-    if (code >= 0x20 && code !== 0x7f) {
-      out += input[i] ?? "";
-    }
-  }
-  return out;
 }
 
 export function sanitizeFilename(raw: string | null | undefined, fallback = "attachment.bin"): string {
@@ -119,19 +97,7 @@ export function htmlToPlainText(html: string): string {
     .trim();
 }
 
-/**
- * Defense-in-depth HTML sanitizer for standalone reader responses.
- * The primary execution boundary is the sandboxed `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc="...">`.
- */
-export function sanitizeEmailHtmlBasic(html: string): string {
-  if (!html) return "";
-  return html
-    .replace(/<(script|iframe|object|embed|applet|base|link|form)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
-    .replace(/<(script|iframe|object|embed|applet|base|link|meta)\b[^>]*\/?>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/\b(href|src|action|formaction|xlink:href)\s*=\s*(["'])\s*(?:javascript|vbscript):[\s\S]*?\2/gi, '$1=$2#$2')
-    .replace(/\b(href|src|action|formaction|xlink:href)\s*=\s*(?:javascript|vbscript):[^\s>]+/gi, '$1="#"');
-}
+
 
 export function normalizeMessageIds(raw: string | undefined | null): string[] {
   if (!raw) return [];
@@ -173,87 +139,6 @@ export function computeThreadKey(opts: {
   return subj ? `subj:${subj}` : "subj:untitled";
 }
 
-function normalizeAuthToken(raw: string | undefined): AuthResultStatus {
-  const token = (raw ?? "").trim().toLowerCase();
-  switch (token) {
-    case "pass":
-    case "bestguesspass":
-      return "pass";
-    case "fail":
-    case "hardfail":
-    case "policy":
-      return "fail";
-    case "softfail":
-      return "softfail";
-    case "neutral":
-      return "neutral";
-    case "temperror":
-      return "temperror";
-    case "permerror":
-      return "permerror";
-    case "none":
-    default:
-      return "none";
-  }
-}
-
-export function parseAuthenticationResults(
-  headers: ReadonlyArray<{ key: string; value: string }>,
-): AuthResults {
-  const rawValues = headers
-    .filter((h) => h.key.toLowerCase() === "authentication-results")
-    .map((h) => stripControlChars(h.value).replace(/\s+/g, " ").trim())
-    .filter(Boolean);
-
-  if (rawValues.length === 0) {
-    return { spf: "none", dkim: "none", dmarc: "none", raw: null };
-  }
-
-  let spf: AuthResultStatus = "none";
-  let dkim: AuthResultStatus = "none";
-  let dmarc: AuthResultStatus = "none";
-
-  let foundSpf = false;
-  let foundDkim = false;
-  let foundDmarc = false;
-
-  const TOKEN_VALUES = "pass|fail|softfail|neutral|none|temperror|permerror|hardfail|policy|bestguesspass";
-  const spfRe = new RegExp(`\\bspf\\s*=\\s*(${TOKEN_VALUES})\\b`, "i");
-  const dmarcRe = new RegExp(`\\bdmarc\\s*=\\s*(${TOKEN_VALUES})\\b`, "i");
-  const dkimRe = new RegExp(`\\bdkim\\s*=\\s*(${TOKEN_VALUES})\\b`, "gi");
-
-  for (const val of rawValues) {
-    if (!foundSpf) {
-      const m = spfRe.exec(val);
-      if (m?.[1]) {
-        spf = normalizeAuthToken(m[1]);
-        foundSpf = true;
-      }
-    }
-    if (!foundDmarc) {
-      const m = dmarcRe.exec(val);
-      if (m?.[1]) {
-        dmarc = normalizeAuthToken(m[1]);
-        foundDmarc = true;
-      }
-    }
-    if (!foundDkim) {
-      const matches = [...val.matchAll(dkimRe)].map((m) => normalizeAuthToken(m[1]));
-      if (matches.length > 0) {
-        dkim = matches.includes("pass") ? "pass" : (matches[0] ?? "none");
-        foundDkim = true;
-      }
-    }
-  }
-
-  return {
-    spf,
-    dkim,
-    dmarc,
-    raw: truncateCharsSafe(rawValues.join(" ; "), 2000),
-  };
-}
-
 export function extractAddressAndDomain(raw: string | null | undefined): {
   address: string | null;
   domain: string | null;
@@ -273,20 +158,6 @@ export function extractAddressAndDomain(raw: string | null | undefined): {
     address: candidate,
     domain: domain || null,
   };
-}
-
-export function extractAuthVerdict(
-  headers: ReadonlyArray<{ key: string; value: string }>,
-): AuthVerdict {
-  const values = headers
-    .filter((h) => h.key.toLowerCase() === "authentication-results")
-    .map((h) => h.value)
-    .join("; ");
-  if (!values) return "UNVERIFIED";
-  if (/\bdmarc\s*=\s*fail\b/i.test(values)) return "FAIL";
-  if (/\bdmarc\s*=\s*pass\b/i.test(values)) return "PASS";
-  if (/\bspf\s*=\s*pass\b/i.test(values) && /\bdkim\s*=\s*pass\b/i.test(values)) return "PASS";
-  return "UNVERIFIED";
 }
 
 const STRONG_OTP_KEYWORD_RE =

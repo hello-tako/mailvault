@@ -48,7 +48,7 @@ import { DeliveryReport } from "../components/mail/DeliveryReport";
 import { UnsubscribeCard, parseUnsubscribe } from "../components/mail/UnsubscribeCard";
 import { ReaderIdentity } from "../components/mail/ReaderIdentity";
 import { AuthVerdict, BulkMessageAction, MessageDirection, SendStatus } from "@mailvault/shared/constants";
-import type { AiGenerationOutcome, Attachment, CalendarRsvpStatus, Label, MessageAiDecision, MessageAssignment, MessageDetail as MessageDetailDto, MessageInternalNote, SharedTicketStatus, SmartReplyOption } from "@mailvault/shared";
+import type { AiGenerationOutcome, Attachment, CalendarRsvpStatus, Label, MessageAiDecision, MessageAssignment, MessageDetail as MessageDetailDto, MessageInternalNote, MessagePresenceViewer, SharedTicketPriority, SharedTicketStatus, SmartReplyOption } from "@mailvault/shared";
 
 // The editor is needed only when a reply starts; the reader should not carry it.
 const Composer = lazy(() => import("../components/Composer").then((m) => ({ default: m.Composer })));
@@ -218,8 +218,11 @@ export function MessageDetail({
   const [teamOpen, setTeamOpen] = useState(false);
   const [assignment, setAssignment] = useState<MessageAssignment | null>(null);
   const [internalNotes, setInternalNotes] = useState<MessageInternalNote[]>([]);
+  const [activeViewers, setActiveViewers] = useState<MessagePresenceViewer[]>([]);
   const [assigneeInput, setAssigneeInput] = useState("");
   const [ticketStatus, setTicketStatus] = useState<SharedTicketStatus>("OPEN");
+  const [ticketPriority, setTicketPriority] = useState<SharedTicketPriority>("NORMAL");
+  const [slaDueAt, setSlaDueAt] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
   const [pgpPass, setPgpPass] = useState("");
   const [pgpDecrypted, setPgpDecrypted] = useState<string | null>(null);
@@ -306,6 +309,9 @@ export function MessageDetail({
     setTeamOpen(false);
     setAssignment(null);
     setInternalNotes([]);
+    setActiveViewers([]);
+    setTicketPriority("NORMAL");
+    setSlaDueAt(null);
     setNoteDraft("");
     setPgpPass("");
     setPgpDecrypted(null);
@@ -678,6 +684,27 @@ export function MessageDetail({
     }
   }
 
+  useEffect(() => {
+    if (!teamOpen || !data) return;
+    let alive = true;
+    const msgId = data.id;
+    const mode: "viewing" | "replying" = replying ? "replying" : "viewing";
+    const beat = () => {
+      void api
+        .touchMessagePresence(msgId, mode)
+        .then((res) => {
+          if (alive) setActiveViewers(res.viewers);
+        })
+        .catch(() => undefined);
+    };
+    beat();
+    const timer = window.setInterval(beat, 20_000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [teamOpen, data, replying]);
+
   async function toggleTeamPanel() {
     const next = !teamOpen;
     setTeamOpen(next);
@@ -686,8 +713,11 @@ export function MessageDetail({
         const res = await api.getMessageCollaboration(data.id);
         setAssignment(res.assignment);
         setInternalNotes(res.notes);
+        setActiveViewers(res.viewers ?? []);
         setAssigneeInput(res.assignment?.assigneeEmail ?? "");
         setTicketStatus(res.assignment?.status ?? "OPEN");
+        setTicketPriority(res.assignment?.priority ?? "NORMAL");
+        setSlaDueAt(res.assignment?.slaDueAt ?? null);
       } catch (e) {
         setInternalNotes([]);
         reportActionError(e, "common.error");
@@ -695,14 +725,20 @@ export function MessageDetail({
     }
   }
 
-  async function saveTeamAssignment() {
+  async function saveTeamAssignment(override?: { slaDueAt?: string | null; priority?: SharedTicketPriority }) {
     if (!data) return;
+    const nextPriority = override?.priority ?? ticketPriority;
+    const nextSla = override && "slaDueAt" in override ? override.slaDueAt : slaDueAt;
     try {
       const saved = await api.setMessageAssignment(data.id, {
         assigneeEmail: assigneeInput.trim() || null,
         status: ticketStatus,
+        priority: nextPriority,
+        slaDueAt: nextSla ?? null,
       });
       setAssignment(saved);
+      setTicketPriority(saved.priority ?? "NORMAL");
+      setSlaDueAt(saved.slaDueAt ?? null);
       setNotice({ tone: "ok", text: t("common.saved") });
     } catch (e) {
       reportActionError(e, "common.updateFail");
@@ -1394,6 +1430,26 @@ export function MessageDetail({
                   ✕
                 </button>
               </div>
+              {activeViewers.length > 0 ? (
+                <div className="row wrap" style={{ gap: 6, fontSize: 12 }}>
+                  <span className="pill neutral">
+                    {lang() === "vi" ? "Đang hoạt động:" : "Active now:"}{" "}
+                    {activeViewers
+                      .map((v) => {
+                        const stateLabel =
+                          lang() === "vi"
+                            ? v.mode === "replying"
+                              ? "đang trả lời"
+                              : "đang xem"
+                            : v.mode === "replying"
+                              ? "replying"
+                              : "viewing";
+                        return `${v.actorEmail} (${stateLabel})`;
+                      })
+                      .join(", ")}
+                  </span>
+                </div>
+              ) : null}
               <div className="row wrap" style={{ gap: 6 }}>
                 <input
                   className="search"
@@ -1404,6 +1460,7 @@ export function MessageDetail({
                   style={{ flex: "1 1 200px" }}
                 />
                 <select
+                  aria-label="Ticket status"
                   value={ticketStatus}
                   onChange={(e) => setTicketStatus(e.target.value as SharedTicketStatus)}
                 >
@@ -1411,13 +1468,72 @@ export function MessageDetail({
                   <option value="PENDING">PENDING</option>
                   <option value="RESOLVED">RESOLVED</option>
                 </select>
+                <select
+                  aria-label="Ticket priority"
+                  value={ticketPriority}
+                  onChange={(e) => setTicketPriority(e.target.value as SharedTicketPriority)}
+                >
+                  <option value="NORMAL">NORMAL</option>
+                  <option value="HIGH">HIGH</option>
+                  <option value="URGENT">URGENT</option>
+                </select>
                 <button type="button" className="small primary" onClick={() => void saveTeamAssignment()}>
                   {t("team.saveAssign")}
                 </button>
               </div>
+              <div className="row wrap" style={{ gap: 6, alignItems: "center" }}>
+                <span className="faint" style={{ fontSize: 12 }}>
+                  {lang() === "vi" ? "Hạn SLA:" : "SLA target:"}
+                </span>
+                {[1, 4, 24].map((hrs) => (
+                  <button
+                    key={hrs}
+                    type="button"
+                    className="ghost small"
+                    onClick={() => {
+                      const due = new Date(Date.now() + hrs * 3_600_000).toISOString();
+                      setSlaDueAt(due);
+                      void saveTeamAssignment({ slaDueAt: due });
+                    }}
+                  >
+                    +{hrs}h
+                  </button>
+                ))}
+                {slaDueAt ? (
+                  <button
+                    type="button"
+                    className="ghost small"
+                    onClick={() => {
+                      setSlaDueAt(null);
+                      void saveTeamAssignment({ slaDueAt: null });
+                    }}
+                  >
+                    {lang() === "vi" ? "Xóa SLA" : "Clear SLA"}
+                  </button>
+                ) : null}
+                {slaDueAt ? (() => {
+                  const remainMin = Math.round((Date.parse(slaDueAt) - Date.now()) / 60_000);
+                  const overdue = remainMin < 0;
+                  const urgent = !overdue && remainMin <= 60;
+                  const label = overdue
+                    ? `${lang() === "vi" ? "Quá hạn SLA" : "SLA overdue"} (${Math.abs(remainMin)}m)`
+                    : remainMin >= 60
+                      ? `SLA: ${Math.floor(remainMin / 60)}h ${remainMin % 60}m`
+                      : `SLA: ${remainMin}m`;
+                  return (
+                    <span
+                      className={`pill ${overdue ? "danger" : urgent ? "warn" : "neutral"}`}
+                      style={{ fontSize: 11 }}
+                    >
+                      {label}
+                    </span>
+                  );
+                })() : null}
+              </div>
               {assignment ? (
                 <div className="faint" style={{ fontSize: 12 }}>
-                  Status: {assignment.status} | Assignee: {assignment.assigneeEmail ?? "Unassigned"}
+                  Status: {assignment.status} · Priority: {assignment.priority ?? "NORMAL"} · Assignee:{" "}
+                  {assignment.assigneeEmail ?? "Unassigned"}
                 </div>
               ) : null}
               <div className="stack" style={{ gap: 6 }}>

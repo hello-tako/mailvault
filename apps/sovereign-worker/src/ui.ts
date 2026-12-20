@@ -319,7 +319,10 @@ nav{background:var(--surface);border-right:1px solid var(--border);padding:12px 
     if(!n)return"0 B";if(n<1024)return n+" B";if(n<1048576)return(n/1024).toFixed(1)+" KB";return(n/1048576).toFixed(1)+" MB";
   }
   async function api(path,opts){
-    var res=await fetch(path,Object.assign({credentials:"same-origin"},opts||{}));
+    var merged=Object.assign({credentials:"same-origin"},opts||{});
+    var hdrs=Object.assign({"x-mailvault-csrf":"1"},merged.headers||{});
+    merged.headers=hdrs;
+    var res=await fetch(path,merged);
     if(res.status===401){location.replace("/");throw new Error("Unauthorized");}
     var data=await res.json().catch(function(){return{};});
     if(!res.ok)throw new Error(data.error||("HTTP "+res.status));
@@ -400,6 +403,12 @@ nav{background:var(--surface);border-right:1px solid var(--border);padding:12px 
       addAct("Delete forever",function(){deleteMsg(m.id);},"danger");
     }else{
       addAct("Trash",function(){patchMsg(m.id,{trashed:true});},"danger");
+    }
+    if(m.remoteImagesBlocked>0){
+      addAct("Load remote images ("+m.remoteImagesBlocked+")",async function(){
+        var loaded=await api("/api/messages/"+encodeURIComponent(m.id)+"?remoteImages=1&markRead=0");
+        state.currentMsg=loaded;renderReader(loaded);
+      });
     }
     if(m.hasRaw&&cfg.hasR2){
       var rawA=el("a","btn sm","Download .eml");rawA.href="/api/messages/"+encodeURIComponent(m.id)+"/raw";rawA.download="";acts.appendChild(rawA);

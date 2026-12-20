@@ -2,9 +2,9 @@ import { useState } from "react";
 import { api, ApiClientError } from "../lib/api";
 import { useAsync } from "../lib/useAsync";
 import { relativeTime } from "../lib/format";
-import { rulePhrases, t } from "../lib/i18n";
+import { lang, rulePhrases, t } from "../lib/i18n";
 import { describeRule } from "@mailvault/shared/constants";
-import type { Rule, RuleAction, RuleMatch } from "@mailvault/shared";
+import type { Rule, RuleAction, RuleExtractMode, RuleMatch } from "@mailvault/shared";
 import { ConfirmDialog, ErrorBanner, Loading, Menu } from "./ui";
 
 function ruleSummary(r: Rule): string {
@@ -13,15 +13,20 @@ function ruleSummary(r: Rule): string {
 
 /**
  * Rules are deliberately small: match on who sent it or what the subject says, then file
- * it. There is no delete action to choose, because a rule that destroys mail is the one
- * outcome this app promises it will not have.
+ * it or extract structured JSON to a signed HTTPS webhook. There is no delete action to choose,
+ * because a rule that destroys mail is the one outcome this app promises it will not have.
  */
 export function RulesCard() {
+  const isVi = lang() === "vi";
   const { data, loading, reload, error } = useAsync(() => api.listRules(), []);
   const [senderDomain, setSenderDomain] = useState("");
   const [subjectContains, setSubjectContains] = useState("");
   const [archive, setArchive] = useState(true);
   const [tag, setTag] = useState("");
+  const [extractMode, setExtractMode] = useState<"" | RuleExtractMode>("");
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [extractPreview, setExtractPreview] = useState<string | null>(null);
+  const [testingExtract, setTestingExtract] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [deletingRule, setDeletingRule] = useState<Rule | null>(null);
@@ -29,7 +34,7 @@ export function RulesCard() {
 
   const rules = data?.items ?? [];
   const nothingToMatch = !senderDomain.trim() && !subjectContains.trim();
-  const nothingToDo = !archive && !tag.trim();
+  const nothingToDo = !archive && !tag.trim() && !extractMode && !webhookUrl.trim();
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
@@ -41,17 +46,54 @@ export function RulesCard() {
     const action: RuleAction = {};
     if (archive) action.archive = true;
     if (tag.trim()) action.tag = tag.trim();
+    if (extractMode) action.extractMode = extractMode;
+    if (webhookUrl.trim()) action.webhookUrl = webhookUrl.trim();
     try {
       await api.createRule({ match, action });
       setSenderDomain("");
       setSubjectContains("");
       setTag("");
+      setExtractMode("");
+      setWebhookUrl("");
+      setExtractPreview(null);
       setArchive(true);
       reload();
     } catch (err) {
       setProblem(err instanceof ApiClientError ? err.message : t("rule.createFail"));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function runExtractPreview() {
+    const mode: RuleExtractMode = extractMode || "invoice_json";
+    setTestingExtract(true);
+    setProblem(null);
+    try {
+      const sample =
+        mode === "otp_and_links"
+          ? {
+              subject: "Your MailVault verification code is 849201",
+              text: "Use code 849201 within 10 minutes or verify at https://app.mailvault.example/verify?token=abc123",
+              from: "security@github.com",
+            }
+          : mode === "invoice_json"
+            ? {
+                subject: "Invoice #INV-2026-0842 from CloudEdge",
+                text: "Total due: $249.00 USD. Due date: 2026-12-31. Thank you for using CloudEdge.",
+                from: "billing@cloudedge.io",
+              }
+            : {
+                subject: "Action required: Please approve Q4 domain renewal",
+                text: "Please confirm renewal before Friday deadline so MX delivery continues without interruption.",
+                from: "ops@partner.dev",
+              };
+      const res = await api.testRuleExtract({ mode, ...sample });
+      setExtractPreview(JSON.stringify(res.payload, null, 2));
+    } catch (err) {
+      setProblem(err instanceof ApiClientError ? err.message : t("common.error"));
+    } finally {
+      setTestingExtract(false);
     }
   }
 
@@ -110,6 +152,12 @@ export function RulesCard() {
                     ) : (
                       <span>{t("rule.never")}</span>
                     )}
+                    {r.action.extractMode ? (
+                      <span className="pill neutral">JSON: {r.action.extractMode}</span>
+                    ) : null}
+                    {r.action.webhookUrl ? (
+                      <span className="pill neutral">HMAC Webhook</span>
+                    ) : null}
                     {!r.enabled ? <span className="pill neutral">{t("rule.paused")}</span> : null}
                   </div>
                 </div>
@@ -178,6 +226,40 @@ export function RulesCard() {
                   maxLength={60}
                 />
               </div>
+              <div className="field">
+                <label htmlFor="rule-extract">
+                  {isVi ? "Trích xuất JSON (Programmable Mail)" : "JSON Extraction (Programmable Mail)"}
+                </label>
+                <select
+                  id="rule-extract"
+                  value={extractMode}
+                  onChange={(e) => setExtractMode(e.target.value as "" | RuleExtractMode)}
+                >
+                  <option value="">{isVi ? "Không trích xuất" : "None"}</option>
+                  <option value="otp_and_links">
+                    {isVi ? "Mã OTP & Liên kết xác minh" : "OTP & Verification Links"}
+                  </option>
+                  <option value="invoice_json">
+                    {isVi ? "Hóa đơn & Số tiền (JSON)" : "Invoice & Amount (JSON)"}
+                  </option>
+                  <option value="summary_json">
+                    {isVi ? "Tóm tắt & Hành động (JSON)" : "Summary & Action Items (JSON)"}
+                  </option>
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="rule-webhook">
+                  {isVi ? "Webhook HTTPS (ký HMAC-SHA256)" : "HTTPS Webhook (HMAC-SHA256 Signed)"}
+                </label>
+                <input
+                  id="rule-webhook"
+                  type="url"
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                  placeholder="https://hooks.example.com/mailvault"
+                  maxLength={512}
+                />
+              </div>
             </div>
             <label className="row" style={{ cursor: "pointer", marginTop: 8 }}>
               <input
@@ -188,17 +270,49 @@ export function RulesCard() {
               />
               {t("rule.file")}
             </label>
-            <div className="row-end" style={{ marginTop: 10 }}>
+            <div className="row wrap" style={{ marginTop: 10, gap: 8, justifyContent: "space-between" }}>
               <button
-                type="submit"
-                className="primary"
-                disabled={busy || nothingToMatch || nothingToDo}
+                type="button"
+                className="ghost small"
+                disabled={testingExtract}
+                onClick={() => void runExtractPreview()}
               >
-                {t("rule.add")}
+                {testingExtract
+                  ? isVi
+                    ? "Đang trích xuất..."
+                    : "Extracting..."
+                  : isVi
+                    ? "Thử trích xuất JSON"
+                    : "Test JSON extraction"}
               </button>
-              {nothingToMatch && <span className="field-problem">{t("rule.needsMatch")}</span>}
-              {nothingToDo && <span className="field-problem">{t("rule.needsAction")}</span>}
+              <div className="row-end" style={{ gap: 8 }}>
+                {nothingToMatch && <span className="field-problem">{t("rule.needsMatch")}</span>}
+                {nothingToDo && <span className="field-problem">{t("rule.needsAction")}</span>}
+                <button
+                  type="submit"
+                  className="primary"
+                  disabled={busy || nothingToMatch || nothingToDo}
+                >
+                  {t("rule.add")}
+                </button>
+              </div>
             </div>
+            {extractPreview ? (
+              <pre
+                className="mono"
+                style={{
+                  marginTop: 10,
+                  padding: 10,
+                  borderRadius: 8,
+                  background: "var(--surface-2, var(--bg))",
+                  border: "1px solid var(--border)",
+                  fontSize: 12,
+                  overflowX: "auto",
+                }}
+              >
+                {extractPreview}
+              </pre>
+            ) : null}
           </form>
         </div>
       </details>

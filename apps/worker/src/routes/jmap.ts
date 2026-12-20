@@ -17,13 +17,57 @@ import {
   revokeJmapToken,
   type JmapRequestBody,
 } from "../jmap/server";
+import { byocNodeKeyAad } from "../saas/cf-oauth";
+import { decryptSecret } from "../saas/crypto";
 import { actorOf, readJson } from "./_helpers";
 
 const IdParam = z.object({ id: z.string().min(1) });
 
+interface ByocJmapTarget {
+  nodeUrl: string;
+  nodeKey: string;
+}
+
+async function resolveByocJmapTarget(
+  env: AppEnv["Bindings"],
+  workspaceId: string,
+): Promise<ByocJmapTarget | null> {
+  const row = await env.DB.prepare(
+    `SELECT custom_domain, workers_dev_url, encrypted_node_key
+       FROM byoc_connections
+      WHERE workspace_id = ?1
+      LIMIT 1`,
+  )
+    .bind(workspaceId)
+    .first<{
+      custom_domain?: string | null;
+      workers_dev_url?: string | null;
+      encrypted_node_key?: string | null;
+    }>();
+  if (!row?.encrypted_node_key) return null;
+  const rawHost = row.custom_domain?.trim() || row.workers_dev_url?.trim() || "";
+  if (!rawHost) return null;
+  const nodeUrl = /^https?:\/\//i.test(rawHost) ? rawHost.replace(/\/+$/, "") : `https://${rawHost}`;
+  try {
+    const nodeKey = await decryptSecret(
+      env,
+      row.encrypted_node_key,
+      byocNodeKeyAad(workspaceId),
+    );
+    return nodeKey ? { nodeUrl, nodeKey } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveJmapPrincipal(
   c: Context<AppEnv>,
-): Promise<{ accountId: string; username: string; scopes: Set<string> }> {
+): Promise<{
+  accountId: string;
+  username: string;
+  scopes: Set<string>;
+  byocTarget: ByocJmapTarget | null;
+}> {
   const authHeader = c.req.header("authorization");
   if (authHeader && /^Bearer\s+mv_jmap_/i.test(authHeader.trim())) {
     const bearer = await authenticateJmapBearer(c.env.DB, authHeader);
@@ -42,8 +86,10 @@ async function resolveJmapPrincipal(
             authMode: "saas-session",
             emailVerified: true,
           };
-    if (!isDataPlaneOwner(c.env, ownerActor)) {
-      throw forbidden("JMAP access is restricted to verified data-plane owners.");
+    const isOwner = isDataPlaneOwner(c.env, ownerActor);
+    const byocTarget = isOwner ? null : await resolveByocJmapTarget(c.env, bearer.workspaceId);
+    if (!isOwner && !byocTarget) {
+      throw forbidden("JMAP access requires a data-plane owner or a deployed BYOC Sovereign V4 node.");
     }
     const scopes = new Set(
       bearer.scopes
@@ -51,30 +97,53 @@ async function resolveJmapPrincipal(
         .map((s) => s.trim())
         .filter(Boolean),
     );
-    return { accountId: bearer.workspaceId, username: bearer.ownerEmail, scopes };
+    return { accountId: bearer.workspaceId, username: bearer.ownerEmail, scopes, byocTarget };
   }
   const actor = await verifyAccessIdentity(c.env, c.req.raw);
   if (!actor) throw unauthorized("Valid MailVault session or JMAP Bearer token is required.");
-  if (!isDataPlaneOwner(c.env, actor)) {
-    throw forbidden("JMAP access is restricted to verified data-plane owners.");
-  }
   const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+  const isOwner = isDataPlaneOwner(c.env, actor);
+  const byocTarget = isOwner ? null : await resolveByocJmapTarget(c.env, ws.id);
+  if (!isOwner && !byocTarget) {
+    throw forbidden("JMAP access requires a data-plane owner or a deployed BYOC Sovereign V4 node.");
+  }
   return {
     accountId: ws.id,
     username: actor.email,
     scopes: new Set(["mail:read", "mail:write", "mail:send"]),
+    byocTarget,
   };
 }
 
-/** Phase 6: JMAP (RFC 8620/8621) endpoints & revocable desktop app tokens. */
+/** Phase 6 + V7 BYOC Gateway: JMAP (RFC 8620/8621) endpoints & revocable desktop app tokens. */
 export const jmapRoute = new Hono<AppEnv>()
   .get("/.well-known/jmap", async (c) => {
-    const { accountId, username } = await resolveJmapPrincipal(c);
+    const { accountId, username, byocTarget } = await resolveJmapPrincipal(c);
+    if (byocTarget) {
+      const upstream = await fetch(`${byocTarget.nodeUrl}/.well-known/jmap`, {
+        headers: { Authorization: `Bearer ${byocTarget.nodeKey}` },
+      });
+      if (upstream.ok) {
+        const doc = (await upstream.json()) as Record<string, unknown>;
+        const origin = new URL(c.req.url).origin;
+        return c.json({ ...doc, apiUrl: `${origin}/api/jmap`, username });
+      }
+    }
     return c.json(await buildJmapSession(c.env, new URL(c.req.url).origin, accountId, username));
   })
 
   .get("/api/jmap/session", async (c) => {
-    const { accountId, username } = await resolveJmapPrincipal(c);
+    const { accountId, username, byocTarget } = await resolveJmapPrincipal(c);
+    if (byocTarget) {
+      const upstream = await fetch(`${byocTarget.nodeUrl}/.well-known/jmap`, {
+        headers: { Authorization: `Bearer ${byocTarget.nodeKey}` },
+      });
+      if (upstream.ok) {
+        const doc = (await upstream.json()) as Record<string, unknown>;
+        const origin = new URL(c.req.url).origin;
+        return c.json({ ...doc, apiUrl: `${origin}/api/jmap`, username });
+      }
+    }
     return c.json(await buildJmapSession(c.env, new URL(c.req.url).origin, accountId, username));
   })
 
@@ -97,15 +166,16 @@ export const jmapRoute = new Hono<AppEnv>()
   })
 
   .post("/api/jmap", async (c) => {
-    const { accountId, scopes } = await resolveJmapPrincipal(c);
+    const { accountId, scopes, byocTarget } = await resolveJmapPrincipal(c);
     const MAX_JMAP_BYTES = 10 * 1024 * 1024;
     const declared = Number(c.req.header("content-length") ?? "0");
     if (Number.isFinite(declared) && declared > MAX_JMAP_BYTES) {
       throw new AppError(413, "PAYLOAD_TOO_LARGE", "JMAP payload exceeds 10 MiB limit.");
     }
+    let rawText: string;
     let body: JmapRequestBody;
     try {
-      const rawText = await c.req.text();
+      rawText = await c.req.text();
       if (new TextEncoder().encode(rawText).byteLength > MAX_JMAP_BYTES) {
         throw new AppError(413, "PAYLOAD_TOO_LARGE", "JMAP payload exceeds 10 MiB limit.");
       }
@@ -116,6 +186,20 @@ export const jmapRoute = new Hono<AppEnv>()
     }
     if (!body || typeof body !== "object" || !Array.isArray(body.methodCalls)) {
       throw badRequest("JMAP request must contain a methodCalls array.");
+    }
+    if (byocTarget) {
+      const upstream = await fetch(`${byocTarget.nodeUrl}/api/jmap`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${byocTarget.nodeKey}`,
+          "content-type": "application/json",
+        },
+        body: rawText,
+      });
+      if (!upstream.ok) {
+        throw new AppError(502, "BYOC_JMAP_UPSTREAM_FAILED", "Sovereign node JMAP request failed.");
+      }
+      return c.json(await upstream.json());
     }
     return c.json(await executeJmapRequest(c.env, accountId, body, scopes));
   })

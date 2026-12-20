@@ -72,6 +72,8 @@ function isControlPlaneAllowedPath(path: string): boolean {
     path.startsWith("/api/saas/") ||
     path.startsWith("/api/billing/") ||
     path.startsWith("/api/fleet/") ||
+    path === "/api/jmap/tokens" ||
+    path.startsWith("/api/jmap/tokens/") ||
     path === "/api/ai/status" ||
     path === "/api/ai/config" ||
     path === "/api/ai/test" ||

@@ -1,6 +1,8 @@
 import { type SovereignEnv } from "./types";
 
 export const COOKIE_NAME = "mv_node_key";
+export const CSRF_HEADER = "x-mailvault-csrf";
+const SESSION_PREFIX = "sess_v1";
 
 const textEncoder = new TextEncoder();
 
@@ -42,6 +44,78 @@ export function readCookie(req: Request, name: string): string | null {
   return null;
 }
 
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    textEncoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, textEncoder.encode(message));
+  const bytes = new Uint8Array(sig);
+  let hex = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += (bytes[i] ?? 0).toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+/**
+ * Derive an expiring HMAC-SHA256 session cookie token from `OWNER_ACCESS_KEY`
+ * so the raw master key is never written into browser cookies.
+ */
+export async function createSessionToken(secret: string, ttlSeconds: number): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + Math.max(60, Math.floor(ttlSeconds));
+  const mac = await hmacSha256Hex(secret, `${SESSION_PREFIX}:${exp}`);
+  return `${SESSION_PREFIX}.${exp}.${mac}`;
+}
+
+export async function verifySessionToken(token: string, secret: string): Promise<boolean> {
+  if (!token || !secret) return false;
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts[0] !== SESSION_PREFIX) return false;
+  const exp = Number.parseInt(parts[1] ?? "", 10);
+  const providedMac = parts[2] ?? "";
+  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+  if (!/^[0-9a-f]{64}$/i.test(providedMac)) return false;
+  const expectedMac = await hmacSha256Hex(secret, `${SESSION_PREFIX}:${exp}`);
+  return constantTimeEq(providedMac.toLowerCase(), expectedMac);
+}
+
+export type AuthMethod = "bearer" | "key-header" | "cookie";
+
+export async function authenticateRequest(
+  req: Request,
+  env: SovereignEnv,
+): Promise<{ ok: true; via: AuthMethod } | { ok: false }> {
+  const expected = getExpectedAccessKey(env);
+  if (!expected) return { ok: false };
+
+  const authHeader = req.headers.get("authorization");
+  if (authHeader) {
+    const match = /^bearer\s+(.+)$/i.exec(authHeader.trim());
+    if (match?.[1] && constantTimeEq(match[1].trim(), expected)) {
+      return { ok: true, via: "bearer" };
+    }
+  }
+
+  const keyHeader = req.headers.get("x-mailvault-key");
+  if (keyHeader && constantTimeEq(keyHeader.trim(), expected)) {
+    return { ok: true, via: "key-header" };
+  }
+
+  const cookieVal = readCookie(req, COOKIE_NAME);
+  if (cookieVal !== null) {
+    if (await verifySessionToken(cookieVal, expected)) {
+      return { ok: true, via: "cookie" };
+    }
+  }
+
+  return { ok: false };
+}
+
+/** Synchronous check for Bearer / x-mailvault-key (kept for unit callers). */
 export function isAuthorized(req: Request, env: SovereignEnv): boolean {
   const expected = getExpectedAccessKey(env);
   if (!expected) return false;
@@ -59,12 +133,39 @@ export function isAuthorized(req: Request, env: SovereignEnv): boolean {
     return true;
   }
 
-  const cookieVal = readCookie(req, COOKIE_NAME);
-  if (cookieVal !== null && constantTimeEq(cookieVal, expected)) {
-    return true;
+  return false;
+}
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * Enforce custom-header + same-origin CSRF protection whenever a state-changing
+ * request is authenticated via browser cookies (P0 defense).
+ */
+export function verifyCookieCsrf(req: Request): { ok: true } | { ok: false; reason: string } {
+  const method = req.method.toUpperCase();
+  if (SAFE_METHODS.has(method)) return { ok: true };
+
+  if (!req.headers.get(CSRF_HEADER) && !req.headers.get("x-mailvault")) {
+    return { ok: false, reason: "Missing CSRF protection header" };
   }
 
-  return false;
+  const origin = req.headers.get("origin");
+  const referer = req.headers.get("referer");
+  if (!origin && !referer) {
+    return { ok: false, reason: "Missing Origin header" };
+  }
+
+  try {
+    const reqOrigin = new URL(req.url).origin;
+    const sourceOrigin = new URL(origin ?? referer!).origin;
+    if (sourceOrigin !== reqOrigin) {
+      return { ok: false, reason: "Cross-origin request rejected" };
+    }
+  } catch {
+    return { ok: false, reason: "Invalid Origin header" };
+  }
+  return { ok: true };
 }
 
 export function isHttpsRequest(req: Request): boolean {

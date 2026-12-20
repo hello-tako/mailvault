@@ -151,6 +151,8 @@ export interface Env {
   SEPAY_BANK_ACCOUNT?: string;
   SEPAY_ACCOUNT_NAME?: string;
   SEPAY_WEBHOOK_SECRET?: string;
+  /** Optional Base64 raw 32-byte Ed25519 public key enforcing cryptographic signatures on fleet bundle publishes. */
+  FLEET_RELEASE_PUBLIC_KEY?: string;
 }
 
 export const DEFAULT_MAX_MESSAGE_BYTES = 20 * 1024 * 1024; // 20 MiB safety ceiling

@@ -1,4 +1,4 @@
-export const SOVEREIGN_VERSION = "3.1.1-sovereign";
+export const SOVEREIGN_VERSION = "4.0.0-sovereign";
 
 export interface D1Meta {
   changes?: number;
@@ -308,6 +308,7 @@ export interface SovereignMessageSummary {
 export interface SovereignMessageDetail extends SovereignMessageSummary {
   textBody: string | null;
   htmlBody: string | null;
+  remoteImagesBlocked?: number;
   attachments: SovereignAttachmentDto[];
   thread: SovereignThreadItem[];
   assignment: SovereignAssignmentDto | null;
