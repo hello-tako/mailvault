@@ -1008,7 +1008,7 @@ export function MessageDetail({
     : [];
 
   return (
-    <div className="reader-shell">
+    <div className={`reader-shell quiet-reader-shell${pane ? " is-pane" : ""}`}>
       <div className="reader-bar">
         <div className="reader-bar-left">
           {pane ? (
