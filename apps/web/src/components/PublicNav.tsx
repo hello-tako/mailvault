@@ -123,9 +123,14 @@ export function PublicNav({ authenticated = false }: { authenticated?: boolean }
             {t("mkt.navPrivacy")}
           </a>
           {!authenticated ? (
-            <Link to="/login" onClick={() => setMenuOpen(false)}>
-              {t("mkt.signIn")}
-            </Link>
+            <>
+              <Link to="/login" onClick={() => setMenuOpen(false)}>
+                {t("mkt.signIn")}
+              </Link>
+              <Link to="/register" className="btn primary small" onClick={() => setMenuOpen(false)}>
+                {t("mkt.getStarted")}
+              </Link>
+            </>
           ) : null}
           <div className="mkt-mobile-drawer-controls">
             <button
@@ -170,7 +175,7 @@ export function PublicFooter({ authenticated = false }: { authenticated?: boolea
           )}
           <a href="/privacy">{t("mkt.navPrivacy")}</a>
           <a href="/terms">{t("mkt.navTerms")}</a>
-          <a href="mailto:support@tung.codes">support@tung.codes</a>
+          <a href="mailto:support@mailvault.dev">support@mailvault.dev</a>
         </div>
       </div>
     </footer>
