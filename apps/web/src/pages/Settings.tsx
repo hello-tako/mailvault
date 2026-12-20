@@ -285,8 +285,8 @@ export function Settings() {
   const controlPlaneOnly = Boolean(session?.controlPlaneOnly);
 
   return (
-    <div className="console-content">
-      <div className="page stack" style={{ gap: 16 }}>
+    <div className="console-content settings-surface">
+      <div className="page stack settings-page" style={{ gap: 16 }}>
         <div className="page-head">
           <div>
             <h1>{t("set.title")}</h1>
