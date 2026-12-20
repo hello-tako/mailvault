@@ -2441,7 +2441,7 @@
     radial-gradient(ellipse 56% 20% at 82% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 72%),
     var(--bg);
 }
-.quiet-inbox-surface .inbox-toolbar,
+.quiet-inbox-surface .inbox-bar,
 .quiet-inbox-surface .cat-tabs {
   border-color: color-mix(in srgb, var(--accent) 16%, var(--border-soft));
 }
