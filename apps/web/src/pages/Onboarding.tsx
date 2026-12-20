@@ -1265,7 +1265,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
   ];
 
   return (
-    <div className="wizard-page">
+    <div className="wizard-page" data-onboarding-step={step}>
       <div className="wizard-shell fade-in">
         {/* Live Architecture Topology Banner */}
         <div className="wizard-topo" role="region" aria-label={t("onboard.topoLabel")}>
@@ -1329,6 +1329,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               <div
                 key={rs.num}
                 className={`wizard-rail-step${isActive ? " is-active" : ""}${isDone ? " is-done" : ""}`}
+                aria-current={isActive ? "step" : undefined}
               >
                 <span className="wizard-rail-num">{isDone ? "✓" : rs.num}</span>
                 <span>{rs.label}</span>
