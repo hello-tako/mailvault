@@ -2407,3 +2407,40 @@
     border-radius: 18px;
   }
 }
+
+/* ── Quiet Signal auth finish ───────────────────────────────────────────────── */
+.auth-page {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.auth-page::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.32;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--border-soft) 44%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--border-soft) 44%, transparent) 1px, transparent 1px);
+  background-size: 52px 52px;
+  mask-image: linear-gradient(to bottom, black, transparent 78%);
+}
+.auth-box {
+  position: relative;
+  overflow: hidden;
+}
+.auth-box::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--ai), var(--info));
+}
+.auth-box:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border-strong));
+}
+#auth-main:focus {
+  outline: none;
+}
