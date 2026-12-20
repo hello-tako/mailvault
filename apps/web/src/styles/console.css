@@ -919,3 +919,11 @@ button.primary.wizard-cta,
 }
 
 
+
+
+/* Negative status used by message safety verification. */
+.pill.bad {
+  background: var(--danger-tint);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
