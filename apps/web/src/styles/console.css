@@ -917,3 +917,10 @@ button.primary.wizard-cta,
   border-color: var(--accent-line);
   box-shadow: var(--inner-highlight), var(--shadow-2), var(--ring);
 }
+
+/* Urgency status used by message detail deadline pills. */
+.pill.bad {
+  background: var(--danger-tint);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
