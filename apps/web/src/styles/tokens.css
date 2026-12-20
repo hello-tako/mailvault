@@ -419,3 +419,17 @@
     --skel-shine: #f4f7f3;
   }
 }
+
+
+/* Quiet Signal system additions: explicit focus, motion, and status primitives. */
+:root {
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+  --focus-ring-offset: 2px;
+  --motion-hover: 120ms;
+  --motion-panel: 200ms;
+  --motion-reveal: 360ms;
+  --ease-signal: cubic-bezier(0.2, 0, 0, 1);
+  --status-neutral: var(--faint);
+  --status-neutral-tint: var(--surface-2);
+  --status-neutral-line: var(--border);
+}
