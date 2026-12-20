@@ -522,7 +522,7 @@ export function AuthPortal({
         </div>
       </div>
 
-      <main className="auth-box fade-in">
+      <main id="auth-main" className="auth-box fade-in" tabIndex={-1}>
         <div className="auth-head">
           <div className="auth-mark-wrap">
             <VaultMark size={36} />
