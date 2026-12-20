@@ -2388,3 +2388,32 @@
     left: 0;
   }
 }
+
+
+/* Keep the phone inbox controls above the fold without sacrificing tap targets. */
+@media (max-width: 639px) {
+  .inbox-bar {
+    min-height: 40px;
+    padding: 2px 8px;
+    gap: 4px;
+  }
+  .inbox-bar-left,
+  .inbox-bar-right {
+    gap: 4px;
+  }
+  .mbx-switch-pill {
+    min-height: 34px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  .cat-tab {
+    min-height: 32px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .list-sep {
+    padding-top: 4px;
+    padding-bottom: 2px;
+    line-height: 1.2;
+  }
+}
