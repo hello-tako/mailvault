@@ -171,7 +171,7 @@ function HeroWorkspaceShowcase({ isVi }: { isVi: boolean }) {
           </div>
           <div className="mkt-stage-url">
             <IconLock size={11} />
-            <span>mail.tung.codes/inbox</span>
+            <span>inbox.mailvault.dev/inbox</span>
           </div>
           <span className="mkt-stage-status">
             <span className="mkt-live-dot" aria-hidden="true" />
