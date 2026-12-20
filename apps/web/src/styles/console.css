@@ -917,3 +917,58 @@ button.primary.wizard-cta,
   border-color: var(--accent-line);
   box-shadow: var(--inner-highlight), var(--shadow-2), var(--ring);
 }
+
+/* ── Quiet Signal console surfaces ─────────────────────────────────────────── */
+.console-overview,
+.console-byoc {
+  position: relative;
+  isolation: isolate;
+}
+.console-overview::before,
+.console-byoc::before {
+  content: "";
+  position: absolute;
+  inset: -24px -20px auto;
+  height: 220px;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 78% 8%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 64%),
+    radial-gradient(ellipse at 18% 0%, color-mix(in srgb, var(--info) 7%, transparent), transparent 58%);
+}
+.console-overview .page-head,
+.console-byoc .page-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.console-overview .page-head h1,
+.console-byoc .page-head h1 {
+  font-family: var(--font-display);
+  letter-spacing: -0.035em;
+}
+.console-overview .kpi-card,
+.console-byoc > .card,
+.console-overview .console-tile {
+  border-color: color-mix(in srgb, var(--accent) 15%, var(--border));
+  box-shadow: var(--inner-highlight), var(--shadow-1);
+}
+.console-overview .kpi-card,
+.console-overview .console-tile {
+  transition: transform var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);
+}
+.console-overview .kpi-card:hover,
+.console-overview .console-tile:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-line);
+  box-shadow: var(--inner-highlight), var(--shadow-2);
+}
+@media (max-width: 639px) {
+  .console-overview,
+  .console-byoc {
+    gap: 14px !important;
+  }
+  .console-overview .page-head,
+  .console-byoc .page-head {
+    align-items: flex-start;
+  }
+}
