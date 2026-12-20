@@ -699,7 +699,7 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
     <div className="mkt-shell">
       <PublicNav authenticated={authenticated} />
 
-      <main>
+      <main id="main-content" tabIndex={-1}>
         {/* Flagship 2-Column Hero with Live Interactive MailVault Workspace */}
         <section className="mkt-hero">
           <div className="mkt-container">
