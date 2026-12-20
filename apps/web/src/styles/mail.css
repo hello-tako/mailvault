@@ -2427,3 +2427,10 @@
     padding-bottom: 0;
   }
 }
+
+
+/* Remove the final five pixels of non-interactive phone chrome. */
+@media (max-width: 639px) {
+  .cat-tab { min-height: 28px; padding-top: 0; padding-bottom: 0; }
+  .list-sep { padding-top: 0; padding-bottom: 0; }
+}
