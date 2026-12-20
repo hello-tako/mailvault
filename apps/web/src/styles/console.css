@@ -919,9 +919,3 @@ button.primary.wizard-cta,
 }
 
 
-/* Contract status: explicit negative signal used by console health cards. */
-.pill.bad {
-  background: var(--danger-tint);
-  border-color: var(--danger-line);
-  color: var(--danger);
-}
