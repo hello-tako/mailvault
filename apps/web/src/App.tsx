@@ -613,7 +613,7 @@ function GmailWorkspaceShell({
   return (
     <div className={`gmail-shell${railCollapsed && inMailSurface ? " is-rail-collapsed" : ""}`}>
       <a className="skip-link" href="#workspace-main">
-        {t("nav.skipToContent")}
+        Skip to main content / Bỏ qua đến nội dung chính
       </a>
       {/* Unified 64px Flagship MailVault Top Bar */}
       <header className="gmail-topbar">
