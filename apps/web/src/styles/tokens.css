@@ -26,7 +26,7 @@
   --muted: #b8c2d1;
   --faint: #8c98ab;
 
-  /* Unified Sovereign Emerald Brand & Accent */
+  /* Quiet Signal Emerald Brand & Accent */
   --primary: #10b981;
   --primary-press: #059669;
   --primary-ink: #021810;
@@ -188,7 +188,7 @@
   --z-menu: 1200;
 }
 
-/* Light Mode ("Sáng") — Warm Alabaster-Stone Neutral Canvas + Sovereign Emerald */
+/* Light Mode ("Sáng") — Warm Alabaster-Stone Neutral Canvas + Quiet Signal Emerald */
 [data-theme="paper"] {
   color-scheme: light;
 
