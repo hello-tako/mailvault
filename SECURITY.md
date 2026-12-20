@@ -1,26 +1,29 @@
-# MailVault Security Model
+# MailVault Security Model (V7 / Sovereign V4)
 
-This document maps the security requirements for a private, internet-facing
-mail storage and sending system onto the actual implementation, and states the threat model.
+This document maps the security requirements for MailVault's Hybrid Dual-Plane
+mail storage, BYOC Sovereign Node fleet, and sending platform onto the actual implementation.
 Email is treated as **hostile input at every layer**.
 
-Scope: personal/self-hosted use by a single owner behind Cloudflare Access. Not
-multi-tenant SaaS.
+Scope: Private owner mailbox behind Cloudflare Access **and** multi-tenant SaaS Control Plane
+orchestrating customer-owned Sovereign Worker V4 nodes (`apps/sovereign-worker`).
 
 ---
 
 ## 1. Trust boundaries
 
 ```
-Internet ──SMTP──▶ Cloudflare Email Routing ──▶ Worker.email()   [untrusted input]
-Browser ──HTTPS──▶ Cloudflare Access ──JWT──▶ Worker.fetch()      [authenticated]
-Buyer ──HTTPS──▶ /c/:token (no Access) ──▶ Worker.fetch()         [bearer link, one alias]
-                     Worker ──token(secret)──▶ Cloudflare API     [privileged egress]
-                     Worker ◀──▶ D1 / R2                          [private storage]
+Internet ──SMTP──▶ Cloudflare Email Routing ──▶ Worker.email() / Sovereign.email()  [untrusted input]
+Browser  ──HTTPS──▶ Cloudflare Access / SaaS Session + CSRF ──▶ Worker.fetch()       [authenticated]
+Browser  ──HTTPS──▶ HMAC Session Cookie + x-mailvault-csrf ──▶ Sovereign.fetch()     [node owner]
+Buyer    ──HTTPS──▶ /c/:token (no Access) ──▶ Worker.fetch()                         [bearer link, one alias]
+Operator ──Passkey Step-Up + Ed25519 Signature──▶ /api/fleet/releases & /rollout     [supply-chain gate]
+                      Worker ──AES-256-GCM envelope token──▶ Cloudflare API          [privileged egress]
+                      Worker ◀──▶ D1 / R2                                            [private storage]
 ```
 
-The owner's browser is untrusted for CSRF; the sender of any email is entirely
-untrusted; the Cloudflare API token is the single most sensitive secret.
+The browser is untrusted for CSRF; every inbound email (including forged `Authentication-Results`
+headers and remote tracking images) is untrusted; and fleet bundle publishing is gated by
+passkey step-up and optional Ed25519 cryptographic signatures (`FLEET_RELEASE_PUBLIC_KEY`).
 
 ---
 

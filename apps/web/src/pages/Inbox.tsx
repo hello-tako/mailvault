@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { useComposeDock, useSharedOutbox } from "../lib/composeDock";
 import { localMailCache } from "../lib/localCache";
+import { countSplitStreams, matchesSplitStream, type SplitStream } from "../lib/splitInbox";
 import { navigate, useRoute } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
 import type { Outbox } from "../lib/useOutbox";
@@ -14,7 +15,7 @@ import { MQ_BELOW_DESKTOP, MQ_SPLIT_PANE } from "../lib/breakpoints";
 import { NEW_MAIL_EVENT } from "../lib/live";
 import { t, lang } from "../lib/i18n";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading, SkeletonList } from "../components/ui";
-import { IconBell, IconChevronDown, IconCompose, IconCreditCard, IconInbox, IconSparkles, IconTag, IconTrash, IconUsers } from "../components/Icons";
+import { IconBell, IconChevronDown, IconCompose, IconCreditCard, IconInbox, IconShieldAlert, IconSparkles, IconTag, IconTrash, IconUsers } from "../components/Icons";
 import { MsgItem } from "../components/MessageRow";
 import { BulkBar } from "../components/mail/BulkBar";
 import { InboxToolbar } from "../components/mail/InboxToolbar";
@@ -115,6 +116,8 @@ export function Inbox({
   const [search, setSearch] = useState(routeQuery);
   const [view, setView] = useState<View>(routeView);
   const [category, setCategory] = useState<InboxCategoryTab | null>(routeCategory);
+  const [splitStream, setSplitStream] = useState<SplitStream>("all");
+  const [cachedSnapshot, setCachedSnapshot] = useState<MessageSummary[] | null>(null);
   const [labelId, setLabelId] = useState<string | null>(routeLabel);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [addingLabel, setAddingLabel] = useState(false);
@@ -160,6 +163,31 @@ export function Inbox({
   useEffect(() => {
     setSearch(routeQuery);
   }, [routeQuery]);
+
+  // Local-First <50ms hydration from IndexedDB + incremental background delta sync.
+  useEffect(() => {
+    let cancelled = false;
+    void localMailCache
+      .getCachedMessages()
+      .then((cached) => {
+        if (!cancelled && cached.length > 0) setCachedSnapshot(cached);
+      })
+      .catch(() => undefined);
+
+    void localMailCache
+      .getLastSeq()
+      .then((seq) => api.deltaSync(seq, 100))
+      .then((delta) => localMailCache.applyDelta(delta))
+      .then(() => localMailCache.getCachedMessages())
+      .then((freshCached) => {
+        if (!cancelled && freshCached.length > 0) setCachedSnapshot(freshCached);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Reflect density changes toggled in Settings or another tab immediately.
   useEffect(() => {
@@ -247,16 +275,17 @@ export function Inbox({
 
   const { data, error, loading, reload } = useAsync(() => api.listMessages(query), [query], { live: true });
   const isScoped = Boolean(domainId || aliasId);
+  const hasGlobalCounters = globalCounters !== undefined;
   const { data: scopedCounters, reload: reloadScopedCounters } = useAsync(
-    () => (isScoped || globalCounters === undefined ? api.messageCounters(domainId, aliasId) : Promise.resolve(null)),
-    [isScoped, domainId, aliasId, globalCounters === undefined],
+    () => (isScoped || !hasGlobalCounters ? api.messageCounters(domainId, aliasId) : Promise.resolve(null)),
+    [isScoped, domainId, aliasId, !hasGlobalCounters],
   );
-  const counters = isScoped || globalCounters === undefined ? scopedCounters : globalCounters;
+  const counters = isScoped || !hasGlobalCounters ? scopedCounters : globalCounters;
   const { data: labelsData, reload: reloadLabels } = useAsync(() => api.listLabels(), []);
   const syncCounters = useCallback(() => {
-    if (isScoped || globalCounters === undefined) reloadScopedCounters();
+    if (isScoped || !hasGlobalCounters) reloadScopedCounters();
     window.dispatchEvent(new Event("mailvault:counters-changed"));
-  }, [globalCounters, isScoped, reloadScopedCounters]);
+  }, [hasGlobalCounters, isScoped, reloadScopedCounters]);
 
   const outbox = useSharedOutbox() ?? EMPTY_OUTBOX;
 
@@ -336,14 +365,33 @@ export function Inbox({
   }, [view, search, aliasId, domainId, category, labelId]);
 
   const [flagOverrides, setFlagOverrides] = useState<Record<string, { isRead?: boolean; starred?: boolean }>>({});
-  const items = useMemo(() => {
-    const raw = data?.items ?? [];
+  const canUseLocalFallback =
+    !data &&
+    cachedSnapshot !== null &&
+    view === "all" &&
+    !search &&
+    !aliasId &&
+    !domainId &&
+    category === null &&
+    labelId === null;
+
+  const baseItems = useMemo(() => {
+    const raw = data?.items ?? (canUseLocalFallback ? cachedSnapshot ?? [] : []);
     const merged =
-      Object.keys(flagOverrides).length === 0 ? raw : raw.map((m) => (flagOverrides[m.id] ? { ...m, ...flagOverrides[m.id] } : m));
+      Object.keys(flagOverrides).length === 0
+        ? raw
+        : raw.map((m) => (flagOverrides[m.id] ? { ...m, ...flagOverrides[m.id] } : m));
     if (view === "unread") return merged.filter((m) => !m.isRead);
     if (view === "starred") return merged.filter((m) => m.starred);
     return merged;
-  }, [data, flagOverrides, view]);
+  }, [data, canUseLocalFallback, cachedSnapshot, flagOverrides, view]);
+
+  const splitCounts = useMemo(() => countSplitStreams(baseItems), [baseItems]);
+
+  const items = useMemo(
+    () => (splitStream === "all" ? baseItems : baseItems.filter((m) => matchesSplitStream(m, splitStream))),
+    [baseItems, splitStream],
+  );
   const orderedIds = useMemo(() => items.map((m) => m.id), [items]);
   const splitRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -899,21 +947,22 @@ export function Inbox({
 
   const list = (
     <>
-      {loading && !data && <SkeletonList rows={6} />}
+      {loading && !data && !canUseLocalFallback && <SkeletonList rows={6} />}
 
-      {data && items.length === 0 && (
+      {(data || canUseLocalFallback) && items.length === 0 && (
         <EmptyState
-          art={scope ? "search" : "mailbox"}
-          title={t(scope ? "inbox.noMatch" : "inbox.empty")}
-          hint={t(scope ? "inbox.filterHint" : "inbox.emptyHint")}
+          art={scope || splitStream !== "all" ? "search" : "mailbox"}
+          title={t(scope || splitStream !== "all" ? "inbox.noMatch" : "inbox.empty")}
+          hint={t(scope || splitStream !== "all" ? "inbox.filterHint" : "inbox.emptyHint")}
           action={
-            scope ? (
+            scope || splitStream !== "all" ? (
               <button
                 type="button"
                 className="small"
                 onClick={() => {
                   setSearch("");
                   setCategory(null);
+                  setSplitStream("all");
                   setLabelId(null);
                   navigate("/inbox");
                 }}
@@ -929,7 +978,7 @@ export function Inbox({
         />
       )}
 
-      {data && items.length > 0 && (
+      {(data || canUseLocalFallback) && items.length > 0 && (
         <>
           <div>
             {selection.count > 0 || !belowDesktop ? (
@@ -1208,36 +1257,102 @@ export function Inbox({
 
       {/* Single sleek Gmail-style underlined Category Tab strip with semantic micro-icons */}
       {view === "all" && !search ? (
-        <div className="cat-tabs" role="tablist" aria-label={t("inbox.catAll")}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={category === null}
-            className={`cat-tab${category === null ? " active" : ""}`}
-            onClick={() => selectCategory(null)}
+        <>
+          <div className="cat-tabs" role="tablist" aria-label={t("inbox.catAll")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={category === null}
+              className={`cat-tab${category === null ? " active" : ""}`}
+              onClick={() => selectCategory(null)}
+            >
+              <IconInbox size={14} />
+              <span>{t("inbox.all")}</span>
+            </button>
+            {JEV_CATEGORIES.map((cat) => {
+              const cUnread = counters?.categories?.[cat.key]?.unread ?? 0;
+              const CatIcon = cat.Icon;
+              return (
+                <button
+                  key={cat.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={category === cat.key}
+                  className={`cat-tab${category === cat.key ? " active" : ""}`}
+                  onClick={() => selectCategory(cat.key)}
+                >
+                  <CatIcon size={14} />
+                  <span>{t(cat.label)}</span>
+                  {cUnread > 0 ? <span className="pill accent" style={{ marginLeft: 6 }}>{cUnread}</span> : null}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className="row wrap"
+            role="tablist"
+            aria-label={lang() === "vi" ? "Phân luồng Split Inbox thông minh" : "Smart Split Inbox"}
+            style={{
+              padding: "6px 14px",
+              gap: 6,
+              borderBottom: "1px solid var(--border)",
+              background: "var(--surface)",
+            }}
           >
-            <IconInbox size={14} />
-            <span>{t("inbox.all")}</span>
-          </button>
-          {JEV_CATEGORIES.map((cat) => {
-            const cUnread = counters?.categories?.[cat.key]?.unread ?? 0;
-            const CatIcon = cat.Icon;
-            return (
-              <button
-                key={cat.key}
-                type="button"
-                role="tab"
-                aria-selected={category === cat.key}
-                className={`cat-tab${category === cat.key ? " active" : ""}`}
-                onClick={() => selectCategory(cat.key)}
-              >
-                <CatIcon size={14} />
-                <span>{t(cat.label)}</span>
-                {cUnread > 0 ? <span className="pill accent" style={{ marginLeft: 6 }}>{cUnread}</span> : null}
-              </button>
-            );
-          })}
-        </div>
+            {(
+              [
+                {
+                  key: "all" as SplitStream,
+                  label: lang() === "vi" ? "Tất cả luồng" : "All streams",
+                  count: splitCounts.all,
+                },
+                {
+                  key: "vip_action" as SplitStream,
+                  label: lang() === "vi" ? "Cần phản hồi (VIP)" : "Needs reply (VIP)",
+                  count: splitCounts.vip_action,
+                },
+                {
+                  key: "otp_tx" as SplitStream,
+                  label: lang() === "vi" ? "OTP & Giao dịch" : "OTP & Transactions",
+                  count: splitCounts.otp_tx,
+                },
+                {
+                  key: "newsletters" as SplitStream,
+                  label: lang() === "vi" ? "Bản tin" : "Newsletters",
+                  count: splitCounts.newsletters,
+                },
+                {
+                  key: "spoof_guard" as SplitStream,
+                  label: lang() === "vi" ? "Cảnh báo giả mạo" : "Spoof guard",
+                  count: splitCounts.spoof_guard,
+                  danger: true,
+                },
+              ] as const
+            ).map((item) => {
+              const active = splitStream === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`small${active ? " primary" : " ghost"}`}
+                  style={{ minHeight: 28, padding: "2px 10px", fontSize: 12 }}
+                  onClick={() => setSplitStream(item.key)}
+                >
+                  {"danger" in item && item.danger ? <IconShieldAlert size={12} /> : null}
+                  <span>{item.label}</span>
+                  {item.count > 0 && item.key !== "all" ? (
+                    <span className="faint" style={{ marginLeft: 4, fontSize: 11 }}>
+                      {item.count}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </>
       ) : null}
 
       {view === "trash" ? (

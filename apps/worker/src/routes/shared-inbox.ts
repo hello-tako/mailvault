@@ -1,15 +1,24 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { InternalNoteInputSchema, MessageAssignmentInputSchema } from "@mailvault/shared";
+import {
+  AliasMemberPermissionInputSchema,
+  InternalNoteInputSchema,
+  MessageAssignmentInputSchema,
+  MessagePresenceInputSchema,
+} from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
 import {
   addInternalNote,
+  deleteAliasMemberPermission,
   deleteInternalNote,
   getMessageCollaboration,
   getSharedInboxSummary,
+  listAliasMemberPermissions,
   setMessageAssignment,
+  touchMessagePresence,
+  upsertAliasMemberPermission,
 } from "../db/shared-inbox";
-import { notFound } from "../lib/errors";
+import { forbidden, notFound } from "../lib/errors";
 import { ensureWorkspaceForActor } from "../db/saas";
 import { assertFeatureEntitlement } from "../saas/entitlements";
 import { log } from "../lib/logging";
@@ -17,8 +26,9 @@ import { actorOf, readJson } from "./_helpers";
 
 const IdParam = z.object({ id: z.string().min(1) });
 const NoteParam = z.object({ id: z.string().min(1), noteId: z.string().min(1) });
+const AliasMemberParam = z.object({ id: z.string().min(1), email: z.string().email() });
 
-/** Shared Team Inbox (`support@`, `sales@`) — Assignments, Status & Private Internal Notes. */
+/** Shared Team Inbox (`support@`, `sales@`) — Assignments, SLA, Presence, Per-Alias RBAC & Internal Notes. */
 export const sharedInboxRoute = new Hono<AppEnv>()
   .get("/api/shared-inbox/summary", async (c) => {
     const actor = actorOf(c);
@@ -35,6 +45,16 @@ export const sharedInboxRoute = new Hono<AppEnv>()
     return c.json(await getMessageCollaboration(c.env.DB, id, ws.id));
   })
 
+  .post("/api/messages/:id/presence", async (c) => {
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await assertFeatureEntitlement(c.env, ws.id, actor, "sharedInbox");
+    const { id } = IdParam.parse({ id: c.req.param("id") });
+    const input = await readJson(c, MessagePresenceInputSchema);
+    const viewers = await touchMessagePresence(c.env.DB, id, actor.email, input.mode);
+    return c.json({ viewers });
+  })
+
   .put("/api/messages/:id/assignment", async (c) => {
     const actor = actorOf(c);
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
@@ -46,6 +66,8 @@ export const sharedInboxRoute = new Hono<AppEnv>()
       messageId: id,
       assignee: assignment.assigneeEmail,
       status: assignment.status,
+      priority: assignment.priority,
+      slaDueAt: assignment.slaDueAt,
     });
     return c.json(assignment);
   })
@@ -72,5 +94,42 @@ export const sharedInboxRoute = new Hono<AppEnv>()
       workspaceId: ws.id,
     });
     if (!removed) throw notFound("Internal note not found");
+    return c.json({ removed });
+  })
+
+  .get("/api/aliases/:id/permissions", async (c) => {
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await assertFeatureEntitlement(c.env, ws.id, actor, "sharedInbox");
+    const { id } = IdParam.parse({ id: c.req.param("id") });
+    return c.json({ items: await listAliasMemberPermissions(c.env.DB, id) });
+  })
+
+  .put("/api/aliases/:id/permissions", async (c) => {
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await assertFeatureEntitlement(c.env, ws.id, actor, "sharedInbox");
+    if (ws.role !== "owner" && ws.role !== "admin") {
+      throw forbidden("Only workspace owners or admins can modify alias permissions");
+    }
+    const { id } = IdParam.parse({ id: c.req.param("id") });
+    const input = await readJson(c, AliasMemberPermissionInputSchema);
+    const saved = await upsertAliasMemberPermission(c.env.DB, id, input.memberEmail, input.role);
+    return c.json(saved);
+  })
+
+  .delete("/api/aliases/:id/permissions/:email", async (c) => {
+    const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    await assertFeatureEntitlement(c.env, ws.id, actor, "sharedInbox");
+    if (ws.role !== "owner" && ws.role !== "admin") {
+      throw forbidden("Only workspace owners or admins can modify alias permissions");
+    }
+    const { id, email } = AliasMemberParam.parse({
+      id: c.req.param("id"),
+      email: decodeURIComponent(c.req.param("email")),
+    });
+    const removed = await deleteAliasMemberPermission(c.env.DB, id, email);
+    if (!removed) throw notFound("Alias permission not found");
     return c.json({ removed });
   });

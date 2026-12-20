@@ -32,13 +32,16 @@ export const PBKDF2_ITERATIONS_V1 = 120_000;
 export const PBKDF2_ITERATIONS_V2 = 600_000;
 const PRIVKEY_AAD_V2 = "mailvault-e2e-privkey-v2";
 const MSG_AAD_V2_PREFIX = "mailvault-e2e-msg-v2:";
+const MSG_AAD_V3_PREFIX = "mailvault-e2e-msg-v3:";
+const PRF_WRAP_AAD_V1 = "mailvault-e2e-prf-wrap-v1";
 const MAX_PBKDF2_ITERATIONS = 5_000_000;
 
 export type E2eDecryptErrorCode =
   | "INVALID_ARMOR"
   | "EXTERNAL_OPENPGP"
   | "WRONG_PASSPHRASE"
-  | "WRONG_KEY";
+  | "WRONG_KEY"
+  | "INVALID_SIGNATURE";
 
 export class E2eDecryptError extends Error {
   constructor(
@@ -56,12 +59,13 @@ interface ParsedArmor {
 }
 
 interface MessageEnvelope {
-  v: 1 | 2;
+  v: 1 | 2 | 3;
   kid?: string;
   aad?: string;
   ek: string;
   iv: string;
   ct: string;
+  sig?: string;
 }
 
 interface PrivateKeyBackup {
@@ -201,6 +205,27 @@ function parseArmoredEnvelope(armoredMessage: string): MessageEnvelope {
         ? "This block is an external RFC 4880 OpenPGP message, not a MailVault E2E envelope."
         : "Invalid MailVault E2E message envelope.",
     );
+  }
+
+  if (obj.v === 3) {
+    if (
+      typeof obj.kid !== "string" ||
+      !/^[0-9A-F]{40}$/i.test(obj.kid) ||
+      obj.aad !== `${MSG_AAD_V3_PREFIX}${obj.kid.toUpperCase()}` ||
+      typeof obj.sig !== "string" ||
+      obj.sig.length < 32
+    ) {
+      throw new E2eDecryptError("INVALID_ARMOR", "Invalid MailVault E2E v3 envelope metadata.");
+    }
+    return {
+      v: 3,
+      kid: obj.kid.toUpperCase(),
+      aad: obj.aad,
+      ek: obj.ek,
+      iv: obj.iv,
+      ct: obj.ct,
+      sig: obj.sig,
+    };
   }
 
   if (obj.v === 2) {
@@ -362,7 +387,7 @@ export async function encryptArmoredMessage(
 export function extractArmoredKeyId(armoredMessage: string): string | null {
   try {
     const env = parseArmoredEnvelope(armoredMessage);
-    return env.v === 2 && env.kid ? env.kid : null;
+    return (env.v === 2 || env.v === 3) && env.kid ? env.kid : null;
   } catch {
     return null;
   }
@@ -470,6 +495,7 @@ export async function decryptArmoredMessage(
         name: "AES-GCM",
         iv: toArrayBuffer(fromBase64(env.iv)),
         ...(env.v === 2 && env.kid ? { additionalData: utf8Buffer(`${MSG_AAD_V2_PREFIX}${env.kid}`) } : {}),
+        ...(env.v === 3 && env.kid ? { additionalData: utf8Buffer(`${MSG_AAD_V3_PREFIX}${env.kid}`) } : {}),
       },
       aesKey,
       toArrayBuffer(fromBase64(env.ct)),
@@ -486,4 +512,267 @@ export function hasArmoredPgpMessage(text: string | null | undefined): boolean {
     const start = text.indexOf(header);
     return start >= 0 && text.indexOf(footer, start + header.length) > start;
   });
+}
+
+// ── MailVault E2E v3: Authenticated ECDSA P-256 Signing ─────────────────────
+
+export interface GeneratedE2eSigningKeyPair {
+  signingKeyId: string;
+  publicKeyB64: string;
+  privateKeyB64: string;
+}
+
+export async function generateE2eSigningKeyPair(): Promise<GeneratedE2eSigningKeyPair> {
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const spki = new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey));
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+  const signingKeyId = await computeFingerprint(spki);
+  return {
+    signingKeyId,
+    publicKeyB64: toBase64(spki),
+    privateKeyB64: toBase64(pkcs8),
+  };
+}
+
+export async function signArmoredPayload(privateKeyB64: string, payload: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    toArrayBuffer(fromBase64(privateKeyB64)),
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"],
+  );
+  const sig = new Uint8Array(
+    await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      key,
+      utf8Buffer(payload),
+    ),
+  );
+  return toBase64(sig);
+}
+
+export async function verifyArmoredSignature(
+  publicKeyB64: string,
+  payload: string,
+  signatureB64: string,
+): Promise<boolean> {
+  try {
+    const key = await crypto.subtle.importKey(
+      "spki",
+      toArrayBuffer(fromBase64(publicKeyB64)),
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"],
+    );
+    return await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      key,
+      toArrayBuffer(fromBase64(signatureB64)),
+      utf8Buffer(payload),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function encryptAndSignArmoredMessage(
+  recipientArmoredPublicKey: string,
+  plaintext: string,
+  senderSigningPrivateKeyB64: string,
+): Promise<string> {
+  const parsed = stripArmor(recipientArmoredPublicKey, PUB_MARKERS);
+  const spki = fromBase64(parsed.body);
+  const pubKey = await crypto.subtle.importKey(
+    "spki",
+    toArrayBuffer(spki),
+    { name: "RSA-OAEP", hash: "SHA-256" },
+    false,
+    ["encrypt"],
+  );
+  const kid = await computeFingerprint(spki);
+  const aad = `${MSG_AAD_V3_PREFIX}${kid}`;
+  const sessionKeyRaw = crypto.getRandomValues(new Uint8Array(32));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const aesKey = await crypto.subtle.importKey(
+    "raw",
+    toArrayBuffer(sessionKeyRaw),
+    { name: "AES-GCM" },
+    false,
+    ["encrypt"],
+  );
+  const wrappedKey = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "RSA-OAEP" }, pubKey, toArrayBuffer(sessionKeyRaw)),
+  );
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: toArrayBuffer(iv), additionalData: utf8Buffer(aad) },
+      aesKey,
+      new TextEncoder().encode(plaintext),
+    ),
+  );
+  const ekB64 = toBase64(wrappedKey);
+  const ivB64 = toBase64(iv);
+  const ctB64 = toBase64(ciphertext);
+  const sig = await signArmoredPayload(senderSigningPrivateKeyB64, `v3:${kid}:${ekB64}:${ivB64}:${ctB64}`);
+
+  const envelope = JSON.stringify({
+    v: 3,
+    kid,
+    ek: ekB64,
+    iv: ivB64,
+    ct: ctB64,
+    aad,
+    sig,
+  });
+  return [
+    MSG_HEADER,
+    "Version: MailVault-E2E-v3",
+    "Comment: MailVault E2E v3 (RSA-OAEP-2048 + AES-256-GCM + ECDSA-P256 Signed)",
+    "",
+    wrapLines(toBase64(new TextEncoder().encode(envelope))),
+    MSG_FOOTER,
+  ].join("\n");
+}
+
+export async function decryptAndVerifyArmoredMessage(
+  encryptedPrivateKeyJson: string,
+  passphrase: string,
+  armoredMessage: string,
+  senderSigningPublicKeyB64?: string,
+): Promise<{ plaintext: string; signatureValid: boolean | null }> {
+  const env = parseArmoredEnvelope(armoredMessage);
+  let signatureValid: boolean | null = null;
+  if (env.v === 3 && env.sig && senderSigningPublicKeyB64) {
+    signatureValid = await verifyArmoredSignature(
+      senderSigningPublicKeyB64,
+      `v3:${env.kid}:${env.ek}:${env.iv}:${env.ct}`,
+      env.sig,
+    );
+    if (!signatureValid) {
+      throw new E2eDecryptError("INVALID_SIGNATURE", "Sender ECDSA-P256 signature verification failed.");
+    }
+  }
+  const plaintext = await decryptArmoredMessage(encryptedPrivateKeyJson, passphrase, armoredMessage);
+  return { plaintext, signatureValid };
+}
+
+// ── WebAuthn Passkey PRF Hardware Key Wrapping (Zero-Passphrase Unlock) ─────
+
+const PRF_HKDF_INFO = "mailvault-e2e-passkey-prf-v1";
+const PRF_EVAL_SALT = new Uint8Array([
+  0x6d, 0x61, 0x69, 0x6c, 0x76, 0x61, 0x75, 0x6c,
+  0x74, 0x2d, 0x65, 0x32, 0x65, 0x2d, 0x70, 0x72,
+  0x66, 0x2d, 0x73, 0x61, 0x6c, 0x74, 0x2d, 0x76,
+  0x31, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
+]);
+
+export function isPasskeyPrfSupported(): boolean {
+  return typeof window !== "undefined" && typeof window.PublicKeyCredential !== "undefined";
+}
+
+export async function derivePrfAesKey(prfSecret: Uint8Array, salt: Uint8Array): Promise<CryptoKey> {
+  const hkdfBase = await crypto.subtle.importKey(
+    "raw",
+    toArrayBuffer(prfSecret),
+    "HKDF",
+    false,
+    ["deriveKey"],
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: toArrayBuffer(salt),
+      info: utf8Buffer(PRF_HKDF_INFO),
+    },
+    hkdfBase,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+export async function wrapPrivateKeyWithPrf(
+  privateKeyBackupJson: string,
+  prfSecret: Uint8Array,
+): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await derivePrfAesKey(prfSecret, salt);
+  const ct = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: toArrayBuffer(iv), additionalData: utf8Buffer(PRF_WRAP_AAD_V1) },
+      key,
+      utf8Buffer(privateKeyBackupJson),
+    ),
+  );
+  return JSON.stringify({
+    v: 1,
+    kdf: "WEBAUTHN-PRF-HKDF-SHA256",
+    aad: PRF_WRAP_AAD_V1,
+    salt: toBase64(salt),
+    iv: toBase64(iv),
+    ct: toBase64(ct),
+  });
+}
+
+export async function unwrapPrivateKeyWithPrf(
+  wrappedJson: string,
+  prfSecret: Uint8Array,
+): Promise<string> {
+  let parsed: { v?: number; aad?: string; salt?: string; iv?: string; ct?: string };
+  try {
+    parsed = JSON.parse(wrappedJson) as typeof parsed;
+  } catch {
+    throw new E2eDecryptError("INVALID_ARMOR", "Invalid PRF-wrapped private key payload.");
+  }
+  if (parsed.v !== 1 || parsed.aad !== PRF_WRAP_AAD_V1 || !parsed.salt || !parsed.iv || !parsed.ct) {
+    throw new E2eDecryptError("INVALID_ARMOR", "Invalid PRF-wrapped private key metadata.");
+  }
+  const key = await derivePrfAesKey(prfSecret, fromBase64(parsed.salt));
+  try {
+    const plain = await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: toArrayBuffer(fromBase64(parsed.iv)),
+        additionalData: utf8Buffer(PRF_WRAP_AAD_V1),
+      },
+      key,
+      toArrayBuffer(fromBase64(parsed.ct)),
+    );
+    return new TextDecoder().decode(plain);
+  } catch {
+    throw new E2eDecryptError("WRONG_KEY", "Passkey PRF secret did not match this wrapped private key.");
+  }
+}
+
+export async function requestPasskeyPrfSecret(): Promise<Uint8Array> {
+  if (!isPasskeyPrfSupported() || !navigator.credentials?.get) {
+    throw new Error("WebAuthn Passkey PRF is not available in this browser.");
+  }
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  const assertion = (await navigator.credentials.get({
+    publicKey: {
+      challenge,
+      userVerification: "required",
+      extensions: {
+        prf: { eval: { first: PRF_EVAL_SALT } },
+      } as AuthenticationExtensionsClientInputs,
+    },
+  })) as PublicKeyCredential | null;
+
+  if (!assertion) throw new Error("Passkey authentication cancelled.");
+  const ext = assertion.getClientExtensionResults() as {
+    prf?: { results?: { first?: ArrayBuffer } };
+  };
+  const first = ext?.prf?.results?.first;
+  if (!first) {
+    throw new Error("Your authenticator did not return a WebAuthn PRF secret.");
+  }
+  return new Uint8Array(first);
 }

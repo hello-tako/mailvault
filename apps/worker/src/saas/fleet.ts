@@ -78,6 +78,42 @@ export async function listFleetReleases(db: D1Database): Promise<FleetRelease[]>
   return (results ?? []).map(toRelease);
 }
 
+function decodeBase64Flexible(raw: string): Uint8Array {
+  const normalized = raw.trim().replace(/-/g, "+").replace(/_/g, "/");
+  const pad = normalized.length % 4 === 0 ? "" : "=".repeat(4 - (normalized.length % 4));
+  const bin = atob(normalized + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/**
+ * Cryptographically verifies an Ed25519 release signature over `${version}\n${sha256}`.
+ * When `FLEET_RELEASE_PUBLIC_KEY` is configured, unsigned or tampered bundles are rejected.
+ */
+export async function verifyFleetReleaseSignature(
+  publicKeyB64: string,
+  signatureB64: string,
+  version: string,
+  sha256: string,
+): Promise<boolean> {
+  try {
+    const pubBytes = decodeBase64Flexible(publicKeyB64);
+    const sigBytes = decodeBase64Flexible(signatureB64);
+    const key = await crypto.subtle.importKey(
+      "raw",
+      pubBytes,
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+    const payload = new TextEncoder().encode(`${version}\n${sha256}`);
+    return await crypto.subtle.verify("Ed25519", key, sigBytes, payload);
+  } catch {
+    return false;
+  }
+}
+
 export async function publishFleetRelease(
   env: Env,
   input: PublishFleetReleaseInput,
@@ -94,6 +130,18 @@ export async function publishFleetRelease(
   }
   const bytes = new TextEncoder().encode(src);
   const hash = await sha256Hex(bytes);
+
+  const configuredPubKey = env.FLEET_RELEASE_PUBLIC_KEY?.trim();
+  if (configuredPubKey) {
+    if (!input.signature) {
+      throw badRequest("Signed fleet release required: missing Ed25519 signature.");
+    }
+    const valid = await verifyFleetReleaseSignature(configuredPubKey, input.signature, input.version, hash);
+    if (!valid) {
+      throw badRequest("Invalid fleet release signature.");
+    }
+  }
+
   const key = `fleet/releases/${input.version}/worker.mjs`;
   const now = nowIso();
 

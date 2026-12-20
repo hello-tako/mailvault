@@ -21,11 +21,18 @@ export const RuleMatchSchema = z
   })
   .refine((m) => Object.keys(m).length > 0, { message: "A rule needs at least one condition" });
 
+export const RuleExtractModeSchema = z.enum(["otp_and_links", "invoice_json", "summary_json"]);
+export type RuleExtractMode = z.infer<typeof RuleExtractModeSchema>;
+
 export const RuleActionSchema = z
   .object({
     /** Out of the working list, never deleted. */
     archive: z.boolean().optional(),
     tag: z.string().min(1).max(60).optional(),
+    /** Programmable Mail: extract structured JSON from matched messages. */
+    extractMode: RuleExtractModeSchema.optional(),
+    /** Optional HTTPS webhook URL receiving signed HMAC-SHA256 JSON deliveries. */
+    webhookUrl: z.string().trim().url().max(512).optional(),
   })
   .refine((a) => Object.keys(a).length > 0, { message: "A rule has to do something" });
 

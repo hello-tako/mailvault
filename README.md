@@ -1,14 +1,9 @@
-# MailVault V1 — Private Persistent Domain Mail
+# MailVault V7 — Sovereign Cloud Mail & Hybrid Dual-Plane Platform
 
-MailVault is a personal mail system that turns domains you already own on Cloudflare
-into private inboxes of disposable **aliases**, optimised for capturing **one-time
-passcodes (OTPs)**, verification links and password-reset mail — and for answering from
-the alias the mail arrived on, so the other side never sees your real address. Aliases and
-messages persist **indefinitely**, in both directions: nothing expires automatically.
+MailVault is a full-stack Sovereign Cloud Mail platform built on Cloudflare Workers, D1, R2, Durable Objects, and Workflows. It operates in a **Hybrid Dual-Plane** architecture:
 
-It runs as a single Cloudflare Worker (HTTP `fetch` + inbound `email` handlers) with
-D1 for metadata, a private R2 bucket for raw/normalized content and attachments,
-Workers Static Assets for the SPA, and Cloudflare Access for authentication.
+- **Control Plane + Owner Data Plane (`apps/worker`)**: Multi-tenant SaaS workspaces, Cloudflare BYOC 1-click provisioning, Dual-Brain AI (System-1 Jev calibrated triage + System-2 FPT AI Factory drafting/summary), Smart Split Inbox, Programmable Mail extraction & HMAC webhooks, Shared Inbox with SLA & live presence, and WebAuthn Passkey + E2EE v3 signed encryption.
+- **Sovereign Customer Node (`apps/sovereign-worker` V4)**: Zero-knowledge single-module Worker deployed directly into each customer's Cloudflare account with HMAC-SHA256 session cookies, CSRF protection, trusted edge auth verdicts, strict HTML/remote-image sanitization, FTS5 search, strict alias mode, and native JMAP (`RFC 8620/8621`).
 
 ---
 

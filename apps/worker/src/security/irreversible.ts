@@ -16,7 +16,9 @@ export type IrreversibleOperation =
   | "provision.spf-merge"
   | "auth-policy.weaken"
   | "passkey.remove"
-  | "passkey.enroll";
+  | "passkey.enroll"
+  | "fleet.publish"
+  | "fleet.rollout";
 
 export const STEP_UP_HEADER = "x-mailvault-stepup";
 

@@ -92,6 +92,7 @@ export const PublishFleetReleaseInputSchema = z.object({
   channel: z.enum(["stable", "beta", "canary"]).default("stable"),
   scriptSource: z.string().min(200).max(5_000_000),
   changelog: z.string().max(4000).optional(),
+  signature: z.string().trim().min(32).max(512).optional(),
 });
 export type PublishFleetReleaseInput = z.infer<typeof PublishFleetReleaseInputSchema>;
 
@@ -143,16 +144,35 @@ export interface FleetNode {
   updatedAt: string;
 }
 
-// ── Shared Team Inbox (Assignments & Internal Notes) ────────────────────────
+// ── Shared Team Inbox (Assignments, SLA, Presence, Per-Alias RBAC & Notes) ──
 
 export const SharedTicketStatusSchema = z.enum(["OPEN", "PENDING", "RESOLVED"]);
 export type SharedTicketStatus = z.infer<typeof SharedTicketStatusSchema>;
 
+export const SharedTicketPrioritySchema = z.enum(["NORMAL", "HIGH", "URGENT"]);
+export type SharedTicketPriority = z.infer<typeof SharedTicketPrioritySchema>;
+
 export const MessageAssignmentInputSchema = z.object({
   assigneeEmail: z.string().trim().toLowerCase().email().nullable().optional(),
   status: SharedTicketStatusSchema.optional(),
+  priority: SharedTicketPrioritySchema.optional(),
+  slaDueAt: z.string().datetime().nullable().optional(),
 });
 export type MessageAssignmentInput = z.infer<typeof MessageAssignmentInputSchema>;
+
+export const MessagePresenceInputSchema = z.object({
+  mode: z.enum(["viewing", "replying"]).default("viewing"),
+});
+export type MessagePresenceInput = z.infer<typeof MessagePresenceInputSchema>;
+
+export const AliasMemberRoleSchema = z.enum(["viewer", "responder", "manager"]);
+export type AliasMemberRole = z.infer<typeof AliasMemberRoleSchema>;
+
+export const AliasMemberPermissionInputSchema = z.object({
+  memberEmail: z.string().trim().toLowerCase().email(),
+  role: AliasMemberRoleSchema.default("responder"),
+});
+export type AliasMemberPermissionInput = z.infer<typeof AliasMemberPermissionInputSchema>;
 
 export const InternalNoteInputSchema = z.object({
   body: z.string().trim().min(1).max(4000),
@@ -163,8 +183,23 @@ export interface MessageAssignment {
   messageId: string;
   assigneeEmail: string | null;
   status: SharedTicketStatus;
+  priority?: SharedTicketPriority;
+  slaDueAt?: string | null;
   assignedBy: string | null;
   updatedAt: string;
+}
+
+export interface MessagePresenceViewer {
+  actorEmail: string;
+  mode: "viewing" | "replying";
+  updatedAt: string;
+}
+
+export interface AliasMemberPermission {
+  aliasId: string;
+  memberEmail: string;
+  role: AliasMemberRole;
+  createdAt: string;
 }
 
 export interface MessageInternalNote {

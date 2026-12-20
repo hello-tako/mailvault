@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import type { MtaStsMode } from "@mailvault/shared";
 import { api, ApiClientError } from "../lib/api";
 import { useAsync } from "../lib/useAsync";
-import { t } from "../lib/i18n";
-import { generateE2eKeyPair } from "../lib/pgp";
+import { lang, t } from "../lib/i18n";
+import { generateE2eKeyPair, isPasskeyPrfSupported } from "../lib/pgp";
 import { ConfirmDialog, CopyButton, ErrorBanner, Loading } from "./ui";
 
 type RemoveTarget =
@@ -357,7 +357,19 @@ export function EcosystemSuiteCard() {
 
       {/* MailVault E2E Keyring */}
       <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }} className="stack">
-        <b>{t("eco.e2eHeading")}</b>
+        <div className="row spread wrap" style={{ gap: 8 }}>
+          <b>{t("eco.e2eHeading")}</b>
+          <span className="pill neutral" style={{ fontSize: 11 }}>
+            E2E v3 · ECDSA-P256 ·{" "}
+            {isPasskeyPrfSupported()
+              ? lang() === "vi"
+                ? "Hỗ trợ Passkey PRF"
+                : "Passkey PRF Ready"
+              : lang() === "vi"
+                ? "Chế độ Mật khẩu"
+                : "Passphrase Mode"}
+          </span>
+        </div>
         <div className="muted" style={{ fontSize: 13 }}>
           {t("eco.e2eNote")}
         </div>

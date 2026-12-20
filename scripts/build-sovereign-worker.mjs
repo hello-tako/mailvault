@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SOVEREIGN_WORKER_VERSION = "3.1.0-sovereign";
+const SOVEREIGN_WORKER_VERSION = "4.0.0-sovereign";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(scriptDir, "..");

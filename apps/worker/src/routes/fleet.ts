@@ -22,7 +22,22 @@ import {
   rotateFleetNodeAccessKey,
   runRollingFleetUpgrade,
 } from "../saas/fleet";
+import { listPasskeys } from "../db/security";
+import { STEP_UP_HEADER, requireIrreversibleStepUp } from "../security/irreversible";
 import { actorOf, readJson } from "./_helpers";
+
+async function requireFleetStepUpIfEnrolled(
+  c: Context<AppEnv>,
+  operation: "fleet.publish" | "fleet.rollout",
+): Promise<void> {
+  const enrolled = await listPasskeys(c.env.DB);
+  if (enrolled.length === 0) return;
+  const actor = actorOf(c);
+  await requireIrreversibleStepUp(c.env.DB, c.req.header(STEP_UP_HEADER), operation, {
+    actorEmail: actor.email,
+    sessionId: actor.sessionId ?? null,
+  });
+}
 
 async function readOptionalJson<T extends z.ZodTypeAny>(
   c: Context<AppEnv>,
@@ -126,6 +141,7 @@ export const fleetRoute = new Hono<AppEnv>()
   .post("/api/fleet/releases", async (c) => {
     requirePlatformOperator(c);
     await requireOwnerOrAdmin(c);
+    await requireFleetStepUpIfEnrolled(c, "fleet.publish");
     const input = await readJson(c, PublishFleetReleaseInputSchema, 6 * 1024 * 1024);
     const release = await publishFleetRelease(c.env, input);
     return c.json(release, 201);
@@ -140,6 +156,7 @@ export const fleetRoute = new Hono<AppEnv>()
   .post("/api/fleet/rollout", async (c) => {
     requirePlatformOperator(c);
     await requireOwnerOrAdmin(c);
+    await requireFleetStepUpIfEnrolled(c, "fleet.rollout");
     const input = await readJson(c, FleetRolloutInputSchema);
     const report = await runRollingFleetUpgrade(c.env, input);
     return c.json(report, 200);

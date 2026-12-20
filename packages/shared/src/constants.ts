@@ -211,6 +211,8 @@ export function describeRule(
   const do_ = [
     action.archive ? phrases.archived : null,
     action.tag ? phrases.tagged(action.tag) : null,
+    action.extractMode ? `extract:${action.extractMode}` : null,
+    action.webhookUrl ? "webhook" : null,
   ].filter(Boolean);
   return `${do_.join(phrases.join)}${phrases.byRule}${when.join(", ") || phrases.everything}`;
 }

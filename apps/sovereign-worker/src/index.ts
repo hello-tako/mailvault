@@ -1,9 +1,11 @@
 import {
+  authenticateRequest,
   buildSessionCookie,
   constantTimeEq,
+  createSessionToken,
   getExpectedAccessKey,
-  isAuthorized,
   jsonResponse,
+  verifyCookieCsrf,
   withSecurityHeaders,
 } from "./auth";
 import {
@@ -15,6 +17,7 @@ import {
   normalizeMessageIds,
   parseInboundEmail,
   sanitizeEmailHtmlBasic,
+  sanitizeEmailHtmlStrict,
   sanitizeFilename,
   truncateCharsSafe,
 } from "./mime";
@@ -409,12 +412,26 @@ async function handleListMessages(req: Request, url: URL, env: SovereignEnv): Pr
 
   const q = (url.searchParams.get("q") ?? "").trim();
   if (q) {
-    const like = `%${escapeLike(q.toLowerCase())}%`;
-    const p = params.length + 1;
-    where.push(
-      `(LOWER(subject) LIKE ?${p} ESCAPE '\\' OR LOWER(sender) LIKE ?${p} ESCAPE '\\' OR LOWER(COALESCE(sender_name, '')) LIKE ?${p} ESCAPE '\\' OR LOWER(recipient) LIKE ?${p} ESCAPE '\\' OR LOWER(preview) LIKE ?${p} ESCAPE '\\' OR LOWER(COALESCE(text_body, '')) LIKE ?${p} ESCAPE '\\')`,
-    );
-    params.push(like);
+    const ftsTokens = q
+      .split(/\s+/)
+      .map((t) => t.replace(/["'*:^()\\-]/g, "").trim())
+      .filter((t) => t.length >= 2);
+    if (ftsTokens.length > 0 && ftsTokens.every((t) => /^[\p{L}\p{N}_@.]+$/u.test(t))) {
+      const ftsQuery = ftsTokens.map((t) => `"${t}"*`).join(" AND ");
+      const pFts = params.length + 1;
+      const pLike = params.length + 2;
+      where.push(
+        `(id IN (SELECT message_id FROM byoc_messages_fts WHERE byoc_messages_fts MATCH ?${pFts}) OR LOWER(subject) LIKE ?${pLike} ESCAPE '\\' OR LOWER(sender) LIKE ?${pLike} ESCAPE '\\')`,
+      );
+      params.push(ftsQuery, `%${escapeLike(q.toLowerCase())}%`);
+    } else {
+      const like = `%${escapeLike(q.toLowerCase())}%`;
+      const p = params.length + 1;
+      where.push(
+        `(LOWER(subject) LIKE ?${p} ESCAPE '\\' OR LOWER(sender) LIKE ?${p} ESCAPE '\\' OR LOWER(COALESCE(sender_name, '')) LIKE ?${p} ESCAPE '\\' OR LOWER(recipient) LIKE ?${p} ESCAPE '\\' OR LOWER(preview) LIKE ?${p} ESCAPE '\\' OR LOWER(COALESCE(text_body, '')) LIKE ?${p} ESCAPE '\\')`,
+      );
+      params.push(like);
+    }
   }
 
   const cursorRaw = url.searchParams.get("cursor")?.trim();
@@ -598,10 +615,16 @@ async function handleGetMessage(req: Request, url: URL, env: SovereignEnv, id: s
     threadRows = tRes.results ?? [];
   }
 
+  const allowRemoteImages = url.searchParams.get("remoteImages") === "1";
+  const sanitizedHtml = row.html_body
+    ? sanitizeEmailHtmlStrict(row.html_body, { allowRemoteImages })
+    : { html: null as string | null, remoteImagesBlocked: 0 };
+
   const detail: SovereignMessageDetail = {
     ...mapMessageSummary(row),
     textBody: row.text_body ?? null,
-    htmlBody: row.html_body ? sanitizeEmailHtmlBasic(row.html_body) : null,
+    htmlBody: sanitizedHtml.html,
+    remoteImagesBlocked: sanitizedHtml.remoteImagesBlocked,
     attachments: (attRes.results ?? []).map(mapAttachment),
     thread: threadRows.map(mapThreadItem),
     assignment: assignmentRow ? mapAssignment(assignmentRow) : null,
@@ -697,6 +720,9 @@ async function deleteMessagesAndObjects(
         .bind(...foundIds),
       db
         .prepare(`DELETE FROM byoc_internal_notes WHERE message_id IN (${foundPlaceholders})`)
+        .bind(...foundIds),
+      db
+        .prepare(`DELETE FROM byoc_messages_fts WHERE message_id IN (${foundPlaceholders})`)
         .bind(...foundIds),
       db
         .prepare(`DELETE FROM byoc_messages WHERE id IN (${foundPlaceholders})`)
@@ -1157,32 +1183,90 @@ async function handleSendEmail(req: Request, env: SovereignEnv): Promise<Respons
     const plain = text ?? (html ? htmlToPlainText(html) : "");
     const preview = truncateCharsSafe(plain.replace(/\s+/g, " ").trim(), 240);
     const sentAt = new Date().toISOString();
-    await env.DB
-      .prepare(
-        `INSERT INTO byoc_messages (
-           id, dedupe_key, direction, thread_key, message_id_header, in_reply_to, auth_verdict,
-           auth_results_json, mailbox_domain, mailbox_address,
-           sender, sender_name, recipient, subject, preview, text_body, html_body, otp_code,
-           raw_key, has_attachments, is_read, starred, archived, trashed, is_spam, received_at
-         ) VALUES (?1, NULL, 'OUT', ?2, ?3, ?4, 'PASS', NULL, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, '', 0, 1, 0, 0, 0, 0, ?14)`,
-      )
-      .bind(
-        id,
-        threadKey,
-        bareMessageId,
-        inReplyToBare,
-        domain,
-        mailboxAddress,
-        from,
-        fromName || null,
-        to.join(", "),
-        subject,
-        preview,
-        text ?? null,
-        html ?? null,
-        sentAt,
-      )
-      .run();
+
+    const outboundAtts: Array<{
+      id: string;
+      filename: string;
+      contentType: string;
+      size: number;
+      r2Key: string;
+    }> = [];
+    if (Array.isArray(body.attachments) && env.MAIL_BUCKET) {
+      for (const item of body.attachments.slice(0, 10)) {
+        if (!isRecord(item) || typeof item.contentBase64 !== "string") continue;
+        const rawB64 = item.contentBase64.replace(/\s+/g, "");
+        if (!rawB64 || rawB64.length > 14 * 1024 * 1024) continue;
+        try {
+          const bin = atob(rawB64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+          const attId = crypto.randomUUID();
+          const filename = sanitizeFilename(
+            typeof item.filename === "string" ? item.filename : "attachment.bin",
+          );
+          const contentType =
+            typeof item.contentType === "string" && item.contentType.trim()
+              ? item.contentType.trim().slice(0, 120)
+              : "application/octet-stream";
+          const r2Key = `att/${id}/${attId}-${filename}`;
+          await env.MAIL_BUCKET.put(r2Key, bytes, {
+            httpMetadata: {
+              contentType,
+              contentDisposition: buildContentDisposition(filename),
+            },
+          });
+          outboundAtts.push({ id: attId, filename, contentType, size: bytes.byteLength, r2Key });
+        } catch {
+          // Skip malformed attachment payload
+        }
+      }
+    }
+
+    const outStatements: D1PreparedStatement[] = [
+      env.DB
+        .prepare(
+          `INSERT INTO byoc_messages (
+             id, dedupe_key, direction, thread_key, message_id_header, in_reply_to, auth_verdict,
+             auth_results_json, mailbox_domain, mailbox_address,
+             sender, sender_name, recipient, subject, preview, text_body, html_body, otp_code,
+             raw_key, has_attachments, is_read, starred, archived, trashed, is_spam, received_at
+           ) VALUES (?1, NULL, 'OUT', ?2, ?3, ?4, 'PASS', NULL, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, '', ?14, 1, 0, 0, 0, 0, ?15)`,
+        )
+        .bind(
+          id,
+          threadKey,
+          bareMessageId,
+          inReplyToBare,
+          domain,
+          mailboxAddress,
+          from,
+          fromName || null,
+          to.join(", "),
+          subject,
+          preview,
+          text ?? null,
+          html ?? null,
+          outboundAtts.length > 0 ? 1 : 0,
+          sentAt,
+        ),
+      env.DB
+        .prepare(
+          `INSERT INTO byoc_messages_fts (message_id, subject, preview, sender, recipient, text_body)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+        )
+        .bind(id, subject, preview, from, to.join(", "), text ?? ""),
+    ];
+    for (const att of outboundAtts) {
+      outStatements.push(
+        env.DB
+          .prepare(
+            `INSERT INTO byoc_attachments (id, message_id, filename, content_type, size_bytes, content_id, is_inline, r2_key, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, ?6, ?7)`,
+          )
+          .bind(att.id, id, att.filename, att.contentType, att.size, att.r2Key, sentAt),
+      );
+    }
+    await env.DB.batch(outStatements);
   }
 
   return jsonResponse({ id, messageId: rawMessageId, sent: true, threadKey }, req, 201);
@@ -1538,7 +1622,62 @@ async function handleAiSummarize(req: Request, env: SovereignEnv): Promise<Respo
   return jsonResponse(parseAiSummaryResponse(aiResult), req);
 }
 
+async function checkLoginRateLimit(
+  env: SovereignEnv,
+  clientIp: string,
+): Promise<{ allowed: boolean; retryAfterSec: number }> {
+  if (!env.DB) return { allowed: true, retryAfterSec: 0 };
+  await ensureSchema(env.DB);
+  const now = Math.floor(Date.now() / 1000);
+  const key = `login:${clientIp}`;
+  const row = await env.DB
+    .prepare("SELECT count, reset_at FROM byoc_rate_limits WHERE key = ?1 LIMIT 1")
+    .bind(key)
+    .first<{ count: number; reset_at: number }>();
+  if (row && row.reset_at > now && row.count >= 10) {
+    return { allowed: false, retryAfterSec: Math.max(1, row.reset_at - now) };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+async function recordLoginFailure(env: SovereignEnv, clientIp: string): Promise<void> {
+  if (!env.DB) return;
+  await ensureSchema(env.DB);
+  const now = Math.floor(Date.now() / 1000);
+  const resetAt = now + 15 * 60;
+  const key = `login:${clientIp}`;
+  await env.DB
+    .prepare(
+      `INSERT INTO byoc_rate_limits (key, count, reset_at) VALUES (?1, 1, ?2)
+       ON CONFLICT(key) DO UPDATE SET
+         count = CASE WHEN reset_at <= ?3 THEN 1 ELSE count + 1 END,
+         reset_at = CASE WHEN reset_at <= ?3 THEN ?2 ELSE reset_at END`,
+    )
+    .bind(key, resetAt, now)
+    .run();
+}
+
+async function clearLoginFailures(env: SovereignEnv, clientIp: string): Promise<void> {
+  if (!env.DB) return;
+  await env.DB.prepare("DELETE FROM byoc_rate_limits WHERE key = ?1").bind(`login:${clientIp}`).run();
+}
+
 async function handleLogin(req: Request, env: SovereignEnv): Promise<Response> {
+  const clientIp =
+    req.headers.get("cf-connecting-ip")?.trim() ||
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "unknown";
+
+  const rl = await checkLoginRateLimit(env, clientIp);
+  if (!rl.allowed) {
+    return jsonResponse(
+      { error: "Too many login attempts. Please try again later." },
+      req,
+      429,
+      { "Retry-After": String(rl.retryAfterSec) },
+    );
+  }
+
   let keyInput = "";
   const ct = (req.headers.get("content-type") ?? "").toLowerCase();
   if (ct.includes("application/json")) {
@@ -1555,11 +1694,213 @@ async function handleLogin(req: Request, env: SovereignEnv): Promise<Response> {
   }
   const expected = getExpectedAccessKey(env);
   if (!expected || !keyInput || !constantTimeEq(keyInput, expected)) {
+    await recordLoginFailure(env, clientIp);
     return jsonResponse({ error: "Invalid access key" }, req, 401);
   }
+  await clearLoginFailures(env, clientIp);
+  const sessionToken = await createSessionToken(expected, SESSION_MAX_AGE_SECONDS);
   return jsonResponse({ ok: true }, req, 200, {
-    "Set-Cookie": buildSessionCookie(req, keyInput, SESSION_MAX_AGE_SECONDS),
+    "Set-Cookie": buildSessionCookie(req, sessionToken, SESSION_MAX_AGE_SECONDS),
   });
+}
+
+async function handleGetSettings(req: Request, env: SovereignEnv): Promise<Response> {
+  const db = await requireDb(env, req);
+  if (db instanceof Response) return db;
+  const policyRow = await db
+    .prepare("SELECT value FROM byoc_meta WHERE key = 'alias_policy' LIMIT 1")
+    .first<{ value?: string }>();
+  const aliasPolicy = policyRow?.value === "STRICT" ? "STRICT" : "OPEN";
+  return jsonResponse({ aliasPolicy, version: env.MAILVAULT_BUNDLE_VERSION || SOVEREIGN_VERSION }, req);
+}
+
+async function handlePutSettings(req: Request, env: SovereignEnv): Promise<Response> {
+  const db = await requireDb(env, req);
+  if (db instanceof Response) return db;
+  const body = await readJsonBody(req);
+  if (!body) return jsonResponse({ error: "Invalid JSON body" }, req, 400);
+  const policy = typeof body.aliasPolicy === "string" ? body.aliasPolicy.trim().toUpperCase() : "";
+  if (policy !== "OPEN" && policy !== "STRICT") {
+    return jsonResponse({ error: "aliasPolicy must be OPEN or STRICT" }, req, 400);
+  }
+  await db
+    .prepare("INSERT OR REPLACE INTO byoc_meta (key, value) VALUES ('alias_policy', ?1)")
+    .bind(policy)
+    .run();
+  return jsonResponse({ ok: true, aliasPolicy: policy }, req);
+}
+
+async function handleJmapDiscovery(req: Request, url: URL): Promise<Response> {
+  const origin = url.origin;
+  return jsonResponse(
+    {
+      capabilities: {
+        "urn:ietf:params:jmap:core": {
+          maxSizeUpload: 10 * 1024 * 1024,
+          maxConcurrentUpload: 4,
+          maxSizeRequest: 2 * 1024 * 1024,
+          maxConcurrentRequests: 4,
+          maxCallsInRequest: 16,
+          maxObjectsInGet: 100,
+          maxObjectsInSet: 100,
+          collationAlgorithms: [],
+        },
+        "urn:ietf:params:jmap:mail": {
+          maxMailboxesPerEmail: 1,
+          maxMailboxDepth: 1,
+          maxSizeMailboxName: 64,
+          maxSizeAttachmentsPerEmail: 20 * 1024 * 1024,
+          emailQuerySortOptions: ["receivedAt"],
+          mayCreateTopLevelMailbox: false,
+        },
+      },
+      accounts: {
+        sovereign: {
+          name: "MailVault Sovereign Node",
+          isPersonal: true,
+          isReadOnly: false,
+          accountCapabilities: {
+            "urn:ietf:params:jmap:mail": {},
+          },
+        },
+      },
+      primaryAccounts: {
+        "urn:ietf:params:jmap:mail": "sovereign",
+      },
+      username: "sovereign",
+      apiUrl: `${origin}/api/jmap`,
+      downloadUrl: `${origin}/api/messages/{blobId}/raw`,
+      uploadUrl: `${origin}/api/send`,
+      eventSourceUrl: `${origin}/api/health`,
+      state: "v4",
+    },
+    req,
+  );
+}
+
+async function handleJmapRequest(req: Request, env: SovereignEnv): Promise<Response> {
+  const db = await requireDb(env, req);
+  if (db instanceof Response) return db;
+  const body = await readJsonBody(req);
+  if (!body || !Array.isArray(body.methodCalls)) {
+    return jsonResponse({ error: "Invalid JMAP request" }, req, 400);
+  }
+  const methodResponses: Array<[string, Record<string, unknown>, string]> = [];
+  for (const call of body.methodCalls.slice(0, 16)) {
+    if (!Array.isArray(call) || call.length < 3) continue;
+    const [method, argsRaw, callId] = call as [string, unknown, string];
+    const args = isRecord(argsRaw) ? argsRaw : {};
+    if (method === "Mailbox/get") {
+      const counts = await db
+        .prepare(
+          `SELECT
+             COALESCE(SUM(CASE WHEN COALESCE(direction, 'IN') = 'IN' AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 THEN 1 ELSE 0 END), 0) AS inbox,
+             COALESCE(SUM(CASE WHEN COALESCE(direction, 'IN') = 'IN' AND COALESCE(archived, 0) = 0 AND COALESCE(trashed, 0) = 0 AND COALESCE(is_spam, 0) = 0 AND COALESCE(is_read, 0) = 0 THEN 1 ELSE 0 END), 0) AS unread,
+             COALESCE(SUM(CASE WHEN COALESCE(direction, 'IN') = 'OUT' AND COALESCE(trashed, 0) = 0 THEN 1 ELSE 0 END), 0) AS sent,
+             COALESCE(SUM(CASE WHEN COALESCE(archived, 0) = 1 AND COALESCE(trashed, 0) = 0 THEN 1 ELSE 0 END), 0) AS archived,
+             COALESCE(SUM(CASE WHEN COALESCE(trashed, 0) = 1 THEN 1 ELSE 0 END), 0) AS trash
+           FROM byoc_messages`,
+        )
+        .first<{ inbox: number; unread: number; sent: number; archived: number; trash: number }>();
+      methodResponses.push([
+        "Mailbox/get",
+        {
+          accountId: "sovereign",
+          state: "v4",
+          list: [
+            { id: "inbox", name: "Inbox", role: "inbox", totalEmails: Number(counts?.inbox ?? 0), unreadEmails: Number(counts?.unread ?? 0) },
+            { id: "sent", name: "Sent", role: "sent", totalEmails: Number(counts?.sent ?? 0), unreadEmails: 0 },
+            { id: "archived", name: "Archive", role: "archive", totalEmails: Number(counts?.archived ?? 0), unreadEmails: 0 },
+            { id: "trash", name: "Trash", role: "trash", totalEmails: Number(counts?.trash ?? 0), unreadEmails: 0 },
+          ],
+          notFound: [],
+        },
+        String(callId),
+      ]);
+    } else if (method === "Email/query") {
+      const limit = Math.min(Math.max(Number(args.limit ?? 50) || 50, 1), 100);
+      const filter = isRecord(args.filter) ? args.filter : {};
+      const folder = typeof filter.inMailbox === "string" && VALID_FOLDERS.has(filter.inMailbox as MessageFolder)
+        ? (filter.inMailbox as MessageFolder)
+        : "inbox";
+      const rows = await db
+        .prepare(`SELECT id FROM byoc_messages WHERE ${folderWhereClause(folder)} ORDER BY received_at DESC, id DESC LIMIT ?1`)
+        .bind(limit)
+        .all<{ id: string }>();
+      methodResponses.push([
+        "Email/query",
+        {
+          accountId: "sovereign",
+          queryState: "v4",
+          canCalculateChanges: false,
+          position: 0,
+          ids: (rows.results ?? []).map((r) => r.id),
+        },
+        String(callId),
+      ]);
+    } else if (method === "Email/get") {
+      const ids = Array.isArray(args.ids)
+        ? args.ids.filter((x): x is string => typeof x === "string").slice(0, 100)
+        : [];
+      if (ids.length === 0) {
+        methodResponses.push(["Email/get", { accountId: "sovereign", state: "v4", list: [], notFound: [] }, String(callId)]);
+      } else {
+        const ph = ids.map((_, i) => `?${i + 1}`).join(", ");
+        const rows = await db
+          .prepare(
+            `SELECT id, direction, thread_key, sender, sender_name, recipient, subject, preview, is_read, starred, archived, trashed, received_at
+               FROM byoc_messages WHERE id IN (${ph})`,
+          )
+          .bind(...ids)
+          .all<MessageRow>();
+        const foundMap = new Map((rows.results ?? []).map((r) => [r.id, r]));
+        const list = ids
+          .map((id) => foundMap.get(id))
+          .filter((r): r is MessageRow => Boolean(r))
+          .map((r) => ({
+            id: r.id,
+            threadId: r.thread_key ?? r.id,
+            mailboxIds: { [r.trashed ? "trash" : r.archived ? "archived" : r.direction === "OUT" ? "sent" : "inbox"]: true },
+            keywords: {
+              ...(r.is_read ? { $seen: true } : {}),
+              ...(r.starred ? { $flagged: true } : {}),
+            },
+            from: [{ name: r.sender_name ?? null, email: r.sender }],
+            to: [{ name: null, email: r.recipient }],
+            subject: r.subject,
+            preview: r.preview,
+            receivedAt: r.received_at,
+          }));
+        const notFound = ids.filter((id) => !foundMap.has(id));
+        methodResponses.push(["Email/get", { accountId: "sovereign", state: "v4", list, notFound }, String(callId)]);
+      }
+    } else if (method === "Email/set") {
+      const updated: Record<string, null> = {};
+      if (isRecord(args.update)) {
+        for (const [msgId, patchRaw] of Object.entries(args.update)) {
+          if (!isRecord(patchRaw)) continue;
+          const kw = isRecord(patchRaw.keywords) ? patchRaw.keywords : null;
+          if (kw) {
+            const isRead = kw["$seen"] ? 1 : 0;
+            const starred = kw["$flagged"] ? 1 : 0;
+            await db
+              .prepare("UPDATE byoc_messages SET is_read = ?1, starred = ?2 WHERE id = ?3")
+              .bind(isRead, starred, msgId)
+              .run();
+            updated[msgId] = null;
+          }
+        }
+      }
+      methodResponses.push([
+        "Email/set",
+        { accountId: "sovereign", oldState: "v4", newState: "v4", updated, destroyed: [] },
+        String(callId),
+      ]);
+    } else {
+      methodResponses.push(["error", { type: "unknownMethod" }, String(callId)]);
+    }
+  }
+  return jsonResponse({ methodResponses, sessionState: "v4" }, req);
 }
 
 async function handleEmail(
@@ -1576,12 +1917,21 @@ async function handleEmail(
     await ensureSchema(env.DB);
     const recipient = (message.to || "").trim();
     if (recipient) {
-      const aliasRow = await env.DB
-        .prepare("SELECT status FROM byoc_aliases WHERE LOWER(address) = ?1 LIMIT 1")
-        .bind(recipient.toLowerCase())
-        .first<{ status?: string }>();
+      const [aliasRow, policyRow] = await Promise.all([
+        env.DB
+          .prepare("SELECT status FROM byoc_aliases WHERE LOWER(address) = ?1 LIMIT 1")
+          .bind(recipient.toLowerCase())
+          .first<{ status?: string }>(),
+        env.DB
+          .prepare("SELECT value FROM byoc_meta WHERE key = 'alias_policy' LIMIT 1")
+          .first<{ value?: string }>(),
+      ]);
       if (aliasRow && (aliasRow.status === "DISABLED" || aliasRow.status === "PAUSED")) {
         message.setReject?.("Address disabled");
+        return;
+      }
+      if (!aliasRow && policyRow?.value === "STRICT") {
+        message.setReject?.("Unknown recipient");
         return;
       }
     }
@@ -1707,6 +2057,22 @@ async function handleEmail(
         );
       }
 
+      statements.push(
+        env.DB
+          .prepare(
+            `INSERT INTO byoc_messages_fts (message_id, subject, preview, sender, recipient, text_body)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+          )
+          .bind(
+            id,
+            parsed.subject,
+            parsed.preview,
+            parsed.sender,
+            recipientStr,
+            parsed.textBody ?? "",
+          ),
+      );
+
       await env.DB.batch(statements);
     }
   } catch (err) {
@@ -1767,18 +2133,46 @@ async function handleFetch(
     );
   }
 
+  if (method === "GET" && pathname === "/.well-known/jmap") {
+    const auth = await authenticateRequest(request, env);
+    if (!auth.ok) return jsonResponse({ error: "Unauthorized" }, request, 401);
+    return handleJmapDiscovery(request, url);
+  }
+
   if (method === "POST" && pathname === "/api/auth/login") {
     return handleLogin(request, env);
   }
   if (method === "POST" && pathname === "/api/auth/logout") {
+    const auth = await authenticateRequest(request, env);
+    if (auth.ok && auth.via === "cookie") {
+      const csrf = verifyCookieCsrf(request);
+      if (!csrf.ok) return jsonResponse({ error: csrf.reason }, request, 403);
+    }
     return jsonResponse({ ok: true }, request, 200, {
       "Set-Cookie": buildSessionCookie(request, "", 0),
     });
   }
 
   if (pathname.startsWith("/api/")) {
-    if (!isAuthorized(request, env)) {
+    const auth = await authenticateRequest(request, env);
+    if (!auth.ok) {
       return jsonResponse({ error: "Unauthorized" }, request, 401);
+    }
+    if (auth.via === "cookie") {
+      const csrf = verifyCookieCsrf(request);
+      if (!csrf.ok) {
+        return jsonResponse({ error: csrf.reason }, request, 403);
+      }
+    }
+
+    if (pathname === "/api/jmap" && method === "POST") {
+      return handleJmapRequest(request, env);
+    }
+    if (pathname === "/api/settings" && method === "GET") {
+      return handleGetSettings(request, env);
+    }
+    if (pathname === "/api/settings" && method === "PUT") {
+      return handlePutSettings(request, env);
     }
 
     if (pathname === "/api/messages" && method === "GET") {
@@ -1868,7 +2262,8 @@ async function handleFetch(
   }
 
   if (method === "GET" && pathname === "/") {
-    if (!isAuthorized(request, env)) {
+    const auth = await authenticateRequest(request, env);
+    if (!auth.ok) {
       return withSecurityHeaders(
         new Response(renderLoginHtml({ configured: Boolean(getExpectedAccessKey(env)) }), {
           status: 401,

@@ -1,6 +1,6 @@
 import { type D1Database } from "./types";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 let schemaReady = false;
 let schemaInFlight: Promise<void> | null = null;
@@ -237,10 +237,39 @@ async function runEnsureSchema(db: D1Database): Promise<void> {
     db.prepare(
       "CREATE INDEX IF NOT EXISTS idx_byoc_notes_msg ON byoc_internal_notes(message_id, created_at ASC)",
     ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS byoc_rate_limits (
+        key TEXT PRIMARY KEY,
+        count INTEGER NOT NULL DEFAULT 0,
+        reset_at INTEGER NOT NULL
+      )`,
+    ),
+    db.prepare(
+      `CREATE VIRTUAL TABLE IF NOT EXISTS byoc_messages_fts USING fts5(
+        message_id UNINDEXED,
+        subject,
+        preview,
+        sender,
+        recipient,
+        text_body
+      )`,
+    ),
     db
       .prepare("INSERT OR REPLACE INTO byoc_meta (key, value) VALUES ('schema_version', ?1)")
       .bind(String(SCHEMA_VERSION)),
   ]);
+
+  // Idempotent v4 FTS5 backfill when upgrading an existing mailbox database.
+  if (currentVersion < 4 && existingTables.has("byoc_messages")) {
+    await db
+      .prepare(
+        `INSERT INTO byoc_messages_fts (message_id, subject, preview, sender, recipient, text_body)
+         SELECT id, COALESCE(subject, ''), COALESCE(preview, ''), COALESCE(sender, ''), COALESCE(recipient, ''), COALESCE(text_body, '')
+           FROM byoc_messages
+          WHERE id NOT IN (SELECT message_id FROM byoc_messages_fts)`,
+      )
+      .run();
+  }
 
   schemaReady = true;
 }

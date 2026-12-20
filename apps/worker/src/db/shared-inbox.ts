@@ -1,7 +1,11 @@
 import type {
+  AliasMemberPermission,
+  AliasMemberRole,
   MessageAssignment,
   MessageAssignmentInput,
   MessageInternalNote,
+  MessagePresenceViewer,
+  SharedTicketPriority,
   SharedTicketStatus,
 } from "@mailvault/shared";
 import { notFound } from "../lib/errors";
@@ -12,6 +16,8 @@ interface AssignmentRow {
   message_id: string;
   assignee_email: string | null;
   status: SharedTicketStatus;
+  priority?: SharedTicketPriority | null;
+  sla_due_at?: string | null;
   assigned_by: string | null;
   updated_at: string;
 }
@@ -29,6 +35,8 @@ function toAssignment(r: AssignmentRow): MessageAssignment {
     messageId: r.message_id,
     assigneeEmail: r.assignee_email,
     status: r.status,
+    priority: r.priority ?? "NORMAL",
+    slaDueAt: r.sla_due_at ?? null,
     assignedBy: r.assigned_by,
     updatedAt: r.updated_at,
   };
@@ -56,10 +64,15 @@ export async function getMessageCollaboration(
   db: D1Database,
   messageId: string,
   workspaceId?: string | null,
-): Promise<{ assignment: MessageAssignment | null; notes: MessageInternalNote[] }> {
+): Promise<{
+  assignment: MessageAssignment | null;
+  notes: MessageInternalNote[];
+  viewers: MessagePresenceViewer[];
+}> {
   await assertMessageVisible(db, messageId);
   const wsId = workspaceId ?? null;
-  const [assignRow, notesRes] = await Promise.all([
+  const staleCutoff = new Date(Date.now() - 45_000).toISOString();
+  const [assignRow, notesRes, viewersRes] = await Promise.all([
     db
       .prepare(
         `SELECT * FROM message_assignments
@@ -75,10 +88,25 @@ export async function getMessageCollaboration(
       )
       .bind(messageId, wsId)
       .all<NoteRow>(),
+    db
+      .prepare(
+        `SELECT actor_email, mode, updated_at
+           FROM message_presence
+          WHERE message_id = ?1 AND updated_at >= ?2
+          ORDER BY updated_at DESC`,
+      )
+      .bind(messageId, staleCutoff)
+      .all<{ actor_email: string; mode: "viewing" | "replying"; updated_at: string }>()
+      .catch(() => ({ results: [] })),
   ]);
   return {
     assignment: assignRow ? toAssignment(assignRow) : null,
     notes: (notesRes.results ?? []).map(toNote),
+    viewers: (viewersRes.results ?? []).map((v) => ({
+      actorEmail: v.actor_email,
+      mode: v.mode === "replying" ? "replying" : "viewing",
+      updatedAt: v.updated_at,
+    })),
   };
 }
 
@@ -98,29 +126,141 @@ export async function setMessageAssignment(
   const nextAssignee =
     input.assigneeEmail === undefined ? (existing?.assignee_email ?? null) : input.assigneeEmail;
   const nextStatus: SharedTicketStatus = input.status ?? existing?.status ?? "OPEN";
+  const nextPriority: SharedTicketPriority = input.priority ?? existing?.priority ?? "NORMAL";
+  const nextSlaDueAt =
+    input.slaDueAt === undefined ? (existing?.sla_due_at ?? null) : input.slaDueAt;
   const now = nowIso();
 
   await db
     .prepare(
-      `INSERT INTO message_assignments (message_id, workspace_id, assignee_email, status, assigned_by, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+      `INSERT INTO message_assignments (message_id, workspace_id, assignee_email, status, priority, sla_due_at, assigned_by, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
        ON CONFLICT(message_id) DO UPDATE SET
          workspace_id = COALESCE(excluded.workspace_id, message_assignments.workspace_id),
          assignee_email = excluded.assignee_email,
          status = excluded.status,
+         priority = excluded.priority,
+         sla_due_at = excluded.sla_due_at,
          assigned_by = excluded.assigned_by,
          updated_at = excluded.updated_at`,
     )
-    .bind(messageId, workspaceId ?? null, nextAssignee, nextStatus, actorEmail.toLowerCase(), now)
+    .bind(
+      messageId,
+      workspaceId ?? null,
+      nextAssignee,
+      nextStatus,
+      nextPriority,
+      nextSlaDueAt,
+      actorEmail.toLowerCase(),
+      now,
+    )
     .run();
 
   return {
     messageId,
     assigneeEmail: nextAssignee,
     status: nextStatus,
+    priority: nextPriority,
+    slaDueAt: nextSlaDueAt,
     assignedBy: actorEmail.toLowerCase(),
     updatedAt: now,
   };
+}
+
+/** Heartbeat viewer/typer presence for real-time collision detection across team members. */
+export async function touchMessagePresence(
+  db: D1Database,
+  messageId: string,
+  actorEmail: string,
+  mode: "viewing" | "replying",
+): Promise<MessagePresenceViewer[]> {
+  await assertMessageVisible(db, messageId);
+  const now = nowIso();
+  const staleCutoff = new Date(Date.now() - 45_000).toISOString();
+  const actor = actorEmail.trim().toLowerCase();
+
+  await db
+    .prepare(`DELETE FROM message_presence WHERE updated_at < ?1`)
+    .bind(staleCutoff)
+    .run();
+  await db
+    .prepare(
+      `INSERT INTO message_presence (message_id, actor_email, mode, updated_at)
+       VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(message_id, actor_email) DO UPDATE SET
+         mode = excluded.mode,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(messageId, actor, mode, now)
+    .run();
+
+  const { results } = await db
+    .prepare(
+      `SELECT actor_email, mode, updated_at
+         FROM message_presence
+        WHERE message_id = ?1 AND updated_at >= ?2
+        ORDER BY updated_at DESC`,
+    )
+    .bind(messageId, staleCutoff)
+    .all<{ actor_email: string; mode: "viewing" | "replying"; updated_at: string }>();
+
+  return (results ?? []).map((v) => ({
+    actorEmail: v.actor_email,
+    mode: v.mode === "replying" ? "replying" : "viewing",
+    updatedAt: v.updated_at,
+  }));
+}
+
+export async function listAliasMemberPermissions(
+  db: D1Database,
+  aliasId: string,
+): Promise<AliasMemberPermission[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT alias_id, member_email, role, created_at
+         FROM alias_member_permissions
+        WHERE alias_id = ?1
+        ORDER BY member_email ASC`,
+    )
+    .bind(aliasId)
+    .all<{ alias_id: string; member_email: string; role: AliasMemberRole; created_at: string }>();
+  return (results ?? []).map((r) => ({
+    aliasId: r.alias_id,
+    memberEmail: r.member_email,
+    role: r.role,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function upsertAliasMemberPermission(
+  db: D1Database,
+  aliasId: string,
+  memberEmail: string,
+  role: AliasMemberRole,
+): Promise<AliasMemberPermission> {
+  const email = memberEmail.trim().toLowerCase();
+  const now = nowIso();
+  await db
+    .prepare(
+      `INSERT INTO alias_member_permissions (alias_id, member_email, role, created_at)
+       VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(alias_id, member_email) DO UPDATE SET role = excluded.role`,
+    )
+    .bind(aliasId, email, role, now)
+    .run();
+  return { aliasId, memberEmail: email, role, createdAt: now };
+}
+
+export async function deleteAliasMemberPermission(
+  db: D1Database,
+  aliasId: string,
+  memberEmail: string,
+): Promise<boolean> {
+  const res = await db
+    .prepare(`DELETE FROM alias_member_permissions WHERE alias_id = ?1 AND LOWER(member_email) = LOWER(?2)`)
+    .bind(aliasId, memberEmail.trim())
+    .run();
+  return Number(res.meta.changes ?? 0) > 0;
 }
 
 export async function addInternalNote(

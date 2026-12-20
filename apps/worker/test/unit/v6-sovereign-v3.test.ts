@@ -180,7 +180,7 @@ describe("Sovereign Worker Schema v3 & Structured Authentication-Results", () =>
 
   describe("Schema v3 migration from legacy v2 DB", () => {
     it("migrates v2 -> v3 idempotently, backfills mailbox_domain & mailbox_address, and creates v3 tables & indexes", async () => {
-      expect(SCHEMA_VERSION).toBe(3);
+      expect(SCHEMA_VERSION).toBe(4);
       const mf = new Miniflare({
         script: `export default { fetch() { return new Response("ok"); } }`,
         modules: true,
@@ -235,7 +235,7 @@ describe("Sovereign Worker Schema v3 & Structured Authentication-Results", () =>
         const ver = await db
           .prepare("SELECT value FROM byoc_meta WHERE key = 'schema_version'")
           .first<{ value: string }>();
-        expect(ver?.value).toBe("3");
+        expect(ver?.value).toBe("4");
 
         const backfilled = await db
           .prepare("SELECT id, mailbox_domain, mailbox_address FROM byoc_messages ORDER BY id ASC")

@@ -4,6 +4,8 @@ import type {
   AiGenerationOutcome,
   Alias,
   AliasDetail,
+  AliasMemberPermission,
+  AliasMemberRole,
   AuthPolicy,
   BillingCheckoutInput,
   BillingInvoice,
@@ -82,6 +84,7 @@ import type {
   MessageLabelsPatch,
   MessageListQuery,
   MessageCounters,
+  MessagePresenceViewer,
   OwnerDomainHealResult,
   OwnerProbeCheckResult,
   Paginated,
@@ -97,6 +100,7 @@ import type {
   MessageSummary,
   Rule,
   RuleAction,
+  RuleExtractMode,
   RuleMatch,
   RecipientSuggestion,
   ReplyInput,
@@ -566,8 +570,15 @@ export const api = {
       byAssignee: Array<{ assigneeEmail: string; open: number; pending: number; resolved: number }>;
     }>("/shared-inbox/summary"),
   getMessageCollaboration: (messageId: string) =>
-    request<{ assignment: MessageAssignment | null; notes: MessageInternalNote[] }>(
-      `/messages/${encodeURIComponent(messageId)}/collaboration`,
+    request<{
+      assignment: MessageAssignment | null;
+      notes: MessageInternalNote[];
+      viewers?: MessagePresenceViewer[];
+    }>(`/messages/${encodeURIComponent(messageId)}/collaboration`),
+  touchMessagePresence: (messageId: string, mode: "viewing" | "replying" = "viewing") =>
+    request<{ viewers: MessagePresenceViewer[] }>(
+      `/messages/${encodeURIComponent(messageId)}/presence`,
+      mutation({ mode }),
     ),
   setMessageAssignment: (messageId: string, input: MessageAssignmentInput) =>
     request<MessageAssignment>(
@@ -584,6 +595,38 @@ export const api = {
       `/messages/${encodeURIComponent(messageId)}/notes/${encodeURIComponent(noteId)}`,
       mutation(undefined, "DELETE"),
     ),
+  listAliasPermissions: (aliasId: string) =>
+    request<{ items: AliasMemberPermission[] }>(
+      `/aliases/${encodeURIComponent(aliasId)}/permissions`,
+    ),
+  upsertAliasPermission: (aliasId: string, memberEmail: string, role: AliasMemberRole) =>
+    request<AliasMemberPermission>(
+      `/aliases/${encodeURIComponent(aliasId)}/permissions`,
+      mutation({ memberEmail, role }, "PUT"),
+    ),
+  deleteAliasPermission: (aliasId: string, memberEmail: string) =>
+    request<{ removed: boolean }>(
+      `/aliases/${encodeURIComponent(aliasId)}/permissions/${encodeURIComponent(memberEmail)}`,
+      mutation(undefined, "DELETE"),
+    ),
+  testRuleExtract: (input: { mode: RuleExtractMode; subject: string; text: string; from?: string }) =>
+    request<{ mode: RuleExtractMode; payload: Record<string, unknown> }>(
+      "/rules/test-extract",
+      mutation(input),
+    ),
+  listRuleExtractions: () =>
+    request<{
+      items: Array<{
+        id: string;
+        messageId: string;
+        ruleId: string | null;
+        mode: RuleExtractMode;
+        payload: Record<string, unknown>;
+        webhookUrl: string | null;
+        webhookStatus: number | null;
+        createdAt: string;
+      }>;
+    }>("/rules/extractions"),
   shardStatus: () =>
     request<{
       bindingAvailable: boolean;

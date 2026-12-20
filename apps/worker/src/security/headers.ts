@@ -16,13 +16,13 @@ function isProd(env?: Env): boolean {
 
 function securityHeaders(env: Env | undefined, url: string): Array<[string, string]> {
   const isHttps = new URL(url).protocol === "https:";
+  const prod = isProd(env);
 
   const headers: Array<[string, string]> = [
     ["X-Content-Type-Options", "nosniff"],
     ["Referrer-Policy", "strict-origin-when-cross-origin"],
-    ["X-Frame-Options", "DENY"],
     ["Cross-Origin-Resource-Policy", "same-origin"],
-    ["Cross-Origin-Opener-Policy", "same-origin"],
+    ["Cross-Origin-Opener-Policy", prod ? "same-origin" : "same-origin-allow-popups"],
     ["Permissions-Policy", "camera=(), microphone=(), geolocation=()"],
     [
       "Content-Security-Policy",
@@ -30,20 +30,25 @@ function securityHeaders(env: Env | undefined, url: string): Array<[string, stri
         "default-src 'self'",
         "base-uri 'none'",
         "object-src blob:", // verified same-origin %PDF- blob previews in <object>
-        "frame-ancestors 'none'",
+        prod
+          ? "frame-ancestors 'none'"
+          : "frame-ancestors 'self' https://*.google.com https://*.aistudio.google.com https://*.googleusercontent.com",
         "form-action 'none'",
-        "script-src 'self'",
+        prod ? "script-src 'self'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
         "style-src 'self' 'unsafe-inline'", // inline style attributes for the SPA
         "img-src 'self' data: blob: https:",
         "font-src 'self' data:",
-        "connect-src 'self'",
+        prod ? "connect-src 'self'" : "connect-src 'self' ws: wss:",
         "frame-src 'self' blob:", // sandboxed email iframe
       ].join("; "),
     ],
   ];
 
-  if (isProd(env) && isHttps) {
-    headers.push(["Strict-Transport-Security", "max-age=31536000; includeSubDomains"]);
+  if (prod) {
+    headers.push(["X-Frame-Options", "DENY"]);
+    if (isHttps) {
+      headers.push(["Strict-Transport-Security", "max-age=31536000; includeSubDomains"]);
+    }
   }
   return headers;
 }
