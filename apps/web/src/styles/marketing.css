@@ -1,3 +1,29 @@
+/* ── Keyboard navigation ───────────────────────────────────────────────────── */
+.skip-link {
+  position: fixed;
+  left: 16px;
+  top: 12px;
+  z-index: calc(var(--z-menu) + 1);
+  transform: translateY(-180%);
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 750;
+  box-shadow: var(--shadow-2);
+  transition: transform var(--dur-1) var(--ease-out);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+  outline: 3px solid var(--accent-glow);
+  outline-offset: 3px;
+}
+
+#main-content:focus {
+  outline: none;
+}
+
 /*
  * MailVault Workspace — Vault Atelier v6 Marketing, Pricing, Navigation & Auth Portal
  * Sovereign Emerald brand architecture, theme-native interactive showcases,
