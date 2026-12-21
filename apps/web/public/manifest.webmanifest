@@ -2,7 +2,7 @@
   "name": "MailVault",
   "short_name": "MailVault",
   "lang": "en",
-  "description": "Sovereign business email running on your own Cloudflare account.",
+  "description": "Private mail for the domains you own.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

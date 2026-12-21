@@ -890,3 +890,64 @@ button.primary.wizard-cta,
     display: none;
   }
 }
+
+/* ── Quiet Signal settings surface ─────────────────────────────────────────── */
+.settings-surface {
+  background:
+    radial-gradient(ellipse 42% 28% at 88% 0%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%),
+    var(--bg);
+}
+.settings-page {
+  max-width: 960px;
+}
+.settings-page .page-head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.settings-page .page-head h1 {
+  font-family: var(--font-display);
+  letter-spacing: -0.03em;
+}
+.settings-card {
+  border-color: color-mix(in srgb, var(--accent) 18%, var(--border));
+  box-shadow: var(--inner-highlight), var(--shadow-1);
+  transition: border-color var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);
+}
+.settings-card:focus-within {
+  border-color: var(--accent-line);
+  box-shadow: var(--inner-highlight), var(--shadow-2), var(--ring);
+}
+
+
+
+
+/* Negative status used by message safety verification. */
+.pill.bad {
+  background: var(--danger-tint);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+
+
+/* ── Quiet Signal system primitives ────────────────────────────────────────── */
+:where(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: var(--focus-ring-offset, 2px);
+  box-shadow: var(--focus-ring, 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent));
+}
+:where(button, a):disabled { cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  :where(*, *::before, *::after) {
+    animation-duration: 0.001ms !important; animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important; transition-duration: 0.001ms !important;
+  }
+}
+@media (max-width: 639px) {
+  .console-content { padding-bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px) + 16px); }
+  .settings-page .page-head { align-items: flex-start; gap: 12px; }
+}
+
+
+/* Console section hooks used by the Quiet Signal overview surfaces. */
+.console-overview,
+.console-byoc { min-width: 0; }

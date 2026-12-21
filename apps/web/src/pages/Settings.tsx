@@ -29,7 +29,7 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
   const [insights, setInsights] = useState(() => insightsOpen());
 
   return (
-    <div className="card">
+    <div className="card settings-card">
       <h2 style={{ fontSize: 17, marginBottom: 4 }}>{t("set.appearanceTitle")}</h2>
 
       <div className="setting-row">
@@ -285,8 +285,8 @@ export function Settings() {
   const controlPlaneOnly = Boolean(session?.controlPlaneOnly);
 
   return (
-    <div className="console-content">
-      <div className="page stack" style={{ gap: 16 }}>
+    <div className="console-content settings-surface">
+      <div className="page stack settings-page" style={{ gap: 16 }}>
         <div className="page-head">
           <div>
             <h1>{t("set.title")}</h1>

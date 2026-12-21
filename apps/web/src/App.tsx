@@ -612,6 +612,9 @@ function GmailWorkspaceShell({
 
   return (
     <div className={`gmail-shell${railCollapsed && inMailSurface ? " is-rail-collapsed" : ""}`}>
+      <a className="skip-link" href="#workspace-main">
+        Skip to main content / Bỏ qua đến nội dung chính
+      </a>
       {/* Unified 64px Flagship MailVault Top Bar */}
       <header className="gmail-topbar">
         <div className="gmail-topbar-left">
@@ -852,7 +855,7 @@ function GmailWorkspaceShell({
             </div>
           </aside>
 
-          <main className="gmail-main">
+          <main id="workspace-main" className="gmail-main">
             <div className="gmail-sheet">
               <ErrorBoundary>
                 <Suspense fallback={<Loading />}>{renderMainContent()}</Suspense>
@@ -861,7 +864,7 @@ function GmailWorkspaceShell({
           </main>
         </div>
       ) : (
-        <main style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+        <main id="workspace-main" style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <ErrorBoundary>
             <Suspense fallback={<Loading />}>{renderMainContent()}</Suspense>
           </ErrorBoundary>

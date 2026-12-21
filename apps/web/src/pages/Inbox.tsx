@@ -1092,7 +1092,7 @@ export function Inbox({
   );
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+    <div className="quiet-inbox-surface" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
       {composing && (
         <Suspense fallback={null}>
           <Composer
@@ -1374,7 +1374,7 @@ export function Inbox({
       <ScheduledStrip refreshKey={scheduledNonce} onError={setBulkError} />
 
       {wide && openId ? (
-        <div className="inbox-split has-open" ref={splitRef}>
+        <div className="inbox-split has-open quiet-inbox-split" ref={splitRef}>
           <div className="inbox-pane-list">{list}</div>
           <div className="inbox-pane-reader" key={openId}>
             <Suspense fallback={<Loading />}>
