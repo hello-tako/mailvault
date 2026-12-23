@@ -72,7 +72,6 @@ const AliasDetail = lazy(() =>
 const MessageDetail = lazy(() =>
   import("./pages/MessageDetail").then((m) => ({ default: m.MessageDetail })),
 );
-const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
 
 const AUTH_ROUTES = new Set([
   "/login",
@@ -117,7 +116,7 @@ function resolveConsoleSection(path: string, query: URLSearchParams): ConsoleSec
   if (path === "/console/domains" || path === "/domains") return "domains";
   if (path === "/console/aliases" || path === "/aliases") return "aliases";
   if (path === "/console/contacts" || path === "/contacts") return "contacts";
-  if (path === "/console/preferences") return "preferences";
+  if (path === "/console/preferences" || path === "/settings") return "preferences";
   if (path === "/cloud") {
     const tab = query.get("tab");
     if (tab === "pricing") return "billing";
@@ -186,7 +185,7 @@ function GmailWorkspaceShell({
   const byocReady = Boolean(session?.byoc?.d1DatabaseId && session?.byoc?.hasStoredToken);
   const consoleSection = resolveConsoleSection(path, query);
   const isOnboarding = path === "/onboarding";
-  const isSettings = path === "/settings";
+  const isSettings = false;
   const isOwnerMailSurface = !isControlPlaneOnly && !consoleSection && !isOnboarding && !isSettings;
   const isByocMailSurface =
     isControlPlaneOnly &&
@@ -555,7 +554,6 @@ function GmailWorkspaceShell({
 
   const renderMainContent = () => {
     if (isOnboarding) return <Onboarding onComplete={onSessionRefresh} />;
-    if (isSettings) return <Settings />;
     if (consoleSection) {
       return (
         <Console
@@ -742,10 +740,23 @@ function GmailWorkspaceShell({
         ) : (
           <div className="gmail-topbar-center gmail-topbar-tabs row" style={{ gap: 8 }}>
             {!isControlPlaneOnly ? (
-              <Link to="/inbox" className="btn ghost small">
-                <IconArrowLeft size={15} />
-                <span>{t("console.backToMail")}</span>
-              </Link>
+              <>
+                <Link to="/inbox" className="btn ghost small">
+                  <IconArrowLeft size={15} />
+                  <span>{t("console.backToMail")}</span>
+                </Link>
+                <span className="topbar-workspace-pill hide-mobile">
+                  <span className="topbar-context-dot" aria-hidden="true" />
+                  <span>{session?.workspace?.name ?? t("console.workspaceDefault")}</span>
+                  <span className="pill accent">
+                    {session?.workspace?.effectivePlan ?? session?.workspace?.plan ?? "FREE"}
+                  </span>
+                </span>
+                <button type="button" className="btn primary small hide-mobile" onClick={handleOpenCompose}>
+                  <IconCompose size={14} />
+                  <span>{t("inbox.compose")}</span>
+                </button>
+              </>
             ) : (
               <>
                 <Link to="/inbox" className={`btn small ${path === "/inbox" ? "tonal" : "ghost"}`}>
@@ -947,16 +958,20 @@ function GmailWorkspaceShell({
           <IconInbox size={20} />
           <span>{t("nav.mailShort")}</span>
         </Link>
+        <button
+          type="button"
+          className="mobile-bottom-link mobile-bottom-compose"
+          onClick={handleOpenCompose}
+        >
+          <IconCompose size={20} />
+          <span>{t("inbox.compose")}</span>
+        </button>
         <Link
           to={isControlPlaneOnly ? "/console/byoc" : "/console"}
           className={`mobile-bottom-link${consoleSection ? " active" : ""}`}
         >
           <IconSliders size={20} />
           <span>{t("nav.consoleShort")}</span>
-        </Link>
-        <Link to="/settings" className={`mobile-bottom-link${isSettings ? " active" : ""}`}>
-          <IconCloud size={20} />
-          <span>{t("nav.accountShort")}</span>
         </Link>
       </nav>
 

@@ -981,3 +981,37 @@ button.primary.wizard-cta,
   border-color: var(--accent-line);
   color: var(--accent);
 }
+
+/* ── Stitch Hub overview: domain health + personal prefs summary ─────────── */
+.hub-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.hub-health-card,
+.hub-prefs-card {
+  min-width: 0;
+}
+
+.hub-pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 13.5px;
+}
+
+.hub-pref-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+@media (max-width: 1023px) {
+  .hub-two-col {
+    grid-template-columns: 1fr;
+  }
+}

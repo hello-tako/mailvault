@@ -17,6 +17,7 @@ import { api, ApiClientError, type CheckoutProvider } from "../lib/api";
 import { formatVnd, relativeTime } from "../lib/format";
 import { copyText } from "../lib/clipboard";
 import { lang, t } from "../lib/i18n";
+import { theme } from "../lib/theme";
 import { registerPasskey, removePasskey } from "../lib/passkeys";
 import { Link, useRoute } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
@@ -483,6 +484,57 @@ function ConsoleOverview({
           ) : null}
         </div>
       ) : null}
+
+      <div className="hub-two-col">
+        <div className="card stack hub-health-card" style={{ gap: 10 }}>
+          <div className="row spread wrap" style={{ gap: 8 }}>
+            <h2 style={{ fontSize: 16, margin: 0 }}>{t("console.stepDomain")}</h2>
+            <Link to="/console/domains" className="btn small">
+              {t("switcher.manageDomains")} →
+            </Link>
+          </div>
+          <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+            {byoc?.connected
+              ? `${byoc.zones?.length ?? 0} zone · Cloudflare Worker ${t("console.connected")}`
+              : t("console.connectHint")}
+          </p>
+          <div className="row wrap" style={{ gap: 8 }}>
+            <Link to="/console/domains" className="next-step">
+              <IconGlobe size={15} />
+              <span>{t("nav.domains")}</span>
+            </Link>
+            <Link to="/console/aliases" className="next-step">
+              <IconAlias size={15} />
+              <span>{t("nav.aliases")}</span>
+            </Link>
+          </div>
+        </div>
+
+        <div className="card stack hub-prefs-card" style={{ gap: 10 }}>
+          <div className="row spread wrap" style={{ gap: 8 }}>
+            <h2 style={{ fontSize: 16, margin: 0 }}>{t("console.navPreferences")}</h2>
+            <Link to="/console/preferences" className="btn small">
+              {t("console.navPreferences")} →
+            </Link>
+          </div>
+          <div className="hub-pref-row">
+            <span className="faint">{t("set.themeLabel")}</span>
+            <b>{theme() === "paper" ? t("theme.paper") : t("theme.graphite")}</b>
+          </div>
+          <div className="hub-pref-row">
+            <span className="faint">{t("set.langTitle")}</span>
+            <b>{lang() === "vi" ? "Tiếng Việt" : "English"}</b>
+          </div>
+          <div className="hub-pref-row">
+            <span className="faint">{t("set.density")}</span>
+            <b>
+              {typeof localStorage !== "undefined" && localStorage.getItem("mailvault-density") === "compact"
+                ? t("set.densityCompact")
+                : t("set.densityCozy")}
+            </b>
+          </div>
+        </div>
+      </div>
 
       <div className="console-tiles">
         <Link to="/console/byoc" className="console-tile">

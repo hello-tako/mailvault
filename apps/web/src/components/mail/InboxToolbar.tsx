@@ -52,6 +52,15 @@ export function InboxToolbar({
       <div className="inbox-bar-right">
         {!belowDesktop ? (
           <>
+            <button
+              type="button"
+              className="primary small inbox-compose-btn"
+              onClick={onCompose}
+              aria-label={t("inbox.compose")}
+            >
+              <IconCompose size={15} />
+              <span>{t("inbox.compose")}</span>
+            </button>
             {canToggleUnread ? (
               <button
                 type="button"

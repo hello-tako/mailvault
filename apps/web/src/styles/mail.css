@@ -2912,3 +2912,25 @@
   justify-content: center;
   margin-top: 6px;
 }
+
+/* ── Stitch Inbox header + desktop compose button ─────────────────────────── */
+.inbox-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px 4px;
+  background: var(--surface);
+}
+
+.inbox-title-row h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.inbox-compose-btn {
+  min-height: 34px;
+}

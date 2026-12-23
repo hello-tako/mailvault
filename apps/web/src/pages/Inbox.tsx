@@ -705,6 +705,12 @@ export function Inbox({
   }, [items, openId, step, openMessage, markRead, selection, toggleStar, launchCompose]);
 
   useEffect(() => {
+    if (!wide || openId || items.length === 0) return;
+    if (domainId || aliasId || search || view !== "all" || category !== null || labelId !== null) return;
+    openMessage(items[0]!.id);
+  }, [wide, openId, items, openMessage, domainId, aliasId, search, view, category, labelId]);
+
+  useEffect(() => {
     if (!openId) return;
     const escaped =
       typeof CSS !== "undefined" && typeof CSS.escape === "function"
@@ -1191,6 +1197,14 @@ export function Inbox({
         </div>
       ) : null}
 
+      <div className="inbox-title-row">
+        <h1>{t("inbox.inboxTitle")}</h1>
+        {(globalCounters?.inbox?.unread ?? counters?.inbox?.unread ?? 0) > 0 ? (
+          <span className="pill accent">
+            {t("common.nUnread", { n: globalCounters?.inbox?.unread ?? counters?.inbox?.unread ?? 0 })}
+          </span>
+        ) : null}
+      </div>
       <InboxToolbar
         switcher={
           <MailboxSwitcherBar
