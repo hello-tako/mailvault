@@ -226,36 +226,30 @@ export function Contacts() {
   return (
     <div className="page">
       <div className="page-head">
-        <h1>{t("hub.title")}</h1>
-        <div className="tabs" role="tablist" aria-label={t("hub.title")}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "contacts"}
-            className={tab === "contacts" ? "active" : ""}
-            onClick={() => selectTab("contacts")}
-          >
-            {t("hub.tabContacts")}
+        <div>
+          <h1>{t("hub.title")}</h1>
+          <p>{t("hub.subtitle")}</p>
+        </div>
+        <div className="actions">
+          <button type="button" className="primary small" onClick={() => { selectTab("contacts"); resetContactForm(); document.getElementById(`${fieldId}-c-addr`)?.focus(); }}>
+            {t("hub.addContact")}
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "templates"}
-            className={tab === "templates" ? "active" : ""}
-            onClick={() => selectTab("templates")}
-          >
-            {t("hub.tabTemplates")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "calendar"}
-            className={tab === "calendar" ? "active" : ""}
-            onClick={() => selectTab("calendar")}
-          >
-            {t("hub.tabCalendar")}
+          <button type="button" className="small" onClick={() => openCompose()}>
+            {t("inbox.compose")}
           </button>
         </div>
+      </div>
+
+      <div className="hub-pill-tabs" role="tablist" aria-label={t("hub.title")}>
+        <button type="button" role="tab" aria-selected={tab === "contacts"} className={tab === "contacts" ? "active" : ""} onClick={() => selectTab("contacts")}>
+          {t("hub.tabContacts")}{contacts.data?.items?.length ? ` (${contacts.data.items.length})` : ""}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "templates"} className={tab === "templates" ? "active" : ""} onClick={() => selectTab("templates")}>
+          {t("hub.tabTemplates")}{templates.data?.items?.length ? ` (${templates.data.items.length})` : ""}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "calendar"} className={tab === "calendar" ? "active" : ""} onClick={() => selectTab("calendar")}>
+          {t("hub.tabCalendar")}{events.data?.items?.length ? ` (${events.data.items.length})` : ""}
+        </button>
       </div>
 
       {notice ? <div className="banner ok" role="status">{notice}</div> : null}
@@ -387,16 +381,19 @@ export function Contacts() {
           ) : (
             <div className="stack" style={{ gap: 8 }}>
               {(contacts.data?.items ?? []).map((ct) => (
-                <div key={ct.id} className="card row spread wrap" style={{ gap: 10 }}>
-                  <div>
-                    <div className="row" style={{ gap: 6, alignItems: "center" }}>
+                <div key={ct.id} className="card contact-row">
+                  <span className="mono-avatar contact-avatar" aria-hidden="true">
+                    {(ct.name || ct.address).slice(0, 2).toUpperCase()}
+                  </span>
+                  <div className="contact-main">
+                    <div className="row wrap" style={{ gap: 6, alignItems: "center" }}>
                       {ct.isVip ? <span className="pill accent">★ VIP</span> : null}
                       <b>{ct.name || ct.address}</b>
-                      {ct.org ? <span className="faint">({ct.org})</span> : null}
+                      {ct.org ? <span className="faint">· {ct.org}</span> : null}
                     </div>
                     <div className="addr muted" style={{ fontSize: 13 }}>
                       {ct.address}
-                      {ct.phone ? ` | ${ct.phone}` : ""}
+                      {ct.phone ? ` · ${ct.phone}` : ""}
                     </div>
                     {ct.note ? (
                       <div className="faint" style={{ fontSize: 12, marginTop: 2 }}>
@@ -404,7 +401,7 @@ export function Contacts() {
                       </div>
                     ) : null}
                   </div>
-                  <div className="row wrap" style={{ gap: 6 }}>
+                  <div className="row wrap contact-actions" style={{ gap: 6 }}>
                     <button
                       type="button"
                       className="small primary"
@@ -414,19 +411,21 @@ export function Contacts() {
                     </button>
                     <button
                       type="button"
+                      className="small icon-btn"
+                      aria-label={ct.isVip ? "Unstar VIP" : "Star VIP"}
+                      title={ct.isVip ? "★ VIP" : "☆ VIP"}
+                      disabled={busyRowId === ct.id}
+                      onClick={() => void toggleVip(ct)}
+                    >
+                      {ct.isVip ? "★" : "☆"}
+                    </button>
+                    <button
+                      type="button"
                       className="small"
                       disabled={savingContact || busyRowId === ct.id}
                       onClick={() => startEditContact(ct)}
                     >
                       {t("hub.editBtn")}
-                    </button>
-                    <button
-                      type="button"
-                      className="small"
-                      disabled={busyRowId === ct.id}
-                      onClick={() => void toggleVip(ct)}
-                    >
-                      {ct.isVip ? "★" : "☆"} VIP
                     </button>
                     <button
                       type="button"

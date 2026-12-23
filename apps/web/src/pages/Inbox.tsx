@@ -994,9 +994,14 @@ export function Inbox({
                 {t("inbox.clearFilters")}
               </button>
             ) : (
-              <button type="button" className="primary" onClick={() => setCreateAliasDomain(null)}>
-                {t("dash.newAlias")}
-              </button>
+              <div className="empty-actions row wrap" style={{ gap: 8, justifyContent: "center" }}>
+                <button type="button" className="primary" onClick={launchCompose}>
+                  {t("inbox.emptyActionCompose")}
+                </button>
+                <button type="button" onClick={() => setCreateAliasDomain(null)}>
+                  {t("inbox.emptyActionAlias")}
+                </button>
+              </div>
             )
           }
         />
@@ -1405,6 +1410,18 @@ export function Inbox({
       ) : null}
 
       <ScheduledStrip refreshKey={scheduledNonce} onError={setBulkError} />
+      {search.trim() ? (
+        <div className="filter-summary-bar" role="status">
+          <span>
+            {t("inbox.showing", { from: 1, to: items.length, total })}
+            {" · "}
+            <b>{search.trim()}</b>
+          </span>
+          <button type="button" className="small ghost" onClick={() => { setSearch(""); navigate("/inbox"); }}>
+            {t("inbox.clearFilters")}
+          </button>
+        </div>
+      ) : null}
 
       {wide && openId ? (
         <div className="inbox-split has-open" ref={splitRef}>

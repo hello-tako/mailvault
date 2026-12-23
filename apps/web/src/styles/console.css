@@ -949,3 +949,35 @@ button.primary.wizard-cta,
     display: none;
   }
 }
+
+/* ── Full UI Upgrade: Hub pill tabs (Contacts Hub) ─────────────────────────── */
+.hub-pill-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.hub-pill-tabs > button {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: var(--border-w) solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 650;
+  box-shadow: none;
+}
+
+.hub-pill-tabs > button:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.hub-pill-tabs > button.active {
+  background: var(--accent-tint);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}

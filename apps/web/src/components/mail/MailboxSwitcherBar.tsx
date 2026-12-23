@@ -119,6 +119,12 @@ export function MailboxSwitcherBar({
   }, [mailboxes, search]);
 
   useEffect(() => {
+    const openFromTopbar = () => setOpen(true);
+    window.addEventListener("mailvault:open-switcher", openFromTopbar);
+    return () => window.removeEventListener("mailvault:open-switcher", openFromTopbar);
+  }, []);
+
+  useEffect(() => {
     if (!open || isMobile) return;
     const onDocDown = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
@@ -244,7 +250,7 @@ export function MailboxSwitcherBar({
         </div>
       ) : null}
 
-      {mailboxes.length > 5 ? (
+      {mailboxes.length > 0 ? (
         <div className="mbx-switch-search">
           <input
             type="search"
@@ -396,6 +402,11 @@ export function MailboxSwitcherBar({
           <IconGlobe size={14} />
           <span>{t("switcher.manageDomains")}</span>
         </button>
+      </div>
+      <div className="mbx-switch-hint-row" aria-hidden="true">
+        <span><kbd>↑</kbd><kbd>↓</kbd> {t("pal.move")}</span>
+        <span><kbd>↵</kbd> {t("pal.open")}</span>
+        <span><kbd>⌘K</kbd> {t("pal.title")}</span>
       </div>
     </div>
   );

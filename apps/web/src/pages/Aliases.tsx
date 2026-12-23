@@ -122,7 +122,10 @@ export function Aliases({ openNew }: { openNew: boolean }) {
   return (
     <div className="page">
       <div className="page-head">
-        <h1>{t("aliases.title")}</h1>
+        <div>
+          <h1>{t("aliases.title")}</h1>
+          <p>{t("aliases.subtitle")}</p>
+        </div>
         <div className="actions">
           <button type="button" className="small ghost" onClick={() => (window.location.href = ALIASES_EXPORT_HREF)}>
             {t("aliases.export")}
@@ -178,6 +181,14 @@ export function Aliases({ openNew }: { openNew: boolean }) {
       </div>
 
       {loading && !data && <SkeletonList rows={4} />}
+      {data && data.items.length > 0 && (
+        <div className="list-stat-strip">
+          <span className="pill accent">{t("aliases.active")}: {data.items.filter((a) => a.status === "ACTIVE").length}</span>
+          <span className="pill neutral">{t("aliases.archived")}: {data.items.filter((a) => a.archived).length}</span>
+          <span className="pill neutral">{t("aliases.all")}: {data.items.length}</span>
+        </div>
+      )}
+
       {data && data.items.length === 0 && (
         <Empty q={debouncedQ} onCreate={() => setShowNew(true)} />
       )}

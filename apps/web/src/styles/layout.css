@@ -1105,3 +1105,86 @@
     display: none;
   }
 }
+
+/* ── Full UI Upgrade: Topbar context, offline strip, mailbox rail heading ─── */
+.topbar-context-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  max-width: 250px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: var(--border-w) solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 650;
+  box-shadow: none;
+}
+
+.topbar-context-pill:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+
+.topbar-context-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-tint);
+  flex-shrink: 0;
+}
+
+.topbar-context-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-context-count {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.topbar-context-action {
+  color: var(--faint);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.offline-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--danger-tint);
+  color: var(--danger);
+  border-bottom: 1px solid var(--danger-line);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rail-mailboxes-heading {
+  margin-top: 2px;
+}
+
+@media (max-width: 1023px) {
+  .topbar-context-action {
+    display: none;
+  }
+  .topbar-context-pill {
+    max-width: 160px;
+    min-height: 36px;
+  }
+}

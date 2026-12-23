@@ -107,16 +107,26 @@ export function AliasDetail({ id }: { id: string }) {
 
       {a && stats && (
         <>
-          <div className="card">
+          <div className="card alias-hero-card">
             <div className="row spread wrap" style={{ gap: 12 }}>
               <div style={{ minWidth: 0 }}>
-                <h1 style={{ marginBottom: 4, wordBreak: "break-all" }}>
-                  {a.pinned ? "📌 " : null}
-                  {a.label || t("aliases.noLabel")}
-                </h1>
-                <div className="addr muted">{a.address}</div>
+                <div className="row wrap" style={{ gap: 8, alignItems: "center", marginBottom: 4 }}>
+                  <span className="mono-avatar alias-hero-avatar" aria-hidden="true">
+                    {a.address.slice(0, 2).toUpperCase()}
+                  </span>
+                  <div>
+                    <div className="alias-hero-address addr">{a.address}</div>
+                    <div className="row wrap" style={{ gap: 6, marginTop: 4 }}>
+                      <span className={`pill ${a.status === "ACTIVE" ? "ready" : "neutral"}`}>
+                        {t(a.status === "ACTIVE" ? "alias.receiving" : "alias.notReceiving")}
+                      </span>
+                      <span className="pill neutral">{a.domainName}</span>
+                      {a.label ? <span className="pill accent">{a.label}</span> : null}
+                    </div>
+                  </div>
+                </div>
                 <div className="faint" style={{ fontSize: 12, marginTop: 6 }}>
-                  {t(a.status === "ACTIVE" ? "alias.receiving" : "alias.notReceiving")} / {a.domainName} /{" "}
+                  {a.pinned ? `📌 ${t("aliases.pin")} · ` : ""}
                   {t("common.created", { at: relativeTime(a.createdAt) })}
                 </div>
               </div>

@@ -515,6 +515,31 @@ function GmailWorkspaceShell({
   const activeTotalUnread = isByocMailSurface
     ? byocCounts.unread
     : (counters?.inbox?.unread ?? 0);
+  const activeScopeLabel = (() => {
+    if (activeAlias) {
+      for (const m of activeMailboxes) {
+        const hit = m.aliases.find((a) => a.key.toLowerCase() === activeAlias.toLowerCase() || a.address.toLowerCase() === activeAlias.toLowerCase());
+        if (hit) return hit.address;
+      }
+      return activeAlias;
+    }
+    if (activeDomain) {
+      const hit = activeMailboxes.find((m) => m.key.toLowerCase() === activeDomain.toLowerCase() || m.name.toLowerCase() === activeDomain.toLowerCase());
+      return hit?.displayLabel || hit?.name || activeDomain;
+    }
+    return t("inbox.allMailboxes");
+  })();
+  const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && navigator.onLine === false);
+  useEffect(() => {
+    const on = () => setOffline(false);
+    const off = () => setOffline(true);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => {
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", off);
+    };
+  }, []);
 
   const showVerifyBanner = Boolean(
     session?.authenticated &&
@@ -650,6 +675,20 @@ function GmailWorkspaceShell({
             <VaultMark size={28} />
             <span>MailVault</span>
           </Link>
+          {inMailSurface ? (
+            <button
+              type="button"
+              className="topbar-context-pill"
+              title={t("switcher.mailboxLabel")}
+              aria-label={`${t("switcher.mailboxLabel")}: ${activeScopeLabel}`}
+              onClick={() => window.dispatchEvent(new CustomEvent("mailvault:open-switcher"))}
+            >
+              <span className="topbar-context-dot" aria-hidden="true" />
+              <span className="topbar-context-label">{activeScopeLabel}</span>
+              {activeTotalUnread > 0 ? <span className="topbar-context-count">{activeTotalUnread}</span> : null}
+              <span className="topbar-context-action hide-mobile">{t("switcher.switchShort")}</span>
+            </button>
+          ) : null}
         </div>
 
         {/* Center M3 Pill Search Bar in Mailbox; clean section context in Console */}
@@ -757,6 +796,16 @@ function GmailWorkspaceShell({
         </div>
       </header>
 
+      {offline ? (
+        <div className="offline-strip" role="alert">
+          <IconCloud size={15} />
+          <span>{t("state.offlineTitle")}</span>
+          <button type="button" className="small" onClick={() => window.location.reload()}>
+            {t("common.retry")}
+          </button>
+        </div>
+      ) : null}
+
       {showVerifyBanner && session?.user ? (
         <div className="verify-strip" role="status">
           <span>
@@ -828,6 +877,7 @@ function GmailWorkspaceShell({
             </nav>
 
             <div className="rail-divider" role="separator" />
+            <div className="rail-section-label rail-mailboxes-heading">{t("rail.mailboxesAndDomains")}</div>
 
             <MailboxRail
               mode={isByocMailSurface ? "byoc" : "owner"}

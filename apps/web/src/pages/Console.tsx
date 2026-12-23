@@ -164,7 +164,7 @@ function ConsoleOverview({
       <div className="page-head">
         <div>
           <h1>{t("console.overviewTitle")}</h1>
-          <p>{session?.workspace?.name ?? t("console.workspaceDefault")}</p>
+          <p>{session?.workspace?.name ?? t("console.workspaceDefault")} · {session?.workspace?.effectivePlan ?? session?.workspace?.plan ?? "FREE"}</p>
         </div>
         {canConfigureMailbox(session) && (
           <Link to="/onboarding" className="btn primary small">
@@ -194,7 +194,8 @@ function ConsoleOverview({
             <span>{t("console.stepTeam")}</span>
           </Link>
         </div>
-        <div className="row wrap" style={{ gap: 8 }}>
+        <div className="row wrap quick-actions-row" style={{ gap: 8 }}>
+          <span className="faint quick-actions-label">{t("console.quickActions")}:</span>
           <Link to="/console/aliases?new=1" className="btn primary small">
             <IconAlias size={14} />
             <span>{t("aliases.createTitle")}</span>

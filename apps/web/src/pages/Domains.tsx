@@ -534,7 +534,10 @@ export function Domains() {
   return (
     <div className="page">
       <div className="page-head">
-        <h1>{t("dom.title")}</h1>
+        <div>
+          <h1>{t("dom.title")}</h1>
+          <p>{t("domains.subtitle")}</p>
+        </div>
         <div className="actions">
           <button type="button" onClick={runSync} disabled={busy}>
             {busy ? t("common.working") : t("dom.sync")}

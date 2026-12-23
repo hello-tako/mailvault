@@ -6,7 +6,9 @@ import type { MailTemplate, MessageDetail, RecipientSuggestion, SendOutcome } fr
 import { t } from "../lib/i18n";
 import { clearDraft, draftIsBlank, readDraft, saveDraft } from "../lib/drafts";
 import type { SendableAlias } from "../lib/useOutbox";
-import { Modal, EntitlementErrorBanner } from "./ui";
+import { BottomSheet, Modal, EntitlementErrorBanner } from "./ui";
+import { MQ_MOBILE } from "../lib/breakpoints";
+import { useMediaQuery } from "../lib/useMediaQuery";
 import { isEntitlementError } from "../lib/entitlementError";
 
 /** A reason to refuse the send button, phrased in the interface language. */
@@ -441,6 +443,7 @@ export function Composer({
   const filesId = `${uid}-files`;
   const delayId = `${uid}-delay`;
   const scheduleId = `${uid}-schedule`;
+  const isMobile = useMediaQuery(MQ_MOBILE);
 
   const isReply = !!replyTo;
   const isForward = !!forwardOf;
@@ -564,6 +567,7 @@ export function Composer({
   const [uploadingCount, setUploadingCount] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [draftHint, setDraftHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rawError, setRawError] = useState<unknown>(null);
   const dirtyRef = useRef(
@@ -860,7 +864,10 @@ export function Composer({
             text: text || null,
             replyToMessageId: isReply ? replyTo!.id : null,
           })
+          .then(() => setDraftHint(t("composer.draftSaved")))
           .catch(() => undefined);
+      } else {
+        setDraftHint(t("composer.draftSaved"));
       }
       if (localDraftKey && (files.length || !draftIsBlank({ from, to, cc, bcc, subject, text }))) {
         const staged = files.flatMap(({name,type,size,stagedId,expiresAt,inline,cidToken})=>
@@ -1917,13 +1924,14 @@ export function Composer({
         ) : null}
 
         <div className="row spread wrap composer-foot">
-          {!isByoc ? (
-            <span className="faint" style={{ fontSize: 13 }}>
-              {t("composer.remaining", { n: remaining })}
-            </span>
-          ) : (
-            <span />
-          )}
+          <div className="row wrap" style={{ gap: 8 }}>
+            {!isByoc ? (
+              <span className="faint" style={{ fontSize: 13 }}>
+                {t("composer.remaining", { n: remaining })}
+              </span>
+            ) : null}
+            {draftHint ? <span className="pill neutral composer-draft-pill">{draftHint}</span> : null}
+          </div>
           <div className="row-end">
             <button type="button" onClick={onClose}>
               {t("common.cancel")}
@@ -1940,6 +1948,7 @@ export function Composer({
               <>
                 <select
                   id={delayId}
+                  className="composer-schedule-select"
                   aria-label={t("composer.sendDelay")}
                   value={delaySec}
                   style={{ width: "auto" }}
@@ -1971,8 +1980,16 @@ export function Composer({
 
   if (docked) return formContent;
 
+  const composerTitle = t(isForward ? "composer.forwardTitle" : isReply ? "composer.replyTitle" : "composer.title");
+  if (isMobile) {
+    return (
+      <BottomSheet title={composerTitle} onClose={onClose}>
+        {formContent}
+      </BottomSheet>
+    );
+  }
   return (
-    <Modal title={t(isForward ? "composer.forwardTitle" : isReply ? "composer.replyTitle" : "composer.title")} onClose={onClose}>
+    <Modal title={composerTitle} onClose={onClose}>
       {formContent}
     </Modal>
   );
