@@ -22,11 +22,14 @@ import { Link, useRoute } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
 import { ByocCloudCard } from "../components/ByocCloudCard";
 import { AiEngineCard } from "../components/AiEngineCard";
+import { Settings } from "./Settings";
 import { EcosystemSuiteCard } from "../components/EcosystemSuiteCard";
 import { PricingCard } from "../components/PricingCard";
 import {
   IconAlias,
+  IconCheck,
   IconCloud,
+  IconCompose,
   IconCreditCard,
   IconEye,
   IconEyeOff,
@@ -67,7 +70,8 @@ export type ConsoleSection =
   | "security"
   | "domains"
   | "aliases"
-  | "contacts";
+  | "contacts"
+  | "preferences";
 
 function canConfigureMailbox(session: SaasSessionView | null): session is SaasSessionView {
   return session?.user?.emailVerified === true &&
@@ -168,6 +172,42 @@ function ConsoleOverview({
             <span>{t("byoc.expressBtn")}</span>
           </Link>
         )}
+      </div>
+
+      <div className="card stack" style={{ gap: 10 }}>
+        <b style={{ fontSize: 15 }}>{t("console.nextSteps")}</b>
+        <div className="next-steps-grid">
+          <Link to="/console/byoc" className="next-step">
+            {byoc?.connected ? <IconCheck size={15} style={{ color: "var(--ok)" }} /> : <IconCloud size={15} />}
+            <span>{t("console.stepConnect")}</span>
+          </Link>
+          <Link to="/console/domains" className="next-step">
+            <IconGlobe size={15} />
+            <span>{t("console.stepDomain")}</span>
+          </Link>
+          <Link to="/console/aliases?new=1" className="next-step">
+            <IconAlias size={15} />
+            <span>{t("console.stepAlias")}</span>
+          </Link>
+          <Link to="/console/team" className="next-step">
+            <IconUsers size={15} />
+            <span>{t("console.stepTeam")}</span>
+          </Link>
+        </div>
+        <div className="row wrap" style={{ gap: 8 }}>
+          <Link to="/console/aliases?new=1" className="btn primary small">
+            <IconAlias size={14} />
+            <span>{t("aliases.createTitle")}</span>
+          </Link>
+          <Link to="/console/domains" className="btn small">
+            <IconGlobe size={14} />
+            <span>{t("console.addDomainBtn")}</span>
+          </Link>
+          <Link to="/inbox?compose=1" className="btn small">
+            <IconCompose size={14} />
+            <span>{t("inbox.compose")}</span>
+          </Link>
+        </div>
       </div>
 
       {billing.error ? <ErrorBanner message={billing.error} /> : null}
@@ -3120,37 +3160,60 @@ export function Console({
     activeEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest", inline: "center" });
   }, [section]);
 
-  const navItems: Array<{ id: ConsoleSection; to: string; label: string; Icon: typeof IconCloud }> = [
-    { id: "overview", to: "/console", label: t("console.navOverview"), Icon: IconGauge },
-    { id: "byoc", to: "/console/byoc", label: t("console.navByoc"), Icon: IconCloud },
-    { id: "billing", to: "/console/billing", label: t("console.navBilling"), Icon: IconCreditCard },
-    { id: "team", to: "/console/team", label: t("console.navTeam"), Icon: IconUsers },
-    { id: "ai", to: "/console/ai", label: t("console.navAi"), Icon: IconSparkles },
-    { id: "security", to: "/console/security", label: t("console.navSecurity"), Icon: IconShieldCheck },
-    ...(!controlPlaneOnly
-      ? [
-          { id: "domains" as const, to: "/console/domains", label: t("nav.domains"), Icon: IconGlobe },
-          { id: "aliases" as const, to: "/console/aliases", label: t("nav.aliases"), Icon: IconAlias },
-          { id: "contacts" as const, to: "/console/contacts", label: t("nav.contacts"), Icon: IconUsers },
-        ]
-      : []),
+  const navGroups: Array<{
+    title: string;
+    items: Array<{ id: ConsoleSection; to: string; label: string; Icon: typeof IconCloud }>;
+  }> = [
+    {
+      title: t("console.opsGroup"),
+      items: [
+        { id: "overview", to: "/console", label: t("console.navOverview"), Icon: IconGauge },
+        ...(!controlPlaneOnly
+          ? [
+              { id: "domains" as const, to: "/console/domains", label: t("nav.domains"), Icon: IconGlobe },
+              { id: "aliases" as const, to: "/console/aliases", label: t("nav.aliases"), Icon: IconAlias },
+              { id: "contacts" as const, to: "/console/contacts", label: t("nav.contacts"), Icon: IconUsers },
+            ]
+          : []),
+      ],
+    },
+    {
+      title: t("console.orgGroup"),
+      items: [
+        { id: "team", to: "/console/team", label: t("console.navTeam"), Icon: IconUsers },
+        { id: "billing", to: "/console/billing", label: t("console.navBilling"), Icon: IconCreditCard },
+        { id: "byoc", to: "/console/byoc", label: t("console.navByoc"), Icon: IconCloud },
+        { id: "ai", to: "/console/ai", label: t("console.navAi"), Icon: IconSparkles },
+      ],
+    },
+    {
+      title: t("console.prefsGroup"),
+      items: [
+        { id: "security", to: "/console/security", label: t("console.navSecurity"), Icon: IconShieldCheck },
+        { id: "preferences", to: "/console/preferences", label: t("console.navPreferences"), Icon: IconSliders },
+      ],
+    },
   ];
+  const activeId: ConsoleSection =
+    section === "preferences" || section === "overview" || section === "byoc" || section === "billing" || section === "team" || section === "ai" || section === "security" || section === "domains" || section === "aliases" || section === "contacts"
+      ? section
+      : "overview";
 
   return (
     <div className="console-layout">
       <aside className="console-nav" ref={navRef} aria-label={t("console.title")}>
         <span className="rail-heading">{t("console.title")}</span>
-        {navItems.map(({ id, to, label, Icon }) => (
-          <Link key={id} to={to} className={`rail-link${section === id ? " active" : ""}`}>
-            <Icon size={17} />
-            <span className="rail-link-label">{label}</span>
-          </Link>
+        {navGroups.map((group) => (
+          <div key={group.title} className="console-nav-group">
+            <span className="console-nav-group-title">{group.title}</span>
+            {group.items.map(({ id, to, label, Icon }) => (
+              <Link key={id} to={to} className={`rail-link${activeId === id ? " active" : ""}`}>
+                <Icon size={17} />
+                <span className="rail-link-label">{label}</span>
+              </Link>
+            ))}
+          </div>
         ))}
-        <div className="rail-divider" role="separator" />
-        <Link to="/settings" className="rail-link">
-          <IconSliders size={17} />
-          <span className="rail-link-label">{t("nav.settings")}</span>
-        </Link>
       </aside>
 
       <div className="console-content">
@@ -3179,6 +3242,10 @@ export function Console({
               controlPlaneOnly={controlPlaneOnly}
               onSessionRefresh={onSessionRefresh}
             />
+          ) : section === "preferences" ? (
+            <div className="console-content console-preferences">
+              <Settings embedded />
+            </div>
           ) : controlPlaneOnly ? (
             <div className="page stack" style={{ gap: 16 }}>
               <ErrorBanner message={t("console.accessRestricted")} />

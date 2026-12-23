@@ -891,3 +891,61 @@ button.primary.wizard-cta,
   }
 
 }
+
+/* ── Unified Workspace & Settings Hub grouped navigation ──────────────────── */
+.console-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.console-nav-group-title {
+  padding: 8px 10px 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--faint);
+}
+
+.next-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+}
+
+.next-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: var(--border-w) solid var(--border-soft);
+  background: var(--sunken);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}
+
+.next-step:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-tint);
+  text-decoration: none;
+}
+
+.console-preferences .page {
+  max-width: min(1040px, 100%);
+}
+
+@media (max-width: 1023px) {
+  .console-nav-group {
+    display: contents;
+  }
+  .console-nav-group-title {
+    display: none;
+  }
+}

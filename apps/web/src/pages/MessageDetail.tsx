@@ -176,6 +176,8 @@ export function MessageDetail({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmResend, setConfirmResend] = useState(false);
   const [replying, setReplying] = useState(false);
+  const [quickReplyText, setQuickReplyText] = useState("");
+  const [quickReplyBusy, setQuickReplyBusy] = useState(false);
   const [replyAllCcValue, setReplyAllCcValue] = useState("");
   const [smartReplyDraft, setSmartReplyDraft] = useState("");
   const [aiSummaryOpen, setAiSummaryOpen] = useState(false);
@@ -293,6 +295,8 @@ export function MessageDetail({
     setSmartReplies(null);
     setSmartRepliesOpen(false);
     setSmartReplyDraft("");
+    setQuickReplyText("");
+    setQuickReplyBusy(false);
     setBimiBroken(false);
     setLabelPanelOpen(false);
     setSnoozeOpen(false);
@@ -434,6 +438,25 @@ export function MessageDetail({
       return;
     }
     setNotice({ tone: "error", text: e instanceof Error ? e.message : t(fallbackKey) });
+  }
+
+  async function submitQuickReply() {
+    if (!data || quickReplyBusy || !canReply || !quickReplyText.trim()) return;
+    setQuickReplyBusy(true);
+    setNotice(null);
+    try {
+      await api.reply(data.id, { text: quickReplyText.trim() }, crypto.randomUUID());
+      setQuickReplyText("");
+      reload();
+      reloadThread();
+      outbox.reload();
+      window.dispatchEvent(new CustomEvent("mailvault:counters-changed"));
+      setNotice({ tone: "ok", text: t("msg.replySent") });
+    } catch (e) {
+      reportActionError(e, "common.updateFail");
+    } finally {
+      setQuickReplyBusy(false);
+    }
   }
 
   async function toggleArchive() {
@@ -2152,6 +2175,71 @@ export function MessageDetail({
         else is the failure this removes: the whole exchange, in order, on one screen —
         including your own outgoing answers, which live in the same table.
       */}
+      {data && !sent && canReply && !data.trashedAt ? (
+        <section className="quick-reply card stack" aria-label={t("reader.quickReply")} style={{ gap: 10 }}>
+          <div className="row spread wrap" style={{ gap: 8 }}>
+            <b style={{ fontSize: 14 }}>{t("reader.quickReply")}</b>
+            <span className="faint" style={{ fontSize: 12 }}>
+              {t("reader.quickReplyTo", { who: senderName(data.headerFrom, data.envelopeFrom) })}
+            </span>
+          </div>
+          <textarea
+            className="search"
+            rows={3}
+            style={{ width: "100%", resize: "vertical" }}
+            placeholder={t("reader.quickReplyPlaceholder")}
+            value={quickReplyText}
+            maxLength={20000}
+            onChange={(e) => setQuickReplyText(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                e.preventDefault();
+                void submitQuickReply();
+              }
+            }}
+          />
+          <div className="row spread wrap" style={{ gap: 8 }}>
+            <div className="row wrap" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className="small ghost"
+                disabled={!canReply}
+                onClick={() => setReplying(true)}
+              >
+                {t("msg.reply")}
+              </button>
+              <button
+                type="button"
+                className="small ghost"
+                disabled={!canReply}
+                onClick={() => {
+                  setReplyAllCcValue(replyAllCc);
+                  setReplying(true);
+                }}
+              >
+                {t("msg.replyAll")}
+              </button>
+              <button
+                type="button"
+                className="small ghost"
+                disabled={!canForward}
+                onClick={() => setForwarding(true)}
+              >
+                {t("msg.forward")}
+              </button>
+            </div>
+            <button
+              type="button"
+              className="small primary"
+              disabled={quickReplyBusy || !quickReplyText.trim()}
+              onClick={() => void submitQuickReply()}
+            >
+              {quickReplyBusy ? t("composer.sending") : t("composer.send")}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
       {data && thread && thread.items.length > 1 ? (
         <section className="thread mt">
           <div className="row spread wrap" style={{ marginBottom: 8 }}>

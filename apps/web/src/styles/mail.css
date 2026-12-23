@@ -2848,3 +2848,15 @@
     display: none;
   }
 }
+
+/* ── Inline Quick Reply ────────────────────────────────────────────────────── */
+.quick-reply {
+  padding: 14px 16px;
+  border-color: var(--border);
+}
+
+.quick-reply textarea {
+  min-height: 74px;
+  font-size: 14px;
+  line-height: 1.5;
+}

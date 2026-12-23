@@ -1069,3 +1069,39 @@
     display: none;
   }
 }
+
+/* ── Quick management links & unified Hub additions ───────────────────────── */
+.mbx-quick-links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.mbx-quick-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+
+.mbx-quick-link:hover {
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+}
+
+@media (min-width: 1024px) {
+  .gmail-shell.is-rail-collapsed .mbx-quick-links {
+    display: none;
+  }
+}

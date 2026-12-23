@@ -1,166 +1,14 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, ApiClientError, ALIASES_EXPORT_HREF } from "../lib/api";
-import { LocalPartMode, MailStatus, localPartProblem, normalizeLocalPartInput } from "@mailvault/shared/constants";
-import type { Alias, CreateAliasInput, Domain, ImportAliasesInput, UpdateAliasInput } from "@mailvault/shared";
+import type { Alias, ImportAliasesInput, UpdateAliasInput } from "@mailvault/shared";
 import { navigate } from "../lib/router";
 import { withStepUp } from "../lib/passkeys";
 import { useAsync } from "../lib/useAsync";
 import { relativeTime } from "../lib/format";
-import { localPartPhrases, t } from "../lib/i18n";
-import { ConfirmDialog, CopyButton, EmptyState, ErrorBanner, Loading, Menu, Modal, Row, SkeletonList, useOpenRow } from "../components/ui";
+import { t } from "../lib/i18n";
+import { ConfirmDialog, CopyButton, EmptyState, ErrorBanner, Menu, Row, SkeletonList, useOpenRow } from "../components/ui";
+import { CreateAliasModal } from "../components/CreateAliasModal";
 import { AddressReuseCard, RulesCard } from "../components/RulesCard";
-
-function describeError(e: unknown): string {
-  if (!(e instanceof ApiClientError)) return t("aliases.createFail");
-  // The API already says which rule failed and why; showing only `message` gave the owner
-  // "Validation failed" with nothing to act on.
-  const details = e.details as Record<string, unknown> | undefined;
-  const reasons = Object.values(details ?? {}).flatMap((v) => (Array.isArray(v) ? v.map(String) : []));
-  return reasons.length ? reasons.join(" · ") : e.message;
-}
-
-function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreated: (a: Alias) => void }) {
-  const { data: domains, loading: domainsLoading, error: domainsError } = useAsync(() => api.listDomains(), []);
-  const ready = useMemo(() => (domains?.items ?? []).filter((d) => d.mailStatus === MailStatus.Ready), [domains]);
-  const fieldId = useId();
-
-  const [domainId, setDomainId] = useState("");
-  const [mode, setMode] = useState<LocalPartMode>(LocalPartMode.ServiceRandom);
-  const [service, setService] = useState("");
-  const [localPart, setLocalPart] = useState("");
-  const [label, setLabel] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!domainId && ready[0]) setDomainId(ready[0].id);
-  }, [ready, domainId]);
-
-  const domain: Domain | undefined = ready.find((d) => d.id === domainId);
-  const problem = mode === LocalPartMode.Custom && localPart.trim() ? localPartProblem(localPart, localPartPhrases()) : null;
-  const missingName = mode === LocalPartMode.Custom && !localPart.trim();
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setErr(null);
-    const base = { domainId, label: label.trim() || null };
-    // Sent as typed: the API normalizes, so what the owner sees in the preview is exactly
-    // what the server will store.
-    const input: CreateAliasInput =
-      mode === LocalPartMode.Custom
-        ? { ...base, mode: LocalPartMode.Custom, localPart }
-        : mode === LocalPartMode.ServiceRandom
-          ? { ...base, mode: LocalPartMode.ServiceRandom, service: service.trim() }
-          : { ...base, mode: LocalPartMode.Random };
-    try {
-      const created = await api.createAlias(input);
-      onCreated(created);
-      onClose();
-    } catch (e2) {
-      setErr(describeError(e2));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal title={t("aliases.createTitle")} onClose={onClose}>
-      {domainsLoading && !domains ? (
-        <Loading />
-      ) : domainsError && !domains ? (
-        <ErrorBanner message={domainsError} />
-      ) : ready.length === 0 ? (
-        <>
-          <div className="muted" style={{ marginBottom: 14 }}>
-            {t("aliases.noReadyDomain")}
-          </div>
-          <button type="button" className="primary" onClick={() => (onClose(), navigate("/domains"))}>
-            {t("aliases.goToDomains")}
-          </button>
-        </>
-      ) : (
-        <form onSubmit={submit} className="stack">
-          {err && <ErrorBanner message={err} />}
-          <div className="field">
-            <label htmlFor={`${fieldId}-domain`}>{t("aliases.domain")}</label>
-            <select id={`${fieldId}-domain`} value={domainId} onChange={(e) => setDomainId(e.target.value)}>
-              {ready.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor={`${fieldId}-label`}>{t("aliases.label")}</label>
-            <input id={`${fieldId}-label`} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t("aliases.labelExample")} maxLength={120} />
-          </div>
-          <div className="field">
-            <label id={`${fieldId}-type`}>{t("aliases.type")}</label>
-            <div className="tabs" role="tablist" aria-labelledby={`${fieldId}-type`}>
-              <button type="button" role="tab" aria-selected={mode === LocalPartMode.ServiceRandom} className={mode === LocalPartMode.ServiceRandom ? "active" : ""} onClick={() => setMode(LocalPartMode.ServiceRandom)}>
-                {t("aliases.typeService")}
-              </button>
-              <button type="button" role="tab" aria-selected={mode === LocalPartMode.Random} className={mode === LocalPartMode.Random ? "active" : ""} onClick={() => setMode(LocalPartMode.Random)}>
-                {t("aliases.typeRandom")}
-              </button>
-              <button type="button" role="tab" aria-selected={mode === LocalPartMode.Custom} className={mode === LocalPartMode.Custom ? "active" : ""} onClick={() => setMode(LocalPartMode.Custom)}>
-                {t("aliases.typeCustom")}
-              </button>
-            </div>
-          </div>
-          {mode === LocalPartMode.ServiceRandom && (
-            <div className="field">
-              <label htmlFor={`${fieldId}-service`}>{t("aliases.serviceName")}</label>
-              <input id={`${fieldId}-service`} value={service} onChange={(e) => setService(e.target.value)} placeholder="github" />
-              {domain && <Preview local={service ? `${service.replace(/[^a-zA-Z0-9._-]+/g, "-").toLowerCase()}-…` : "service-…"} domain={domain.name} />}
-            </div>
-          )}
-          {mode === LocalPartMode.Random && domain && <Preview local="x7k29p" domain={domain.name} />}
-          {mode === LocalPartMode.Custom && (
-            <div className="field">
-              <label htmlFor={`${fieldId}-local-part`}>{t("aliases.customName")}</label>
-              <input
-                id={`${fieldId}-local-part`}
-                value={localPart}
-                onChange={(e) => setLocalPart(e.target.value)}
-                placeholder="github03"
-                maxLength={64}
-                aria-invalid={!!problem}
-                aria-describedby={problem ? `${fieldId}-local-part-problem` : undefined}
-              />
-              {/* The reason appears while typing, not after a failed submit, and the preview
-                  shows the address the server will actually store (`Tung` → `tung`). */}
-              {problem && (
-                <div className="field-problem" id={`${fieldId}-local-part-problem`} role="alert">
-                  {problem}
-                </div>
-              )}
-              {domain && <Preview local={normalizeLocalPartInput(localPart) || "…"} domain={domain.name} />}
-            </div>
-          )}
-          <div className="row-end" style={{ marginTop: 8 }}>
-            <button type="button" onClick={onClose}>
-              {t("common.cancel")}
-            </button>
-            <button type="submit" className="primary" disabled={busy || !domainId || !!problem || missingName}>
-              {busy ? t("aliases.creating") : t("aliases.createSubmit")}
-            </button>
-          </div>
-        </form>
-      )}
-    </Modal>
-  );
-}
-
-function Preview({ local, domain }: { local: string; domain: string }) {
-  return (
-    <div className="muted" style={{ marginTop: 6, fontSize: 13 }}>
-      {t("aliases.willCreate")} <span className="addr">{local}@{domain}</span>
-    </div>
-  );
-}
 
 export function Aliases({ openNew }: { openNew: boolean }) {
   const [q, setQ] = useState("");
@@ -395,7 +243,15 @@ export function Aliases({ openNew }: { openNew: boolean }) {
       <RulesCard />
       <AddressReuseCard />
 
-      {showNew && <CreateAliasModal onClose={() => setShowNew(false)} onCreated={() => reload()} />}
+      {showNew && (
+        <CreateAliasModal
+          onClose={() => setShowNew(false)}
+          onCreated={(created, openInbox) => {
+            reload();
+            if (openInbox) navigate(`/inbox?alias=${created.id}`);
+          }}
+        />
+      )}
 
       {deleting && (
         <ConfirmDialog

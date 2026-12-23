@@ -280,27 +280,28 @@ function NotificationsCard() {
  * Clean Personal Settings screen — strictly preferences & personal alerts ONLY.
  * All workspace admin (BYOC, Billing, AI, Team, Security, Domains, Aliases) lives in `/console`.
  */
-export function Settings() {
+export function Settings({ embedded = false }: { embedded?: boolean }) {
   const { data: session, error: sessionError } = useAsync(() => api.saasSession(), []);
   const controlPlaneOnly = Boolean(session?.controlPlaneOnly);
 
-  return (
-    <div className="console-content">
-      <div className="page stack" style={{ gap: 16 }}>
-        <div className="page-head">
-          <div>
-            <h1>{t("set.title")}</h1>
-            <p>{t("console.settingsSubtitle")}</p>
-          </div>
-          <Link to="/console" className="btn small">
-            {t("mkt.openConsole")}
-          </Link>
+  const content = (
+    <div className="page stack" style={{ gap: 16 }}>
+      <div className="page-head">
+        <div>
+          <h1>{embedded ? t("console.navPreferences") : t("set.title")}</h1>
+          <p>{t("console.settingsSubtitle")}</p>
         </div>
-
-        {sessionError ? <ErrorBanner message={sessionError} /> : null}
-        <AppearanceCard controlPlaneOnly={controlPlaneOnly} />
-        {session && !controlPlaneOnly ? <NotificationsCard /> : null}
+        {!embedded ? (
+          <Link to="/console/preferences" className="btn small">
+            {t("console.title")}
+          </Link>
+        ) : null}
       </div>
+
+      {sessionError ? <ErrorBanner message={sessionError} /> : null}
+      <AppearanceCard controlPlaneOnly={controlPlaneOnly} />
+      {session && !controlPlaneOnly ? <NotificationsCard /> : null}
     </div>
   );
+  return embedded ? content : <div className="console-content">{content}</div>;
 }

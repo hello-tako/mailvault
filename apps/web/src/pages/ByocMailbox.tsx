@@ -1965,6 +1965,7 @@ export function ByocMailbox({
                 onCopied={(address) =>
                   setToast({ tone: "ok", text: `${t("common.copied")}: ${address}` })
                 }
+                onCreateAlias={() => openAliasModal()}
               />
               {trimmedSearch && !belowDesktop ? (
                 <span

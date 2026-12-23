@@ -36,7 +36,6 @@ import {
   IconSent,
   IconShieldAlert,
   IconSliders,
-  IconSparkles,
   IconStar,
   IconSun,
   IconTrash,
@@ -118,6 +117,7 @@ function resolveConsoleSection(path: string, query: URLSearchParams): ConsoleSec
   if (path === "/console/domains" || path === "/domains") return "domains";
   if (path === "/console/aliases" || path === "/aliases") return "aliases";
   if (path === "/console/contacts" || path === "/contacts") return "contacts";
+  if (path === "/console/preferences") return "preferences";
   if (path === "/cloud") {
     const tab = query.get("tab");
     if (tab === "pricing") return "billing";
@@ -609,9 +609,9 @@ function GmailWorkspaceShell({
           onSelect: () => navigate(isControlPlaneOnly ? "/console/byoc" : "/console"),
         },
         {
-          id: "acct-settings",
-          label: t("nav.settings"),
-          onSelect: () => navigate("/settings"),
+          id: "acct-preferences",
+          label: t("console.navPreferences"),
+          onSelect: () => navigate("/console/preferences"),
         },
         ...(session.authMode === "saas-session"
           ? [
@@ -730,11 +730,6 @@ function GmailWorkspaceShell({
         )}
 
         <div className="gmail-topbar-right">
-          {!inMailSurface ? (
-            <Link to="/settings" className="icon-btn hide-mobile" aria-label={t("nav.settings")}>
-              <IconSliders size={18} />
-            </Link>
-          ) : null}
           <button
             type="button"
             className="icon-btn theme-toggle"
@@ -846,6 +841,9 @@ function GmailWorkspaceShell({
                 isByocMailSurface ? "/onboarding?step=2&addDomain=1" : "/console/domains"
               }
               onNavigate={handleRailNavigate}
+              onCreateAlias={() => {
+                window.dispatchEvent(new CustomEvent("mailvault:open-create-alias"));
+              }}
             />
 
             <div className="gmail-rail-footer">
@@ -866,17 +864,13 @@ function GmailWorkspaceShell({
                 className="rail-link"
                 title={t("console.title")}
               >
-                <IconCloud size={17} />
+                <IconSliders size={17} />
                 <span className="rail-link-label">{t("console.title")}</span>
                 <span className="pill accent">
                   {session?.isOperator
                     ? "OPERATOR"
                     : (session?.workspace?.effectivePlan ?? session?.workspace?.plan ?? "FREE")}
                 </span>
-              </Link>
-              <Link to="/settings" className="rail-link" title={t("nav.settings")}>
-                <IconSliders size={17} />
-                <span className="rail-link-label">{t("nav.settings")}</span>
               </Link>
             </div>
           </aside>
@@ -903,22 +897,16 @@ function GmailWorkspaceShell({
           <IconInbox size={20} />
           <span>{t("nav.mailShort")}</span>
         </Link>
-        {isControlPlaneOnly && !byocReady ? (
-          <Link to="/onboarding" className={`mobile-bottom-link${isOnboarding ? " active" : ""}`}>
-            <IconSparkles size={20} />
-            <span>{t("nav.setupShort")}</span>
-          </Link>
-        ) : null}
         <Link
           to={isControlPlaneOnly ? "/console/byoc" : "/console"}
           className={`mobile-bottom-link${consoleSection ? " active" : ""}`}
         >
-          <IconCloud size={20} />
+          <IconSliders size={20} />
           <span>{t("nav.consoleShort")}</span>
         </Link>
         <Link to="/settings" className={`mobile-bottom-link${isSettings ? " active" : ""}`}>
-          <IconSliders size={20} />
-          <span>{t("nav.settings")}</span>
+          <IconCloud size={20} />
+          <span>{t("nav.accountShort")}</span>
         </Link>
       </nav>
 

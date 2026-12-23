@@ -20,6 +20,7 @@ import { MsgItem } from "../components/MessageRow";
 import { BulkBar } from "../components/mail/BulkBar";
 import { InboxToolbar } from "../components/mail/InboxToolbar";
 import { MailboxSwitcherBar } from "../components/mail/MailboxSwitcherBar";
+import { CreateAliasModal } from "../components/CreateAliasModal";
 import type { NormalizedMailboxItem } from "../lib/mail-adapter";
 import { BulkMessageAction } from "@mailvault/shared/constants";
 import type { InboxCategoryTab, MessageCounters, MessageSummary, SaasSessionView } from "@mailvault/shared";
@@ -137,6 +138,7 @@ export function Inbox({
   const [pages, setPages] = useState<{ cursor: string | null; shown: number }[]>([{ cursor: null, shown: 0 }]);
   const [offset, setOffset] = useState(0);
   const [composing, setComposing] = useState(false);
+  const [createAliasDomain, setCreateAliasDomain] = useState<string | null | undefined>(undefined);
   const [scheduledNonce, setScheduledNonce] = useState(0);
   const [grouped, setGrouped] = useState(() => localStorage.getItem("mailvault-threaded") !== "0");
   const [busy, setBusy] = useState(false);
@@ -149,6 +151,7 @@ export function Inbox({
   const wide = useMediaQuery(MQ_SPLIT_PANE);
   const belowDesktop = useMediaQuery(MQ_BELOW_DESKTOP);
   const openId = wide ? route.get("open") : null;
+  const composeRequested = route.get("compose") === "1";
 
   // Keep local folder view, category, label & top-bar search synchronized with URL parameters.
   useEffect(() => {
@@ -605,6 +608,12 @@ export function Inbox({
   );
 
   useEffect(() => {
+    const openCreate = () => setCreateAliasDomain(null);
+    window.addEventListener("mailvault:open-create-alias", openCreate);
+    return () => window.removeEventListener("mailvault:open-create-alias", openCreate);
+  }, []);
+
+  useEffect(() => {
     const syncOnce = () => {
       void localMailCache
         .getLastSeq()
@@ -634,6 +643,10 @@ export function Inbox({
       setComposing(true);
     }
   }, [wide, openCompose, reload, outbox, syncCounters]);
+
+  useEffect(() => {
+    if (composeRequested) launchCompose();
+  }, [composeRequested, launchCompose]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -981,7 +994,7 @@ export function Inbox({
                 {t("inbox.clearFilters")}
               </button>
             ) : (
-              <button type="button" className="primary" onClick={() => navigate("/aliases?new=1")}>
+              <button type="button" className="primary" onClick={() => setCreateAliasDomain(null)}>
                 {t("dash.newAlias")}
               </button>
             )
@@ -1188,6 +1201,12 @@ export function Inbox({
             activeWorkspaceId={session?.workspace?.id}
             onSwitchWorkspace={onSwitchWorkspace}
             onNavigate={(href) => navigate(href)}
+            onCreateAlias={(domainKey) => {
+              const hit = mailboxes.find(
+                (m) => m.key.toLowerCase() === (domainKey ?? "").toLowerCase() || m.name.toLowerCase() === (domainKey ?? "").toLowerCase(),
+              );
+              setCreateAliasDomain(hit?.key ?? null);
+            }}
           />
         }
         onCompose={launchCompose}
@@ -1476,6 +1495,18 @@ export function Inbox({
           onClose={() => setConfirmEmptyTrash(false)}
         />
       )}
+
+      {createAliasDomain !== undefined ? (
+        <CreateAliasModal
+          initialDomainId={createAliasDomain ?? undefined}
+          onClose={() => setCreateAliasDomain(undefined)}
+          onCreated={(created, openInbox) => {
+            window.dispatchEvent(new Event("mailvault:counters-changed"));
+            if (openInbox) navigate(`/inbox?alias=${created.id}`);
+            else reload();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

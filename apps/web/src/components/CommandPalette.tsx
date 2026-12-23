@@ -194,9 +194,9 @@ export function CommandPalette({
             {
               id: "new-alias",
               group: t("pal.group.actions"),
-              label: t("dash.newAlias"),
+              label: t("aliases.createTitle"),
               icon: <IconAlias size={16} />,
-              run: () => navigate("/aliases?new=1"),
+              run: () => window.dispatchEvent(new CustomEvent("mailvault:open-create-alias")),
             },
             {
               id: "sync",
@@ -249,14 +249,14 @@ export function CommandPalette({
           { id: "go-spam", group: t("pal.group.go"), label: t("inbox.spamTab"), icon: <IconShieldAlert size={16} />, run: () => navigate("/inbox?folder=spam") },
           { id: "go-trash", group: t("pal.group.go"), label: t("inbox.trashTab"), icon: <IconTrash size={16} />, run: () => navigate("/inbox?folder=trash") },
           { id: "go-dash", group: t("pal.group.go"), label: t("console.title"), icon: <IconGauge size={16} />, run: () => navigate("/console/byoc") },
-          { id: "go-settings", group: t("pal.group.go"), label: t("nav.settings"), icon: <IconSliders size={16} />, run: () => navigate("/settings") },
+          { id: "go-prefs", group: t("pal.group.go"), label: t("console.navPreferences"), icon: <IconSliders size={16} />, run: () => navigate("/console/preferences") },
         ]
       : [
           { id: "go-inbox", group: t("pal.group.go"), label: t("nav.inbox"), icon: <IconInbox size={16} />, run: () => navigate("/inbox") },
           { id: "go-aliases", group: t("pal.group.go"), label: t("nav.aliases"), icon: <IconAlias size={16} />, run: () => navigate("/aliases") },
           { id: "go-domains", group: t("pal.group.go"), label: t("nav.domains"), icon: <IconGlobe size={16} />, run: () => navigate("/domains") },
-          { id: "go-dash", group: t("pal.group.go"), label: t("nav.dashboard"), icon: <IconGauge size={16} />, run: () => navigate("/console") },
-          { id: "go-settings", group: t("pal.group.go"), label: t("nav.settings"), icon: <IconSliders size={16} />, run: () => navigate("/settings") },
+          { id: "go-dash", group: t("pal.group.go"), label: t("console.title"), icon: <IconGauge size={16} />, run: () => navigate("/console") },
+          { id: "go-prefs", group: t("pal.group.go"), label: t("console.navPreferences"), icon: <IconSliders size={16} />, run: () => navigate("/console/preferences") },
         ];
 
     const cmds = [...mailboxItems, ...actionItems, ...goItems];

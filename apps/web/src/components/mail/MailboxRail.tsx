@@ -17,10 +17,13 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconCopy,
+  IconAlias,
+  IconGlobe,
   IconInbox,
   IconPlus,
   IconSliders,
   IconSwitch,
+  IconUsers,
 } from "../Icons";
 import { BottomSheet, DomainBadge, Monogram } from "../ui";
 
@@ -225,6 +228,7 @@ export function MailboxRail({
   addDomainHref,
   onNavigate,
   onCopied,
+  onCreateAlias,
 }: {
   mode: MailMode;
   mailboxes: NormalizedMailboxItem[];
@@ -236,6 +240,7 @@ export function MailboxRail({
   addDomainHref: string;
   onNavigate: (href: string) => void;
   onCopied?: (address: string) => void;
+  onCreateAlias?: (domainId?: string) => void;
 }) {
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -453,10 +458,39 @@ export function MailboxRail({
         <div className="mbx-empty-note">{t("switcher.noMatches")}</div>
       ) : null}
 
+      {onCreateAlias ? (
+        <button
+          type="button"
+          className="mbx-add-link"
+          title={t("aliases.createTitle")}
+          onClick={() => onCreateAlias(normalizedDomain || undefined)}
+        >
+          <IconPlus size={14} />
+          <span className="mbx-add-label">{t("dash.newAlias")}</span>
+        </button>
+      ) : null}
+
       <Link className="mbx-add-link" to={addDomainHref} title={t("switcher.addDomain")}>
         <IconPlus size={14} />
         <span className="mbx-add-label">{t("switcher.addDomain")}</span>
       </Link>
+
+      {!collapsed ? (
+        <div className="mbx-quick-links" aria-label={t("console.opsGroup")}>
+          <Link className="mbx-quick-link" to="/console/aliases" title={t("nav.aliases")}>
+            <IconAlias size={15} />
+            <span className="mbx-add-label">{t("nav.aliases")}</span>
+          </Link>
+          <Link className="mbx-quick-link" to={addDomainHref} title={t("nav.domains")}>
+            <IconGlobe size={15} />
+            <span className="mbx-add-label">{t("nav.domains")}</span>
+          </Link>
+          <Link className="mbx-quick-link" to="/console/contacts" title={t("nav.contacts")}>
+            <IconUsers size={15} />
+            <span className="mbx-add-label">{t("nav.contacts")}</span>
+          </Link>
+        </div>
+      ) : null}
     </div>
   );
 }

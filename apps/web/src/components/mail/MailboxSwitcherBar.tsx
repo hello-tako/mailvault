@@ -43,6 +43,7 @@ export function MailboxSwitcherBar({
   onSwitchWorkspace,
   onNavigate,
   onCopied,
+  onCreateAlias,
 }: {
   mode: MailMode;
   mailboxes: NormalizedMailboxItem[];
@@ -57,6 +58,7 @@ export function MailboxSwitcherBar({
   onSwitchWorkspace?: (workspaceId: string) => Promise<void>;
   onNavigate: (href: string) => void;
   onCopied?: (address: string) => void;
+  onCreateAlias?: (domainKey?: string) => void;
 }) {
   const isMobile = useMediaQuery(MQ_MOBILE);
   const [open, setOpen] = useState(false);
@@ -356,6 +358,22 @@ export function MailboxSwitcherBar({
       ) : null}
 
       <div className="mbx-switch-footer">
+        {onCreateAlias ? (
+          <button
+            type="button"
+            className="mbx-switch-foot-btn primary"
+            onClick={() => {
+              const key = activeAlias
+                ? activeAlias.domainName
+                : (activeMailbox?.name ?? currentDomainKey);
+              setOpen(false);
+              onCreateAlias(key);
+            }}
+          >
+            <IconPlus size={14} />
+            <span>{t("dash.newAlias")}</span>
+          </button>
+        ) : null}
         <button
           type="button"
           className="mbx-switch-foot-btn"
