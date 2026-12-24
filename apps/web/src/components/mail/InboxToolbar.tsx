@@ -38,7 +38,7 @@ export function InboxToolbar({
   onRefresh: () => void;
   onClearFilters: () => void;
   labelsMenu?: ReactNode;
-  mobileLabelsContent?: ReactNode;
+  mobileLabelsContent?: ReactNode | ((close: () => void) => ReactNode);
 }) {
   const [filterOpen, setFilterOpen] = useState(false);
 
@@ -158,7 +158,11 @@ export function InboxToolbar({
             </div>
 
             {mobileLabelsContent ? (
-              <div className="sheet-filter-labels">{mobileLabelsContent}</div>
+              <div className="sheet-filter-labels">
+                {typeof mobileLabelsContent === "function"
+                  ? mobileLabelsContent(() => setFilterOpen(false))
+                  : mobileLabelsContent}
+              </div>
             ) : null}
           </div>
         </BottomSheet>

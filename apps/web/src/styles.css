@@ -1,6 +1,6 @@
 /*
  * MailVault UI — Design System v5.
- * Loaded in strict cascade order (8 modules):
+ * Loaded in strict cascade order (9 modules):
  *
  *   1. tokens      colour, contrast inks, typography, radii, elevation, z-index scale
  *   2. base        subsetted @font-face, document defaults, layout primitives, motion
@@ -10,6 +10,7 @@
  *   6. marketing   public landing, pricing, footer, and centered auth portal
  *   7. console     onboarding wizard, admin console shell, billing/usage, sub-page layouts
  *   8. print       clean full-width reader print stylesheet
+ *   9. quiet signal phone-only mobile refinements
  */
 @import "./styles/tokens.css";
 @import "./styles/base.css";
@@ -19,3 +20,4 @@
 @import "./styles/marketing.css";
 @import "./styles/console.css";
 @import "./styles/print.css";
+@import "./styles/mobile-quiet-signal.css";

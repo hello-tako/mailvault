@@ -39,6 +39,7 @@ export interface ComposeLaunchOptions {
   initialBodyHtml?: string;
   inReplyTo?: string;
   references?: string[];
+  draftSlotId?: string;
   onSent?: (outcome: SendOutcome) => void;
   onByocSent?: (res: { id: string; messageId: string | null; sent: boolean }) => void;
   onScheduled?: (scheduled: { id: string; sendAt: string }) => void;
@@ -103,6 +104,17 @@ function ComposeDockCore({
 
   const openCompose = useCallback((opts: ComposeLaunchOptions = {}) => {
     setDock((prev) => {
+      if (opts.draftSlotId) {
+        const existing = prev.windows.find((win) => win.draftSlotId === opts.draftSlotId);
+        if (existing) {
+          return {
+            ...prev,
+            windows: prev.windows.map((win) =>
+              win.id === existing.id ? { ...win, minimized: false, maximized: false } : win,
+            ),
+          };
+        }
+      }
       if (prev.windows.length >= MAX_DOCK_WINDOWS) {
         return { windows: prev.windows, capHitCount: prev.capHitCount + 1 };
       }
@@ -260,7 +272,7 @@ function ComposeDockCore({
                     <Composer
                       docked
                       mode={mode}
-                      draftSlot={win.id}
+                      draftSlot={win.draftSlotId ?? win.id}
                       initialFrom={win.initialFrom}
                       initialFromName={win.initialFromName}
                       initialTo={win.initialTo}

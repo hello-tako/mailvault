@@ -7,6 +7,7 @@ import { fullTime } from "../lib/format";
 import { t } from "../lib/i18n";
 import { Link } from "../lib/router";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading } from "../components/ui";
+import "../styles/mobile-quiet-signal-account.css";
 
 type HubTab = "contacts" | "templates" | "calendar";
 
@@ -36,6 +37,7 @@ export function Contacts() {
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [phoneAddOpen, setPhoneAddOpen] = useState(false);
 
   // Add / edit contact form
   const [editingContactId, setEditingContactId] = useState<string | null>(null);
@@ -92,6 +94,7 @@ export function Contacts() {
     setErr(null);
     setNotice(null);
     setEditingContactId(ct.id);
+    setPhoneAddOpen(true);
     setCAddr(ct.address);
     setCName(ct.name ?? "");
     setCOrg(ct.org ?? "");
@@ -145,6 +148,7 @@ export function Contacts() {
         });
       }
       resetContactForm();
+      setPhoneAddOpen(false);
       setNotice(t("common.saved"));
       contacts.reload();
     } catch (e2) {
@@ -224,10 +228,10 @@ export function Contacts() {
   }
 
   return (
-    <div className="page">
-      <div className="page-head">
+    <div className="page mobile-account-page mobile-contacts-page">
+      <div className="page-head mobile-account-head">
         <h1>{t("hub.title")}</h1>
-        <div className="tabs" role="tablist" aria-label={t("hub.title")}>
+        <div className="tabs mobile-hub-tabs" role="tablist" aria-label={t("hub.title")}>
           <button
             type="button"
             role="tab"
@@ -262,8 +266,8 @@ export function Contacts() {
       {err ? <ErrorBanner message={err} /> : null}
 
       {tab === "contacts" ? (
-        <div className="stack" style={{ gap: 16 }}>
-          <form className="card stack" style={{ gap: 10 }} onSubmit={(e) => void submitContact(e)}>
+        <div className="stack mobile-account-stack" style={{ gap: 16 }}>
+          <form id={`${fieldId}-contact-form`} className={`card stack mobile-contact-form ${phoneAddOpen || editingContactId ? "is-open" : ""}`} style={{ gap: 10 }} onSubmit={(e) => void submitContact(e)}>
             <b>{editingContactId ? t("hub.editContact") : t("hub.addContact")}</b>
             <div className="row wrap" style={{ gap: 8 }}>
               <label htmlFor={`${fieldId}-c-addr`} className="sr-only">
@@ -348,7 +352,7 @@ export function Contacts() {
             </div>
           </form>
 
-          <div className="row spread wrap" style={{ gap: 8 }}>
+          <div className="row spread wrap mobile-contact-tools" style={{ gap: 8 }}>
             <label htmlFor={`${fieldId}-c-search`} className="sr-only">
               {t("common.search")}
             </label>
@@ -363,6 +367,20 @@ export function Contacts() {
               style={{ maxWidth: 320 }}
             />
             <div className="row" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className="primary small mobile-add-contact"
+                aria-expanded={phoneAddOpen}
+                aria-controls={`${fieldId}-contact-form`}
+                onClick={() => {
+                  setErr(null);
+                  setNotice(null);
+                  if (editingContactId) resetContactForm();
+                  setPhoneAddOpen((open) => !open);
+                }}
+              >
+                {phoneAddOpen ? t("common.cancel") : t("hub.addContact")}
+              </button>
               <button
                 type="button"
                 className={`small ${!vipOnly ? "primary" : "ghost"}`}
@@ -385,9 +403,9 @@ export function Contacts() {
           {contacts.data && contacts.data.items.length === 0 ? (
             <EmptyState art="alias" title={t("hub.noContacts")} />
           ) : (
-            <div className="stack" style={{ gap: 8 }}>
+            <div className="stack mobile-contact-list" style={{ gap: 8 }}>
               {(contacts.data?.items ?? []).map((ct) => (
-                <div key={ct.id} className="card row spread wrap" style={{ gap: 10 }}>
+                <div key={ct.id} className="card row spread wrap mobile-contact-card" style={{ gap: 10 }}>
                   <div>
                     <div className="row" style={{ gap: 6, alignItems: "center" }}>
                       {ct.isVip ? <span className="pill accent">★ VIP</span> : null}

@@ -103,7 +103,7 @@ test("phone: every screen fits the viewport, is labelled, and screenshots clean 
 });
 
 test("phone: navigation is a bottom bar with thumb-sized targets @mobile", async ({ page }) => {
-  await page.goto("/#/inbox");
+  await openInbox(page);
   const bar = page.locator("nav.mobile-bottom-nav");
   await expect(bar).toBeVisible();
   const box = await bar.boundingBox();
@@ -112,11 +112,25 @@ test("phone: navigation is a bottom bar with thumb-sized targets @mobile", async
   expect(box!.y + box!.height).toBeGreaterThanOrEqual(viewport!.height - 2);
   expect(box!.y).toBeGreaterThan(viewport!.height * 0.6);
 
-  for (const link of await bar.getByRole("link").all()) {
-    const h = (await link.boundingBox())?.height ?? 0;
+  for (const tab of await bar.locator(".mobile-bottom-links-quiet .mobile-bottom-link").all()) {
+    const h = (await tab.boundingBox())?.height ?? 0;
     expect(h, "tab targets stay ≥40px").toBeGreaterThanOrEqual(40);
   }
   await expect(bar.getByRole("link", { name: "Mail" })).toHaveClass(/active/);
+  await expect(bar.getByRole("link", { name: "Contacts" })).toBeVisible();
+  await expect(bar.getByRole("link", { name: "Settings" })).toBeVisible();
+
+  await bar.getByRole("button", { name: "Search" }).click();
+  const dialog = page.getByRole("dialog", { name: "Search" });
+  await expect(dialog).toBeVisible();
+  const input = dialog.locator('input[type="search"]');
+  await expect(input).toBeFocused();
+  await input.fill("digest");
+  await input.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(page.locator(".msg")).toHaveCount(1);
+  await fitsViewport(page, "mobile search results");
+  await page.screenshot({ path: "e2e-screens/mobile-search.png" });
 });
 
 test("phone: text controls are 16px so iOS never zooms on focus @mobile", async ({ page }) => {

@@ -48,6 +48,7 @@ import { DeliveryReport } from "../components/mail/DeliveryReport";
 import { UnsubscribeCard, parseUnsubscribe } from "../components/mail/UnsubscribeCard";
 import { AuthVerdict, BulkMessageAction, MessageDirection, SendStatus } from "@mailvault/shared/constants";
 import type { AiGenerationOutcome, Attachment, CalendarRsvpStatus, Label, MessageAiDecision, MessageAssignment, MessageDetail as MessageDetailDto, MessageInternalNote, MessagePresenceViewer, SharedTicketPriority, SharedTicketStatus, SmartReplyOption } from "@mailvault/shared";
+import "../styles/mobile-quiet-signal-reader-compose.css";
 
 // The editor is needed only when a reply starts; the reader should not carry it.
 const Composer = lazy(() => import("../components/Composer").then((m) => ({ default: m.Composer })));
@@ -2091,7 +2092,13 @@ export function MessageDetail({
             <h2 className="thread-title" style={{ margin: 0 }}>
               {t("msg.threadTitle")} <span className="faint">{thread.items.length}</span>
             </h2>
-            <button type="button" className="ghost small" onClick={() => void toggleStackedThread()}>
+            <button
+              type="button"
+              className="ghost small"
+              aria-label="Stacked thread view"
+              title="Stacked thread view"
+              onClick={() => void toggleStackedThread()}
+            >
               {t(stackedThread ? "msg.threadCollapseAll" : "msg.threadExpandAll")}
             </button>
           </div>

@@ -9,7 +9,7 @@ import type {
   SaasSessionView,
 } from "@mailvault/shared";
 import { ApiClientError, SESSION_EXPIRED_EVENT, api } from "./lib/api";
-import { MQ_DESKTOP, MQ_SPLIT_PANE } from "./lib/breakpoints";
+import { MQ_DESKTOP, MQ_MOBILE, MQ_SPLIT_PANE } from "./lib/breakpoints";
 import { ComposeDockProvider, useComposeDock, type ByocComposeContext } from "./lib/composeDock";
 import { t, useLang } from "./lib/i18n";
 import { NEW_MAIL_EVENT, connectLive } from "./lib/live";
@@ -46,6 +46,7 @@ import {
   IconUsers,
   VaultMark,
 } from "./components/Icons";
+import "./styles/mobile-quiet-signal-shell.css";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { NewMailToast } from "./components/NewMailToast";
@@ -78,6 +79,12 @@ const MessageDetail = lazy(() =>
   import("./pages/MessageDetail").then((m) => ({ default: m.MessageDetail })),
 );
 const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
+const MobileMailCollections = lazy(() =>
+  import("./pages/MobileMailCollections").then((m) => ({ default: m.MobileMailCollections })),
+);
+const MobileQuietSignalCategories = lazy(() =>
+  import("./pages/MobileQuietSignalCategories").then((m) => ({ default: m.MobileQuietSignalCategories })),
+);
 
 const AUTH_ROUTES = new Set([
   "/login",
@@ -170,6 +177,7 @@ function GmailWorkspaceShell({
   const { path, query } = useRoute();
   const { openCompose } = useComposeDock();
   const isDesktop = useMediaQuery(MQ_DESKTOP);
+  const isPhoneWidth = useMediaQuery(MQ_MOBILE);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(() => {
     try {
@@ -180,6 +188,7 @@ function GmailWorkspaceShell({
   });
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchInput, setSearchInput] = useState(() => query.get("q") ?? "");
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -232,6 +241,15 @@ function GmailWorkspaceShell({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [drawerOpen]);
+
+  useEffect(() => {
+    if (!mobileSearchOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileSearchOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileSearchOpen]);
 
   useEffect(() => {
     setSearchInput(query.get("q") ?? "");
@@ -356,6 +374,7 @@ function GmailWorkspaceShell({
 
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setMobileSearchOpen(false);
     navigate(buildSearchUrl(searchInput.trim()));
   }
 
@@ -519,6 +538,9 @@ function GmailWorkspaceShell({
   const renderMainContent = () => {
     if (isOnboarding) return <Onboarding onComplete={onSessionRefresh} />;
     if (isSettings) return <Settings />;
+    if (!isControlPlaneOnly && isPhoneWidth && path === "/categories") {
+      return <MobileQuietSignalCategories />;
+    }
     if (consoleSection) {
       return (
         <Console
@@ -527,6 +549,10 @@ function GmailWorkspaceShell({
           onSessionRefresh={onSessionRefresh}
         />
       );
+    }
+
+    if (!isControlPlaneOnly && isPhoneWidth && (path === "/drafts" || path === "/attachments")) {
+      return <MobileMailCollections key={path} kind={path === "/drafts" ? "drafts" : "attachments"} />;
     }
 
     if (isControlPlaneOnly) {
@@ -631,7 +657,41 @@ function GmailWorkspaceShell({
     >
       {/* Main Stage Column */}
       <div className="studio-stage">
-        <header className={`gmail-topbar${inMailSurface ? " is-mobile-only" : ""}`}>
+        {isPhoneWidth && !path.startsWith("/messages/") ? (
+          <header className="quiet-signal-mobile-appbar">
+            <Link to="/inbox" className="quiet-signal-mobile-brand" aria-label="MailVault">
+              <VaultMark size={22} />
+              <span>MailVault</span>
+            </Link>
+            <div className="quiet-signal-mobile-actions">
+              {session?.user ? (
+                <div className="quiet-signal-mobile-avatar-trigger">
+                  <Menu
+                    ariaLabel={t("nav.accountMenu")}
+                    triggerClassName="quiet-signal-mobile-avatar-trigger"
+                    label={
+                      <span className="avatar sm" title={session.user.email}>
+                        {session.user.avatarUrl ? <img src={session.user.avatarUrl} alt="" /> : userInitial}
+                      </span>
+                    }
+                    items={accountMenuItems}
+                  />
+                </div>
+              ) : (
+                <span className="quiet-signal-mobile-avatar" aria-hidden="true">{userInitial}</span>
+              )}
+              <Link
+                to="/settings"
+                className="quiet-signal-mobile-settings"
+                aria-label={t("nav.settings")}
+                title={t("nav.settings")}
+              >
+                <IconSliders size={20} />
+              </Link>
+            </div>
+          </header>
+        ) : null}
+        <header className={`gmail-topbar${inMailSurface ? " is-mobile-only" : ""}${isPhoneWidth ? " quiet-signal-legacy-topbar" : ""}`}>
           <div className="gmail-topbar-left">
             {inMailSurface ? (
               <button
@@ -1055,29 +1115,112 @@ function GmailWorkspaceShell({
       </div>
 
       {/* Thumb-friendly sticky Mobile Bottom Navigation Bar (< 820px) */}
-      <nav className="mobile-bottom-nav" aria-label={t("nav.mobileNav")}>
-        <Link to="/inbox" className={`mobile-bottom-link${inMailSurface ? " active" : ""}`}>
-          <IconInbox size={19} />
-          <span>{t("nav.mailShort")}</span>
-        </Link>
-        {isControlPlaneOnly && !byocReady ? (
-          <Link to="/onboarding" className={`mobile-bottom-link${isOnboarding ? " active" : ""}`}>
-            <IconSparkles size={19} />
-            <span>{t("nav.setupShort")}</span>
+      <nav
+        className={`mobile-bottom-nav${path.startsWith("/messages/") ? " is-reader-hidden" : ""}`}
+        aria-label={t("nav.mobileNav")}
+      >
+        <div className="mobile-bottom-links-legacy">
+          <Link to="/inbox" className={`mobile-bottom-link${inMailSurface ? " active" : ""}`}>
+            <IconInbox size={19} />
+            <span>{t("nav.mailShort")}</span>
           </Link>
-        ) : null}
-        <Link
-          to={isControlPlaneOnly ? "/console/byoc" : "/console"}
-          className={`mobile-bottom-link${consoleSection ? " active" : ""}`}
-        >
-          <IconCloud size={19} />
-          <span>{t("nav.consoleShort")}</span>
-        </Link>
-        <Link to="/settings" className={`mobile-bottom-link${isSettings ? " active" : ""}`}>
-          <IconSliders size={19} />
-          <span>{t("nav.settings")}</span>
-        </Link>
+          {isControlPlaneOnly && !byocReady ? (
+            <Link to="/onboarding" className={`mobile-bottom-link${isOnboarding ? " active" : ""}`}>
+              <IconSparkles size={19} />
+              <span>{t("nav.setupShort")}</span>
+            </Link>
+          ) : null}
+          <Link
+            to={isControlPlaneOnly ? "/console/byoc" : "/console"}
+            className={`mobile-bottom-link${consoleSection ? " active" : ""}`}
+          >
+            <IconCloud size={19} />
+            <span>{t("nav.consoleShort")}</span>
+          </Link>
+          <Link to="/settings" className={`mobile-bottom-link${isSettings ? " active" : ""}`}>
+            <IconSliders size={19} />
+            <span>{t("nav.settings")}</span>
+          </Link>
+        </div>
+        <div className="mobile-bottom-links-quiet">
+          <Link
+            to="/inbox"
+            className={`mobile-bottom-link${inMailSurface && !query.get("q") ? " active" : ""}`}
+            aria-current={inMailSurface && !query.get("q") ? "page" : undefined}
+          >
+            <IconInbox size={20} />
+            <span>{t("nav.mailShort")}</span>
+          </Link>
+          <button
+            type="button"
+            className={`mobile-bottom-link${mobileSearchOpen || Boolean(query.get("q")) ? " active" : ""}`}
+            aria-label={t("common.search")}
+            aria-pressed={mobileSearchOpen}
+            onClick={() => setMobileSearchOpen(true)}
+          >
+            <IconSearch size={20} />
+            <span>{t("common.search")}</span>
+          </button>
+          <Link
+            to="/console/contacts"
+            className={`mobile-bottom-link${consoleSection === "contacts" ? " active" : ""}`}
+            aria-current={consoleSection === "contacts" ? "page" : undefined}
+          >
+            <IconUsers size={20} />
+            <span>{t("nav.contacts")}</span>
+          </Link>
+          <Link
+            to="/settings"
+            className={`mobile-bottom-link${isSettings ? " active" : ""}`}
+            aria-current={isSettings ? "page" : undefined}
+          >
+            <IconSliders size={20} />
+            <span>{t("nav.settings")}</span>
+          </Link>
+        </div>
       </nav>
+
+      {mobileSearchOpen ? (
+        <div className="mobile-search-overlay" role="dialog" aria-modal="true" aria-label={t("common.search")}>
+          <button
+            type="button"
+            className="mobile-search-backdrop"
+            aria-label={t("common.close")}
+            onClick={() => setMobileSearchOpen(false)}
+          />
+          <section className="mobile-search-panel">
+            <div className="mobile-search-heading">
+              <div>
+                <span className="mobile-search-kicker">MailVault</span>
+                <h2>{t("common.search")}</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={t("common.close")}
+                onClick={() => setMobileSearchOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+            <form className="mobile-search-form" onSubmit={handleSearchSubmit}>
+              <IconSearch size={18} />
+              <input
+                className="search"
+                type="search"
+                aria-label={t("inbox.searchPlaceholder")}
+                placeholder={t("inbox.searchPlaceholder")}
+                value={searchInput}
+                autoFocus
+                onChange={(e) => setSearchInput(e.target.value)}
+              />
+              <button type="submit" className="primary" aria-label={t("common.search")}>
+                <IconSearch size={17} />
+              </button>
+            </form>
+          </section>
+        </div>
+      ) : null}
 
       {help ? (
         <Modal title={t("help.title")} onClose={() => setHelp(false)}>

@@ -8,6 +8,7 @@ import { clearDraft, draftIsBlank, readDraft, saveDraft } from "../lib/drafts";
 import type { SendableAlias } from "../lib/useOutbox";
 import { Modal, EntitlementErrorBanner } from "./ui";
 import { isEntitlementError } from "../lib/entitlementError";
+import "../styles/mobile-quiet-signal-reader-compose.css";
 
 /** A reason to refuse the send button, phrased in the interface language. */
 const ERROR_KEYS: Record<string, string> = {
