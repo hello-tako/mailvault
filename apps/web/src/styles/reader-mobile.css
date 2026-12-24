@@ -1,0 +1,202 @@
+/* Message reader phone treatment. Desktop styles stay in mail.css unchanged. */
+@media (max-width: 639px) {
+  .quiet-reader-shell {
+    min-height: 100%;
+    overflow: hidden;
+  }
+
+  .quiet-reader-shell .reader-bar {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    padding-inline: max(10px, env(safe-area-inset-left, 0px)) max(10px, env(safe-area-inset-right, 0px));
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    backdrop-filter: blur(18px);
+  }
+
+  .quiet-reader-shell .reader-bar-left {
+    min-width: 44px;
+  }
+
+  .quiet-reader-shell .reader-bar-left .btn,
+  .quiet-reader-shell .reader-bar-left .ghost {
+    overflow: hidden;
+    width: 44px;
+    padding-inline: 0;
+    white-space: nowrap;
+    text-indent: -999px;
+  }
+
+  .quiet-reader-shell .reader-bar-left .btn::before,
+  .quiet-reader-shell .reader-bar-left .ghost::before {
+    display: block;
+    content: "←";
+    text-indent: 0;
+    font-size: 27px;
+    line-height: 1;
+  }
+
+  .quiet-reader-shell .reader-bar-actions {
+    margin-left: auto;
+  }
+
+  .quiet-reader-shell .reader-content {
+    width: 100%;
+    max-width: 760px;
+    margin-inline: auto;
+    padding: 20px 16px calc(100px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .quiet-reader-shell .reader-header {
+    gap: 10px;
+    padding-block: 2px 8px;
+  }
+
+  .quiet-reader-shell .reader-subject {
+    margin: 0;
+    font-size: clamp(24px, 7vw, 32px);
+    line-height: 1.14;
+    letter-spacing: -0.035em;
+    overflow-wrap: anywhere;
+  }
+
+  .quiet-reader-shell .reader-meta {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+    align-items: center;
+    line-height: 1.35;
+  }
+
+  .quiet-reader-shell .reader-meta > .addr {
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+  }
+
+  .quiet-reader-shell .mail-body {
+    margin-top: 4px;
+    border: 0;
+    border-radius: var(--radius-lg, var(--radius));
+    background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px var(--border-soft);
+    overflow: hidden;
+  }
+
+  .quiet-reader-shell .mail-body .body-bar {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-soft);
+  }
+
+  .quiet-reader-shell .mail-body .body-bar h2 {
+    margin: 0;
+    font-size: 15px;
+  }
+
+  .quiet-reader-shell .mail-body .body-tools {
+    gap: 4px;
+  }
+
+  .quiet-reader-shell .mail-body .body-tools button {
+    min-height: 36px;
+    padding-inline: 10px;
+  }
+
+  .quiet-reader-shell .mail-body .email-frame,
+  .quiet-reader-shell .mail-body .text-body {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .quiet-reader-shell .thread {
+    margin-top: 22px;
+    padding-top: 18px;
+    border-top: 1px solid var(--border-soft);
+  }
+
+  .quiet-reader-shell .thread-title {
+    font-family: var(--font-display);
+    font-size: 22px;
+    letter-spacing: -0.025em;
+  }
+
+  .quiet-reader-shell .thread-list {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .quiet-reader-shell .thread-list li,
+  .quiet-reader-shell .thread-stack-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg, var(--radius));
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+
+  .quiet-reader-shell .thread-list li.is-current {
+    border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+    box-shadow: var(--shadow-1);
+  }
+
+  .quiet-reader-shell .thread-link {
+    display: block;
+    min-height: 72px;
+    padding: 14px;
+  }
+
+  .quiet-reader-shell .thread-link:hover,
+  .quiet-reader-shell .thread-link:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+  }
+
+  .quiet-reader-shell .thread-dir {
+    display: none;
+  }
+
+  .quiet-reader-shell .thread-who {
+    font-size: 15px;
+    font-weight: 700;
+  }
+
+  .quiet-reader-shell .thread-preview {
+    display: block;
+    margin-top: 6px;
+    color: var(--text);
+    font-size: 15px;
+    line-height: 1.35;
+  }
+
+  .quiet-reader-shell .thread-time {
+    float: right;
+    margin-top: -20px;
+    font-size: 12px;
+  }
+
+  .quiet-reader-shell .thread-stack-head {
+    min-height: 72px;
+    padding: 14px;
+  }
+
+  .quiet-reader-shell .thread-stack-body {
+    padding: 0 14px 14px;
+    border-top-color: var(--border-soft);
+  }
+
+  .quiet-reader-shell .reader-mobile-dock {
+    padding: 10px 16px max(10px, env(safe-area-inset-bottom, 0px));
+    gap: 10px;
+    background: color-mix(in srgb, var(--surface) 95%, transparent);
+    backdrop-filter: blur(18px);
+  }
+
+  .quiet-reader-shell .reader-mobile-dock-btn {
+    flex: 1 1 0;
+    min-height: 50px;
+    border-radius: var(--radius-lg, var(--radius));
+    font-size: 15px;
+    font-weight: 700;
+  }
+}

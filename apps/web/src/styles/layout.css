@@ -1093,3 +1093,128 @@
     flex: 0 0 var(--rail-mini-w);
   }
 }
+
+
+/* ── Quiet Signal mobile shell: phone only; desktop/tablet remain untouched ── */
+@media (max-width: 639px) {
+  :root {
+    --mobile-nav-h: 68px;
+  }
+
+  .gmail-topbar {
+    padding-inline: 10px;
+    gap: 6px;
+  }
+
+  .gmail-topbar-left {
+    gap: 6px;
+    flex: 0 0 auto;
+  }
+
+  .gmail-topbar-left > .icon-btn,
+  .gmail-topbar-right > .icon-btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+
+  .gmail-brand {
+    gap: 6px;
+    font-size: 15px;
+  }
+
+  .gmail-brand span {
+    display: inline;
+  }
+
+  .gmail-brand svg {
+    width: 25px;
+    height: 25px;
+  }
+
+  .gmail-topbar-center {
+    flex: 1 1 96px;
+    min-width: 72px;
+    max-width: none;
+  }
+
+  .gmail-topbar-center .search-pill {
+    min-height: 44px;
+    padding-inline: 10px;
+  }
+
+  .gmail-topbar-center .search-pill input {
+    min-width: 0;
+    width: 100%;
+    font-size: 14px;
+  }
+
+  .gmail-topbar-right {
+    gap: 2px;
+  }
+
+  .gmail-sheet {
+    padding-bottom: calc(var(--mobile-nav-h) + 112px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mobile-bottom-nav {
+    height: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
+    border-top-color: var(--border-soft);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    box-shadow: 0 -8px 22px -12px rgb(0 0 0 / 55%);
+  }
+
+  .mobile-bottom-link {
+    min-height: 56px;
+    gap: 2px;
+    border-radius: 14px;
+    color: var(--faint);
+    font-size: 11px;
+  }
+
+  .mobile-bottom-link.active {
+    background: transparent;
+    color: var(--accent);
+  }
+
+  .mobile-bottom-link.active svg {
+    box-sizing: content-box;
+    width: 22px;
+    height: 22px;
+    padding: 4px 9px;
+    border-radius: 11px;
+    background: var(--accent-tint);
+    color: var(--accent);
+  }
+
+  .mobile-compose-fab {
+    right: 16px;
+    bottom: calc(var(--mobile-nav-h) + 14px + env(safe-area-inset-bottom, 0px));
+    width: 76px;
+    height: 76px;
+    min-height: 76px;
+    padding: 8px 5px;
+    flex-direction: column;
+    gap: 3px;
+    border-radius: 50%;
+    border-color: color-mix(in srgb, var(--fab-ink) 18%, var(--fab-bg));
+    background: var(--fab-bg);
+    color: var(--fab-ink);
+    font-size: 11.5px;
+    line-height: 1.15;
+    white-space: nowrap;
+    box-shadow: 0 8px 24px -7px color-mix(in srgb, var(--primary) 55%, transparent);
+  }
+}
+
+.rail-link.mobile-rail-shortcut {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  .rail-link.mobile-rail-shortcut {
+    display: flex;
+  }
+}

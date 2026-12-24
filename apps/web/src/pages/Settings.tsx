@@ -8,6 +8,7 @@ import { insightsOpen, setInsightsOpen } from "../lib/insights";
 import { Link } from "../lib/router";
 import { IconAuto, IconMoon, IconSun } from "../components/Icons";
 import { ErrorBanner } from "../components/ui";
+import "../styles/settings-mobile.css";
 
 type Status = { tone: "ok" | "error"; text: string } | null;
 
@@ -29,7 +30,7 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
   const [insights, setInsights] = useState(() => insightsOpen());
 
   return (
-    <div className="card settings-card">
+    <div className="card settings-card settings-mobile-appearance">
       <h2 style={{ fontSize: 17, marginBottom: 4 }}>{t("set.appearanceTitle")}</h2>
 
       <div className="setting-row">
@@ -203,7 +204,7 @@ function NotificationsCard() {
                 : null;
 
   return (
-    <div className="card">
+    <div className="card settings-mobile-notifications">
       <div className="row spread wrap" style={{ gap: 10 }}>
         <div>
           <h2 style={{ fontSize: 17 }}>{t("set.notifTitle")}</h2>
@@ -285,7 +286,7 @@ export function Settings() {
   const controlPlaneOnly = Boolean(session?.controlPlaneOnly);
 
   return (
-    <div className="console-content settings-surface">
+    <div className="console-content settings-surface settings-mobile-page">
       <div className="page stack settings-page" style={{ gap: 16 }}>
         <div className="page-head">
           <div>

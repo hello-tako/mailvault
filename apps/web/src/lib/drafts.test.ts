@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clearDraft, draftIsBlank, readDraft, saveDraft } from "./drafts";
+import { clearDraft, draftIsBlank, listDrafts, readDraft, saveDraft } from "./drafts";
 
 // The runner's global localStorage is not always a full Storage (Node's experimental
 // implementation has been seen here without removeItem); the draft module only needs the
@@ -12,11 +12,20 @@ vi.stubGlobal(
       getItem: (k: string) => m.get(k) ?? null,
       setItem: (k: string, v: string) => void m.set(k, v),
       removeItem: (k: string) => void m.delete(k),
+      key: (i: number) => [...m.keys()][i] ?? null,
+      get length() {
+        return m.size;
+      },
     };
   })(),
 );
 
-beforeEach(() => localStorage.removeItem("mailvault-draft"));
+beforeEach(() => {
+  for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+    const key = localStorage.key(i);
+    if (key?.startsWith("mailvault-draft")) localStorage.removeItem(key);
+  }
+});
 
 describe("compose drafts", () => {
   it("round-trips what was written", () => {
@@ -42,5 +51,20 @@ describe("compose drafts", () => {
   it("knows when there is nothing worth saving", () => {
     expect(draftIsBlank({ from: "", to: "  ", cc: "", subject: "", text: "" })).toBe(true);
     expect(draftIsBlank({ from: "", to: "", cc: "", subject: "", text: "one line" })).toBe(false);
+  });
+
+  it("lists non-empty standalone and dock drafts with their resume slots", () => {
+    saveDraft({ from: "a@example.com", to: "b@example.com", cc: "", subject: "Standalone", text: "Body" });
+    saveDraft(
+      { from: "a@example.com", to: "c@example.com", cc: "", subject: "Dock", text: "Later" },
+      "mailvault-draft:win-123",
+    );
+    saveDraft({ from: "a@example.com", to: "", cc: "", subject: "", text: "" }, "mailvault-draft:empty");
+
+    const drafts = listDrafts();
+    expect(drafts).toHaveLength(2);
+    expect(drafts.map((entry) => entry.slot)).toContain(null);
+    expect(drafts.map((entry) => entry.slot)).toContain("win-123");
+    expect(drafts.map((entry) => entry.storageKey)).toContain("mailvault-draft:win-123");
   });
 });

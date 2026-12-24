@@ -37,6 +37,7 @@ export interface ComposeLaunchOptions {
   initialSubject?: string;
   initialBody?: string;
   initialBodyHtml?: string;
+  draftSlot?: string;
   inReplyTo?: string;
   references?: string[];
   onSent?: (outcome: SendOutcome) => void;
@@ -260,7 +261,7 @@ function ComposeDockCore({
                     <Composer
                       docked
                       mode={mode}
-                      draftSlot={win.id}
+                      draftSlot={win.draftSlot ?? win.id}
                       initialFrom={win.initialFrom}
                       initialFromName={win.initialFromName}
                       initialTo={win.initialTo}
