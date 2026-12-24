@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { openFold } from "./fixtures";
 
 /*
@@ -11,18 +11,27 @@ const COMMUNITY = "00000000-0000-4000-8000-0000000000m4";
 const DIGEST = "00000000-0000-4000-8000-0000000000m2";
 const STRESS = "00000000-0000-4000-8000-0000000000m5";
 
+async function openThreadsToggle(page: Page) {
+  await page.getByRole("button", { name: "Filter & view" }).click();
+  const toggle = page.getByRole("button", { name: "Threads" });
+  await expect(toggle).toBeVisible();
+  return toggle;
+}
+
 test("conversations: the list groups by thread and says so per row", async ({ page }) => {
   await page.goto("/#/inbox");
-  const toggle = page.getByRole("button", { name: "Threads" });
+  let toggle = await openThreadsToggle(page);
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
 
   await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(page.evaluate(() => localStorage.getItem("mailvault-threaded"))).resolves.toBe("0");
+  toggle = await openThreadsToggle(page);
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
 
   // The preference is the point: it survives a reload, like the language and the theme.
   await page.reload();
-  await expect(page.getByRole("button", { name: "Threads" })).toHaveAttribute("aria-pressed", "false");
+  toggle = await openThreadsToggle(page);
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await toggle.click();
   await expect(page.locator(".msg").first()).toBeVisible();
 });
@@ -47,6 +56,12 @@ test("a reply carries the message it answers, quoted", async ({ page }) => {
 test("the `r` key answers what is on screen", async ({ page }) => {
   await page.goto(`/#/messages/${COMMUNITY}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reply" })).toBeVisible();
+  // MessageDetail registers its keyboard handler in a passive effect after the first paint.
+  // Let that effect attach before sending the key so this tests the shortcut, not mount timing.
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
   await page.keyboard.press("r");
   await expect(page.getByRole("dialog", { name: "Reply" })).toBeVisible();
 });

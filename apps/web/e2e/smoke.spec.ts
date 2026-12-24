@@ -2,7 +2,8 @@ import { expect, test } from "@playwright/test";
 
 test("workspace shell loads inbox and the API reports healthy", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator(".gmail-topbar")).toBeVisible();
+  await expect(page.locator(".gmail-shell")).toBeVisible();
+  await expect(page.locator(".gmail-rail")).toBeVisible();
   await expect(page.locator(".inbox-bar")).toBeVisible();
   await expect(page.locator(".msg-list .msg")).toHaveCount(5);
 

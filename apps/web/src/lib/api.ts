@@ -135,6 +135,7 @@ import type {
   WorkspaceRole,
 } from "@mailvault/shared";
 import { grantHeaders } from "./grant";
+import { MQ_MOBILE } from "./breakpoints";
 
 /**
  * WebAuthn option objects as they travel over the wire. The browser types for them are
@@ -666,8 +667,6 @@ export const api = {
   deletePgpKey: (id: string) =>
     request<{ removed: boolean }>(`/pgp/keys/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
 
-  /** List compose-in-progress records already kept in the vault (B4). */
-  listDrafts: () => request<{ items: Draft[] }>("/drafts"),
   /** The compose-in-progress, kept in the vault (B4) so it follows the owner's devices. */
   getDraft: (id: string) =>
     request<{ draft: Draft | null }>(`/drafts/${encodeURIComponent(id)}`),
@@ -1222,6 +1221,14 @@ export const api = {
   listThreads: (limit = 50, offset = 0) =>
     request<Paginated<ThreadSummary>>(`/threads${qs({ limit, offset })}`),
 };
+
+/** Draft collection data used only by the phone-width mobile collection route. */
+export async function listMobileDrafts(): Promise<{ items: Draft[] }> {
+  if (typeof window === "undefined" || !window.matchMedia(MQ_MOBILE).matches) {
+    throw new Error("Draft collection is available only at phone width");
+  }
+  return request<{ items: Draft[] }>("/drafts");
+}
 
 /** What the server says about its own ability to send, and today's budget. */
 export interface OutboxCapabilities {

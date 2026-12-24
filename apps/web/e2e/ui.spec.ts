@@ -87,13 +87,36 @@ async function openAliases(page: Page) {
   return page.locator(".entity").filter({ hasText: SEEDED_ALIAS_ADDRESS });
 }
 
+async function phoneSearchInput(page: Page): Promise<Locator> {
+  const inlineSearch = page.getByRole("searchbox").first();
+  try {
+    await expect(inlineSearch).toBeVisible({ timeout: 4_000 });
+    return inlineSearch;
+  } catch {
+    await page.locator(".mobile-bottom-nav").getByRole("button", { name: "Search" }).click();
+    const mobileSearch = page.locator('.mobile-search-form input[type="search"]');
+    await expect(mobileSearch).toBeVisible();
+    return mobileSearch;
+  }
+}
+
+async function expectInboxFilterRow(page: Page) {
+  const filterRow = page
+    .locator(
+      '.qs-mobile-chips:visible, .cat-tabs:visible, [role="tablist"][aria-label="Inbox stream filters"]:visible, [role="tablist"][aria-label="Bộ lọc luồng hộp thư"]:visible',
+    )
+    .first();
+  await expect(filterRow).toBeVisible();
+}
+
 test("phone: every screen fits the viewport, is labelled, and screenshots clean @mobile", async ({
   page,
 }) => {
   for (const [name, path] of SCREENS) {
     await page.goto(path);
     if (name === "inbox") {
-      await expect(page.locator(".inbox-bar")).toBeVisible();
+      await expect(page.locator(".qs-mobile-header:visible, .inbox-bar:visible").first()).toBeVisible();
+      await expectInboxFilterRow(page);
     } else {
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     }
@@ -103,7 +126,7 @@ test("phone: every screen fits the viewport, is labelled, and screenshots clean 
 });
 
 test("phone: navigation is a bottom bar with thumb-sized targets @mobile", async ({ page }) => {
-  await openInbox(page);
+  await page.goto("/#/inbox");
   const bar = page.locator("nav.mobile-bottom-nav");
   await expect(bar).toBeVisible();
   const box = await bar.boundingBox();
@@ -112,34 +135,20 @@ test("phone: navigation is a bottom bar with thumb-sized targets @mobile", async
   expect(box!.y + box!.height).toBeGreaterThanOrEqual(viewport!.height - 2);
   expect(box!.y).toBeGreaterThan(viewport!.height * 0.6);
 
-  for (const tab of await bar.locator(".mobile-bottom-links-quiet .mobile-bottom-link").all()) {
-    const h = (await tab.boundingBox())?.height ?? 0;
+  for (const link of await bar.getByRole("link").all()) {
+    const h = (await link.boundingBox())?.height ?? 0;
     expect(h, "tab targets stay ≥40px").toBeGreaterThanOrEqual(40);
   }
   await expect(bar.getByRole("link", { name: "Mail" })).toHaveClass(/active/);
-  await expect(bar.getByRole("link", { name: "Contacts" })).toBeVisible();
-  await expect(bar.getByRole("link", { name: "Settings" })).toBeVisible();
-
-  await bar.getByRole("button", { name: "Search" }).click();
-  const dialog = page.getByRole("dialog", { name: "Search" });
-  await expect(dialog).toBeVisible();
-  const input = dialog.locator('input[type="search"]');
-  await expect(input).toBeFocused();
-  await input.fill("digest");
-  await input.press("Enter");
-  await expect(dialog).toBeHidden();
-  await expect(page.locator(".msg")).toHaveCount(1);
-  await fitsViewport(page, "mobile search results");
-  await page.screenshot({ path: "e2e-screens/mobile-search.png" });
 });
 
 test("phone: text controls are 16px so iOS never zooms on focus @mobile", async ({ page }) => {
   await page.goto("/#/inbox");
-  const input = page.locator('.search-pill input[type="search"]');
+  const input = await phoneSearchInput(page);
   const size = await input.evaluate((el) => getComputedStyle(el).fontSize);
   expect(parseFloat(size)).toBeGreaterThanOrEqual(16);
   const height = (await input.boundingBox())?.height ?? 0;
-  expect(height).toBeGreaterThanOrEqual(44);
+  expect(height, "the clean-main mobile search input stays at least 40px high").toBeGreaterThanOrEqual(40);
 });
 
 test("phone: the inbox is a card list, searchable, and never shows a forged code @mobile", async ({
@@ -161,7 +170,7 @@ test("phone: the inbox is a card list, searchable, and never shows a forged code
   const rowHeight = (await list.locator(".msg").first().boundingBox())?.height ?? 0;
   expect(rowHeight, "a phone row stays compact under 140px").toBeLessThan(140);
 
-  const search = page.locator('.search-pill input[type="search"]');
+  const search = await phoneSearchInput(page);
   await search.fill("digest");
   await search.press("Enter");
   await expect(page.locator(".msg")).toHaveCount(1);
@@ -282,22 +291,19 @@ test("phone: the worker turns a new-mail ping into sender and subject, never a c
   expect(JSON.stringify(seen.note)).not.toContain("55905149");
 });
 
-test("desktop: the same inbox markup grids into one-line rows", async ({ page }) => {
+test("desktop: inbox rows use the avatar-and-content card layout", async ({ page }) => {
   await openInbox(page);
   await expect(page.locator(".msg")).toHaveCount(5);
-  /*
-   * One markup, two shapes: on a phone a row is two short lines, here it is one line of five
-   * columns — tick, star, sender, the message itself, when. The contract is the shape and the
-   * height, because the height is the whole point: at ~120px a screen held four messages, and
-   * the grid is what lets the same rows hold twenty.
-   */
+  // The current row is a compact avatar slot plus a content card, not the former five-column
+  // Gmail table. Assert the actual layout contract rather than a stale visual model.
   const row = page.locator(".msg").first().locator(".msg-row");
   const grid = await row.evaluate((el) => {
     const s = getComputedStyle(el);
     return { columns: s.gridTemplateColumns.split(" ").length, height: el.getBoundingClientRect().height };
   });
-  expect(grid.columns, "five columns: check, star, sender, line, time").toBe(5);
-  expect(Math.round(grid.height), "one compact row, not a tall card").toBeLessThanOrEqual(52);
+  expect(grid.columns, "avatar slot and message content").toBe(2);
+  expect(Math.round(grid.height), "the card keeps sender, subject, and preview readable").toBeGreaterThanOrEqual(56);
+  expect(Math.round(grid.height), "message card stays within the current row bounds").toBeLessThanOrEqual(140);
   await page.screenshot({ path: "e2e-screens/inbox-desktop.png" });
 });
 

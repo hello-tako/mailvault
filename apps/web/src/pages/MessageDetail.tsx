@@ -2095,8 +2095,8 @@ export function MessageDetail({
             <button
               type="button"
               className="ghost small"
-              aria-label="Stacked thread view"
-              title="Stacked thread view"
+              aria-label={isMobile ? "Stacked thread view" : undefined}
+              title={isMobile ? "Stacked thread view" : undefined}
               onClick={() => void toggleStackedThread()}
             >
               {t(stackedThread ? "msg.threadCollapseAll" : "msg.threadExpandAll")}

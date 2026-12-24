@@ -6,6 +6,8 @@ import { useComposeDock } from "../lib/composeDock";
 import { fullTime } from "../lib/format";
 import { t } from "../lib/i18n";
 import { Link } from "../lib/router";
+import { MQ_MOBILE } from "../lib/breakpoints";
+import { useMediaQuery } from "../lib/useMediaQuery";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading } from "../components/ui";
 import "../styles/mobile-quiet-signal-account.css";
 
@@ -20,6 +22,7 @@ type DeleteTarget =
  */
 export function Contacts() {
   const fieldId = useId();
+  const isPhoneWidth = useMediaQuery(MQ_MOBILE);
   const [tab, setTab] = useState<HubTab>("contacts");
   const [visited, setVisited] = useState<Record<HubTab, boolean>>({
     contacts: true,
@@ -94,7 +97,7 @@ export function Contacts() {
     setErr(null);
     setNotice(null);
     setEditingContactId(ct.id);
-    setPhoneAddOpen(true);
+    if (isPhoneWidth) setPhoneAddOpen(true);
     setCAddr(ct.address);
     setCName(ct.name ?? "");
     setCOrg(ct.org ?? "");
@@ -148,7 +151,7 @@ export function Contacts() {
         });
       }
       resetContactForm();
-      setPhoneAddOpen(false);
+      if (isPhoneWidth) setPhoneAddOpen(false);
       setNotice(t("common.saved"));
       contacts.reload();
     } catch (e2) {
@@ -267,7 +270,7 @@ export function Contacts() {
 
       {tab === "contacts" ? (
         <div className="stack mobile-account-stack" style={{ gap: 16 }}>
-          <form id={`${fieldId}-contact-form`} className={`card stack mobile-contact-form ${phoneAddOpen || editingContactId ? "is-open" : ""}`} style={{ gap: 10 }} onSubmit={(e) => void submitContact(e)}>
+          <form id={isPhoneWidth ? `${fieldId}-contact-form` : undefined} className={`card stack${isPhoneWidth ? ` mobile-contact-form ${phoneAddOpen || editingContactId ? "is-open" : ""}` : ""}`} style={{ gap: 10 }} onSubmit={(e) => void submitContact(e)}>
             <b>{editingContactId ? t("hub.editContact") : t("hub.addContact")}</b>
             <div className="row wrap" style={{ gap: 8 }}>
               <label htmlFor={`${fieldId}-c-addr`} className="sr-only">
@@ -367,7 +370,7 @@ export function Contacts() {
               style={{ maxWidth: 320 }}
             />
             <div className="row" style={{ gap: 6 }}>
-              <button
+              {isPhoneWidth ? <button
                 type="button"
                 className="primary small mobile-add-contact"
                 aria-expanded={phoneAddOpen}
@@ -380,7 +383,7 @@ export function Contacts() {
                 }}
               >
                 {phoneAddOpen ? t("common.cancel") : t("hub.addContact")}
-              </button>
+              </button> : null}
               <button
                 type="button"
                 className={`small ${!vipOnly ? "primary" : "ghost"}`}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, attachmentHref, type Draft } from "../lib/api";
+import { api, attachmentHref, listMobileDrafts, type Draft } from "../lib/api";
 import { useComposeDock } from "../lib/composeDock";
 import { useLang } from "../lib/i18n";
 import { Link } from "../lib/router";
@@ -81,8 +81,7 @@ export function MobileMailCollections({ kind }: { kind: CollectionKind }) {
     setError(null);
 
     if (kind === "drafts") {
-      void api
-        .listDrafts()
+      void listMobileDrafts()
         .then(({ items }) => {
           if (active) setDrafts(items);
         })

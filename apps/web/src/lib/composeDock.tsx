@@ -12,7 +12,9 @@ import {
 } from "react";
 import type { ByocMailboxAlias, SendOutcome } from "@mailvault/shared";
 import { Loading } from "../components/ui";
+import { MQ_MOBILE } from "./breakpoints";
 import { t } from "./i18n";
+import { useMediaQuery } from "./useMediaQuery";
 import { useOutbox, type Outbox, type SendableAlias } from "./useOutbox";
 
 const MAX_DOCK_WINDOWS = 3;
@@ -88,6 +90,7 @@ function ComposeDockCore({
   byocAliasFromNames?: Record<string, string | null>;
   onByocGlobalSent?: () => void;
 }) {
+  const isPhoneWidth = useMediaQuery(MQ_MOBILE);
   const [dock, setDock] = useState<{ windows: DockWindow[]; capHitCount: number }>({
     windows: [],
     capHitCount: 0,
@@ -104,7 +107,7 @@ function ComposeDockCore({
 
   const openCompose = useCallback((opts: ComposeLaunchOptions = {}) => {
     setDock((prev) => {
-      if (opts.draftSlotId) {
+      if (isPhoneWidth && opts.draftSlotId) {
         const existing = prev.windows.find((win) => win.draftSlotId === opts.draftSlotId);
         if (existing) {
           return {
@@ -123,6 +126,7 @@ function ComposeDockCore({
           ...prev.windows,
           {
             ...opts,
+            draftSlotId: isPhoneWidth ? opts.draftSlotId : undefined,
             id: `win-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
             minimized: false,
             maximized: false,
@@ -131,7 +135,7 @@ function ComposeDockCore({
         capHitCount: prev.capHitCount,
       };
     });
-  }, []);
+  }, [isPhoneWidth]);
 
   const closeWindow = useCallback((id: string) => {
     setDock((prev) => ({
@@ -272,7 +276,7 @@ function ComposeDockCore({
                     <Composer
                       docked
                       mode={mode}
-                      draftSlot={win.draftSlotId ?? win.id}
+                      draftSlot={isPhoneWidth ? win.draftSlotId ?? win.id : win.id}
                       initialFrom={win.initialFrom}
                       initialFromName={win.initialFromName}
                       initialTo={win.initialTo}

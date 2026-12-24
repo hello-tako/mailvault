@@ -46,7 +46,7 @@ test("phone: the screens speak Vietnamese and still fit @mobile", async ({ page 
 
   await page.goto("/#/");
   await expect(page.locator(".mobile-bottom-nav").getByRole("link", { name: "Hộp thư", exact: true })).toBeVisible();
-  await expect(page.locator(".inbox-bar")).toBeVisible();
+  await expect(page.locator(".qs-mobile-header:visible, .inbox-bar:visible").first()).toBeVisible();
 
   await page.goto("/#/console");
   await expect(page.getByRole("heading", { level: 1, name: "Tổng quan Workspace", exact: true })).toBeVisible();

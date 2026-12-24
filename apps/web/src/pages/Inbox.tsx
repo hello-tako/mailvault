@@ -120,6 +120,7 @@ export function Inbox({
   onSwitchWorkspace?: (workspaceId: string) => Promise<void>;
 }) {
   const isPhoneWidth = useMediaQuery(MQ_MOBILE);
+  const wasPhoneWidth = useRef(isPhoneWidth);
   const { query: route } = useRoute();
   const routeView = parseViewParam(route.get("view"));
   const routeQuery = route.get("q") ?? "";
@@ -170,9 +171,14 @@ export function Inbox({
   useEffect(() => {
     setView(routeView);
     setCategory(routeCategory);
-    setSplitStream(routePriority ? "vip_action" : "all");
+    if (isPhoneWidth) setSplitStream(routePriority ? "vip_action" : "all");
     setClosedPane(false);
-  }, [routeView, routeCategory, routePriority]);
+  }, [routeView, routeCategory, routePriority, isPhoneWidth]);
+
+  useEffect(() => {
+    if (wasPhoneWidth.current && !isPhoneWidth) setSplitStream("all");
+    wasPhoneWidth.current = isPhoneWidth;
+  }, [isPhoneWidth]);
 
   useEffect(() => {
     setLabelId(routeLabel);
@@ -237,11 +243,11 @@ export function Inbox({
   const selectView = useCallback(
     (next: View) => {
       setView(next);
-      setSplitStream("all");
+      if (isPhoneWidth) setSplitStream("all");
       if (next !== "all") setCategory(null);
       updateInboxParams((sp) => {
         sp.delete("open");
-        sp.delete("priority");
+        if (isPhoneWidth) sp.delete("priority");
         if (next === "all") {
           sp.delete("view");
         } else {
@@ -250,7 +256,7 @@ export function Inbox({
         }
       });
     },
-    [updateInboxParams],
+    [isPhoneWidth, updateInboxParams],
   );
 
   const selectCategory = useCallback(
@@ -1118,6 +1124,23 @@ export function Inbox({
     </>
   );
 
+  const mailboxSwitcher = (
+    <MailboxSwitcherBar
+      mode="owner"
+      mailboxes={mailboxes}
+      totalUnread={globalCounters?.inbox?.unread ?? counters?.inbox?.unread ?? 0}
+      currentDomainKey={domainId}
+      currentAliasKey={aliasId}
+      currentSearch={route.toString()}
+      addDomainHref="/console/domains"
+      manageDomainsHref="/console/domains"
+      workspaces={session?.workspaces}
+      activeWorkspaceId={session?.workspace?.id}
+      onSwitchWorkspace={onSwitchWorkspace}
+      onNavigate={(href) => navigate(href)}
+    />
+  );
+
   const mobileHeader = (
     <div className="qs-mobile-header">
       <div className="qs-mobile-heading">
@@ -1133,6 +1156,7 @@ export function Inbox({
           </button>
         </div>
       </div>
+      <div className="qs-mobile-mailbox-switcher">{mailboxSwitcher}</div>
       {search ? <form className="qs-mobile-search" onSubmit={(e) => {
         e.preventDefault();
         updateInboxParams((sp) => {
@@ -1157,24 +1181,9 @@ export function Inbox({
 
   const streamHeader = (
     <>
-      {mobileHeader}
+      {isPhoneWidth ? mobileHeader : null}
       <InboxToolbar
-        switcher={
-          <MailboxSwitcherBar
-            mode="owner"
-            mailboxes={mailboxes}
-            totalUnread={globalCounters?.inbox?.unread ?? counters?.inbox?.unread ?? 0}
-            currentDomainKey={domainId}
-            currentAliasKey={aliasId}
-            currentSearch={route.toString()}
-            addDomainHref="/console/domains"
-            manageDomainsHref="/console/domains"
-            workspaces={session?.workspaces}
-            activeWorkspaceId={session?.workspace?.id}
-            onSwitchWorkspace={onSwitchWorkspace}
-            onNavigate={(href) => navigate(href)}
-          />
-        }
+        switcher={isPhoneWidth ? null : mailboxSwitcher}
         view={view}
         total={total}
         unreadCount={counters?.inbox?.unread ?? 0}

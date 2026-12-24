@@ -28,6 +28,17 @@
     line-height: 1.05;
   }
 
+  .qs-mobile-mailbox-switcher {
+    display: flex;
+    min-width: 0;
+  }
+  .qs-mobile-mailbox-switcher .mbx-switch-wrap { width: 100%; }
+  .qs-mobile-mailbox-switcher .mbx-switch-pill {
+    min-height: 36px;
+    max-width: min(100%, 260px);
+    border-radius: var(--radius-pill);
+  }
+
   .qs-mobile-icon {
     display: grid;
     width: 40px;
@@ -162,5 +173,3 @@
   .mobile-stream-option.is-active { border-color: var(--accent-line); background: var(--accent-tint); color: var(--accent); }
   .mobile-stream-option b { color: var(--muted); font-family: var(--mono); font-size: 11px; }
 }
-
-@media (min-width: 640px) { .qs-mobile-header { display: none; } }
