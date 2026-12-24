@@ -8,6 +8,7 @@ import { insightsOpen, setInsightsOpen } from "../lib/insights";
 import { Link } from "../lib/router";
 import { IconAuto, IconMoon, IconSun } from "../components/Icons";
 import { ErrorBanner } from "../components/ui";
+import "../styles/mobile-quiet-signal-account.css";
 
 type Status = { tone: "ok" | "error"; text: string } | null;
 
@@ -29,7 +30,7 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
   const [insights, setInsights] = useState(() => insightsOpen());
 
   return (
-    <div className="card">
+    <div className="card mobile-settings-section mobile-appearance-section">
       <h2 style={{ fontSize: 17, marginBottom: 4 }}>{t("set.appearanceTitle")}</h2>
 
       <div className="setting-row">
@@ -203,7 +204,7 @@ function NotificationsCard() {
                 : null;
 
   return (
-    <div className="card">
+    <div className="card mobile-settings-section mobile-notifications-section">
       <div className="row spread wrap" style={{ gap: 10 }}>
         <div>
           <h2 style={{ fontSize: 17 }}>{t("set.notifTitle")}</h2>
@@ -285,9 +286,9 @@ export function Settings() {
   const controlPlaneOnly = Boolean(session?.controlPlaneOnly);
 
   return (
-    <div className="console-content">
+    <div className="console-content mobile-account-page mobile-settings-page">
       <div className="page stack" style={{ gap: 16 }}>
-        <div className="page-head">
+        <div className="page-head mobile-account-head">
           <div>
             <h1>{t("set.title")}</h1>
             <p>{t("console.settingsSubtitle")}</p>

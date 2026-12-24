@@ -5,17 +5,17 @@ import { api } from "../lib/api";
 import { useComposeDock, useSharedOutbox } from "../lib/composeDock";
 import { localMailCache } from "../lib/localCache";
 import { countSplitStreams, matchesSplitStream, type SplitStream } from "../lib/splitInbox";
-import { navigate, useRoute } from "../lib/router";
+import { Link, navigate, useRoute } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
 import type { Outbox } from "../lib/useOutbox";
 import { useSelection } from "../lib/useSelection";
 import { VIEWS, queryFor, type View } from "../lib/mailviews";
 import { useMediaQuery } from "../lib/useMediaQuery";
-import { MQ_BELOW_DESKTOP, MQ_SPLIT_PANE } from "../lib/breakpoints";
+import { MQ_BELOW_DESKTOP, MQ_MOBILE, MQ_SPLIT_PANE } from "../lib/breakpoints";
 import { NEW_MAIL_EVENT } from "../lib/live";
 import { t, lang } from "../lib/i18n";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading, SkeletonList } from "../components/ui";
-import { IconBell, IconChevronDown, IconCompose, IconCreditCard, IconInbox, IconShieldAlert, IconSparkles, IconTag, IconTrash, IconUsers } from "../components/Icons";
+import { IconBell, IconChevronDown, IconCompose, IconCreditCard, IconInbox, IconRefresh, IconSearch, IconShieldAlert, IconSliders, IconSparkles, IconStar, IconTag, IconTrash, IconUsers } from "../components/Icons";
 import { MsgItem } from "../components/MessageRow";
 import { BulkBar } from "../components/mail/BulkBar";
 import { InboxToolbar } from "../components/mail/InboxToolbar";
@@ -23,6 +23,7 @@ import { MailboxSwitcherBar } from "../components/mail/MailboxSwitcherBar";
 import type { NormalizedMailboxItem } from "../lib/mail-adapter";
 import { BulkMessageAction } from "@mailvault/shared/constants";
 import type { InboxCategoryTab, MessageCounters, MessageSummary, SaasSessionView } from "@mailvault/shared";
+import "../styles/mobile-quiet-signal-inbox.css";
 
 const JEV_CATEGORIES: Array<{
   key: InboxCategoryTab;
@@ -60,6 +61,17 @@ function parseViewParam(raw: string | null): View {
 function parseCategoryParam(raw: string | null): InboxCategoryTab | null {
   if (raw && JEV_CATEGORIES.some((c) => c.key === raw)) return raw as InboxCategoryTab;
   return null;
+}
+
+function mobileViewTitle(view: View, priority: boolean, search: string): string {
+  if (search) return lang() === "vi" ? "Tìm kiếm" : "Search results";
+  if (priority) return lang() === "vi" ? "Ưu tiên" : "Priority";
+  const labels: Record<View, [string, string]> = {
+    all: ["Hộp thư đến", "Inbox"], unread: ["Chưa đọc", "Unread"], starred: ["Đã đánh dấu", "Starred"],
+    archived: ["Lưu trữ", "Archive"], sent: ["Đã gửi", "Sent"], snoozed: ["Tạm ẩn", "Snoozed"],
+    spam: ["Thư rác", "Spam"], trash: ["Thùng rác", "Trash"],
+  };
+  return labels[view][lang() === "vi" ? 0 : 1];
 }
 
 function readDensity(): "cozy" | "compact" {
@@ -107,16 +119,19 @@ export function Inbox({
   session?: SaasSessionView | null;
   onSwitchWorkspace?: (workspaceId: string) => Promise<void>;
 }) {
+  const isPhoneWidth = useMediaQuery(MQ_MOBILE);
   const { query: route } = useRoute();
   const routeView = parseViewParam(route.get("view"));
   const routeQuery = route.get("q") ?? "";
+  const routePriority = isPhoneWidth && route.get("priority") === "1";
   const routeCategory = routeView === "all" ? parseCategoryParam(route.get("cat")) : null;
   const routeLabel = route.get("label") || null;
 
   const [search, setSearch] = useState(routeQuery);
+  const [mobileSearchDraft, setMobileSearchDraft] = useState(routeQuery);
   const [view, setView] = useState<View>(routeView);
   const [category, setCategory] = useState<InboxCategoryTab | null>(routeCategory);
-  const [splitStream, setSplitStream] = useState<SplitStream>("all");
+  const [splitStream, setSplitStream] = useState<SplitStream>(routePriority ? "vip_action" : "all");
   const [cachedSnapshot, setCachedSnapshot] = useState<MessageSummary[] | null>(null);
   const [labelId, setLabelId] = useState<string | null>(routeLabel);
   const [labelsOpen, setLabelsOpen] = useState(false);
@@ -155,8 +170,9 @@ export function Inbox({
   useEffect(() => {
     setView(routeView);
     setCategory(routeCategory);
+    setSplitStream(routePriority ? "vip_action" : "all");
     setClosedPane(false);
-  }, [routeView, routeCategory]);
+  }, [routeView, routeCategory, routePriority]);
 
   useEffect(() => {
     setLabelId(routeLabel);
@@ -165,6 +181,7 @@ export function Inbox({
 
   useEffect(() => {
     setSearch(routeQuery);
+    setMobileSearchDraft(routeQuery);
     setClosedPane(false);
   }, [routeQuery]);
 
@@ -220,9 +237,11 @@ export function Inbox({
   const selectView = useCallback(
     (next: View) => {
       setView(next);
+      setSplitStream("all");
       if (next !== "all") setCategory(null);
       updateInboxParams((sp) => {
         sp.delete("open");
+        sp.delete("priority");
         if (next === "all") {
           sp.delete("view");
         } else {
@@ -1099,8 +1118,46 @@ export function Inbox({
     </>
   );
 
+  const mobileHeader = (
+    <div className="qs-mobile-header">
+      <div className="qs-mobile-heading">
+        <div>
+          <h1>{mobileViewTitle(view, routePriority || splitStream === "vip_action", search)}</h1>
+        </div>
+        <div className="qs-mobile-actions">
+          <button type="button" className="qs-mobile-icon" aria-label={lang() === "vi" ? "Bộ lọc" : "Filters"} onClick={() => document.querySelector<HTMLButtonElement>(".inbox-filter-btn")?.click()}>
+            <IconSliders size={18} />
+          </button>
+          <button type="button" className="qs-mobile-icon" aria-label={lang() === "vi" ? "Làm mới" : "Refresh"} onClick={() => { reload(); reloadLabels(); syncCounters(); }}>
+            <IconRefresh size={18} />
+          </button>
+        </div>
+      </div>
+      {search ? <form className="qs-mobile-search" onSubmit={(e) => {
+        e.preventDefault();
+        updateInboxParams((sp) => {
+          sp.delete("open");
+          if (mobileSearchDraft.trim()) sp.set("q", mobileSearchDraft.trim());
+          else sp.delete("q");
+        });
+      }}>
+        <IconSearch size={17} />
+        <input type="search" value={mobileSearchDraft} onChange={(e) => setMobileSearchDraft(e.target.value)} placeholder={lang() === "vi" ? "Tìm trong thư" : "Search mail"} aria-label={lang() === "vi" ? "Tìm trong thư" : "Search mail"} />
+        {mobileSearchDraft ? <button type="button" className="qs-mobile-clear" onClick={() => setMobileSearchDraft("")} aria-label={lang() === "vi" ? "Xóa tìm kiếm" : "Clear search"}>×</button> : null}
+      </form> : null}
+      <div className="qs-mobile-chips" role="tablist" aria-label={lang() === "vi" ? "Bộ lọc thư" : "Message filters"}>
+        {(["all", "unread", "starred"] as const).map((chip) => {
+          const active = view === chip && !routePriority;
+          const label = chip === "all" ? (lang() === "vi" ? "Tất cả" : "All") : chip === "unread" ? (lang() === "vi" ? "Chưa đọc" : "Unread") : (lang() === "vi" ? "Đã đánh dấu" : "Starred");
+          return <button key={chip} type="button" role="tab" aria-selected={active} className={`qs-mobile-chip${active ? " is-active" : ""}`} onClick={() => selectView(chip)}>{chip === "starred" ? <IconStar size={14} fill={active ? "currentColor" : "none"} /> : null}<span>{label}</span>{chip === "unread" && (counters?.inbox?.unread ?? 0) > 0 ? <b>{counters?.inbox?.unread}</b> : null}</button>;
+        })}
+      </div>
+    </div>
+  );
+
   const streamHeader = (
     <>
+      {mobileHeader}
       <InboxToolbar
         switcher={
           <MailboxSwitcherBar
@@ -1164,9 +1221,46 @@ export function Inbox({
             });
         }}
         labelsMenu={labelsControl}
-        mobileLabelsContent={
-          (labelsData?.items?.length ?? 0) > 0 ? (
-            <div className="stack" style={{ gap: 6 }}>
+        mobileLabelsContent={(closeFilter) => (
+          <>
+            {isPhoneWidth ? (
+              <>
+                <div className="mobile-stream-options" role="tablist" aria-label={lang() === "vi" ? "Bộ lọc luồng thư" : "Inbox stream filters"}>
+                  <div className="mbx-switch-heading">{lang() === "vi" ? "Luồng thư" : "Inbox streams"}</div>
+                  {([
+                    { key: "all" as SplitStream, label: lang() === "vi" ? "Tất cả" : "All", count: splitCounts.all },
+                    { key: "vip_action" as SplitStream, label: "VIP", count: splitCounts.vip_action },
+                    { key: "otp_tx" as SplitStream, label: "OTP", count: splitCounts.otp_tx },
+                    { key: "newsletters" as SplitStream, label: lang() === "vi" ? "Bản tin" : "News", count: splitCounts.newsletters },
+                    { key: "spoof_guard" as SplitStream, label: lang() === "vi" ? "Giả mạo" : "Spoof", count: splitCounts.spoof_guard },
+                  ]).map((item) => {
+                    const active = splitStream === item.key;
+                    return <button key={item.key} type="button" role="tab" aria-selected={active} className={`mobile-stream-option${active ? " is-active" : ""}`} onClick={() => { setSplitStream(item.key); setCategory(null); closeFilter(); }}>
+                      <span>{item.label}</span>{item.count > 0 && item.key !== "all" ? <b>{item.count}</b> : null}
+                    </button>;
+                  })}
+                </div>
+                <div className="mobile-collection-links">
+                  <div className="mbx-switch-heading">{lang() === "vi" ? "Mở nhanh" : "Quick access"}</div>
+                  <div className="mobile-collection-link-grid">
+                    <Link className="mobile-collection-link" to="/drafts">
+                      <span aria-hidden="true">▤</span>
+                      <span>{lang() === "vi" ? "Bản nháp" : "Drafts"}</span>
+                    </Link>
+                    <Link className="mobile-collection-link" to="/attachments">
+                      <span aria-hidden="true">⌁</span>
+                      <span>{lang() === "vi" ? "Tệp đính kèm" : "Attachments"}</span>
+                    </Link>
+                  </div>
+                  <Link className="mobile-collection-link qs-categories-link" to="/categories">
+                    <span aria-hidden="true">◈</span>
+                    <span>{lang() === "vi" ? "Danh mục" : "Categories"}</span>
+                  </Link>
+                </div>
+              </>
+            ) : null}
+            {(labelsData?.items?.length ?? 0) > 0 ? (
+              <div className="stack" style={{ gap: 6 }}>
               <div className="mbx-switch-heading">{t("labels.manage")}</div>
               <div className="row wrap" style={{ gap: 6 }}>
                 <button
@@ -1193,8 +1287,9 @@ export function Inbox({
                 })}
               </div>
             </div>
-          ) : null
-        }
+            ) : null}
+          </>
+        )}
       />
 
       {/* Unified Single-Row Stream Filter (replaces 2 stacked Gmail bars!) */}

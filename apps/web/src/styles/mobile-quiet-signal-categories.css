@@ -1,0 +1,102 @@
+@media (max-width: 639px) {
+  .quiet-categories-page {
+    display: flex;
+    min-height: calc(100dvh - var(--topbar-h) - var(--mobile-nav-h));
+    flex-direction: column;
+    gap: 14px;
+    padding: 18px 16px calc(var(--mobile-nav-h) + 24px + env(safe-area-inset-bottom, 0px));
+    background: var(--surface);
+    color: var(--text);
+  }
+
+  .quiet-categories-heading {
+    display: grid;
+    gap: 5px;
+    padding: 2px 1px 8px;
+  }
+
+  .quiet-categories-heading p {
+    margin: 0;
+    color: var(--faint);
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 0.1em;
+  }
+
+  .quiet-categories-heading h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: clamp(25px, 6.2vw, 30px);
+    font-weight: 750;
+    letter-spacing: -0.035em;
+    line-height: 1.15;
+  }
+
+  .quiet-categories-heading > span {
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .quiet-categories-list {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .quiet-category-row {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) 18px;
+    align-items: center;
+    gap: 12px;
+    min-height: 76px;
+    padding: 11px 2px;
+    border-bottom: var(--border-w) solid var(--border-soft);
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .quiet-category-row:focus-visible {
+    outline: none;
+    border-radius: var(--radius-sm);
+    box-shadow: var(--ring);
+  }
+
+  .quiet-category-icon {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    place-items: center;
+    border-radius: 12px;
+    background: var(--accent-tint);
+    color: var(--accent);
+  }
+
+  .quiet-category-copy {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+  }
+
+  .quiet-category-copy strong {
+    overflow: hidden;
+    font-size: 14px;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .quiet-category-copy > span {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .quiet-category-chevron {
+    color: var(--faint);
+    font-size: 22px;
+    line-height: 1;
+    text-align: right;
+  }
+}

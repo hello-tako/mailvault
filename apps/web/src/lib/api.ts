@@ -666,6 +666,8 @@ export const api = {
   deletePgpKey: (id: string) =>
     request<{ removed: boolean }>(`/pgp/keys/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
 
+  /** List compose-in-progress records already kept in the vault (B4). */
+  listDrafts: () => request<{ items: Draft[] }>("/drafts"),
   /** The compose-in-progress, kept in the vault (B4) so it follows the owner's devices. */
   getDraft: (id: string) =>
     request<{ draft: Draft | null }>(`/drafts/${encodeURIComponent(id)}`),
