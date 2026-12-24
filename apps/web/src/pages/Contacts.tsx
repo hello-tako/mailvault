@@ -7,6 +7,7 @@ import { fullTime } from "../lib/format";
 import { t } from "../lib/i18n";
 import { Link } from "../lib/router";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading } from "../components/ui";
+import "../styles/contacts-mobile.css";
 
 type HubTab = "contacts" | "templates" | "calendar";
 
@@ -224,8 +225,8 @@ export function Contacts() {
   }
 
   return (
-    <div className="page">
-      <div className="page-head">
+    <div className="page contacts-mobile-page">
+      <div className="page-head contacts-mobile-head">
         <h1>{t("hub.title")}</h1>
         <div className="tabs" role="tablist" aria-label={t("hub.title")}>
           <button
@@ -262,8 +263,8 @@ export function Contacts() {
       {err ? <ErrorBanner message={err} /> : null}
 
       {tab === "contacts" ? (
-        <div className="stack" style={{ gap: 16 }}>
-          <form className="card stack" style={{ gap: 10 }} onSubmit={(e) => void submitContact(e)}>
+        <div className="stack contacts-mobile-content" style={{ gap: 16 }}>
+          <form className="card stack contacts-mobile-form" style={{ gap: 10 }} onSubmit={(e) => void submitContact(e)}>
             <b>{editingContactId ? t("hub.editContact") : t("hub.addContact")}</b>
             <div className="row wrap" style={{ gap: 8 }}>
               <label htmlFor={`${fieldId}-c-addr`} className="sr-only">
@@ -348,7 +349,7 @@ export function Contacts() {
             </div>
           </form>
 
-          <div className="row spread wrap" style={{ gap: 8 }}>
+          <div className="row spread wrap contacts-mobile-toolbar" style={{ gap: 8 }}>
             <label htmlFor={`${fieldId}-c-search`} className="sr-only">
               {t("common.search")}
             </label>
@@ -385,9 +386,9 @@ export function Contacts() {
           {contacts.data && contacts.data.items.length === 0 ? (
             <EmptyState art="alias" title={t("hub.noContacts")} />
           ) : (
-            <div className="stack" style={{ gap: 8 }}>
+            <div className="stack contacts-mobile-list" style={{ gap: 8 }}>
               {(contacts.data?.items ?? []).map((ct) => (
-                <div key={ct.id} className="card row spread wrap" style={{ gap: 10 }}>
+                <div key={ct.id} className="card row spread wrap contacts-mobile-row" style={{ gap: 10 }}>
                   <div>
                     <div className="row" style={{ gap: 6, alignItems: "center" }}>
                       {ct.isVip ? <span className="pill accent">★ VIP</span> : null}

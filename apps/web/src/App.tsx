@@ -33,6 +33,7 @@ import {
   IconInbox,
   IconMenu,
   IconMoon,
+  IconPaperclip,
   IconSearch,
   IconSent,
   IconShieldAlert,
@@ -41,6 +42,8 @@ import {
   IconStar,
   IconSun,
   IconTrash,
+  IconTag,
+  IconUsers,
   VaultMark,
 } from "./components/Icons";
 import { CommandPalette } from "./components/CommandPalette";
@@ -75,6 +78,7 @@ const MessageDetail = lazy(() =>
   import("./pages/MessageDetail").then((m) => ({ default: m.MessageDetail })),
 );
 const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
+const Attachments = lazy(() => import("./pages/Attachments").then((m) => ({ default: m.Attachments })));
 
 const AUTH_ROUTES = new Set([
   "/login",
@@ -167,6 +171,7 @@ function GmailWorkspaceShell({
   const { path, query } = useRoute();
   const { openCompose } = useComposeDock();
   const isDesktop = useMediaQuery(MQ_DESKTOP);
+  const isPhone = useMediaQuery("(max-width: 639px)");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(() => {
     try {
@@ -371,6 +376,46 @@ function GmailWorkspaceShell({
       active: (path === "/inbox" || path === "/") && (activeView === "all" || activeView === "unread"),
     },
     {
+      id: "priority",
+      to: "/inbox?screen=priority",
+      label: t("mailview.priority"),
+      Icon: IconSparkles,
+      folderTone: "inbox",
+      count: 0,
+      unreadStyle: false,
+      active: path === "/inbox" && query.get("screen") === "priority",
+    },
+    {
+      id: "drafts",
+      to: "/inbox?screen=drafts",
+      label: t("mailview.drafts"),
+      Icon: IconCompose,
+      folderTone: "inbox",
+      count: 0,
+      unreadStyle: false,
+      active: path === "/inbox" && query.get("screen") === "drafts",
+    },
+    {
+      id: "categories",
+      to: "/inbox?screen=categories",
+      label: t("mailview.categories"),
+      Icon: IconTag,
+      folderTone: "inbox",
+      count: 0,
+      unreadStyle: false,
+      active: path === "/inbox" && query.get("screen") === "categories",
+    },
+    {
+      id: "attachments",
+      to: "/attachments",
+      label: t("msg.attachments"),
+      Icon: IconPaperclip,
+      folderTone: "inbox",
+      count: 0,
+      unreadStyle: false,
+      active: path === "/attachments",
+    },
+    {
       id: "starred",
       to: buildFolderHref("owner", searchString, "starred"),
       label: t("inbox.starredTab"),
@@ -546,6 +591,7 @@ function GmailWorkspaceShell({
 
     const msgMatch = matchRoute("/messages/:id", path);
     if (msgMatch?.id) return <MessageDetail key={msgMatch.id} id={msgMatch.id} />;
+    if (path === "/attachments" && isPhone) return <Attachments />;
     const aliasMatch = matchRoute("/aliases/:id", path);
     if (aliasMatch?.id) {
       return (
@@ -790,7 +836,7 @@ function GmailWorkspaceShell({
                   to={to}
                   title={label}
                   data-folder={folderTone}
-                  className={`rail-link${active ? " active" : ""}`}
+                  className={`rail-link${active ? " active" : ""}${["priority", "drafts", "categories", "attachments"].includes(id) ? " mobile-rail-shortcut" : ""}`}
                 >
                   <span className="rail-icon-wrap">
                     <Icon size={18} />
@@ -873,27 +919,53 @@ function GmailWorkspaceShell({
 
       {/* Thumb-friendly sticky Mobile Bottom Navigation Bar (< 1024px) */}
       <nav className="mobile-bottom-nav" aria-label={t("nav.mobileNav")}>
-        <Link to="/inbox" className={`mobile-bottom-link${inMailSurface ? " active" : ""}`}>
-          <IconInbox size={20} />
-          <span>{t("nav.mailShort")}</span>
-        </Link>
-        {isControlPlaneOnly && !byocReady ? (
-          <Link to="/onboarding" className={`mobile-bottom-link${isOnboarding ? " active" : ""}`}>
-            <IconSparkles size={20} />
-            <span>{t("nav.setupShort")}</span>
-          </Link>
-        ) : null}
-        <Link
-          to={isControlPlaneOnly ? "/console/byoc" : "/console"}
-          className={`mobile-bottom-link${consoleSection ? " active" : ""}`}
-        >
-          <IconCloud size={20} />
-          <span>{t("nav.consoleShort")}</span>
-        </Link>
-        <Link to="/settings" className={`mobile-bottom-link${isSettings ? " active" : ""}`}>
-          <IconSliders size={20} />
-          <span>{t("nav.settings")}</span>
-        </Link>
+        {!isControlPlaneOnly ? (
+          <>
+            <Link
+              to="/inbox"
+              className={`mobile-bottom-link${inMailSurface && !query.get("q") && query.get("screen") !== "search" ? " active" : ""}`}
+            >
+              <IconInbox size={20} />
+              <span>{t("nav.mailShort")}</span>
+            </Link>
+            <Link
+              to="/inbox?screen=search"
+              className={`mobile-bottom-link${inMailSurface && (query.get("screen") === "search" || Boolean(query.get("q"))) ? " active" : ""}`}
+            >
+              <IconSearch size={20} />
+              <span>{t("common.search")}</span>
+            </Link>
+            <Link to="/contacts" className={`mobile-bottom-link${consoleSection === "contacts" ? " active" : ""}`}>
+              <IconUsers size={20} />
+              <span>{t("nav.contacts")}</span>
+            </Link>
+            <Link to="/settings" className={`mobile-bottom-link${isSettings ? " active" : ""}`}>
+              <IconSliders size={20} />
+              <span>{t("nav.settings")}</span>
+            </Link>
+          </>
+        ) : (
+          <>
+            <Link to="/inbox" className={`mobile-bottom-link${inMailSurface ? " active" : ""}`}>
+              <IconInbox size={20} />
+              <span>{t("nav.mailShort")}</span>
+            </Link>
+            {!byocReady ? (
+              <Link to="/onboarding" className={`mobile-bottom-link${isOnboarding ? " active" : ""}`}>
+                <IconSparkles size={20} />
+                <span>{t("nav.setupShort")}</span>
+              </Link>
+            ) : null}
+            <Link to="/console/byoc" className={`mobile-bottom-link${consoleSection ? " active" : ""}`}>
+              <IconCloud size={20} />
+              <span>{t("nav.consoleShort")}</span>
+            </Link>
+            <Link to="/settings" className={`mobile-bottom-link${isSettings ? " active" : ""}`}>
+              <IconSliders size={20} />
+              <span>{t("nav.settings")}</span>
+            </Link>
+          </>
+        )}
       </nav>
 
       {help ? (

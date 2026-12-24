@@ -1,0 +1,23 @@
+/* Settings-only phone treatment. Desktop intentionally remains on the shared UI. */
+@media (max-width: 639px) {
+  .settings-mobile-page { padding-left: 0; padding-right: 0; }
+  .settings-mobile-page .settings-page { gap: 12px !important; }
+  .settings-mobile-page .settings-page > .page-head { padding: 0 16px 12px; margin-bottom: 0; border-bottom: 1px solid var(--border-soft); }
+  .settings-mobile-page .settings-page > .page-head h1 { font-size: clamp(28px, 8vw, 34px); letter-spacing: -0.035em; }
+  .settings-mobile-page .settings-page > .page-head p { font-size: 13px; }
+  .settings-mobile-page .settings-page > .page-head .btn { display: none; }
+  .settings-mobile-appearance,
+  .settings-mobile-notifications { border: 0; border-radius: 0; padding: 0 16px; box-shadow: none; background: transparent; }
+  .settings-mobile-appearance h2 { padding: 8px 0 12px; margin: 0 !important; font-size: 15px !important; }
+  .settings-mobile-appearance .setting-row { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 14px 0; border-top: 1px solid var(--border-soft); }
+  .settings-mobile-appearance .setting-row .label { gap: 2px; }
+  .settings-mobile-appearance .setting-row .label b { font-size: 16px; }
+  .settings-mobile-appearance .setting-row .label .faint { font-size: 12px !important; }
+  .settings-mobile-appearance .seg { width: 100%; }
+  .settings-mobile-appearance .seg > button { min-height: 44px; }
+  .settings-mobile-notifications { border-top: 12px solid var(--bg); padding-top: 16px; }
+  .settings-mobile-notifications > .row { align-items: flex-start; flex-direction: column; }
+  .settings-mobile-notifications > .row > div:first-child { width: 100%; }
+  .settings-mobile-notifications > .row > .row { width: 100%; }
+  .settings-mobile-notifications > .row > .row button { flex: 1 1 0; }
+}

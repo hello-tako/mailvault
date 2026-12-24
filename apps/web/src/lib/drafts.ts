@@ -17,6 +17,14 @@ export interface ComposeDraft {
 
 export type ComposeDraftFields = Omit<ComposeDraft, "savedAt">;
 
+export interface LocalDraftEntry {
+  /** Exact localStorage key, used for removal. */
+  storageKey: string;
+  /** Null is the standalone compose slot; other values are dock slot IDs. */
+  slot: string | null;
+  draft: ComposeDraft;
+}
+
 const KEY = "mailvault-draft";
 
 export function readDraft(slot = KEY): ComposeDraft | null {
@@ -51,6 +59,27 @@ export function clearDraft(slot = KEY): void {
     localStorage.removeItem(slot || KEY);
   } catch {
     /* nothing to do */
+  }
+}
+
+/** List only non-empty local compose drafts; server-side replies/forwards are not included. */
+export function listDrafts(): LocalDraftEntry[] {
+  try {
+    const drafts: LocalDraftEntry[] = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const storageKey = localStorage.key(index);
+      if (!storageKey || (storageKey !== KEY && !storageKey.startsWith(`${KEY}:`))) continue;
+      const draft = readDraft(storageKey);
+      if (!draft || draftIsBlank(draft)) continue;
+      drafts.push({
+        storageKey,
+        slot: storageKey === KEY ? null : storageKey.slice(KEY.length + 1),
+        draft,
+      });
+    }
+    return drafts.sort((a, b) => b.draft.savedAt.localeCompare(a.draft.savedAt));
+  } catch {
+    return [];
   }
 }
 

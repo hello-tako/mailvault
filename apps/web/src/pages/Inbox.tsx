@@ -3,18 +3,19 @@ import { Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useM
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { useComposeDock, useSharedOutbox } from "../lib/composeDock";
+import { clearDraft, listDrafts, type LocalDraftEntry } from "../lib/drafts";
 import { localMailCache } from "../lib/localCache";
 import { navigate, useRoute } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
 import type { Outbox } from "../lib/useOutbox";
 import { useSelection } from "../lib/useSelection";
-import { VIEWS, queryFor, type View } from "../lib/mailviews";
+import { VIEWS, VIEW_LABEL, queryFor, type View } from "../lib/mailviews";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { MQ_BELOW_DESKTOP, MQ_SPLIT_PANE } from "../lib/breakpoints";
 import { NEW_MAIL_EVENT } from "../lib/live";
 import { t, lang } from "../lib/i18n";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading, SkeletonList } from "../components/ui";
-import { IconBell, IconChevronDown, IconCompose, IconCreditCard, IconInbox, IconSparkles, IconTag, IconTrash, IconUsers } from "../components/Icons";
+import { IconBell, IconChevronDown, IconCompose, IconCreditCard, IconInbox, IconSearch, IconSparkles, IconTag, IconTrash, IconUsers } from "../components/Icons";
 import { MsgItem } from "../components/MessageRow";
 import { BulkBar } from "../components/mail/BulkBar";
 import { InboxToolbar } from "../components/mail/InboxToolbar";
@@ -69,6 +70,12 @@ function readDensity(): "cozy" | "compact" {
   }
 }
 
+function senderAddress(message: MessageSummary): string {
+  const from = message.headerFrom?.trim() ?? "";
+  const address = from.match(/<([^<>]+)>/)?.[1]?.trim() ?? from;
+  return (address.includes("@") ? address : message.envelopeFrom).toLowerCase();
+}
+
 function daySeparator(prevIso: string | undefined, iso: string): React.ReactNode {
   const label = (d: Date): string => {
     const now = new Date();
@@ -115,6 +122,11 @@ export function Inbox({
   const [search, setSearch] = useState(routeQuery);
   const [view, setView] = useState<View>(routeView);
   const [category, setCategory] = useState<InboxCategoryTab | null>(routeCategory);
+  const [priorityFilter, setPriorityFilter] = useState<"all" | "reply" | "vip">("all");
+  const [searchFacet, setSearchFacet] = useState<"all" | "from" | "date" | "attachments">("all");
+  const [searchFrom, setSearchFrom] = useState("");
+  const [searchAge, setSearchAge] = useState<"any" | "7" | "30" | "365">("30");
+  const [draftEntries, setDraftEntries] = useState<LocalDraftEntry[]>([]);
   const [labelId, setLabelId] = useState<string | null>(routeLabel);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [addingLabel, setAddingLabel] = useState(false);
@@ -145,6 +157,15 @@ export function Inbox({
 
   const wide = useMediaQuery(MQ_SPLIT_PANE);
   const belowDesktop = useMediaQuery(MQ_BELOW_DESKTOP);
+  const isPhone = useMediaQuery("(max-width: 639px)");
+  const requestedScreen = route.get("screen");
+  const mobileScreen =
+    isPhone && ["priority", "drafts", "categories", "search"].includes(requestedScreen ?? "")
+      ? (requestedScreen as "priority" | "drafts" | "categories" | "search")
+      : null;
+  const priorityMode = mobileScreen === "priority";
+  const searchMode = mobileScreen === "search";
+  const dedicatedMobileScreen = mobileScreen !== null;
   const openId = wide ? route.get("open") : null;
 
   // Keep local folder view, category, label & top-bar search synchronized with URL parameters.
@@ -191,6 +212,7 @@ export function Inbox({
       if (next !== "all") setCategory(null);
       updateInboxParams((sp) => {
         sp.delete("open");
+        sp.delete("screen");
         if (next === "all") {
           sp.delete("view");
         } else {
@@ -207,6 +229,7 @@ export function Inbox({
       setCategory(next);
       updateInboxParams((sp) => {
         sp.delete("open");
+        sp.delete("screen");
         if (next) sp.set("cat", next);
         else sp.delete("cat");
       });
@@ -245,7 +268,26 @@ export function Inbox({
     [view, search, aliasId, domainId, category, labelId, offset, grouped, cursorMode, page.cursor],
   );
 
-  const { data, error, loading, reload } = useAsync(() => api.listMessages(query), [query], { live: true });
+  const skipMessageFetch =
+    mobileScreen === "drafts" ||
+    mobileScreen === "categories" ||
+    (searchMode && !search.trim() && searchFacet === "all");
+  const { data, error, loading, reload } = useAsync(
+    () =>
+      skipMessageFetch
+        ? Promise.resolve({ items: [] as MessageSummary[], limit: PAGE, offset: 0, total: 0, nextCursor: null })
+        : api.listMessages(query),
+    [query, skipMessageFetch],
+    { live: !skipMessageFetch },
+  );
+  const { data: vipContacts } = useAsync(
+    () => (priorityMode ? api.listContacts(undefined, true) : Promise.resolve({ items: [] })),
+    [priorityMode],
+  );
+  const vipAddresses = useMemo(
+    () => new Set((vipContacts?.items ?? []).map((contact) => contact.address.toLowerCase())),
+    [vipContacts],
+  );
   const isScoped = Boolean(domainId || aliasId);
   const { data: scopedCounters, reload: reloadScopedCounters } = useAsync(
     () => (isScoped || globalCounters === undefined ? api.messageCounters(domainId, aliasId) : Promise.resolve(null)),
@@ -259,6 +301,10 @@ export function Inbox({
   }, [globalCounters, isScoped, reloadScopedCounters]);
 
   const outbox = useSharedOutbox() ?? EMPTY_OUTBOX;
+
+  useEffect(() => {
+    if (mobileScreen === "drafts") setDraftEntries(listDrafts());
+  }, [mobileScreen]);
 
   // Position the portaled Labels popover inside the viewport and close on outside click or Escape.
   useLayoutEffect(() => {
@@ -333,10 +379,10 @@ export function Inbox({
   useEffect(() => {
     setOffset(0);
     setPages([{ cursor: null, shown: 0 }]);
-  }, [view, search, aliasId, domainId, category, labelId]);
+  }, [view, search, aliasId, domainId, category, labelId, mobileScreen, priorityFilter]);
 
   const [flagOverrides, setFlagOverrides] = useState<Record<string, { isRead?: boolean; starred?: boolean }>>({});
-  const items = useMemo(() => {
+  const baseItems = useMemo(() => {
     const raw = data?.items ?? [];
     const merged =
       Object.keys(flagOverrides).length === 0 ? raw : raw.map((m) => (flagOverrides[m.id] ? { ...m, ...flagOverrides[m.id] } : m));
@@ -344,6 +390,40 @@ export function Inbox({
     if (view === "starred") return merged.filter((m) => m.starred);
     return merged;
   }, [data, flagOverrides, view]);
+  const items = useMemo(() => {
+    if (priorityMode) {
+      return baseItems.filter((message) => {
+        const isVip = vipAddresses.has(senderAddress(message));
+        const needsReply = message.aiNeedsReply === true;
+        const urgent = (message.aiUrgency ?? 0) >= 2;
+        if (priorityFilter === "reply") return needsReply;
+        if (priorityFilter === "vip") return isVip;
+        return needsReply || urgent || isVip;
+      });
+    }
+    if (!searchMode || searchFacet === "all") return baseItems;
+    if (searchFacet === "from") {
+      const term = searchFrom.trim().toLowerCase();
+      if (!term) return baseItems;
+      return baseItems.filter(
+        (message) =>
+          senderAddress(message).includes(term) ||
+          (message.headerFrom ?? "").toLowerCase().includes(term),
+      );
+    }
+    if (searchFacet === "attachments") return baseItems.filter((message) => message.attachmentCount > 0);
+    if (searchAge === "any") return baseItems;
+    const threshold = Date.now() - Number(searchAge) * 86_400_000;
+    return baseItems.filter((message) => {
+      const receivedAt = new Date(message.receivedAt).getTime();
+      return Number.isFinite(receivedAt) && receivedAt >= threshold;
+    });
+  }, [baseItems, priorityFilter, priorityMode, searchAge, searchFacet, searchFrom, searchMode, vipAddresses]);
+  const hasLocalSearchFilter =
+    searchMode &&
+    ((searchFacet === "from" && Boolean(searchFrom.trim())) ||
+      (searchFacet === "date" && searchAge !== "any") ||
+      searchFacet === "attachments");
   const orderedIds = useMemo(() => items.map((m) => m.id), [items]);
   const splitRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -641,11 +721,11 @@ export function Inbox({
     document.querySelector(`[data-msg-id="${escaped}"]`)?.scrollIntoView({ block: "nearest" });
   }, [openId]);
 
-  const total = data?.total ?? 0;
-  const hasPrev = cursorMode ? pages.length > 1 : offset > 0;
-  const hasNext = cursorMode ? !!data?.nextCursor : data ? offset + PAGE < total : false;
+  const total = priorityMode || hasLocalSearchFilter ? items.length : data?.total ?? 0;
+  const hasPrev = !priorityMode && !hasLocalSearchFilter && (cursorMode ? pages.length > 1 : offset > 0);
+  const hasNext = !priorityMode && !hasLocalSearchFilter && (cursorMode ? !!data?.nextCursor : data ? offset + PAGE < total : false);
 
-  const scope = aliasId || domainId || search || view !== "all" || category !== null || labelId !== null;
+  const scope = aliasId || domainId || search || searchMode || priorityMode || view !== "all" || category !== null || labelId !== null;
   const scoped = !!(aliasId || domainId);
   const activeLabel = (labelsData?.items ?? []).find((l) => l.id === labelId) ?? null;
 
@@ -901,11 +981,15 @@ export function Inbox({
     <>
       {loading && !data && <SkeletonList rows={6} />}
 
-      {data && items.length === 0 && (
+      {searchMode && !search.trim() && searchFacet === "all" ? (
+        <p className="mobile-search-idle">{t("mailview.searchIdle")}</p>
+      ) : null}
+
+      {data && items.length === 0 && !(searchMode && !search.trim() && searchFacet === "all") && (
         <EmptyState
-          art={scope ? "search" : "mailbox"}
-          title={t(scope ? "inbox.noMatch" : "inbox.empty")}
-          hint={t(scope ? "inbox.filterHint" : "inbox.emptyHint")}
+          art={priorityMode || scope ? "search" : "mailbox"}
+          title={priorityMode ? t("mailview.priorityEmpty") : t(scope ? "inbox.noMatch" : "inbox.empty")}
+          hint={priorityMode ? t("mailview.priorityScope") : t(scope ? "inbox.filterHint" : "inbox.emptyHint")}
           action={
             scope ? (
               <button
@@ -1111,7 +1195,209 @@ export function Inbox({
         </div>
       ) : null}
 
-      <InboxToolbar
+      <section className="mobile-inbox-overview" aria-label={t("nav.mailGroup")}>
+        <div className="mobile-inbox-title-row">
+          <div>
+            <h1>
+              {mobileScreen === "priority" ? t("mailview.priority")
+                : mobileScreen === "drafts" ? t("mailview.drafts")
+                  : mobileScreen === "categories" ? t("mailview.categories")
+                    : mobileScreen === "search" ? t("mailview.searchTitle")
+                      : view === "all" ? t("nav.mailShort") : t(VIEW_LABEL[view])}
+            </h1>
+            {priorityMode ? <p>{t("mailview.priorityHint")}</p>
+              : mobileScreen === "categories" ? <p>{t("mailview.categoriesHint")}</p>
+                : mobileScreen === "drafts" ? <p>{t("mailview.draftCount", { n: draftEntries.length })}</p>
+                : searchMode ? <p>{t("mailview.searchHint")}</p>
+                  : view === "all" && (counters?.inbox?.unread ?? 0) > 0
+                    ? <p>{t("inbox.unreadOnly")} · {counters?.inbox?.unread}</p>
+                    : null}
+          </div>
+          {dedicatedMobileScreen ? (
+            <button type="button" className="ghost small mobile-screen-back" onClick={() => navigate("/inbox")}>
+              {t("msg.back")}
+            </button>
+          ) : null}
+        </div>
+        {!dedicatedMobileScreen ? (
+          <div className="mobile-view-tabs" role="group" aria-label={t("inbox.filterView")}>
+            {(["all", "unread", "starred"] as const).map((target) => (
+              <button
+                key={target}
+                type="button"
+                className={view === target ? "is-active" : ""}
+                aria-pressed={view === target}
+                onClick={() => selectView(target)}
+              >
+                {t(VIEW_LABEL[target])}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </section>
+
+      {searchMode ? (
+        <label className="mobile-search-field">
+          <IconSearch size={18} aria-hidden="true" />
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => {
+              const next = event.target.value;
+              setSearch(next);
+              updateInboxParams((sp) => {
+                sp.set("screen", "search");
+                if (next.trim()) sp.set("q", next);
+                else sp.delete("q");
+              });
+            }}
+            placeholder={t("mailview.searchPlaceholder")}
+            aria-label={t("common.search")}
+          />
+        </label>
+      ) : null}
+
+      {searchMode ? (
+        <>
+          <div className="mobile-search-facets" role="group" aria-label={t("mailview.searchTitle")}>
+            {([
+              ["all", "mailview.searchAll"],
+              ["from", "mailview.searchFrom"],
+              ["date", "mailview.searchDate"],
+              ["attachments", "mailview.searchHasFiles"],
+            ] as const).map(([target, label]) => (
+              <button
+                key={target}
+                type="button"
+                className={searchFacet === target ? "is-active" : ""}
+                aria-pressed={searchFacet === target}
+                onClick={() => {
+                  setSearchFacet(target);
+                  setOffset(0);
+                  setPages([{ cursor: null, shown: 0 }]);
+                }}
+              >
+                {t(label)}
+              </button>
+            ))}
+          </div>
+          {searchFacet === "from" ? (
+            <label className="mobile-search-filter-control">
+              <span>{t("mailview.searchFrom")}</span>
+              <input
+                type="search"
+                value={searchFrom}
+                placeholder={t("mailview.searchFromPlaceholder")}
+                onChange={(event) => {
+                  setSearchFrom(event.target.value);
+                  setOffset(0);
+                  setPages([{ cursor: null, shown: 0 }]);
+                }}
+              />
+            </label>
+          ) : null}
+          {searchFacet === "date" ? (
+            <label className="mobile-search-filter-control">
+              <span>{t("mailview.searchDate")}</span>
+              <select value={searchAge} onChange={(event) => setSearchAge(event.target.value as typeof searchAge)}>
+                <option value="any">{t("mailview.searchDateAny")}</option>
+                <option value="7">{t("mailview.searchDateWeek")}</option>
+                <option value="30">{t("mailview.searchDateMonth")}</option>
+                <option value="365">{t("mailview.searchDateYear")}</option>
+              </select>
+            </label>
+          ) : null}
+          <p className="mobile-search-scope">{t("mailview.searchRecentScope")}</p>
+          {!(!search.trim() && searchFacet === "all") && data ? (
+            <p className="mobile-search-results">{t("mailview.searchResults", { n: items.length })}</p>
+          ) : null}
+        </>
+      ) : null}
+
+      {priorityMode ? (
+        <div className="mobile-priority-filters" role="group" aria-label={t("mailview.priority")}>
+          {([
+            ["all", "mailview.priorityAll"],
+            ["reply", "mailview.priorityReply"],
+            ["vip", "mailview.priorityVip"],
+          ] as const).map(([target, label]) => (
+            <button
+              key={target}
+              type="button"
+              className={priorityFilter === target ? "is-active" : ""}
+              aria-pressed={priorityFilter === target}
+              onClick={() => setPriorityFilter(target)}
+            >
+              {t(label)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {mobileScreen === "categories" ? (
+        <div className="mobile-category-cards">
+          {JEV_CATEGORIES.map((cat) => {
+            const CatIcon = cat.Icon;
+            const unread = counters?.categories?.[cat.key]?.unread ?? 0;
+            return (
+              <button key={cat.key} type="button" className="mobile-category-card" onClick={() => selectCategory(cat.key)}>
+                <span className="mobile-category-icon"><CatIcon size={18} /></span>
+                <span className="mobile-category-copy">
+                  <strong>{t(cat.label)}</strong>
+                  <small>{t("common.nMessages", { n: counters?.categories?.[cat.key]?.total ?? 0 })}</small>
+                </span>
+                {unread > 0 ? <span className="mobile-category-count">{unread}</span> : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {mobileScreen === "drafts" ? (
+        <div className="mobile-draft-list">
+          {draftEntries.length === 0 ? <p className="mobile-draft-empty">{t("mailview.noDrafts")}</p> : null}
+          {draftEntries.map((entry) => {
+            const saved = entry.draft.savedAt ? new Date(entry.draft.savedAt) : null;
+            const savedAt = saved && !Number.isNaN(saved.getTime())
+              ? saved.toLocaleString(lang() === "vi" ? "vi-VN" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+              : "";
+            return (
+              <article key={entry.storageKey} className="mobile-draft-card">
+                <span className="mobile-draft-glyph" aria-hidden="true">
+                  <IconCompose size={18} />
+                </span>
+                <button
+                  type="button"
+                  className="mobile-draft-open"
+                  onClick={() => {
+                    openCompose(entry.slot ? { draftSlot: entry.slot } : {});
+                    navigate("/inbox");
+                  }}
+                >
+                  <strong>{entry.draft.subject.trim() || t("mailview.noSubject")}</strong>
+                  <span>{entry.draft.to.trim() || t("mailview.noRecipient")}</span>
+                  <small>{entry.draft.text.trim().replace(/\s+/g, " ").slice(0, 110)}</small>
+                  {savedAt ? <small>{t("mailview.savedAt", { at: savedAt })}</small> : null}
+                </button>
+                <button
+                  type="button"
+                  className="ghost small mobile-draft-delete"
+                  aria-label={`${t("common.delete")}: ${entry.draft.subject || t("mailview.noSubject")}`}
+                  title={t("common.delete")}
+                  onClick={() => {
+                    clearDraft(entry.storageKey);
+                    setDraftEntries(listDrafts());
+                  }}
+                >
+                  <IconTrash size={16} />
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {!dedicatedMobileScreen ? <InboxToolbar
         switcher={
           <MailboxSwitcherBar
             mode="owner"
@@ -1204,10 +1490,10 @@ export function Inbox({
             </div>
           ) : null
         }
-      />
+      /> : null}
 
       {/* Single sleek Gmail-style underlined Category Tab strip with semantic micro-icons */}
-      {view === "all" && !search ? (
+      {!dedicatedMobileScreen && view === "all" && !search ? (
         <div className="cat-tabs" role="tablist" aria-label={t("inbox.catAll")}>
           <button
             type="button"
@@ -1240,7 +1526,7 @@ export function Inbox({
         </div>
       ) : null}
 
-      {view === "trash" ? (
+      {!dedicatedMobileScreen && view === "trash" ? (
         <div className="banner row spread wrap" style={{ margin: "10px 14px 0", gap: 8 }}>
           <span className="muted">{t("trash.retentionHint")}</span>
           {(counters?.trash?.total ?? 0) > 0 ? (
@@ -1256,9 +1542,9 @@ export function Inbox({
         </div>
       ) : null}
 
-      <ScheduledStrip refreshKey={scheduledNonce} onError={setBulkError} />
+      {!dedicatedMobileScreen ? <ScheduledStrip refreshKey={scheduledNonce} onError={setBulkError} /> : null}
 
-      {wide && openId ? (
+      {mobileScreen === "categories" || mobileScreen === "drafts" ? null : wide && openId ? (
         <div className="inbox-split has-open quiet-inbox-split" ref={splitRef}>
           <div className="inbox-pane-list">{list}</div>
           <div className="inbox-pane-reader" key={openId}>

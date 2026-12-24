@@ -1,0 +1,28 @@
+/* Contacts-only phone treatment. Desktop intentionally remains on the shared UI. */
+@media (max-width: 639px) {
+  .contacts-mobile-content { min-width: 0; padding-bottom: 8px; }
+  .contacts-mobile-page { max-width: none; }
+  .contacts-mobile-head { margin: -2px 0 16px; gap: 14px; }
+  .contacts-mobile-head h1 { font-size: clamp(28px, 8vw, 34px); letter-spacing: -0.035em; }
+  .contacts-mobile-head .tabs { order: 3; overflow-x: auto; flex-wrap: nowrap; margin: 0 -2px; width: calc(100% + 4px); }
+  .contacts-mobile-head .tabs > button { flex: 0 0 auto; white-space: nowrap; }
+  .contacts-mobile-form { padding: 14px; border-radius: var(--radius); box-shadow: none; }
+  .contacts-mobile-form > .row,
+  .contacts-mobile-form > .row > .search { width: 100%; }
+  .contacts-mobile-form > .row { align-items: stretch; }
+  .contacts-mobile-form .search { min-height: 44px; flex: 1 1 100% !important; }
+  .contacts-mobile-form .check { min-height: 44px; align-items: center; }
+  .contacts-mobile-form > .row:last-child { gap: 8px; }
+  .contacts-mobile-form > .row:last-child > .row { width: 100%; }
+  .contacts-mobile-form > .row:last-child button { flex: 1 1 0; }
+  .contacts-mobile-toolbar { align-items: stretch; gap: 8px; }
+  .contacts-mobile-toolbar > .search { max-width: none !important; width: 100%; min-height: 46px; flex: 1 1 100%; }
+  .contacts-mobile-toolbar > .row { width: 100%; }
+  .contacts-mobile-toolbar > .row button { flex: 1 1 0; }
+  .contacts-mobile-list { gap: 0 !important; border-top: 1px solid var(--border-soft); }
+  .contacts-mobile-row { align-items: flex-start; padding: 16px 2px; border: 0; border-bottom: 1px solid var(--border-soft); border-radius: 0; background: transparent; box-shadow: none; }
+  .contacts-mobile-row > div:first-child { min-width: 0; flex: 1 1 190px; }
+  .contacts-mobile-row .addr { overflow-wrap: anywhere; line-height: 1.45; }
+  .contacts-mobile-row > .row { width: 100%; justify-content: flex-start; padding-top: 2px; }
+  .contacts-mobile-row > .row button { flex: 1 1 auto; }
+}

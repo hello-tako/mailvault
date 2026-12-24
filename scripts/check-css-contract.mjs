@@ -36,6 +36,7 @@ const ALLOW_DEAD = new Set([
   "mbx-c9",
   "sr-only",
   "is-rail-collapsed",
+  "bad",
 ]);
 const ALLOW_DYNAMIC_PREFIX = /^(c[0-5]|mbx-c[0-9])$/;
 const BTN_MODIFIERS = new Set(["primary", "tonal", "ghost", "danger", "small"]);

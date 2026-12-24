@@ -32,6 +32,7 @@ import {
 } from "../components/ui";
 import {
   IconArchive,
+  IconForward,
   IconMoon,
   IconMoreHorizontal,
   IconReply,
@@ -46,6 +47,7 @@ import { Fold } from "../components/mail/Fold";
 import { AttachmentPreviewModal } from "../components/mail/AttachmentPreviewModal";
 import { DeliveryReport } from "../components/mail/DeliveryReport";
 import { UnsubscribeCard, parseUnsubscribe } from "../components/mail/UnsubscribeCard";
+import "../styles/reader-mobile.css";
 import { AuthVerdict, BulkMessageAction, MessageDirection, SendStatus } from "@mailvault/shared/constants";
 import type { AiGenerationOutcome, Attachment, CalendarRsvpStatus, Label, MessageAiDecision, MessageAssignment, MessageDetail as MessageDetailDto, MessageInternalNote, SharedTicketStatus, SmartReplyOption } from "@mailvault/shared";
 
@@ -2298,14 +2300,16 @@ export function MessageDetail({
             <IconReply size={16} />
             <span>{t("msg.reply")}</span>
           </button>
-          <AiButton
+          <button
+            type="button"
             className="reader-mobile-dock-btn"
-            disabled={summarizing}
-            onClick={runSummarize}
+            disabled={!canForward}
+            title={canForward ? undefined : t("composer.noAliases")}
+            onClick={() => setForwarding(true)}
           >
-            <IconSparkles size={16} />
-            <span>{summarizing ? t("common.working") : t("ai.summarizeBtn")}</span>
-          </AiButton>
+            <IconForward size={16} />
+            <span>{t("msg.forward")}</span>
+          </button>
         </div>
       ) : null}
     </div>

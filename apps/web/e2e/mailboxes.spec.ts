@@ -87,12 +87,15 @@ test("phone: an open tab reaches the live hub and refetches when nudged @mobile"
 
 test("phone: the inbox controls stay compact so mail starts near the top @mobile", async ({ page }) => {
   await page.goto("/#/inbox");
-  await expect(page.locator(".inbox-bar")).toBeVisible();
-  await expect(page.locator(".cat-tabs")).toBeVisible();
+  await expect(page.locator(".msg")).toHaveCount(5);
+  await expect(page.locator(".inbox-bar")).toBeHidden();
+  await expect(page.locator(".mobile-view-tabs")).toBeVisible();
+  await expect(page.locator(".mobile-view-tabs button")).toHaveCount(3);
+  await expect(page.locator(".cat-tabs")).toBeHidden();
   const top = await page.locator(".msg").first().boundingBox();
   expect(top, "first message row must be measurable").toBeTruthy();
-  // Topbar (64px) + inbox-bar (48px) + category strip + day separator must stay compact on a phone.
-  expect(Math.round(top!.y)).toBeLessThan(260);
+  // The preview goes directly from view chips to mail: no legacy toolbar or category strip.
+  expect(Math.round(top!.y)).toBeLessThan(210);
   const { scrollWidth, clientWidth } = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
     clientWidth: document.documentElement.clientWidth,
