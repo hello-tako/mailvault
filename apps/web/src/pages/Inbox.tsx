@@ -148,20 +148,24 @@ export function Inbox({
 
   const wide = useMediaQuery(MQ_SPLIT_PANE);
   const belowDesktop = useMediaQuery(MQ_BELOW_DESKTOP);
-  const openId = wide ? route.get("open") : null;
+  const routeOpenId = wide ? route.get("open") : null;
+  const [closedPane, setClosedPane] = useState(false);
 
   // Keep local folder view, category, label & top-bar search synchronized with URL parameters.
   useEffect(() => {
     setView(routeView);
     setCategory(routeCategory);
+    setClosedPane(false);
   }, [routeView, routeCategory]);
 
   useEffect(() => {
     setLabelId(routeLabel);
+    setClosedPane(false);
   }, [routeLabel]);
 
   useEffect(() => {
     setSearch(routeQuery);
+    setClosedPane(false);
   }, [routeQuery]);
 
   // Local-First <50ms hydration from IndexedDB + incremental background delta sync.
@@ -392,6 +396,9 @@ export function Inbox({
     () => (splitStream === "all" ? baseItems : baseItems.filter((m) => matchesSplitStream(m, splitStream))),
     [baseItems, splitStream],
   );
+  const openId = wide
+    ? (routeOpenId ?? (!closedPane && view !== "trash" && items[0] ? items[0].id : null))
+    : null;
   const orderedIds = useMemo(() => items.map((m) => m.id), [items]);
   const splitRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -418,6 +425,7 @@ export function Inbox({
 
   const openMessage = useCallback(
     (id: string | null) => {
+      setClosedPane(id === null);
       navigate(buildOpenPath(id));
     },
     [buildOpenPath],
@@ -981,7 +989,7 @@ export function Inbox({
       {(data || canUseLocalFallback) && items.length > 0 && (
         <>
           <div>
-            {selection.count > 0 || !belowDesktop ? (
+            {selection.count > 0 ? (
               <BulkBar
                 count={selection.count}
                 allSelected={selection.allSelected}
@@ -1091,75 +1099,8 @@ export function Inbox({
     </>
   );
 
-  return (
-    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
-      {composing && (
-        <Suspense fallback={null}>
-          <Composer
-            sendableAliases={outbox.aliases}
-            remaining={outbox.capabilities?.remaining ?? 0}
-            bindingMissing={outbox.capabilities?.bindingMissing}
-            onClose={() => setComposing(false)}
-            onScheduled={() => setScheduledNonce((n) => n + 1)}
-            onSent={(outcome) => {
-              setComposing(false);
-              selectView("sent");
-              reload();
-              outbox.reload();
-              syncCounters();
-              if (wide) openMessage(outcome.id);
-            }}
-          />
-        </Suspense>
-      )}
-
-      {error && <ErrorBanner message={error} />}
-      {bulkError && <ErrorBanner message={bulkError} />}
-
-      {undoTrashIds && undoTrashIds.length > 0 ? (
-        <div className="banner ok row spread wrap" style={{ marginBottom: 10, gap: 8 }}>
-          <span>{t("trash.movedToast", { n: undoTrashIds.length })}</span>
-          <div className="row" style={{ gap: 6 }}>
-            <button
-              type="button"
-              className="small primary"
-              onClick={() => {
-                const idsToRestore = undoTrashIds;
-                setUndoTrashIds(null);
-                void api
-                  .bulkMessages(idsToRestore, BulkMessageAction.Untrash)
-                  .then(() => {
-                    setUndoToastNotice(t("trash.restoredToast"));
-                    reload();
-                    syncCounters();
-                  })
-                  .catch((e: unknown) =>
-                    setBulkError(e instanceof Error ? e.message : t("bulk.failed")),
-                  );
-              }}
-            >
-              {t("trash.undo")}
-            </button>
-            <button
-              type="button"
-              className="ghost small"
-              onClick={() => setUndoTrashIds(null)}
-            >
-              ✕
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      {undoToastNotice ? (
-        <div className="banner ok row spread" style={{ marginBottom: 10 }}>
-          <span>{undoToastNotice}</span>
-          <button type="button" className="ghost small" onClick={() => setUndoToastNotice(null)}>
-            ✕
-          </button>
-        </div>
-      ) : null}
-
+  const streamHeader = (
+    <>
       <InboxToolbar
         switcher={
           <MailboxSwitcherBar
@@ -1198,6 +1139,7 @@ export function Inbox({
           setSearch("");
           setCategory(null);
           setLabelId(null);
+          setSplitStream("all");
           const sp = new URLSearchParams();
           if (domainId) sp.set("domain", domainId);
           if (aliasId) sp.set("alias", aliasId);
@@ -1255,108 +1197,94 @@ export function Inbox({
         }
       />
 
-      {/* Single sleek Gmail-style underlined Category Tab strip with semantic micro-icons */}
+      {/* Unified Single-Row Stream Filter (replaces 2 stacked Gmail bars!) */}
       {view === "all" && !search ? (
-        <>
-          <div className="cat-tabs" role="tablist" aria-label={t("inbox.catAll")}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={category === null}
-              className={`cat-tab${category === null ? " active" : ""}`}
-              onClick={() => selectCategory(null)}
-            >
-              <IconInbox size={14} />
-              <span>{t("inbox.all")}</span>
-            </button>
-            {JEV_CATEGORIES.map((cat) => {
-              const cUnread = counters?.categories?.[cat.key]?.unread ?? 0;
-              const CatIcon = cat.Icon;
-              return (
-                <button
-                  key={cat.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={category === cat.key}
-                  className={`cat-tab${category === cat.key ? " active" : ""}`}
-                  onClick={() => selectCategory(cat.key)}
-                >
-                  <CatIcon size={14} />
-                  <span>{t(cat.label)}</span>
-                  {cUnread > 0 ? <span className="pill accent" style={{ marginLeft: 6 }}>{cUnread}</span> : null}
-                </button>
-              );
-            })}
-          </div>
+        <div
+          className="split-stream-bar"
+          role="tablist"
+          aria-label={lang() === "vi" ? "Bộ lọc luồng hộp thư" : "Inbox stream filters"}
+        >
+          {(
+            [
+              {
+                key: "all" as SplitStream,
+                label: lang() === "vi" ? "Tất cả" : "All",
+                count: splitCounts.all,
+              },
+              {
+                key: "vip_action" as SplitStream,
+                label: lang() === "vi" ? "VIP" : "VIP",
+                count: splitCounts.vip_action,
+              },
+              {
+                key: "otp_tx" as SplitStream,
+                label: lang() === "vi" ? "OTP" : "OTP",
+                count: splitCounts.otp_tx,
+              },
+              {
+                key: "newsletters" as SplitStream,
+                label: lang() === "vi" ? "Bản tin" : "News",
+                count: splitCounts.newsletters,
+              },
+              {
+                key: "spoof_guard" as SplitStream,
+                label: lang() === "vi" ? "Giả mạo" : "Spoof",
+                count: splitCounts.spoof_guard,
+                danger: true,
+              },
+            ] as const
+          ).map((item) => {
+            const active = splitStream === item.key && category === null;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`split-stream-btn${active ? " active" : ""}${"danger" in item && item.danger ? " is-danger" : ""}`}
+                onClick={() => {
+                  if (category !== null) selectCategory(null);
+                  setSplitStream(item.key);
+                }}
+              >
+                {"danger" in item && item.danger ? <IconShieldAlert size={11} /> : null}
+                <span>{item.label}</span>
+                {item.count > 0 && item.key !== "all" ? (
+                  <span className="split-stream-count">{item.count}</span>
+                ) : null}
+              </button>
+            );
+          })}
 
-          <div
-            className="row wrap"
-            role="tablist"
-            aria-label={lang() === "vi" ? "Phân luồng Split Inbox thông minh" : "Smart Split Inbox"}
-            style={{
-              padding: "6px 14px",
-              gap: 6,
-              borderBottom: "1px solid var(--border)",
-              background: "var(--surface)",
-            }}
-          >
-            {(
-              [
-                {
-                  key: "all" as SplitStream,
-                  label: lang() === "vi" ? "Tất cả luồng" : "All streams",
-                  count: splitCounts.all,
-                },
-                {
-                  key: "vip_action" as SplitStream,
-                  label: lang() === "vi" ? "Cần phản hồi (VIP)" : "Needs reply (VIP)",
-                  count: splitCounts.vip_action,
-                },
-                {
-                  key: "otp_tx" as SplitStream,
-                  label: lang() === "vi" ? "OTP & Giao dịch" : "OTP & Transactions",
-                  count: splitCounts.otp_tx,
-                },
-                {
-                  key: "newsletters" as SplitStream,
-                  label: lang() === "vi" ? "Bản tin" : "Newsletters",
-                  count: splitCounts.newsletters,
-                },
-                {
-                  key: "spoof_guard" as SplitStream,
-                  label: lang() === "vi" ? "Cảnh báo giả mạo" : "Spoof guard",
-                  count: splitCounts.spoof_guard,
-                  danger: true,
-                },
-              ] as const
-            ).map((item) => {
-              const active = splitStream === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  className={`small${active ? " primary" : " ghost"}`}
-                  style={{ minHeight: 28, padding: "2px 10px", fontSize: 12 }}
-                  onClick={() => setSplitStream(item.key)}
-                >
-                  {"danger" in item && item.danger ? <IconShieldAlert size={12} /> : null}
-                  <span>{item.label}</span>
-                  {item.count > 0 && item.key !== "all" ? (
-                    <span className="faint" style={{ marginLeft: 4, fontSize: 11 }}>
-                      {item.count}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-        </>
+          <span className="stream-filter-sep" aria-hidden="true" />
+
+          {JEV_CATEGORIES.map((cat) => {
+            const cUnread = counters?.categories?.[cat.key]?.unread ?? 0;
+            const CatIcon = cat.Icon;
+            const active = category === cat.key;
+            return (
+              <button
+                key={cat.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`split-stream-btn${active ? " active" : ""}`}
+                onClick={() => {
+                  setSplitStream("all");
+                  selectCategory(active ? null : cat.key);
+                }}
+              >
+                <CatIcon size={12} />
+                <span>{t(cat.label)}</span>
+                {cUnread > 0 ? <span className="split-stream-count">{cUnread}</span> : null}
+              </button>
+            );
+          })}
+        </div>
       ) : null}
 
       {view === "trash" ? (
-        <div className="banner row spread wrap" style={{ margin: "10px 14px 0", gap: 8 }}>
+        <div className="banner row spread wrap" style={{ margin: "8px 10px 0", gap: 8 }}>
           <span className="muted">{t("trash.retentionHint")}</span>
           {(counters?.trash?.total ?? 0) > 0 ? (
             <button
@@ -1372,35 +1300,137 @@ export function Inbox({
       ) : null}
 
       <ScheduledStrip refreshKey={scheduledNonce} onError={setBulkError} />
+    </>
+  );
 
-      {wide && openId ? (
-        <div className="inbox-split has-open" ref={splitRef}>
-          <div className="inbox-pane-list">{list}</div>
-          <div className="inbox-pane-reader" key={openId}>
-            <Suspense fallback={<Loading />}>
-              <MessageDetail
-                id={openId}
-                pane
-                onClose={() => openMessage(null)}
-                onOpenMessage={openMessage}
-                onRead={(id) => void markRead(id, true, true)}
-                onMarkedRead={handleMarkedRead}
-                onDeleted={() => {
-                  reload();
-                  syncCounters();
-                }}
-                onTrashed={(trashedId) => {
-                  setUndoTrashIds([trashedId]);
-                  setUndoToastNotice(null);
-                  reload();
-                  syncCounters();
-                }}
-              />
-            </Suspense>
+  return (
+    <div className="inbox-workspace">
+      {composing && (
+        <Suspense fallback={null}>
+          <Composer
+            sendableAliases={outbox.aliases}
+            remaining={outbox.capabilities?.remaining ?? 0}
+            bindingMissing={outbox.capabilities?.bindingMissing}
+            onClose={() => setComposing(false)}
+            onScheduled={() => setScheduledNonce((n) => n + 1)}
+            onSent={(outcome) => {
+              setComposing(false);
+              selectView("sent");
+              reload();
+              outbox.reload();
+              syncCounters();
+              if (wide) openMessage(outcome.id);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {error && <ErrorBanner message={error} />}
+      {bulkError && <ErrorBanner message={bulkError} />}
+
+      {undoTrashIds && undoTrashIds.length > 0 ? (
+        <div className="banner ok row spread wrap" style={{ margin: "8px 12px 0", gap: 8 }}>
+          <span>{t("trash.movedToast", { n: undoTrashIds.length })}</span>
+          <div className="row" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="small primary"
+              onClick={() => {
+                const idsToRestore = undoTrashIds;
+                setUndoTrashIds(null);
+                void api
+                  .bulkMessages(idsToRestore, BulkMessageAction.Untrash)
+                  .then(() => {
+                    setUndoToastNotice(t("trash.restoredToast"));
+                    reload();
+                    syncCounters();
+                  })
+                  .catch((e: unknown) =>
+                    setBulkError(e instanceof Error ? e.message : t("bulk.failed")),
+                  );
+              }}
+            >
+              {t("trash.undo")}
+            </button>
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => setUndoTrashIds(null)}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {undoToastNotice ? (
+        <div className="banner ok row spread" style={{ margin: "8px 12px 0" }}>
+          <span>{undoToastNotice}</span>
+          <button type="button" className="ghost small" onClick={() => setUndoToastNotice(null)}>
+            ✕
+          </button>
+        </div>
+      ) : null}
+
+      {wide ? (
+        <div className={`inbox-split${openId ? " has-open" : ""}`} ref={splitRef}>
+          <div className="inbox-pane-list">
+            {streamHeader}
+            <div className="inbox-scroll">{list}</div>
+          </div>
+          <div className="inbox-pane-reader" key={openId ?? "empty"}>
+            {openId ? (
+              <Suspense fallback={<Loading />}>
+                <MessageDetail
+                  id={openId}
+                  pane
+                  onClose={() => openMessage(null)}
+                  onOpenMessage={openMessage}
+                  onRead={(id) => void markRead(id, true, true)}
+                  onMarkedRead={handleMarkedRead}
+                  onDeleted={() => {
+                    reload();
+                    syncCounters();
+                  }}
+                  onTrashed={(trashedId) => {
+                    setUndoTrashIds([trashedId]);
+                    setUndoToastNotice(null);
+                    reload();
+                    syncCounters();
+                  }}
+                />
+              </Suspense>
+            ) : (
+              <div className="reader-empty-pane">
+                <IconInbox size={32} style={{ color: "var(--faint)" }} />
+                <h2 className="reader-empty-title">
+                  {lang() === "vi" ? "Chọn một thư để đọc" : "Select a message to read"}
+                </h2>
+                <p className="reader-empty-sub">
+                  {lang() === "vi"
+                    ? "Thư bạn chọn sẽ mở ngay tại khung đọc bên phải mà không rời khỏi danh sách."
+                    : "Choose any conversation from the stream to read, reply, or inspect authentication details here."}
+                </p>
+                <div className="reader-empty-keys">
+                  <span>
+                    <kbd>j</kbd>/<kbd>k</kbd> {t("help.move")}
+                  </span>
+                  <span>
+                    <kbd>c</kbd> {t("help.compose")}
+                  </span>
+                  <span>
+                    <kbd>⌘K</kbd> {t("help.palette")}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       ) : (
-        list
+        <>
+          {streamHeader}
+          {list}
+        </>
       )}
 
       {belowDesktop && !composing ? (

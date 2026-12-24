@@ -261,28 +261,30 @@ function ConsoleOverview({
       </div>
       )}
 
-      {overviewMetrics.length > 0 ? (
-        <div className="card stack" style={{ gap: 12 }}>
-          <div className="row spread wrap" style={{ gap: 8 }}>
-            <h2 style={{ fontSize: 16, margin: 0 }}>{t("console.usagePanelTitle")}</h2>
-            <Link to="/console/billing" className={`btn small ${nearQuotaLimit ? "primary" : "tonal"}`}>
-              {t("billing.upgradeQuotaCta")}
-            </Link>
-          </div>
-          {nearQuotaLimit ? (
-            <div className="banner warn" role="status">
-              {t("console.usageNearLimit")}
+      <div className="console-bento-grid">
+        <div className="console-bento-main stack" style={{ gap: 16 }}>
+          {overviewMetrics.length > 0 ? (
+            <div className="card stack" style={{ gap: 12 }}>
+              <div className="row spread wrap" style={{ gap: 8 }}>
+                <h2 style={{ fontSize: 16, margin: 0 }}>{t("console.usagePanelTitle")}</h2>
+                <Link to="/console/billing" className={`btn small ${nearQuotaLimit ? "primary" : "tonal"}`}>
+                  {t("billing.upgradeQuotaCta")}
+                </Link>
+              </div>
+              {nearQuotaLimit ? (
+                <div className="banner warn" role="status">
+                  {t("console.usageNearLimit")}
+                </div>
+              ) : null}
+              <div className="usage-grid">
+                {overviewMetrics.map((m) => (
+                  <ProgressBar key={m.label} label={m.label} value={m.value} limit={m.limit} />
+                ))}
+              </div>
             </div>
           ) : null}
-          <div className="usage-grid">
-            {overviewMetrics.map((m) => (
-              <ProgressBar key={m.label} label={m.label} value={m.value} limit={m.limit} />
-            ))}
-          </div>
-        </div>
-      ) : null}
 
-      {canAccessOwnerOps ? (
+          {canAccessOwnerOps ? (
         <div className="card stack" style={{ gap: 14 }}>
           <div className="row spread wrap" style={{ gap: 8 }}>
             <div className="row" style={{ gap: 8 }}>
@@ -431,54 +433,56 @@ function ConsoleOverview({
           ) : null}
         </div>
       ) : null}
+        </div>
 
-      <div className="console-tiles">
-        <Link to="/console/byoc" className="console-tile">
-          <span className="console-tile-icon"><IconCloud size={20} /></span>
-          <div>
-            <b>{t("console.navByoc")}</b>
-            <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>{t("console.tileByocDesc")}</p>
-          </div>
-        </Link>
-        <Link to="/console/billing" className="console-tile">
-          <span className="console-tile-icon"><IconCreditCard size={20} /></span>
-          <div>
-            <b>{t("console.navBilling")}</b>
-            <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>{t("console.tileBillingDesc")}</p>
-          </div>
-        </Link>
-        <Link to="/console/team" className="console-tile">
-          <span className="console-tile-icon"><IconUsers size={20} /></span>
-          <div>
-            <b>{t("console.navTeam")}</b>
-            <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>{t("console.tileTeamDesc")}</p>
-          </div>
-        </Link>
-        <Link to="/console/ai" className="console-tile">
-          <span className="console-tile-icon"><IconSparkles size={20} /></span>
-          <div>
-            <b>{t("console.navAi")}</b>
-            <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>{t("console.tileAiDesc")}</p>
-          </div>
-        </Link>
-        {!controlPlaneOnly ? (
-          <>
-            <Link to="/console/domains" className="console-tile">
-              <span className="console-tile-icon"><IconGlobe size={20} /></span>
-              <div>
-                <b>{t("nav.domains")}</b>
-                <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>{t("console.tileDomainsDesc")}</p>
-              </div>
-            </Link>
-            <Link to="/console/aliases" className="console-tile">
-              <span className="console-tile-icon"><IconAlias size={20} /></span>
-              <div>
-                <b>{t("nav.aliases")}</b>
-                <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>{t("console.tileAliasesDesc")}</p>
-              </div>
-            </Link>
-          </>
-        ) : null}
+        <div className="console-tiles">
+          <Link to="/console/byoc" className="console-tile">
+            <span className="console-tile-icon"><IconCloud size={18} /></span>
+            <div>
+              <b>{t("console.navByoc")}</b>
+              <p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{t("console.tileByocDesc")}</p>
+            </div>
+          </Link>
+          <Link to="/console/billing" className="console-tile">
+            <span className="console-tile-icon"><IconCreditCard size={18} /></span>
+            <div>
+              <b>{t("console.navBilling")}</b>
+              <p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{t("console.tileBillingDesc")}</p>
+            </div>
+          </Link>
+          <Link to="/console/team" className="console-tile">
+            <span className="console-tile-icon"><IconUsers size={18} /></span>
+            <div>
+              <b>{t("console.navTeam")}</b>
+              <p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{t("console.tileTeamDesc")}</p>
+            </div>
+          </Link>
+          <Link to="/console/ai" className="console-tile">
+            <span className="console-tile-icon"><IconSparkles size={18} /></span>
+            <div>
+              <b>{t("console.navAi")}</b>
+              <p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{t("console.tileAiDesc")}</p>
+            </div>
+          </Link>
+          {!controlPlaneOnly ? (
+            <>
+              <Link to="/console/domains" className="console-tile">
+                <span className="console-tile-icon"><IconGlobe size={18} /></span>
+                <div>
+                  <b>{t("nav.domains")}</b>
+                  <p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{t("console.tileDomainsDesc")}</p>
+                </div>
+              </Link>
+              <Link to="/console/aliases" className="console-tile">
+                <span className="console-tile-icon"><IconAlias size={18} /></span>
+                <div>
+                  <b>{t("nav.aliases")}</b>
+                  <p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{t("console.tileAliasesDesc")}</p>
+                </div>
+              </Link>
+            </>
+          ) : null}
+        </div>
       </div>
     </div>
   );
@@ -2814,20 +2818,20 @@ export function Console({
 
   return (
     <div className="console-layout">
-      <aside className="console-nav" ref={navRef} aria-label={t("console.title")}>
-        <span className="rail-heading">{t("console.title")}</span>
-        {navItems.map(({ id, to, label, Icon }) => (
-          <Link key={id} to={to} className={`rail-link${section === id ? " active" : ""}`}>
-            <Icon size={17} />
-            <span className="rail-link-label">{label}</span>
+      <nav className="console-nav" ref={navRef} aria-label={t("console.title")}>
+        <div className="console-nav-inner">
+          {navItems.map(({ id, to, label, Icon }) => (
+            <Link key={id} to={to} className={`rail-link${section === id ? " active" : ""}`}>
+              <Icon size={15} />
+              <span className="rail-link-label">{label}</span>
+            </Link>
+          ))}
+          <Link to="/settings" className="rail-link">
+            <IconSliders size={15} />
+            <span className="rail-link-label">{t("nav.settings")}</span>
           </Link>
-        ))}
-        <div className="rail-divider" role="separator" />
-        <Link to="/settings" className="rail-link">
-          <IconSliders size={17} />
-          <span className="rail-link-label">{t("nav.settings")}</span>
-        </Link>
-      </aside>
+        </div>
+      </nav>
 
       <div className="console-content">
         <Suspense fallback={<Loading />}>

@@ -41,9 +41,13 @@ function CodeChip({ code }: { code: string }) {
 }
 
 /**
- * Clean Gmail-style Message Row:
- * - Desktop: 1 calm line (checkbox | star | sender | subject — preview | optional OTP | time)
- * - Mobile: 40px circular avatar (tap to select) | sender + time / subject / 1-line preview + star
+ * Meridian Spatial Mail Card (Apple Mail / Spark / Superhuman hierarchy):
+ * - Crisp 34px rounded-square Sender Avatar (BIMI logo or colored Monogram) on EVERY viewport.
+ * - Hovering the avatar (or selecting) cleanly swaps to the selection checkbox — zero permanent Gmail checkbox column.
+ * - Clean 3-line scannable structure:
+ *   Line 1: [Unread Cobalt Dot] Sender + Time + Subtle Star
+ *   Line 2: Subject + optional Thread count
+ *   Line 3: 1-line snippet preview + inline OTP chip / Domain tag / Spoof badge / Attachment count
  */
 export function MsgItem({
   m,
@@ -124,114 +128,139 @@ export function MsgItem({
       }
     >
       <div className="msg-row">
-        {onSelect ? (
-          <label className="msg-check">
-            <input
-              type="checkbox"
-              checked={!!selected}
-              onChange={(e) => onSelect(m.id, (e.nativeEvent as MouseEvent).shiftKey)}
-              aria-label={t("inbox.selectRow", { subject: m.subject || t("inbox.noSubject") })}
-            />
-          </label>
-        ) : (
-          <span className="msg-check" aria-hidden="true" />
-        )}
-
-        {/* Mobile Gmail circular avatar (tapping toggles selection) */}
-        <button
-          type="button"
-          className={`msg-avatar-btn${selected ? " is-selected" : ""}`}
-          aria-label={t("inbox.selectRow", { subject: m.subject || t("inbox.noSubject") })}
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onSelect?.(m.id, false);
-          }}
-        >
-          {selected ? (
-            <IconCheck size={14} />
-          ) : showBimi ? (
-            <img
-              src={bimiLogoHref(m.id)}
-              alt=""
-              width={24}
-              height={24}
-              style={{ borderRadius: "50%" }}
-              onError={() => setBimiFailed(true)}
-            />
-          ) : (
-            <Monogram name={displaySender} />
-          )}
-        </button>
-
-        {onStar ? (
+        {/* Unified Sender Avatar Slot — swaps to checkbox on hover or when selected */}
+        <div className="msg-avatar-slot">
           <button
             type="button"
-            className={`star ${m.starred ? "is-on" : ""}`}
-            aria-pressed={m.starred}
-            aria-label={t(m.starred ? "msg.unstar" : "msg.star")}
-            title={t(m.starred ? "msg.unstar" : "msg.star")}
+            className={`msg-avatar-btn${selected ? " is-selected" : ""}`}
+            aria-label={t("inbox.selectRow", { subject: m.subject || t("inbox.noSubject") })}
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              onStar(m);
+              onSelect?.(m.id, (e.nativeEvent as MouseEvent).shiftKey);
             }}
           >
-            <IconStar size={15} fill={m.starred ? "currentColor" : "none"} />
+            {selected ? (
+              <IconCheck size={15} />
+            ) : showBimi ? (
+              <img
+                src={bimiLogoHref(m.id)}
+                alt=""
+                width={22}
+                height={22}
+                style={{ borderRadius: "6px" }}
+                onError={() => setBimiFailed(true)}
+              />
+            ) : (
+              <Monogram name={displaySender} />
+            )}
           </button>
-        ) : (
-          <span className="star" aria-hidden="true" />
-        )}
 
-        <span className="msg-sender">{displaySender}</span>
-
-        <span className="msg-line">
-          <Link
-            to={href}
-            className="msg-link"
-            onClick={(e) => {
-              if (swipedRef.current) {
-                swipedRef.current = false;
-                e.preventDefault();
-                return;
-              }
-              if (wide) {
-                e.preventDefault();
-                onOpen(m.id);
-              }
-            }}
-          >
-            {!scoped && m.domainName ? (
-              <span className={`msg-domain-chip ${domainHueClass(m.domainName)}`}>
-                {m.domainName}
-              </span>
-            ) : null}
-            {m.threadCount && m.threadCount > 1 ? (
-              <span className="msg-thread-count" title={t("inbox.nInThread", { n: m.threadCount })}>
-                {m.threadCount}
-              </span>
-            ) : null}
-            {spoofed ? (
-              <span className="msg-warn">{t("inbox.spoofed")}</span>
-            ) : m.spoofSuspicious ? (
-              <span className="msg-warn">{t("inbox.homograph")}</span>
-            ) : null}
-            <span className="msg-subject">{m.subject || t("inbox.noSubject")}</span>
-            {m.preview && !spoofed ? <span className="msg-preview">{m.preview}</span> : null}
-          </Link>
-          {!spoofed && !sent && m.primaryCode ? <CodeChip code={m.primaryCode} /> : null}
-          {!spoofed && m.attachmentCount > 0 ? (
-            <span className="msg-file" title={t("inbox.nAttachments", { n: m.attachmentCount })}>
-              <IconPaperclip size={12} />
-              <span className="sr-only" aria-hidden="true">
-                📎
-              </span>{" "}
-              {m.attachmentCount}
-            </span>
+          {onSelect ? (
+            <label className="msg-check">
+              <input
+                type="checkbox"
+                checked={!!selected}
+                onChange={(e) => onSelect(m.id, (e.nativeEvent as MouseEvent).shiftKey)}
+                aria-label={t("inbox.selectRow", { subject: m.subject || t("inbox.noSubject") })}
+              />
+            </label>
           ) : null}
-        </span>
+        </div>
 
-        <span className="msg-time">{relativeTime(m.receivedAt)}</span>
+        <div className="msg-card-body">
+          {/* Line 1: Sender + Time + Star */}
+          <div className="msg-card-top">
+            <span className="msg-sender">
+              {!m.isRead ? <span className="msg-unread-dot" aria-hidden="true" /> : null}
+              <span className="msg-sender-name">{displaySender}</span>
+            </span>
+
+            <span className="msg-card-right">
+              <span className="msg-time">{relativeTime(m.receivedAt)}</span>
+              {onStar ? (
+                <button
+                  type="button"
+                  className={`star ${m.starred ? "is-on" : ""}`}
+                  aria-pressed={m.starred}
+                  aria-label={t(m.starred ? "msg.unstar" : "msg.star")}
+                  title={t(m.starred ? "msg.unstar" : "msg.star")}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onStar(m);
+                  }}
+                >
+                  <IconStar size={14} fill={m.starred ? "currentColor" : "none"} />
+                </button>
+              ) : null}
+            </span>
+          </div>
+
+          {/* Line 2 & 3: Subject + Preview + Metadata Chips */}
+          <div className="msg-line">
+            <Link
+              to={href}
+              className="msg-link"
+              onClick={(e) => {
+                if (swipedRef.current) {
+                  swipedRef.current = false;
+                  e.preventDefault();
+                  return;
+                }
+                if (wide) {
+                  e.preventDefault();
+                  onOpen(m.id);
+                }
+              }}
+            >
+              <span className="msg-subject-row">
+                <span className="msg-subject">{m.subject || t("inbox.noSubject")}</span>
+                {m.threadCount && m.threadCount > 1 ? (
+                  <span
+                    className="msg-thread-count"
+                    title={t("inbox.nInThread", { n: m.threadCount })}
+                  >
+                    {m.threadCount}
+                  </span>
+                ) : null}
+              </span>
+              {m.preview && !spoofed ? <span className="msg-preview">{m.preview}</span> : null}
+            </Link>
+
+            {(!scoped && m.domainName) ||
+            spoofed ||
+            m.spoofSuspicious ||
+            (!spoofed && !sent && m.primaryCode) ||
+            (!spoofed && m.attachmentCount > 0) ? (
+              <div className="msg-meta-chips">
+                {spoofed ? (
+                  <span className="msg-warn">{t("inbox.spoofed")}</span>
+                ) : m.spoofSuspicious ? (
+                  <span className="msg-warn">{t("inbox.homograph")}</span>
+                ) : null}
+                {!spoofed && !sent && m.primaryCode ? <CodeChip code={m.primaryCode} /> : null}
+                {!scoped && m.domainName ? (
+                  <span className={`msg-domain-chip ${domainHueClass(m.domainName)}`}>
+                    {m.domainName}
+                  </span>
+                ) : null}
+                {!spoofed && m.attachmentCount > 0 ? (
+                  <span
+                    className="msg-file"
+                    title={t("inbox.nAttachments", { n: m.attachmentCount })}
+                  >
+                    <IconPaperclip size={11} />
+                    <span className="sr-only" aria-hidden="true">
+                      📎
+                    </span>
+                    {m.attachmentCount}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </div>
       </div>
     </li>
   );

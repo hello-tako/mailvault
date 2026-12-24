@@ -29,7 +29,7 @@ function Icon({ size = 20, children, ...rest }: IconProps) {
 
 /**
  * Sovereign MailVault emblem: geometric vault shield folded around a modern envelope wing
- * with emerald/jade identity gradient. Matches `/favicon.svg` 1:1.
+ * with Cobalt Sapphire & Deep Indigo gradient. Matches `/favicon.svg` 1:1.
  */
 export function VaultMark({ size = 28, ...rest }: IconProps) {
   const gradId = useId();
@@ -45,35 +45,36 @@ export function VaultMark({ size = 28, ...rest }: IconProps) {
     >
       <defs>
         <linearGradient id={gradId} x1="4" y1="3" x2="28" y2="30" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#35d6a4" />
-          <stop offset="55%" stopColor="#0ea371" />
-          <stop offset="100%" stopColor="#065f46" />
+          <stop offset="0%" stopColor="#60a5fa" />
+          <stop offset="52%" stopColor="#2563eb" />
+          <stop offset="100%" stopColor="#1e3a8a" />
         </linearGradient>
       </defs>
-      <path
-        d="M16 2.2 27.6 6.5c.6.2 1 .8 1 1.5v7.5c0 6.9-4.7 12.4-11.8 14.6-.5.1-1.1.1-1.6 0C8.1 27.9 3.4 22.4 3.4 15.5V8c0-.7.4-1.3 1-1.5L16 2.2Z"
-        fill={`url(#${gradId})`}
-      />
-      <path
-        d="M16 3.3 26.6 7.3c.4.1.7.5.7 1v7.2c0 6.2-4.2 11.2-10.6 13.3-.4.1-.9.1-1.4 0C8.9 26.7 4.7 21.7 4.7 15.5V8.3c0-.5.3-.9.7-1L16 3.3Z"
+      <rect x="2.5" y="2.5" width="27" height="27" rx="8" fill={`url(#${gradId})`} />
+      <rect
+        x="3.3"
+        y="3.3"
+        width="25.4"
+        height="25.4"
+        rx="7.2"
         stroke="#ffffff"
         strokeOpacity="0.22"
         strokeWidth="0.9"
       />
-      <path d="M10.1 9.8h11.8L16 13.9 10.1 9.8Z" fill="#a7f3d0" fillOpacity="0.6" />
+      <path d="M9.5 10.6h13L16 15.1l-6.5-4.5Z" fill="#bfdbfe" fillOpacity="0.65" />
       <path
-        d="M8.8 11.4c0-.9.8-1.4 1.6-.9L16 14.4l5.6-3.9c.8-.5 1.6 0 1.6.9v8.4c0 1-.8 1.8-1.8 1.8H10.6c-1 0-1.8-.8-1.8-1.8v-8.4Z"
+        d="M8.5 12c0-.8.8-1.3 1.5-.8L16 15.4l6-4.2c.7-.5 1.5 0 1.5.8v8.1c0 1-.8 1.8-1.8 1.8H10.3c-1 0-1.8-.8-1.8-1.8V12Z"
         fill="#ffffff"
-        fillOpacity="0.96"
+        fillOpacity="0.97"
       />
       <path
-        d="m9.4 12.3 6.6 4.4 6.6-4.4"
-        stroke="#065f46"
+        d="m9.2 12.8 6.8 4.6 6.8-4.6"
+        stroke="#1e3a8a"
         strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <path d="M16 15.2 17.5 16.7 16 18.2 14.5 16.7 16 15.2Z" fill="#0ea371" />
+      <path d="M16 15.7 17.5 17.2 16 18.7 14.5 17.2 16 15.7Z" fill="#2563eb" />
     </svg>
   );
 }

@@ -174,7 +174,6 @@ function HeroWorkspaceShowcase({ isVi }: { isVi: boolean }) {
             <span>mail.tung.codes/inbox</span>
           </div>
           <span className="mkt-stage-status">
-            <span className="mkt-live-dot" aria-hidden="true" />
             <span>{isVi ? "D1 Chủ quyền" : "D1 Sovereign"}</span>
           </span>
         </div>
@@ -706,7 +705,6 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
             <div className="mkt-hero-grid">
               <div className="mkt-hero-copy">
                 <span className="mkt-eyebrow">
-                  <span className="mkt-live-dot" aria-hidden="true" />
                   <span>{t("mkt.eyebrow")}</span>
                 </span>
 

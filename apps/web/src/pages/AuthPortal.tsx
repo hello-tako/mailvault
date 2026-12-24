@@ -522,12 +522,57 @@ export function AuthPortal({
         </div>
       </div>
 
-      <main className="auth-box fade-in">
-        <div className="auth-head">
-          <div className="auth-mark-wrap">
-            <VaultMark size={36} />
+      <div className="auth-split fade-in">
+        <aside className="auth-showcase" aria-hidden="true">
+          <div className="auth-showcase-top">
+            <span className="auth-showcase-kicker">
+              {isVi ? "KIẾN TRÚC CHỦ QUYỀN BYOC" : "SOVEREIGN BYOC ARCHITECTURE"}
+            </span>
+            <h2>
+              {isVi
+                ? "Hộp thư tốc độ cao trên hạ tầng Cloudflare của riêng bạn."
+                : "High-velocity email running inside your own Cloudflare account."}
+            </h2>
+            <p className="auth-showcase-desc">
+              {isVi
+                ? "Dữ liệu thư, tệp đính kèm và khóa mã hóa nằm hoàn toàn trong kho D1 & R2 độc lập — không lưu trữ trên máy chủ dùng chung."
+                : "Messages, attachments, and keys live strictly in your isolated D1 & R2 vault with zero shared host storage."}
+            </p>
           </div>
-          <h1>{t(titleKey)}</h1>
+          <ul className="auth-showcase-list">
+            <li>
+              <IconShieldCheck size={16} />
+              <span>
+                {isVi
+                  ? "Xác thực SPF / DKIM / DMARC & Passkey WebAuthn mặc định"
+                  : "SPF / DKIM / DMARC verification & WebAuthn Passkeys built in"}
+              </span>
+            </li>
+            <li>
+              <IconCheckCircle size={16} />
+              <span>
+                {isVi
+                  ? "Đa tên miền Catch-All và bí danh tức thì trong một không gian"
+                  : "Multi-domain Catch-All routing & instant aliases in one studio"}
+              </span>
+            </li>
+            <li>
+              <IconCheckCircle size={16} />
+              <span>
+                {isVi
+                  ? "Mã hóa phong bì AES-256-GCM và trình đọc HTML cô lập XSS"
+                  : "AES-256-GCM envelope encryption & XSS-sandboxed message reader"}
+              </span>
+            </li>
+          </ul>
+        </aside>
+
+        <main className="auth-box">
+          <div className="auth-head">
+            <div className="auth-mark-wrap">
+              <VaultMark size={28} />
+            </div>
+            <h1>{t(titleKey)}</h1>
           {mode === "login" || mode === "register" ? (
             <p>{t(mode === "register" ? "auth.subRegister" : "auth.subLogin")}</p>
           ) : mode === "accept-invite" ? (
@@ -1134,7 +1179,8 @@ export function AuthPortal({
             ) : null}
           </div>
         )}
-      </main>
+        </main>
+      </div>
 
       <div className="auth-footer-links">
         <a href="/privacy">{t("mkt.navPrivacy")}</a>

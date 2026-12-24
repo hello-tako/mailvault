@@ -43,9 +43,8 @@ export function PublicNav({ authenticated = false }: { authenticated?: boolean }
     <header className="mkt-nav" ref={headerRef}>
       <div className="mkt-nav-inner">
         <Link to="/" className="mkt-brand" onClick={() => setMenuOpen(false)}>
-          <VaultMark size={26} />
+          <VaultMark size={24} />
           <span>MailVault</span>
-          <span className="mkt-brand-badge">BYOC</span>
         </Link>
 
         <nav className="mkt-links" aria-label={t("mkt.primaryNav")}>
@@ -156,7 +155,7 @@ export function PublicFooter({ authenticated = false }: { authenticated?: boolea
         <div className="mkt-footer-brand">
           <VaultMark size={20} />
           <b>MailVault</b>
-          <span className="pill accent">{t("mkt.byocLabel")}</span>
+          <span className="mkt-footer-tag">{t("mkt.byocLabel")}</span>
         </div>
         <div className="mkt-footer-links">
           <Link to="/pricing">{t("mkt.navPricing")}</Link>

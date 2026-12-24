@@ -106,7 +106,6 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
           <div className="mkt-container">
             <div className="mkt-section-head mkt-pricing-head">
               <span className="mkt-eyebrow">
-                <span className="mkt-live-dot" aria-hidden="true" />
                 <span>{copy.eyebrow}</span>
               </span>
               <h1>{t("mkt.pricingTitle")}</h1>

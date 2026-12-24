@@ -1,9 +1,12 @@
 /*
- * MailVault Workspace — Authenticated App Shell v6 ("Vault Atelier")
- * Unified 60px topbar, 260px / 68px mini-rail desktop sidebar (>= 1024px),
- * 3-tier responsive shell (< 640px phone / 640-1023px tablet / >= 1024px desktop),
- * Workspace Switcher, Color-Coded Mailbox + Expandable Alias Rail, multi-hue folders,
- * elevated mail sheet, adaptive bottom navigation bar, and mobile compose FAB.
+ * MailVault — Meridian Spatial Shell
+ * Full-height frameless 3-column desktop mailbox (>= 820px):
+ * - ZERO full-width Gmail top header bar on desktop Mail views!
+ * - Integrated high-contrast Command Sidebar (234px, collapsible to 64px)
+ *   housing Brand, Workspace Switcher, Inline Command Search (⌘K), Compose,
+ *   Folders, Domain Mailboxes, Utility Dock Strip, and Account Switcher.
+ * - Clean Studio Topbar on non-mail views (Console, Onboarding, Settings).
+ * - Mobile (< 820px): Compact 52px topbar + slide-over drawer + 58px bottom bar.
  */
 
 .gmail-shell {
@@ -11,10 +14,21 @@
   min-width: 0;
   max-width: 100%;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   background: var(--bg);
 }
 
+.studio-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+
+/* ── Studio Topbar (Desktop non-mail views + Mobile mail views) ───────────── */
 .gmail-topbar {
   position: sticky;
   top: 0;
@@ -28,25 +42,42 @@
   max-width: 100%;
   background: var(--surface);
   border-bottom: var(--border-w) solid var(--border);
-  box-shadow: var(--shadow-1);
+}
+
+/* On desktop (>= 820px), mail surfaces are 100% FRAMELESS — zero top Gmail header! */
+@media (min-width: 820px) {
+  .gmail-topbar.is-mobile-only {
+    display: none;
+  }
+
+  .gmail-shell.is-mail-surface {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .gmail-shell.is-mail-surface .studio-stage {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
 }
 
 .gmail-topbar-left {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 196px;
+  gap: 10px;
+  min-width: 0;
   flex-shrink: 0;
 }
 
 .gmail-brand {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   color: var(--text);
   font-family: var(--font-display);
   font-weight: 750;
-  font-size: 17.5px;
+  font-size: 15.5px;
   letter-spacing: -0.025em;
 }
 
@@ -54,10 +85,21 @@
   text-decoration: none;
 }
 
+.studio-context-title {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--muted);
+  white-space: nowrap;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+
 .gmail-topbar-center {
   flex: 1 1 auto;
   min-width: 0;
-  max-width: 680px;
+  max-width: 540px;
 }
 
 .gmail-topbar-tabs {
@@ -73,7 +115,7 @@
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -83,56 +125,115 @@
   min-height: 0;
   min-width: 0;
   max-width: 100%;
+  overflow: hidden;
 }
 
-/* ── Left Navigation Rail ─────────────────────────────────────────────────── */
+/* ── Column 1: Integrated Full-Height Command Sidebar (236px) ─────────────── */
 .gmail-rail {
-  width: var(--rail-w);
+  width: 236px;
   flex-shrink: 0;
-  padding: 12px 12px 16px;
+  padding: 10px 10px 10px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  height: calc(100dvh - var(--topbar-h));
+  height: 100dvh;
   position: sticky;
-  top: var(--topbar-h);
+  top: 0;
   overflow-y: auto;
-  overflow-x: visible;
+  overflow-x: hidden;
   scrollbar-width: thin;
+  background: var(--sunken);
+  border-right: var(--border-w) solid var(--border);
   transition: width var(--dur-2) var(--ease-out), padding var(--dur-2) var(--ease-out);
+}
+
+/* Integrated Brand + Collapse + Theme Header */
+.rail-head-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 2px 4px;
+}
+
+.rail-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 15.5px;
+  letter-spacing: -0.03em;
+  min-width: 0;
+}
+
+.rail-brand:hover {
+  text-decoration: none;
+}
+
+.rail-brand-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.rail-head-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.rail-head-icon:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 /* Workspace Switcher */
 .ws-switcher {
   position: relative;
   width: 100%;
-  margin-bottom: 4px;
 }
 
 .ws-trigger {
   width: 100%;
-  min-height: 46px;
-  padding: 6px 10px 6px 8px;
+  min-height: 38px;
+  padding: 4px 7px;
   justify-content: flex-start;
-  gap: 10px;
-  border-radius: var(--radius);
-  border: var(--border-w) solid var(--border);
+  gap: 8px;
+  border-radius: var(--radius-sm);
+  border: var(--border-w) solid var(--border-soft);
   background: var(--surface);
   color: var(--text);
-  box-shadow: var(--inner-highlight), var(--shadow-1);
 }
 
 .ws-trigger:hover:not(:disabled),
 .ws-trigger.is-open {
-  background: var(--surface-2);
+  background: var(--surface);
   border-color: var(--border-strong);
 }
 
 .ws-trigger .mono-avatar {
-  width: 30px;
-  height: 30px;
-  font-size: 11.5px;
-  border-radius: var(--radius-sm);
+  width: 26px;
+  height: 26px;
+  font-size: 10.5px;
+  border-radius: 6px;
 }
 
 .ws-trigger-meta {
@@ -141,12 +242,12 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 1px;
+  gap: 0;
   text-align: left;
 }
 
 .ws-trigger-name {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   color: var(--text);
   max-width: 100%;
@@ -156,11 +257,11 @@
 }
 
 .ws-trigger-plan {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--faint);
 }
 
 .ws-trigger-caret {
@@ -173,12 +274,12 @@
   top: calc(100% + 6px);
   left: 0;
   z-index: var(--z-popover);
-  width: min(272px, calc(100vw - 24px));
+  width: min(268px, calc(100vw - 24px));
   background: var(--surface);
   border: var(--border-w) solid var(--border-strong);
   border-radius: var(--radius);
   box-shadow: var(--shadow-3);
-  padding: 8px;
+  padding: 6px;
 }
 
 .ws-pop-body {
@@ -189,7 +290,7 @@
 
 .ws-pop-heading {
   padding: 4px 8px 2px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -198,7 +299,7 @@
 
 .ws-pop-err {
   padding: 8px 10px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--danger-tint);
   border: 1px solid var(--danger-line);
   color: var(--danger);
@@ -217,20 +318,18 @@
 .ws-pop-item {
   width: 100%;
   justify-content: flex-start;
-  gap: 10px;
-  min-height: 42px;
-  padding: 6px 8px;
+  gap: 9px;
+  min-height: 40px;
+  padding: 5px 8px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: 7px;
   background: transparent;
   color: var(--text);
-  box-shadow: none;
   text-align: left;
 }
 
 .ws-pop-item:hover:not(:disabled) {
   background: var(--surface-2);
-  border-color: var(--border-soft);
 }
 
 .ws-pop-item.is-active {
@@ -239,10 +338,10 @@
 }
 
 .ws-pop-item .mono-avatar {
-  width: 28px;
-  height: 28px;
-  font-size: 11px;
-  border-radius: var(--radius-xs);
+  width: 26px;
+  height: 26px;
+  font-size: 10.5px;
+  border-radius: 6px;
 }
 
 .ws-pop-item-meta {
@@ -287,15 +386,14 @@
   width: 100%;
   justify-content: flex-start;
   gap: 8px;
-  min-height: 36px;
-  padding: 0 10px;
+  min-height: 34px;
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
   font-size: 13px;
   font-weight: 600;
-  box-shadow: none;
 }
 
 .ws-pop-action:hover:not(:disabled) {
@@ -303,72 +401,167 @@
   color: var(--text);
 }
 
+/* Integrated Command Search + Compose Cluster inside Sidebar */
+.rail-command-cluster {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 4px;
+}
+
+.rail-search-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 7px 0 9px;
+  border-radius: var(--radius-sm);
+  border: var(--border-w) solid var(--border);
+  background: var(--surface);
+  transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+
+.rail-search-form:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--ring);
+}
+
+.rail-search-icon {
+  color: var(--faint);
+  flex-shrink: 0;
+}
+
+input:not([type="checkbox"]):not([type="radio"]).rail-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 30px;
+  min-height: 30px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 12.5px;
+  color: var(--text);
+  box-shadow: none;
+}
+
+input:not([type="checkbox"]):not([type="radio"]).rail-search-input:focus {
+  outline: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.rail-search-input::placeholder {
+  color: var(--faint);
+}
+
+.rail-search-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 20px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--sunken);
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+.rail-search-kbd:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.rail-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.rail-search-clear:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.rail-mini-search {
+  display: none;
+}
+
 /* Primary Compose CTA */
 .gmail-compose-fab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  height: 46px;
-  padding: 0 18px;
-  border-radius: 14px;
-  border: var(--border-w) solid color-mix(in srgb, var(--fab-ink) 12%, var(--fab-bg));
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: var(--border-w) solid var(--fab-bg);
   background: var(--fab-bg);
   color: var(--fab-ink);
-  font-weight: 700;
-  font-size: 14px;
+  font-weight: 650;
+  font-size: 13px;
   width: 100%;
-  margin: 2px 0 6px;
-  box-shadow: var(--inner-highlight), 0 4px 14px -4px color-mix(in srgb, var(--primary) 45%, transparent);
+  box-shadow: var(--inner-highlight);
 }
 
 .gmail-compose-fab:hover:not(:disabled) {
   background: var(--primary-press);
   border-color: var(--primary-press);
   color: var(--fab-ink);
-  box-shadow: var(--inner-highlight), 0 8px 18px -4px color-mix(in srgb, var(--primary) 55%, transparent);
 }
 
 .gmail-compose-label {
   white-space: nowrap;
 }
 
-/* Multi-Hue Folder Navigation */
+/* Calm Monochrome Folder Navigation */
 .rail-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .rail-link {
   display: flex;
   align-items: center;
-  gap: 11px;
-  min-height: 38px;
-  padding: 0 12px;
-  border-radius: var(--radius);
+  gap: 9px;
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 7px;
   border: 1px solid transparent;
   color: var(--muted);
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 550;
   text-decoration: none;
-  transition: background var(--dur-1) var(--ease-out),
-    color var(--dur-1) var(--ease-out),
-    border-color var(--dur-1) var(--ease-out);
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 
 .rail-link:hover {
-  background: var(--surface);
-  border-color: var(--border-soft);
+  background: var(--surface-2);
   color: var(--text);
   text-decoration: none;
 }
 
 .rail-link.active {
   background: var(--accent-tint);
-  border-color: var(--accent-line);
   color: var(--accent);
-  font-weight: 700;
+  font-weight: 650;
 }
 
 .rail-icon-wrap {
@@ -377,6 +570,15 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  color: var(--faint);
+}
+
+.rail-link:hover .rail-icon-wrap {
+  color: var(--muted);
+}
+
+.rail-link.active .rail-icon-wrap {
+  color: var(--accent);
 }
 
 .rail-unread-dot {
@@ -384,65 +586,11 @@
   position: absolute;
   top: -2px;
   right: -3px;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 2px var(--bg);
-}
-
-/* Semantic Multi-Hue Folder Accents */
-.rail-link[data-folder="inbox"] .rail-icon-wrap {
-  color: var(--accent);
-}
-
-.rail-link[data-folder="starred"] .rail-icon-wrap {
-  color: var(--warn);
-}
-.rail-link[data-folder="starred"].active {
-  background: var(--warn-tint);
-  border-color: var(--warn-line);
-  color: var(--warn);
-}
-
-.rail-link[data-folder="snoozed"] .rail-icon-wrap {
-  color: var(--ai);
-}
-.rail-link[data-folder="snoozed"].active {
-  background: var(--ai-tint);
-  border-color: var(--ai-line);
-  color: var(--ai);
-}
-
-.rail-link[data-folder="sent"] .rail-icon-wrap {
-  color: var(--info);
-}
-.rail-link[data-folder="sent"].active {
-  background: var(--info-tint);
-  border-color: var(--info-line);
-  color: var(--info);
-}
-
-.rail-link[data-folder="filed"] .rail-icon-wrap {
-  color: var(--muted);
-}
-
-.rail-link[data-folder="spam"] .rail-icon-wrap {
-  color: var(--danger);
-}
-.rail-link[data-folder="spam"].active {
-  background: var(--danger-tint);
-  border-color: var(--danger-line);
-  color: var(--danger);
-}
-
-.rail-link[data-folder="trash"] .rail-icon-wrap {
-  color: var(--faint);
-}
-.rail-link[data-folder="trash"].active {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
-  color: var(--text);
+  box-shadow: 0 0 0 2px var(--sunken);
 }
 
 .rail-link-label {
@@ -455,7 +603,7 @@
 }
 
 .rail-count {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--faint);
@@ -463,31 +611,30 @@
 
 .rail-link.active .rail-count,
 .rail-count.is-unread {
-  color: inherit;
+  color: var(--accent);
   font-weight: 700;
 }
 
 .rail-divider {
   height: 1px;
   background: var(--border-soft);
-  margin: 8px 6px;
+  margin: 6px 4px;
 }
 
-.rail-heading,
 .rail-section-label {
-  padding: 4px 10px 2px;
-  font-size: 11px;
+  padding: 4px 9px 2px;
+  font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.07em;
   color: var(--faint);
 }
 
-/* ── First-Class Color-Coded Mailbox + Expandable Alias Rail ──────────────── */
+/* ── Domain & Expandable Alias Tree ───────────────────────────────────────── */
 .rail-mailboxes {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -496,17 +643,17 @@
 }
 
 .mbx-filter-input {
-  min-height: 34px;
-  padding: 5px 10px;
-  font-size: 12.5px;
-  border-radius: var(--radius-sm);
-  background: var(--sunken);
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 6px;
+  background: var(--surface);
 }
 
 .mbx-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
 }
 
@@ -515,7 +662,7 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
-  border-radius: var(--radius);
+  border-radius: 7px;
 }
 
 .mbx-row.is-active {
@@ -527,34 +674,30 @@
   min-width: 0;
   width: 100%;
   justify-content: flex-start;
-  gap: 9px;
-  min-height: 38px;
-  padding: 4px 10px;
-  border-radius: var(--radius);
+  gap: 8px;
+  min-height: 32px;
+  padding: 3px 8px;
+  border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 550;
   text-align: left;
 }
 
 .mbx-btn:hover:not(:disabled) {
-  background: var(--surface);
-  border-color: var(--border-soft);
+  background: var(--surface-2);
   color: var(--text);
 }
 
 .mbx-btn.active {
   background: var(--accent-tint);
-  border-color: var(--accent-line);
   color: var(--accent);
-  font-weight: 700;
+  font-weight: 650;
 }
 
 .mbx-row.is-active .mbx-btn.active {
-  border-color: transparent;
   background: transparent;
 }
 
@@ -566,11 +709,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--accent-line);
-  background: var(--accent-tint);
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
   color: var(--accent);
   flex-shrink: 0;
 }
@@ -593,7 +736,7 @@
 }
 
 .mbx-subname {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   color: var(--faint);
   overflow: hidden;
@@ -602,39 +745,34 @@
 }
 
 .mbx-send-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--ok);
   flex-shrink: 0;
 }
 
 .mbx-count {
-  font-size: 11.5px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  color: var(--text);
+  color: var(--faint);
   flex-shrink: 0;
 }
 
 .mbx-btn.active .mbx-count {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
 }
 
 .mbx-expand-btn {
-  width: 26px;
-  height: 30px;
-  min-height: 30px;
+  width: 24px;
+  height: 26px;
+  min-height: 26px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: 5px;
   background: transparent;
   color: var(--faint);
-  box-shadow: none;
   flex-shrink: 0;
 }
 
@@ -646,10 +784,10 @@
 .mbx-alias-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-left: 16px;
-  padding-left: 10px;
-  border-left: 1px solid var(--border);
+  gap: 1px;
+  margin-left: 14px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-soft);
 }
 
 .mbx-alias-row {
@@ -657,7 +795,7 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 6px;
 }
 
 .mbx-alias-row.is-active {
@@ -669,15 +807,14 @@
   min-width: 0;
   justify-content: flex-start;
   gap: 6px;
-  min-height: 30px;
-  padding: 2px 8px;
+  min-height: 28px;
+  padding: 2px 7px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 550;
-  box-shadow: none;
+  font-size: 12px;
+  font-weight: 500;
   text-align: left;
 }
 
@@ -688,12 +825,12 @@
 
 .mbx-alias-btn.active {
   color: var(--accent);
-  font-weight: 700;
+  font-weight: 650;
 }
 
 .mbx-alias-local {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 11.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -706,12 +843,9 @@
 
 .mbx-alias-tag {
   font-size: 10.5px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
+  font-weight: 550;
   color: var(--faint);
-  max-width: 72px;
+  max-width: 68px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -719,17 +853,16 @@
 }
 
 .mbx-alias-copy {
-  width: 26px;
-  height: 26px;
-  min-height: 26px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: 5px;
   background: transparent;
   color: var(--faint);
-  box-shadow: none;
   flex-shrink: 0;
-  opacity: 0.72;
+  opacity: 0.65;
 }
 
 .mbx-alias-copy:hover:not(:disabled) {
@@ -752,14 +885,14 @@
 .mbx-add-link {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-height: 34px;
-  padding: 0 10px;
-  margin-top: 2px;
-  border-radius: var(--radius-sm);
+  gap: 7px;
+  min-height: 30px;
+  padding: 0 9px;
+  margin-top: 3px;
+  border-radius: 7px;
   border: 1px dashed var(--border);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   text-decoration: none;
   transition: background var(--dur-1) var(--ease-out),
@@ -778,34 +911,112 @@
   white-space: nowrap;
 }
 
-/* Rail Footer */
+/* Sidebar Bottom Utility Dock & Account Row */
 .gmail-rail-footer {
   margin-top: auto;
-  padding-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid var(--border-soft);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 6px;
 }
 
-.gmail-rail-footer .rail-link {
-  gap: 10px;
-  padding: 0 10px 0 12px;
+.rail-util-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
 }
 
-.gmail-rail-footer .pill {
+.rail-util-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  text-decoration: none;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+
+.rail-util-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.rail-account-row {
+  width: 100%;
+}
+
+.rail-account-row .menu {
+  width: 100%;
+}
+
+.rail-account-row .menu > button {
+  width: 100%;
+  min-height: 38px;
+  padding: 4px 6px;
+  justify-content: flex-start;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+}
+
+.rail-account-row .menu > button:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.rail-account-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.rail-account-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.rail-account-name {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-account-plan {
   font-size: 10px;
-  padding: 1px 6px;
-  letter-spacing: 0.02em;
-  flex-shrink: 0;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--faint);
 }
 
-/* ── Elevated Mail Sheet ──────────────────────────────────────────────────── */
+/* ── Edge-to-Edge Main Workspace Canvas ───────────────────────────────────── */
 .gmail-main {
   flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
-  padding: 0 16px 16px 0;
+  min-height: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
 }
@@ -814,15 +1025,16 @@
   flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
-  min-height: calc(100dvh - var(--topbar-h) - 24px);
-  margin-top: 12px;
+  min-height: 0;
+  height: 100%;
+  margin: 0;
   background: var(--surface);
-  border-radius: 18px;
-  border: var(--border-w) solid var(--border);
-  box-shadow: var(--shadow-2);
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
   display: flex;
   flex-direction: column;
-  overflow: clip;
+  overflow: hidden;
 }
 
 .verify-strip {
@@ -844,28 +1056,28 @@
   display: none;
 }
 
-/* ── Desktop 68px Mini-Rail Collapse (>= 1024px) ──────────────────────────── */
-@media (min-width: 1024px) {
+/* ── Desktop Collapsed Mini-Rail (>= 820px) ───────────────────────────────── */
+@media (min-width: 820px) {
   .gmail-shell.is-rail-collapsed .gmail-rail {
     width: var(--rail-mini-w);
-    padding: 12px 10px 16px;
+    padding: 10px 8px;
     align-items: center;
     opacity: 1;
     pointer-events: auto;
   }
 
-  .gmail-shell.is-rail-collapsed .ws-switcher {
-    display: flex;
-    justify-content: center;
+  .gmail-shell.is-rail-collapsed .rail-head-bar {
+    flex-direction: column;
+    gap: 6px;
+    padding: 0 0 4px;
   }
 
-  .gmail-shell.is-rail-collapsed .ws-trigger {
-    width: 44px;
-    min-height: 44px;
-    padding: 0;
-    justify-content: center;
+  .gmail-shell.is-rail-collapsed .rail-head-actions {
+    flex-direction: column;
   }
 
+  .gmail-shell.is-rail-collapsed .rail-brand-text,
+  .gmail-shell.is-rail-collapsed .rail-search-form,
   .gmail-shell.is-rail-collapsed .ws-trigger-meta,
   .gmail-shell.is-rail-collapsed .ws-trigger-caret,
   .gmail-shell.is-rail-collapsed .gmail-compose-label,
@@ -882,27 +1094,53 @@
   .gmail-shell.is-rail-collapsed .mbx-alias-list,
   .gmail-shell.is-rail-collapsed .mbx-empty-note,
   .gmail-shell.is-rail-collapsed .mbx-add-label,
-  .gmail-shell.is-rail-collapsed .gmail-rail-footer .pill {
+  .gmail-shell.is-rail-collapsed .rail-account-meta {
     display: none;
   }
 
-  .gmail-shell.is-rail-collapsed .gmail-compose-fab {
-    width: 44px;
-    height: 44px;
+  .gmail-shell.is-rail-collapsed .rail-mini-search {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 36px;
+    min-height: 36px;
     padding: 0;
-    border-radius: 13px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+  }
+
+  .gmail-shell.is-rail-collapsed .ws-switcher {
+    display: flex;
+    justify-content: center;
+  }
+
+  .gmail-shell.is-rail-collapsed .ws-trigger {
+    width: 38px;
+    min-height: 38px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .gmail-shell.is-rail-collapsed .gmail-compose-fab {
+    width: 38px;
+    height: 38px;
+    padding: 0;
   }
 
   .gmail-shell.is-rail-collapsed .rail-nav,
   .gmail-shell.is-rail-collapsed .rail-mailboxes,
-  .gmail-shell.is-rail-collapsed .gmail-rail-footer {
+  .gmail-shell.is-rail-collapsed .gmail-rail-footer,
+  .gmail-shell.is-rail-collapsed .rail-command-cluster {
     width: 100%;
     align-items: center;
   }
 
   .gmail-shell.is-rail-collapsed .rail-link {
-    width: 44px;
-    min-height: 40px;
+    width: 38px;
+    min-height: 34px;
     padding: 0;
     justify-content: center;
   }
@@ -912,41 +1150,59 @@
   }
 
   .gmail-shell.is-rail-collapsed .rail-divider {
-    width: 32px;
-    margin: 8px 0;
+    width: 26px;
+    margin: 5px 0;
   }
 
   .gmail-shell.is-rail-collapsed .mbx-group,
   .gmail-shell.is-rail-collapsed .mbx-row {
-    width: 44px;
+    width: 38px;
     justify-content: center;
   }
 
   .gmail-shell.is-rail-collapsed .mbx-btn,
   .gmail-shell.is-rail-collapsed .mbx-all-btn,
   .gmail-shell.is-rail-collapsed .mbx-add-link {
-    width: 44px;
-    min-height: 38px;
+    width: 38px;
+    min-height: 34px;
     padding: 0;
+    justify-content: center;
+  }
+
+  .gmail-shell.is-rail-collapsed .rail-util-strip {
+    flex-direction: column;
+    width: 38px;
+  }
+
+  .gmail-shell.is-rail-collapsed .rail-account-row .menu > button {
+    width: 38px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .gmail-shell.is-rail-collapsed .rail-account-inner {
     justify-content: center;
   }
 }
 
-/* ── Tablet & Mobile Shell (< 1024px) ─────────────────────────────────────── */
-@media (max-width: 1023px) {
+/* ── Tablet & Mobile Shell (< 820px) ──────────────────────────────────────── */
+@media (max-width: 819px) {
+  .studio-context-title {
+    display: none;
+  }
+
   .hide-mobile,
-  .search-pill .kbd-hint.hide-mobile,
   .gmail-topbar-right .hide-mobile {
     display: none;
   }
 
   .gmail-topbar {
-    padding: 0 12px;
+    padding: 0 10px;
     gap: 8px;
   }
 
-  .gmail-topbar-left {
-    min-width: 0;
+  .gmail-body {
+    overflow: visible;
   }
 
   .gmail-rail {
@@ -955,10 +1211,11 @@
     left: 0;
     bottom: 0;
     height: 100dvh;
-    width: min(296px, 84vw);
+    width: min(290px, 84vw);
     z-index: var(--z-drawer);
     background: var(--surface);
-    padding: 16px 12px;
+    padding: 12px;
+    border-right: var(--border-w) solid var(--border);
     box-shadow: var(--shadow-3);
     transform: translateX(-105%);
     visibility: hidden;
@@ -980,17 +1237,11 @@
     background: var(--backdrop);
   }
 
-  .gmail-main {
-    padding: 0;
-  }
-
   .gmail-sheet {
-    margin-top: 0;
-    border-radius: 0;
-    border: 0;
-    box-shadow: none;
+    height: auto;
     min-height: calc(100dvh - var(--topbar-h));
-    padding-bottom: calc(var(--mobile-nav-h) + 88px + env(safe-area-inset-bottom, 0px));
+    overflow: visible;
+    padding-bottom: calc(var(--mobile-nav-h) + 84px + env(safe-area-inset-bottom, 0px));
   }
 
   .mobile-bottom-nav {
@@ -1005,10 +1256,9 @@
     z-index: var(--z-bottom-nav);
     height: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
     padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px));
-    background: color-mix(in srgb, var(--surface) 97%, transparent);
-    backdrop-filter: blur(14px);
-    border-top: var(--border-w) solid var(--border-strong);
-    box-shadow: 0 -6px 20px -6px rgb(11 19 36 / 0.16);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    backdrop-filter: blur(12px);
+    border-top: var(--border-w) solid var(--border);
   }
 
   .mobile-bottom-link {
@@ -1016,13 +1266,13 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    min-height: 48px;
+    gap: 2px;
+    min-height: 46px;
     min-width: 0;
-    border-radius: 12px;
+    border-radius: 8px;
     color: var(--faint);
-    font-size: 11.5px;
-    font-weight: 650;
+    font-size: 11px;
+    font-weight: 600;
     text-decoration: none;
     transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
   }
@@ -1035,23 +1285,23 @@
   .mobile-bottom-link.active {
     background: var(--accent-tint);
     color: var(--accent);
-    font-weight: 750;
+    font-weight: 700;
   }
 
   .mobile-compose-fab {
     display: inline-flex;
     position: fixed;
-    right: 16px;
-    bottom: calc(var(--mobile-nav-h) + 14px + env(safe-area-inset-bottom, 0px));
+    right: 14px;
+    bottom: calc(var(--mobile-nav-h) + 12px + env(safe-area-inset-bottom, 0px));
     z-index: var(--z-fab);
-    height: 52px;
-    padding: 0 18px;
-    border-radius: 16px;
-    border: var(--border-w) solid color-mix(in srgb, var(--fab-ink) 18%, var(--fab-bg));
+    height: 48px;
+    padding: 0 16px;
+    border-radius: 12px;
+    border: var(--border-w) solid var(--fab-bg);
     background: var(--fab-bg);
     color: var(--fab-ink);
     font-weight: 700;
-    font-size: 14.5px;
+    font-size: 14px;
     box-shadow: var(--shadow-3);
   }
 
@@ -1073,7 +1323,7 @@
 /* ── Phone Shell (< 640px) ────────────────────────────────────────────────── */
 @media (max-width: 639px) {
   .gmail-topbar {
-    padding: 0 10px;
+    padding: 0 8px;
     gap: 6px;
   }
 

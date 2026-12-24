@@ -1267,78 +1267,81 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
   return (
     <div className="wizard-page">
       <div className="wizard-shell fade-in">
-        {/* Live Architecture Topology Banner */}
-        <div className="wizard-topo" role="region" aria-label={t("onboard.topoLabel")}>
-          {topoNodes.map((node, idx) => (
-            <div key={node.id} className="row" style={{ gap: 8 }}>
-              <span
-                className={`wizard-topo-node${node.done ? " is-done" : node.active ? " is-active" : ""}`}
-              >
-                <span className="wizard-topo-dot" aria-hidden="true" />
-                <span>{node.label}</span>
-              </span>
-              {idx < topoNodes.length - 1 ? (
-                <span className="wizard-topo-arrow" aria-hidden="true">→</span>
-              ) : null}
-            </div>
-          ))}
-        </div>
+        <aside className="wizard-aside">
+          {/* 4-Step Vertical Progress Rail */}
+          <nav className="wizard-rail" aria-label={t("onboard.stepsLabel")}>
+            {railSteps.map((rs) => {
+              const isDone = step > rs.num || (step === 4 && rs.num === 4 && !isPartial);
+              const isActive = (step === rs.num && step !== 4) || (step === 4 && rs.num === 4 && isPartial);
+              return (
+                <div
+                  key={rs.num}
+                  className={`wizard-rail-step${isActive ? " is-active" : ""}${isDone ? " is-done" : ""}`}
+                >
+                  <span className="wizard-rail-num">{isDone ? "✓" : rs.num}</span>
+                  <span>{rs.label}</span>
+                </div>
+              );
+            })}
+          </nav>
 
-        {/* Resumable deployment banner after F5/reload */}
-        {resumableBanner && !deploying && step !== 4 ? (
-          <div
-            className="banner warn"
-            role="status"
-            style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}
-          >
-            <div className="stack" style={{ gap: 2 }}>
-              <b>
-                {t("onboard.resumeBannerTitle", {
-                  domain: resumableBanner.domain ?? "Cloudflare BYOC",
-                })}
-              </b>
-              <span style={{ fontSize: 13 }}>
-                {t("onboard.resumeBannerDesc", { status: resumableBanner.status })}
-              </span>
-            </div>
-            <div className="row wrap" style={{ gap: 8 }}>
-              <button
-                type="button"
-                className="primary small"
-                onClick={() => void handleResumeActiveDeployment()}
-              >
-                {t("onboard.resumeBtn")}
-              </button>
-              <button
-                type="button"
-                className="ghost small"
-                onClick={() => setResumableBanner(null)}
-              >
-                {t("onboard.dismissResumeBtn")}
-              </button>
-            </div>
-          </div>
-        ) : null}
-
-        {/* 4-Step Visual Progress Rail */}
-        <nav className="wizard-rail" aria-label={t("onboard.stepsLabel")}>
-          {railSteps.map((rs) => {
-            const isDone = step > rs.num || (step === 4 && rs.num === 4 && !isPartial);
-            const isActive = (step === rs.num && step !== 4) || (step === 4 && rs.num === 4 && isPartial);
-            return (
-              <div
-                key={rs.num}
-                className={`wizard-rail-step${isActive ? " is-active" : ""}${isDone ? " is-done" : ""}`}
-              >
-                <span className="wizard-rail-num">{isDone ? "✓" : rs.num}</span>
-                <span>{rs.label}</span>
+          {/* Live Architecture Topology Panel */}
+          <div className="wizard-topo" role="region" aria-label={t("onboard.topoLabel")}>
+            {topoNodes.map((node, idx) => (
+              <div key={node.id} className="wizard-topo-row">
+                <span
+                  className={`wizard-topo-node${node.done ? " is-done" : node.active ? " is-active" : ""}`}
+                >
+                  <span className="wizard-topo-dot" aria-hidden="true" />
+                  <span>{node.label}</span>
+                </span>
+                {idx < topoNodes.length - 1 ? (
+                  <span className="wizard-topo-arrow" aria-hidden="true">↓</span>
+                ) : null}
               </div>
-            );
-          })}
-        </nav>
+            ))}
+          </div>
+        </aside>
 
-        {/* STEP 1: Connect Cloudflare */}
-        {step === 1 ? (
+        <div className="wizard-main">
+          {/* Resumable deployment banner after F5/reload */}
+          {resumableBanner && !deploying && step !== 4 ? (
+            <div
+              className="banner warn"
+              role="status"
+              style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}
+            >
+              <div className="stack" style={{ gap: 2 }}>
+                <b>
+                  {t("onboard.resumeBannerTitle", {
+                    domain: resumableBanner.domain ?? "Cloudflare BYOC",
+                  })}
+                </b>
+                <span style={{ fontSize: 13 }}>
+                  {t("onboard.resumeBannerDesc", { status: resumableBanner.status })}
+                </span>
+              </div>
+              <div className="row wrap" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="primary small"
+                  onClick={() => void handleResumeActiveDeployment()}
+                >
+                  {t("onboard.resumeBtn")}
+                </button>
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => setResumableBanner(null)}
+                >
+                  {t("onboard.dismissResumeBtn")}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {/* STEP 1: Connect Cloudflare */}
+          {step === 1 ? (
           <div className="wizard-card">
             <div className="wizard-head">
               <span className="mkt-tag-pill">
@@ -2774,6 +2777,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             </div>
           </div>
         ) : null}
+        </div>
       </div>
     </div>
   );
