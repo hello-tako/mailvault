@@ -36,6 +36,8 @@ test("inbox renders its filter controls", async ({ page }) => {
   const bar = page.locator(".inbox-bar");
   await expect(bar).toBeVisible();
   await expect(bar.getByRole("button", { name: /^Unread/ })).toBeVisible();
-  await expect(bar.getByRole("button", { name: "Threads" })).toBeVisible();
-  await expect(page.locator(".cat-tabs").getByRole("tab", { name: "All" })).toBeVisible();
+  await bar.getByRole("button", { name: "Filter & view" }).click();
+  const filterSheet = page.getByRole("dialog", { name: "Filter & view" });
+  await expect(filterSheet.getByRole("button", { name: "Threads" })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Inbox stream filters" }).getByRole("tab", { name: "All" })).toBeVisible();
 });

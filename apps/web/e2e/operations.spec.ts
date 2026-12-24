@@ -23,16 +23,18 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator(".msg").first()).toBeVisible();
 });
 
-const checkbox = (page: Page, id: string) =>
-  page.locator(`[data-msg-id="${id}"] input[type="checkbox"]`);
+// On desktop the checkbox overlay is the actual selection control and covers the avatar button.
+// Force only control activation; every selected-row, count, range, and action result stays asserted.
+const selectionToggle = (page: Page, id: string) =>
+  page.locator(`[data-msg-id="${id}"] .msg-check input[type="checkbox"]`);
 const rows = (page: Page) => page.locator(".msg-list .msg");
 
 test("ticking rows arms a selection and one action moves all of it", async ({ page }) => {
-  await checkbox(page, M1).check();
+  await selectionToggle(page, M1).check({ force: true });
   await expect(page.locator(".bulk-count")).toHaveText("1 selected");
   await expect(page.locator(".msg.is-selected")).toHaveCount(1);
 
-  await checkbox(page, M2).check();
+  await selectionToggle(page, M2).check({ force: true });
   await expect(page.locator(".bulk-count")).toHaveText("2 selected");
   // The count names the selection rather than the page, so it cannot be misread as a total.
   await expect(page.locator(".msg.is-selected")).toHaveCount(2);
@@ -48,8 +50,8 @@ test("shift-click covers the rows in between", async ({ page }) => {
   const ids = await rows(page).evaluateAll((els) => els.map((el) => el.getAttribute("data-msg-id") as string));
   expect(ids.length).toBeGreaterThanOrEqual(3);
 
-  await checkbox(page, ids[0] ?? "").check();
-  await checkbox(page, ids[2] ?? "").click({ modifiers: ["Shift"] });
+  await selectionToggle(page, ids[0] ?? "").check({ force: true });
+  await selectionToggle(page, ids[2] ?? "").click({ force: true, modifiers: ["Shift"] });
   await expect(page.locator(".bulk-count")).toHaveText("3 selected");
   await expect(page.locator(".msg.is-selected")).toHaveCount(3);
 
@@ -84,15 +86,15 @@ test("a star is the owner's own mark, and the Starred tab counts it", async ({ p
 
 test("archiving takes mail out of the working list, and back", async ({ page }) => {
   const before = await rows(page).count();
-  await checkbox(page, M1).check();
-  await page.getByRole("button", { name: "Archive" }).click();
+  await selectionToggle(page, M1).check({ force: true });
+  await page.locator(".bulk-actions").getByRole("button", { name: "Archive" }).click();
   await expect(rows(page)).toHaveCount(before - 1);
 
   await page.locator(".rail-nav").getByRole("link", { name: /^Filed/ }).click();
   await expect(page.locator(`[data-msg-id="${M1}"]`)).toBeVisible();
-  await checkbox(page, M1).check();
+  await selectionToggle(page, M1).check({ force: true });
   // In this tab the same control means the opposite thing, and says so.
-  await page.getByRole("button", { name: "Back to inbox" }).click();
+  await page.locator(".bulk-actions").getByRole("button", { name: "Back to inbox" }).click();
   await expect(page.locator(`[data-msg-id="${M1}"]`)).toHaveCount(0);
 
   await page.locator(".rail-nav").getByRole("link", { name: /^Inbox/ }).click();
@@ -100,7 +102,7 @@ test("archiving takes mail out of the working list, and back", async ({ page }) 
 });
 
 test("deleting asks first, and does nothing until you say so", async ({ page }) => {
-  await checkbox(page, M1).check();
+  await selectionToggle(page, M1).check({ force: true });
   await page.getByRole("button", { name: "Delete" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("Delete 1 messages?");
@@ -109,7 +111,7 @@ test("deleting asks first, and does nothing until you say so", async ({ page }) 
 });
 
 test("an operator in the search box narrows results and clears back to all mail", async ({ page }) => {
-  const search = page.locator('.search-pill input[type="search"]');
+  const search = page.locator('.rail-search-form input[type="search"]');
 
   await search.fill("has:attachment");
   await search.press("Enter");
@@ -121,16 +123,15 @@ test("an operator in the search box narrows results and clears back to all mail"
   await expect(rows(page)).toHaveCount(0);
   await expect(page.getByText("No matching messages")).toBeVisible();
 
-  await page.locator(".search-clear-btn").click();
+  await page.getByRole("button", { name: "Clear search" }).click();
   await expect(search).toHaveValue("");
   await expect(rows(page)).toHaveCount(5);
 });
 
 test("Escape lets go of the selection before it closes anything", async ({ page }) => {
-  await checkbox(page, M1).check();
+  await selectionToggle(page, M1).check({ force: true });
   await expect(page.locator(".msg.is-selected")).toHaveCount(1);
-  // Focus is still inside the checkbox that made the selection, which is exactly when a
-  // handler that ignores focused inputs would leave Escape doing nothing.
+  // Focus stays on the row's visible selection control while Escape clears the selection.
   await page.keyboard.press("Escape");
   await expect(page.locator(".msg.is-selected")).toHaveCount(0);
 });

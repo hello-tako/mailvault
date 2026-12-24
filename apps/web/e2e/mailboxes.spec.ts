@@ -87,11 +87,16 @@ test("phone: an open tab reaches the live hub and refetches when nudged @mobile"
 
 test("phone: the inbox controls stay compact so mail starts near the top @mobile", async ({ page }) => {
   await page.goto("/#/inbox");
-  await expect(page.locator(".inbox-bar")).toBeVisible();
-  await expect(page.locator(".cat-tabs")).toBeVisible();
+  await expect(page.locator(".qs-mobile-header:visible, .inbox-bar:visible").first()).toBeVisible();
+  const filterRow = page
+    .locator(
+      '.qs-mobile-chips:visible, .cat-tabs:visible, [role="tablist"][aria-label="Inbox stream filters"]:visible, [role="tablist"][aria-label="Bộ lọc luồng hộp thư"]:visible',
+    )
+    .first();
+  await expect(filterRow).toBeVisible();
   const top = await page.locator(".msg").first().boundingBox();
   expect(top, "first message row must be measurable").toBeTruthy();
-  // Topbar (64px) + inbox-bar (48px) + category strip + day separator must stay compact on a phone.
+  // The active inbox header, filters, and day separator stay compact on a phone.
   expect(Math.round(top!.y)).toBeLessThan(260);
   const { scrollWidth, clientWidth } = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,

@@ -108,7 +108,8 @@ test("desktop: a message opens beside the list, and the list survives", async ({
   await expect(pane).toBeVisible();
 
   await page.keyboard.press("Escape");
-  await expect(page.locator(".inbox-pane-reader")).toHaveCount(0);
+  await expect(pane.getByRole("heading", { name: "Select a message to read" })).toBeVisible();
+  await expect(pane.locator(".msg, .backlink")).toHaveCount(0);
   expect(page.url()).not.toContain("open=");
 });
 

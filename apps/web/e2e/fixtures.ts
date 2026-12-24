@@ -105,9 +105,12 @@ export async function deleteTestMessage(page: Page, id: string | null) {
     "d1", "execute", "mail-vault-db", "--local", "--config", "wrangler.dev.jsonc", "--command",
     `INSERT INTO step_up_grants(token_hash,created_at,expires_at) VALUES('${hash}','${now}','${expires}')`],
     { cwd: fileURLToPath(workerRoot), stdio: "pipe" });
-  const status = await page.evaluate(async ({ messageId, grant }) => {
-    const res = await fetch(`/api/messages/${messageId}`, { method: "DELETE", headers: { "x-mailvault": "1", "x-mailvault-stepup": grant } });
-    return res.status;
-  }, { messageId: id, grant: token });
-  if (status !== 202 && status !== 200) throw new Error(`cleanup ${id}: ${status}`);
+  const origin = new URL(page.url()).origin;
+  const res = await page.request.delete(`/api/messages/${id}`, {
+    headers: { origin, "x-mailvault": "1", "x-mailvault-stepup": token },
+  });
+  const body = await res.text();
+  if (res.status() !== 202 && res.status() !== 200) {
+    throw new Error(`cleanup ${id}: ${res.status()} ${body.slice(0, 500)}`);
+  }
 }
