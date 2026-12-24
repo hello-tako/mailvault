@@ -3,13 +3,13 @@ import { resetSeededMail } from "./fixtures";
 
 /*
  * MailVault v6 ("Vault Atelier") verification tests:
- *  - Desktop rail collapse -> 68px mini-rail stays interactive + preserves filters across folder/domain switches.
+ *  - Desktop rail collapse -> compact mini-rail stays interactive + preserves filters across folder/domain switches.
  *  - Mobile 1-tap Mailbox Switcher BottomSheet + above-the-fold mobile reader layout.
  *  - BYOC multi-domain switching, Command Palette (⌘K), and contextual 402 EntitlementErrorBanner.
  *  - Public Vault Atelier Landing showcases (zero opaque-white .webp, interactive domain filtering).
  */
 
-test("desktop: mailbox rail preserves domain scope across folder switches and collapses into 68px mini-rail", async ({
+test("desktop: mailbox rail preserves domain scope across folder switches and collapses into compact mini-rail", async ({
   page,
 }) => {
   await page.goto("/#/inbox");
@@ -34,14 +34,18 @@ test("desktop: mailbox rail preserves domain scope across folder switches and co
   await expect(page).toHaveURL(/view=starred/);
   await expect(page).not.toHaveURL(/domain=/);
 
-  // Collapsing the desktop rail switches to the compact 68px mini-rail (still visible & clickable).
-  const collapseBtn = page.locator(".gmail-topbar-left .icon-btn").first();
+  // The class changes before the rail's width/padding transition reaches its compact size.
+  const collapseBtn = page.locator(".rail-head-actions").getByRole("button", { name: "Toggle sidebar" });
   await collapseBtn.click();
-  await expect(page.locator(".gmail-shell")).toHaveClass(/rail-collapsed/);
-  const railBox = await page.locator(".gmail-rail").boundingBox();
+  await expect(page.locator(".gmail-shell")).toHaveClass(/is-rail-collapsed/);
+  const miniRail = page.locator(".gmail-rail");
+  await expect(miniRail).toBeVisible();
+  await expect
+    .poll(async () => (await miniRail.boundingBox())?.width ?? Infinity)
+    .toBeLessThanOrEqual(80);
+  const railBox = await miniRail.boundingBox();
   expect(railBox, "collapsed mini-rail must remain visible").toBeTruthy();
   expect(railBox!.width).toBeGreaterThanOrEqual(56);
-  expect(railBox!.width).toBeLessThanOrEqual(80);
 });
 
 test("desktop: public Vault Atelier landing renders interactive showcase without opaque .webp assets", async ({
