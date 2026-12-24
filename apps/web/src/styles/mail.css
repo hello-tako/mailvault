@@ -2860,6 +2860,78 @@
     line-height: 1.45;
   }
 
+  .mobile-inbox-overview {
+    padding: 12px 0 4px;
+  }
+
+  .mobile-inbox-title-row {
+    padding: 0 16px;
+  }
+
+  .mobile-view-tabs {
+    margin-top: 8px;
+    padding: 0 16px 4px;
+  }
+
+  .quiet-inbox-surface .cat-tabs,
+  .quiet-inbox-surface .list-sep {
+    display: none;
+  }
+
+  .quiet-inbox-surface .inbox-bar {
+    display: none;
+  }
+
+  .quiet-inbox-surface .msg-row,
+  .quiet-inbox-surface .msg-list.compact .msg-row {
+    grid-template-rows: 22px auto 18px;
+    gap: 2px 8px;
+    min-height: 76px;
+    padding: 8px 10px;
+  }
+
+  .quiet-inbox-surface .msg-line {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .quiet-inbox-surface .msg-link {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+
+  .quiet-inbox-surface .msg-domain-chip {
+    display: none;
+  }
+
+  .quiet-inbox-surface .msg-subject {
+    display: -webkit-box;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .quiet-inbox-surface .msg-preview {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    -webkit-line-clamp: unset;
+  }
+
+  .quiet-inbox-surface .msg-code {
+    min-width: 44px;
+    min-height: 44px;
+    flex: 0 0 auto;
+  }
+
   .mobile-screen-back {
     flex: 0 0 auto;
     min-height: 34px;

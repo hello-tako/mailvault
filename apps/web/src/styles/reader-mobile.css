@@ -44,12 +44,17 @@
     width: 100%;
     max-width: 760px;
     margin-inline: auto;
-    padding: 20px 16px calc(100px + env(safe-area-inset-bottom, 0px));
+    padding: 10px 16px calc(100px + env(safe-area-inset-bottom, 0px));
+    gap: 8px;
   }
 
   .quiet-reader-shell .reader-header {
     gap: 10px;
-    padding-block: 2px 8px;
+    padding-block: 0 4px;
+  }
+
+  .quiet-reader-shell .reader-content > .mt {
+    margin-top: 0;
   }
 
   .quiet-reader-shell .reader-subject {

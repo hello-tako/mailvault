@@ -322,22 +322,22 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
   await expect(upgradeLink).toBeVisible();
 });
 
-test("phone: 1-tap mailbox switcher sheet works and reader body begins above the fold @mobile", async ({
+test("phone: mailbox drawer scopes inbox and reader body begins above the fold @mobile", async ({
   page,
 }) => {
   await page.goto("/#/inbox");
   await resetSeededMail(page);
   await page.reload();
 
-  // 1-tap Active Mailbox Switcher Pill opens BottomSheet on mobile.
-  const switcherPill = page.locator(".mbx-switch-pill");
-  await expect(switcherPill).toBeVisible();
-  await switcherPill.click();
-  const sheet = page.locator(".sheet-panel");
-  await expect(sheet).toBeVisible();
-  await sheet.getByRole("button", { name: /demo\.example/ }).click();
+  // The Quiet Signal inbox keeps its header clean; mailbox scope stays in the navigation drawer.
+  await expect(page.locator(".inbox-bar")).toBeHidden();
+  const rail = page.locator(".gmail-rail");
+  await page.locator(".gmail-topbar-left > .icon-btn").click();
+  await expect(rail).toHaveClass(/is-open/);
+  await rail.getByRole("button", { name: /demo\.example/ }).click();
   await expect(page).toHaveURL(/domain=/);
-  await expect(sheet).toHaveCount(0);
+  await expect(rail).not.toHaveClass(/is-open/);
+  await expect(page.locator(".msg")).toHaveCount(5);
 
   // Open a message and assert the slim mobile reader puts email content cleanly above the fold.
   await page.locator(".msg").first().click();

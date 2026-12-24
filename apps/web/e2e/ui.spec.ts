@@ -93,7 +93,8 @@ test("phone: every screen fits the viewport, is labelled, and screenshots clean 
   for (const [name, path] of SCREENS) {
     await page.goto(path);
     if (name === "inbox") {
-      await expect(page.locator(".inbox-bar")).toBeVisible();
+      await expect(page.locator(".mobile-view-tabs")).toBeVisible();
+      await expect(page.locator(".inbox-bar")).toBeHidden();
     } else {
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     }
@@ -142,8 +143,11 @@ test("phone: the inbox is a card list, searchable, and never shows a forged code
   await expect(list.locator(".msg", { hasText: "verification code" }).locator(".msg-code")).toHaveText(/55905149/);
   await expect(list.locator(".msg", { hasText: "Urgent" }).locator(".msg-code")).toHaveCount(0);
   await expect(list.locator(".msg", { hasText: "Urgent" }).getByText("spoofed sender")).toBeVisible();
+  const otpChip = list.locator(".msg-code").filter({ hasText: "55905149" });
+  const otpChipBox = await otpChip.boundingBox();
+  expect(otpChipBox?.height ?? 0, "the one-tap OTP action stays thumb-sized").toBeGreaterThanOrEqual(40);
 
-  // Gmail-style mobile row with sender, subject, preview, and a touch-sized OTP chip.
+  // Quiet Signal row with sender, subject, one-line preview, and a touch-sized OTP chip.
   const rowHeight = (await list.locator(".msg").first().boundingBox())?.height ?? 0;
   expect(rowHeight, "a phone row stays compact under 140px").toBeLessThan(140);
 

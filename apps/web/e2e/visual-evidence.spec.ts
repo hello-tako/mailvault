@@ -13,9 +13,15 @@ for (const [width, height] of viewports) {
     test(`visual evidence ${width}x${height} ${theme}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme: theme });
-      await page.goto("/");
-      await page.waitForLoadState("networkidle");
+      await page.goto("/", { waitUntil: "domcontentloaded" });
       await expect(page.locator("main")).toBeVisible();
+      await expect(page.locator(".msg-list .msg").first()).toBeVisible();
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+      });
       await page.screenshot({
         path: `test-results/visual-evidence/${theme}-${width}x${height}.png`,
         fullPage: true,
