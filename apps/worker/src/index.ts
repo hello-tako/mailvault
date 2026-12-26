@@ -11,6 +11,7 @@ import { createCloudflareClient } from "./cf/api-client";
 import { createApp } from "./app";
 import { decorateResponse } from "./security/headers";
 import { stageEmail, commitIngest, type IngestJob } from "./mail/ingest";
+import { commitPrivateMail, stagePrivateEmail, type PrivateMailJob } from "./mail/private-mail";
 import { isPortalHost } from "./portal/link";
 import { consumeDeliveryEvents } from "./mail/delivery";
 import { pushToAll } from "./push";
@@ -29,6 +30,7 @@ import { drainDeletionJobs } from "./db/deletions";
 import { purgeExpiredTrash } from "./db/messages";
 import { wakeDueSnoozedMessages } from "./db/snooze";
 import { sweepExpiredStagedAttachments } from "./db/staged-attachments";
+import { sweepPrivateMail } from "./db/private-mail";
 import { evaluateOpsGuardrails, sweepExpiredAuthArtifacts } from "./db/ops";
 import { resolveAutoTriageAiConfig } from "./db/ai";
 import { analyzeAndPersistMessageDecision } from "./ai/triage";
@@ -139,6 +141,22 @@ export default {
     const timer = new Elapsed();
     const traceId = newTraceId("mail");
     try {
+      const privateStaged = await stagePrivateEmail(message, env, env.DB);
+      if (privateStaged) {
+        const stageMs = timer.stop();
+        if (privateStaged.status === "staged") {
+          await env.MAIL_INGEST_QUEUE.send(privateStaged.job);
+          writeMetric(env, "private_mail", { outcome: "queue_enqueued", stageMs });
+          log.info("private_mail_queue_enqueued", {});
+        } else {
+          writeMetric(env, "private_mail", {
+            outcome: privateStaged.status,
+            reason: privateStaged.reason,
+            stageMs,
+          });
+        }
+        return;
+      }
       const staged = await stageEmail(message, env, env.DB, env.MAIL_BUCKET, { traceId });
       const stageMs = timer.stop();
       if (staged.status !== "staged") {
@@ -180,9 +198,11 @@ export default {
    * One Worker consumes two queues, so the batch is routed by the name it arrived on rather
    * than by its shape: guessing from field names would make an ingest job that happens to
    * look like a delivery event get applied as one.
-   */
+  */
   async queue(batch: MessageBatch<unknown>, env: Env, ctx: ExecutionContext): Promise<void> {
-    if (batch.queue === "mail-send-scheduler") {
+    const schedulerQueueName = env.SCHEDULER_QUEUE_NAME?.trim() || "mail-send-scheduler";
+    const ingestQueueName = env.MAIL_INGEST_QUEUE_NAME?.trim() || "mail-ingest";
+    if (batch.queue === schedulerQueueName) {
       await consumeSchedulerBatch(batch as MessageBatch<{ id: string }>, env, ctx);
       return;
     }
@@ -190,8 +210,8 @@ export default {
       await consumeDeliveryBatch(batch, env, ctx);
       return;
     }
-    if (batch.queue === "mail-ingest") {
-      await consumeIngestBatch(batch as MessageBatch<IngestJob>, env, ctx);
+    if (batch.queue === ingestQueueName) {
+      await consumeIngestBatch(batch as MessageBatch<IngestJob | PrivateMailJob>, env, ctx);
       return;
     }
     log.warn("unknown_queue_batch_ignored", { queue: batch.queue, count: batch.messages.length });
@@ -205,6 +225,21 @@ export default {
    * zone (section 9: no automatic domain mutation).
    */
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    try {
+      const privateMail = await sweepPrivateMail(env.DB, Date.now(), 100);
+      if (privateMail.expired + privateMail.purged + privateMail.failed > 0) {
+        log.info("private_mail_lifecycle_sweep", privateMail);
+      }
+      writeMetric(env, "private_mail_purge", {
+        outcome: privateMail.failed > 0 ? "partial" : "ok",
+        reason: "scheduled_sweep",
+        commitMs: 0,
+      });
+    } catch {
+      writeMetric(env, "private_mail_purge", { outcome: "failed", reason: "sweep_error" });
+      log.error("private_mail_lifecycle_sweep_failed", {});
+    }
+
     // Run purge BEFORE deletion drain so newly expired trash is cleaned in the same sweep.
     try {
       const purgedTrash = await purgeExpiredTrash(env.DB, 30);
@@ -421,7 +456,7 @@ export default {
  * the rest of its retry budget.
  */
 async function consumeIngestBatch(
-  batch: MessageBatch<IngestJob>,
+  batch: MessageBatch<IngestJob | PrivateMailJob>,
   env: Env,
   ctx: ExecutionContext,
 ): Promise<void> {
@@ -433,9 +468,17 @@ async function consumeIngestBatch(
 
   for (const message of batch.messages) {
     const timer = new Elapsed();
-    const traceId = message.body?.traceId;
+    const job = message.body;
+    const isPrivateMail = "kind" in job && job.kind === "private-mail-v1";
+    const traceId = "traceId" in job ? job.traceId : undefined;
     try {
-      const result = await commitIngest(message.body, env.DB, env.MAIL_BUCKET, env);
+      if (isPrivateMail) {
+        await commitPrivateMail(env, env.DB, job);
+        message.ack();
+        continue;
+      }
+      const standardJob = job as IngestJob;
+      const result = await commitIngest(standardJob, env.DB, env.MAIL_BUCKET, env);
       writeMetric(env, "ingest_commit", {
         outcome: result.status,
         verdict: result.status === "stored" ? result.verdict : undefined,
@@ -448,8 +491,8 @@ async function consumeIngestBatch(
           .bind(result.messageId)
           .first<{ header_from: string | null }>();
         const muted = await isNotificationMuted(env.DB, {
-          aliasId: message.body.aliasId,
-          envelopeFrom: message.body.envelopeFrom,
+          aliasId: standardJob.aliasId,
+          envelopeFrom: standardJob.envelopeFrom,
           headerFrom: msgRow?.header_from ?? null,
         });
         if (cachedQuiet === undefined) {
@@ -496,8 +539,8 @@ async function consumeIngestBatch(
       });
       log.error("ingest_commit_failed", {
         traceId,
-        messageId: message.body?.messageId,
-        aliasId: message.body?.aliasId,
+        messageId: "messageId" in job ? job.messageId : undefined,
+        aliasId: "aliasId" in job ? job.aliasId : undefined,
         attempt: message.attempts,
         delaySeconds,
         error: err instanceof Error ? err.message : "error",
@@ -505,7 +548,9 @@ async function consumeIngestBatch(
       message.retry({ delaySeconds });
       // Detached on purpose: the alert is about the streak, and asking a failing pipeline
       // to also send mail synchronously would put the alert inside the retry it reports on.
-      ctx.waitUntil(recordOpsFailure(env, "ingest-commit", err instanceof Error ? err.message : "error"));
+      ctx.waitUntil(
+        recordOpsFailure(env, "ingest-commit", "commit_error"),
+      );
     }
   }
 

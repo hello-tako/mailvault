@@ -190,6 +190,14 @@ export function redactEmailForLog(address: string | null | undefined): string {
   return `*@${address.slice(at + 1).trim().toLowerCase()}`;
 }
 
+/** Replace private-mail resource IDs in request paths before they reach an operational log. */
+export function redactPrivateMailPathForLog(path: string): string {
+  if (!path.toLowerCase().startsWith("/api/private-mail/v1/")) return path;
+  return path
+    .replace(/^(\/api\/private-mail\/v1\/inboxes\/)[^/?]+/i, "$1:id")
+    .replace(/(\/messages\/)[^/?]+$/i, "$1:messageId");
+}
+
 /** Never leak an arbitrary error's message if it might embed a URL/secret context. */
 export function safeErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);

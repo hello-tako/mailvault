@@ -1,0 +1,85 @@
+{
+  "$schema": "https://developers.cloudflare.com/workers/configuration/wrangler-file/",
+  "name": "mail-vault-private-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-02",
+  "compatibility_flags": ["nodejs_compat"],
+  "logpush": false,
+  "workers_dev": false,
+
+  // Deliberately no routes or Email Routing configuration. This file does not add DNS,
+  // enable mail routing, or expose a public workers.dev hostname.
+  "vars": {
+    "ENVIRONMENT": "staging",
+    "DEV_AUTH_BYPASS": "false",
+    "MAIL_WORKER_NAME": "mail-vault-private-staging",
+    "MAX_MESSAGE_BYTES": "20971520",
+    "PRIVATE_MAIL_ENABLED": "false",
+    "PRIVATE_MAIL_CANARY_WORKSPACES": "",
+    "MAIL_INGEST_QUEUE_NAME": "mail-vault-staging-ingest",
+    "SCHEDULER_QUEUE_NAME": "mail-vault-staging-scheduler"
+  },
+
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mail-vault-staging-db",
+      "database_id": "50a52cf8-af74-40d3-b440-e9a99203495e",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "r2_buckets": [
+    {
+      "binding": "MAIL_BUCKET",
+      "bucket_name": "mail-vault-staging-storage"
+    }
+  ],
+
+  // These queue resources were separately provisioned with 24-hour retention.
+  // Worker consumers use the isolated DLQs and bounded retries; no delivery-events
+  // queue or Email Sending binding is present in staging.
+  "queues": {
+    "producers": [
+      { "binding": "MAIL_INGEST_QUEUE", "queue": "mail-vault-staging-ingest" },
+      { "binding": "SCHEDULER_Q", "queue": "mail-vault-staging-scheduler" }
+    ],
+    "consumers": [
+      {
+        "queue": "mail-vault-staging-ingest",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "max_concurrency": 5,
+        "dead_letter_queue": "mail-vault-staging-ingest-dlq"
+      },
+      {
+        "queue": "mail-vault-staging-scheduler",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "dead_letter_queue": "mail-vault-staging-scheduler-dlq"
+      }
+    ]
+  },
+
+  // A separate Worker name gives this class a separate DO namespace on first deployment.
+  "durable_objects": {
+    "bindings": [{ "name": "MAILBOX_HUB", "class_name": "MailboxHub" }]
+  },
+  "migrations": [
+    { "tag": "staging-v1", "new_sqlite_classes": ["MailboxHub"] }
+  ],
+
+  // The backups bucket remains operator-only and is not exposed to application code.
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  }
+}

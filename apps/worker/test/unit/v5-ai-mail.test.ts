@@ -613,7 +613,7 @@ describe("Phase 6 Mail, Deliverability, Security & Attachments unit tests", () =
       },
     } as unknown as R2Bucket;
 
-    expect(await deleteStagedAttachment(db, bucket, "att-1")).toBe(true);
+    expect(await deleteStagedAttachment(db, bucket, "att-1", "ws-1")).toBe(true);
     expect(events).toEqual(["d1:delete", "r2:delete"]);
 
     events.length = 0;

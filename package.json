@@ -18,7 +18,7 @@
     "lint:fix": "node ./node_modules/eslint/bin/eslint.js . --fix",
     "format": "prettier --write .",
     "typecheck": "node ./apps/web/node_modules/typescript/bin/tsc -p packages/shared/tsconfig.json --noEmit && node ./apps/web/node_modules/typescript/bin/tsc -p apps/web/tsconfig.json --noEmit && node ./apps/worker/node_modules/typescript/bin/tsc -p apps/worker/tsconfig.json --noEmit && node ./apps/worker/node_modules/typescript/bin/tsc -p apps/sovereign-worker/tsconfig.json --noEmit",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --import=tsx --test tests/*.test.ts",
     "ops:verify": "node scripts/ops/commercial-ops.mjs health",
     "ops:backup:verify": "node scripts/ops/d1-restore-verify.mjs",
     "infra:plan": "node scripts/ops/cf-infra.mjs --mode=plan",
@@ -34,6 +34,7 @@
     "eslint": "^9.39.5",
     "globals": "^15.15.0",
     "prettier": "^3.10.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.72.2"
   },

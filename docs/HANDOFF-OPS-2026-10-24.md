@@ -17,7 +17,7 @@
 
 ### 1a. Tạo token trên Cloudflare
 
-1. Đăng nhập [dash.cloudflare.com](https://dash.cloudflare.com) bằng tài khoản **tungbipdz@gmail.com**.
+1. Đăng nhập [dash.cloudflare.com](https://dash.cloudflare.com) bằng tài khoản **`<OWNER_CLOUDFLARE_EMAIL>`**.
 2. Bấm avatar góc phải → **My Profile** → mục trái **API Tokens** → **Create Token**.
 3. Cuối trang chọn **Create Custom Token** → **Get started**.
 4. Đặt tên: `mailvault-ci`.

@@ -5,6 +5,7 @@
  */
 import { log } from "./lib/logging";
 import type { IngestJob } from "./mail/ingest";
+import type { PrivateMailJob } from "./mail/private-mail";
 
 export interface Env {
   DB: D1Database;
@@ -15,9 +16,12 @@ export interface Env {
    * D1 write on its own, so it hands the job here; a commit that keeps failing ends up in
    * the dead-letter queue with its R2 objects still in place.
    */
-  MAIL_INGEST_QUEUE: Queue<IngestJob>;
+  MAIL_INGEST_QUEUE: Queue<IngestJob | PrivateMailJob>;
   /** Fires a scheduled send when its wait is up; the body is a scheduled_sends row id (B6). */
   SCHEDULER_Q?: Queue<{ id: string }>;
+  /** Queue names reported by MessageBatch; defaults preserve the production resource names. */
+  MAIL_INGEST_QUEUE_NAME?: string;
+  SCHEDULER_QUEUE_NAME?: string;
   /**
    * Optional Cloudflare Workflows binding (`MailTimerWorkflow`) for durable 365-day scheduled sends
    * and message snooze wake-ups without hitting Queues' 24h delay ceiling.
@@ -88,6 +92,14 @@ export interface Env {
   INBOUND_ALIAS_LIMIT_PER_MIN?: string;
   /** Comma-separated envelope sender domains rejected on inbound receive. */
   INBOUND_BLOCKED_DOMAINS?: string;
+  /** Private-mail MVP kill switch; unset/false keeps all v1 routes closed. */
+  PRIVATE_MAIL_ENABLED?: string;
+  /** Exact workspace IDs allowed into the private canary; empty denies every workspace. */
+  PRIVATE_MAIL_CANARY_WORKSPACES?: string;
+  /** Fail-closed per-inbox inbound messages during the fixed 10-minute lifetime. */
+  PRIVATE_MAIL_INBOUND_PER_10MIN?: string;
+  /** Fail-closed private inbox creations per workspace per hour (default 10). */
+  PRIVATE_MAIL_CREATE_PER_HOUR?: string;
   /** Outbound compose burst cap per minute (default 30). */
   OUTBOX_BURST_PER_MIN?: string;
   /** Optional Cloudflare R2 storage budget in GiB used by cost guardrails (default 10). */

@@ -3,7 +3,7 @@ import type { AppEnv } from "./app-env";
 import { isDataPlaneOwner, verifyAccessIdentity } from "./auth";
 import { checkCsrf } from "./security/headers";
 import { AppError, badOrigin, handleError, unauthorized } from "./lib/errors";
-import { log } from "./lib/logging";
+import { log, redactPrivateMailPathForLog } from "./lib/logging";
 import { Elapsed, writeMetric } from "./lib/metrics";
 import { newTraceId } from "./lib/queue-retry";
 import { healthRoute } from "./routes/health";
@@ -40,6 +40,7 @@ import { legalRoute } from "./routes/legal";
 import { suppressionsRoute } from "./routes/suppressions";
 import { webhooksRoute } from "./routes/webhooks";
 import { opsRoute } from "./routes/ops";
+import { privateMailRoute } from "./routes/private-mail";
 
 const PUBLIC_API_PATHS = new Set([
   "/api/health",
@@ -77,7 +78,8 @@ function isControlPlaneAllowedPath(path: string): boolean {
     path === "/api/ai/config" ||
     path === "/api/ai/test" ||
     path === "/api/shards/status" ||
-    path === "/api/shards/migrate"
+    path === "/api/shards/migrate" ||
+    path.startsWith("/api/private-mail/v1/")
   );
 }
 
@@ -135,7 +137,7 @@ export function createApp(): Hono<AppEnv> {
       log[status >= 500 ? "error" : "warn"]("api_request_slow_or_error", {
         requestId,
         method: c.req.method,
-        path: c.req.path,
+        path: redactPrivateMailPathForLog(c.req.path),
         status,
         durationMs,
       });
@@ -163,11 +165,11 @@ export function createApp(): Hono<AppEnv> {
     }
     const actor = await verifyAccessIdentity(c.env, c.req.raw);
     if (!actor) {
-      log.warn("api_unauthorized", { path: c.req.path });
+      log.warn("api_unauthorized", { path: redactPrivateMailPathForLog(c.req.path) });
       throw unauthorized();
     }
     if (!isDataPlaneOwner(c.env, actor) && !isControlPlaneAllowedPath(c.req.path)) {
-      log.warn("api_control_plane_only", { path: c.req.path, actor: actor.email });
+      log.warn("api_control_plane_only", { path: redactPrivateMailPathForLog(c.req.path), actor: actor.email });
       throw new AppError(
         403,
         "BYOC_CONTROL_PLANE_ONLY",
@@ -189,7 +191,7 @@ export function createApp(): Hono<AppEnv> {
     }
     const res = checkCsrf(c);
     if (!res.ok) {
-      log.warn("api_csrf_rejected", { path: c.req.path, reason: res.reason });
+      log.warn("api_csrf_rejected", { path: redactPrivateMailPathForLog(c.req.path), reason: res.reason });
       throw badOrigin(res.reason);
     }
     return next();
@@ -226,6 +228,7 @@ export function createApp(): Hono<AppEnv> {
   app.route("/", suppressionsRoute);
   app.route("/", webhooksRoute);
   app.route("/", opsRoute);
+  app.route("/", privateMailRoute);
 
   return app;
 }

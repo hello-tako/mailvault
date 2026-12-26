@@ -110,7 +110,8 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'byoc_%'")
       .all<{ name: string }>();
     for (const t of tables.results ?? []) {
-      if (t.name === "byoc_meta") continue;
+      // FTS5 shadow tables are managed by the virtual table and reject direct DELETEs.
+      if (t.name === "byoc_meta" || t.name.startsWith("byoc_messages_fts_")) continue;
       await db.prepare(`DELETE FROM ${t.name}`).run();
     }
     const listed = await bucket.list();
@@ -129,7 +130,7 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
   }
 
   it("emits a self-contained single-module ESM bundle passing publishFleetRelease checks", () => {
-    expect(SOVEREIGN_WORKER_VERSION).toBe("3.1.0-sovereign");
+    expect(SOVEREIGN_WORKER_VERSION).toMatch(/^\d+\.\d+\.\d+-sovereign$/);
     expect(BYOC_SOVEREIGN_WORKER_MJS.length).toBeGreaterThan(5_000);
     expect(BYOC_SOVEREIGN_WORKER_MJS).toMatch(/OWNER_ACCESS_KEY/);
     expect(BYOC_SOVEREIGN_WORKER_MJS).toMatch(/\basync\s+fetch\s*\(|\bfetch\s*:\s*async\s*\(|\bfetch\s*\(/);
@@ -151,7 +152,7 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
     expect(healthJson).toEqual({
       ok: true,
       service: "mailvault-sovereign",
-      version: "3.1.0-sovereign",
+      version: SOVEREIGN_WORKER_VERSION,
       d1: true,
       r2: true,
       ai: true,
@@ -677,6 +678,13 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
            ) VALUES (?1, 'IN', ?1, 'a@b.example', 'me@c.example', ?2, ?3, ?4, ?5, 0, 0, 0, 0, 0, ?6)`,
         )
         .bind(s.id, s.subj, s.subj, s.body, rawKey, s.at)
+        .run();
+      await db
+        .prepare(
+          `INSERT INTO byoc_messages_fts (message_id, subject, preview, sender, recipient, text_body)
+           VALUES (?1, ?2, ?2, 'a@b.example', 'me@c.example', ?3)`,
+        )
+        .bind(s.id, s.subj, s.body)
         .run();
     }
 

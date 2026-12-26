@@ -5,8 +5,8 @@
  * outbound burst protection, and inbound flood throttling. Uses a single UPSERT statement
  * with `RETURNING` so concurrent isolates cannot race past the window reset.
  *
- * Fails open on transient database outages (or in minimal unit-test stubs that omit
- * `rate_limit_buckets`) so a momentary D1 blip never silently rejects legitimate email.
+ * Fails open on D1 errors only when `failClosed` is false. A missing rate-limit table is a
+ * schema/configuration failure and follows the same policy as every other D1 error.
  */
 export interface RateLimitInput {
   key: string;
@@ -24,7 +24,7 @@ export interface RateLimitResult {
   remaining: number;
   retryAfterSeconds: number;
   resetAt: number;
-  /** True when the check could not reach D1 and failed open. */
+  /** True when D1 could not complete the check. */
   degraded?: boolean;
 }
 
@@ -79,10 +79,8 @@ export async function checkRateLimit(
       retryAfterSeconds: allowed ? 0 : Math.max(1, reset - nowSec),
       resetAt: reset,
     };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "";
-    const missingTable = /no such table:\s*rate_limit_buckets/i.test(msg);
-    const allowed = !input.failClosed || missingTable;
+  } catch {
+    const allowed = !input.failClosed;
     return {
       allowed,
       count: 0,

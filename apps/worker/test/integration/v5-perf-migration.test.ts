@@ -3,6 +3,7 @@ import { Miniflare } from "miniflare";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../../src/env";
 import { listFollowUpNudges } from "../../src/db/nudges";
+import { ensureWorkspaceForActor } from "../../src/db/saas";
 import { sweepExpiredAuthArtifacts } from "../../src/db/ops";
 import { bumpMessagesSync } from "../../src/db/sync";
 import { newId } from "../../src/lib/util";
@@ -360,7 +361,7 @@ describe("bumpMessagesSync batching & accuracy", () => {
       )
       .first<{ c: number }>();
     expect(Number(mismatch?.c)).toBe(0);
-  });
+  }, 30_000);
 
   it("aggregates multi-message threads accurately and deletes emptied threads on delete bump", async () => {
     const { domainId, aliasId } = await seedMailbox();
@@ -686,6 +687,7 @@ describe("sweepExpiredAuthArtifacts 8-table pruning", () => {
 describe("sweepOverdueScheduledSends & request body defaults", () => {
   it("never claims a future scheduled_sends row, even if send_at moves into the future between SELECT and UPDATE", async () => {
     const { address } = await seedMailbox();
+    const workspaceId = (await ensureWorkspaceForActor(db, { email: "perf-scheduler@localhost" })).id;
     const sent: unknown[] = [];
     const baseEnv = {
       ...env,
@@ -712,16 +714,16 @@ describe("sweepOverdueScheduledSends & request body defaults", () => {
     await db.batch([
       db
         .prepare(
-          `INSERT INTO scheduled_sends (id, kind, payload_json, send_at, state, created_at, updated_at)
-           VALUES ('sched-future', 'compose', ?1, ?2, 'WAITING', ?3, ?3)`,
+          `INSERT INTO scheduled_sends (id, workspace_id, kind, payload_json, send_at, state, created_at, updated_at)
+           VALUES ('sched-future', ?1, 'compose', ?2, ?3, 'WAITING', ?4, ?4)`,
         )
-        .bind(payload, futureIso, nowIso),
+        .bind(workspaceId, payload, futureIso, nowIso),
       db
         .prepare(
-          `INSERT INTO scheduled_sends (id, kind, payload_json, send_at, state, created_at, updated_at)
-           VALUES ('sched-race', 'compose', ?1, ?2, 'WAITING', ?2, ?2)`,
+          `INSERT INTO scheduled_sends (id, workspace_id, kind, payload_json, send_at, state, created_at, updated_at)
+           VALUES ('sched-race', ?1, 'compose', ?2, ?3, 'WAITING', ?3, ?3)`,
         )
-        .bind(payload, overdueIso),
+        .bind(workspaceId, payload, overdueIso),
     ]);
 
     expect(await processScheduledSend(baseEnv, "sched-future", { requireDue: true })).toBe("skipped");

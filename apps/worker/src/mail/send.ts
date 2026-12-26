@@ -61,6 +61,7 @@ import { buildOutboundMime } from "./mime";
 /** The compose request as the caller stated it, before anything is looked up. */
 export interface OutboundRequest {
   idempotencyKey?: string;
+  workspaceId?: string;
   fromAddress: string;
   to: string[];
   cc?: string[];
@@ -344,8 +345,11 @@ export async function sendOutbound(
     });
   }
 
+  if ((req.stagedAttachmentIds?.length ?? 0) > 0 && !req.workspaceId?.trim()) {
+    return fail("BAD_ATTACHMENT", "A staged attachment is unavailable in this workspace.");
+  }
   for (const stageId of req.stagedAttachmentIds ?? []) {
-    const staged = await getStagedAttachment(db, stageId);
+    const staged = await getStagedAttachment(db, stageId, req.workspaceId!);
     if (!staged) {
       return fail("BAD_ATTACHMENT", "A staged attachment expired or could not be found.");
     }
@@ -540,7 +544,7 @@ export async function sendOutbound(
     // same authenticated download route that serves received attachments.
     await insertAttachments(db, storedId, attachmentRows);
     if (req.stagedAttachmentIds && req.stagedAttachmentIds.length > 0) {
-      await claimStagedAttachments(db, req.stagedAttachmentIds, storedId);
+      await claimStagedAttachments(db, req.stagedAttachmentIds, storedId, req.workspaceId!);
     }
     if (!(await completeOutboundStaging(db, key, lease)))
       throw new Error("Outbound staging manifest could not be completed");
@@ -886,6 +890,7 @@ export async function forwardMessage(
   messageId: string,
   req: {
     idempotencyKey?: string;
+    workspaceId?: string;
     fromAddress: string;
     fromName?: string;
     to: string[];
@@ -946,6 +951,7 @@ export async function forwardMessage(
   return sendOutbound(
     {
       idempotencyKey: req.idempotencyKey,
+      workspaceId: req.workspaceId,
       fromAddress: req.fromAddress,
       fromName: req.fromName,
       to: req.to,
@@ -967,6 +973,7 @@ export async function sendReply(
   parentId: string,
   req: {
     idempotencyKey?: string;
+    workspaceId?: string;
     text: string;
     html?: string;
     subject?: string;
@@ -1014,6 +1021,7 @@ export async function sendReply(
   return sendOutbound(
     {
       idempotencyKey: req.idempotencyKey,
+      workspaceId: req.workspaceId,
       fromAddress: from,
       to,
       cc: req.cc,

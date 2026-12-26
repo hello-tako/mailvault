@@ -3,11 +3,12 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
 const args = process.argv.slice(2);
-if (args.some((arg) => arg !== "--remote" && !arg.startsWith("--config="))) {
-  console.error("Usage: node scripts/check-schema.mjs [--remote] [--config=wrangler.dev.jsonc]");
+if (args.some((arg) => arg !== "--remote" && arg !== "--preflight" && !arg.startsWith("--config="))) {
+  console.error("Usage: node scripts/check-schema.mjs [--remote] [--preflight] [--config=wrangler.dev.jsonc]");
   process.exit(2);
 }
 const remote = args.includes("--remote");
+const preflight = args.includes("--preflight");
 const config =
   args.find((arg) => arg.startsWith("--config="))?.slice(9) ??
   (remote ? "wrangler.jsonc" : "wrangler.dev.jsonc");
@@ -79,6 +80,17 @@ if (unexpected.length || applied.size !== names.length) {
   process.exit(1);
 }
 const missing = expected.filter((name) => !applied.has(name));
+if (preflight) {
+  console.log(
+    JSON.stringify({
+      event: "schema_preflight_passed",
+      mode: remote ? "remote-read-only" : "local-read-only",
+      applied: names.length,
+      pending: missing,
+    }),
+  );
+  process.exit(0);
+}
 if (missing.length) {
   console.error(`SCHEMA_GATE_BLOCKED: unapplied migrations: ${missing.join(", ")}`);
   process.exit(1);

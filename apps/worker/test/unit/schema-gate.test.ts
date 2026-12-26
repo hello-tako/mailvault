@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 const expected = readdirSync(new URL("../../migrations/", import.meta.url))
   .filter((f) => /^\d.*\.sql$/.test(f))
   .sort();
-function run(receipt: unknown, exit = 0) {
+function run(receipt: unknown, exit = 0, args: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "mailvault-schema-"));
   try {
     mkdirSync(join(dir, "bin"));
@@ -16,7 +16,7 @@ function run(receipt: unknown, exit = 0) {
     writeFileSync(join(dir, "bin", "pnpm"), executable, { mode: 0o755 });
     return spawnSync(
       process.execPath,
-      [fileURLToPath(new URL("../../scripts/check-schema.mjs", import.meta.url))],
+      [fileURLToPath(new URL("../../scripts/check-schema.mjs", import.meta.url)), ...args],
       {
         env: { ...process.env, PATH: `${join(dir, "bin")}${delimiter}${process.env.PATH}` },
         encoding: "utf8",
@@ -27,6 +27,20 @@ function run(receipt: unknown, exit = 0) {
   }
 }
 describe("read-only deployment schema gate", () => {
+  it("preflights a known ledger with pending migrations before any write", () => {
+    const pending = expected.at(-1)!;
+    const result = run(
+      [{ success: true, results: expected.slice(0, -1).map((name) => ({ name })) }],
+      0,
+      ["--remote", "--preflight"],
+    );
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      event: "schema_preflight_passed",
+      mode: "remote-read-only",
+      pending: [pending],
+    });
+  });
   it("accepts the complete migration ledger", () => {
     expect(run([{ success: true, results: expected.map((name) => ({ name })) }]).status).toBe(0);
   });

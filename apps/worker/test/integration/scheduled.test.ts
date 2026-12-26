@@ -10,10 +10,19 @@ import {
   processScheduledSend,
 } from "../../src/mail/scheduled";
 import { listContacts, upsertContact, deleteContact } from "../../src/db/contacts";
+import { ensureWorkspaceForActor } from "../../src/db/saas";
+import {
+  claimStagedAttachments,
+  deleteStagedAttachment,
+  extendStagedAttachmentsExpiry,
+  getStagedAttachment,
+  stageBinaryAttachment,
+} from "../../src/db/staged-attachments";
 
 let bindings: TestBindings;
 let TEST_ENV: Env;
 let DB: D1Database;
+let WORKSPACE_ID = "";
 
 const CTX = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
 const j = async (r: Response): Promise<any> => r.json();
@@ -51,6 +60,7 @@ beforeAll(async () => {
   bindings = await getTestBindings();
   TEST_ENV = bindings.env as unknown as Env;
   DB = bindings.db;
+  WORKSPACE_ID = (await ensureWorkspaceForActor(DB, { email: "dev@localhost" })).id;
   // The same accepting stub the send suite uses: the wire is recorded, nothing leaves.
   (TEST_ENV as any).EMAIL = {
     send: async (message: unknown) => {
@@ -98,6 +108,7 @@ describe("scheduled sends (B6)", () => {
 
   it("fires a waiting send through the normal outbound path", async () => {
     const { id } = await scheduleSend(DB, {
+      workspaceId: WORKSPACE_ID,
       kind: "compose",
       payload: {
         fromAddress: aliasAddress,
@@ -119,14 +130,87 @@ describe("scheduled sends (B6)", () => {
 
   it("clamps an unreasonable delay into the day the queue can honour", async () => {
     const { sendAt } = await scheduleSend(DB, {
+      workspaceId: WORKSPACE_ID,
       kind: "compose",
       payload: { fromAddress: aliasAddress, to: ["y@example.net"], subject: "s", text: "t" },
       delaySeconds: 9_999_999,
     });
     expect(new Date(sendAt).getTime() - Date.now()).toBeLessThanOrEqual(86_400_000 + 5_000);
     // cleanup
-    const waiting = await listWaitingScheduled(DB);
-    for (const w of waiting) await cancelScheduledSend(DB, w.id);
+    const waiting = await listWaitingScheduled(DB, WORKSPACE_ID);
+    for (const w of waiting) await cancelScheduledSend(DB, w.id, WORKSPACE_ID);
+  });
+
+  it("does not expose or cancel another workspace's scheduled sends", async () => {
+    const other = await ensureWorkspaceForActor(DB, { email: "other-scheduler@localhost" });
+    const { id } = await scheduleSend(DB, {
+      workspaceId: WORKSPACE_ID,
+      kind: "compose",
+      payload: { fromAddress: aliasAddress, to: ["private@example.net"], subject: "private", text: "scope" },
+      delaySeconds: 3600,
+    });
+
+    expect(await listWaitingScheduled(DB, other.id)).toEqual([]);
+    expect(await cancelScheduledSend(DB, id, other.id)).toBe(false);
+    expect(await cancelScheduledSend(DB, id, WORKSPACE_ID)).toBe(true);
+  });
+
+  it("keeps staged attachment read, claim, extend, delete and scheduling inside its workspace", async () => {
+    const other = await ensureWorkspaceForActor(DB, { email: "other-staging@localhost" });
+    const staged = await stageBinaryAttachment(DB, bindings.bucket, {
+      workspaceId: WORKSPACE_ID,
+      filename: "note.txt",
+      contentType: "text/plain",
+      body: new Response("staged bytes").body as ReadableStream<Uint8Array>,
+    });
+    const row = await DB.prepare(`SELECT r2_key, expires_at FROM staged_attachments WHERE id = ?1`)
+      .bind(staged.id)
+      .first<{ r2_key: string; expires_at: string }>();
+
+    expect(await getStagedAttachment(DB, staged.id, WORKSPACE_ID)).not.toBeNull();
+    expect(await getStagedAttachment(DB, staged.id, other.id)).toBeNull();
+    await claimStagedAttachments(DB, [staged.id], "other-message", other.id);
+    expect(
+      await DB.prepare(`SELECT claimed_message_id FROM staged_attachments WHERE id = ?1`)
+        .bind(staged.id)
+        .first<{ claimed_message_id: string | null }>(),
+    ).toEqual({ claimed_message_id: null });
+    await expect(
+      extendStagedAttachmentsExpiry(DB, [staged.id], other.id, new Date(Date.now() + 7 * 86_400_000).toISOString()),
+    ).rejects.toThrow(/unavailable in this workspace/i);
+    await expect(
+      scheduleSend(
+        DB,
+        {
+          workspaceId: other.id,
+          kind: "compose",
+          delaySeconds: 3600,
+          payload: { fromAddress: aliasAddress, to: ["other@example.net"], subject: "wrong scope", text: "no", stagedAttachmentIds: [staged.id] },
+        },
+        bindings.bucket,
+      ),
+    ).rejects.toThrow(/unavailable in this workspace/i);
+
+    const scheduled = await scheduleSend(
+      DB,
+      {
+        workspaceId: WORKSPACE_ID,
+        kind: "compose",
+        delaySeconds: 3600,
+        payload: { fromAddress: aliasAddress, to: ["owner@example.net"], subject: "right scope", text: "yes", stagedAttachmentIds: [staged.id] },
+      },
+      bindings.bucket,
+    );
+    expect(await listWaitingScheduled(DB, other.id)).not.toContainEqual(expect.objectContaining({ id: scheduled.id }));
+    expect(await cancelScheduledSend(DB, scheduled.id, other.id, bindings.bucket)).toBe(false);
+    expect(await deleteStagedAttachment(DB, bindings.bucket, staged.id, other.id)).toBe(false);
+    expect(await bindings.bucket.head(row!.r2_key)).not.toBeNull();
+    expect(Date.parse(row!.expires_at)).toBeLessThan(
+      Date.parse((await DB.prepare(`SELECT expires_at FROM staged_attachments WHERE id = ?1`).bind(staged.id).first<{ expires_at: string }>())!.expires_at),
+    );
+
+    expect(await cancelScheduledSend(DB, scheduled.id, WORKSPACE_ID, bindings.bucket)).toBe(true);
+    expect(await deleteStagedAttachment(DB, bindings.bucket, staged.id, WORKSPACE_ID)).toBe(true);
   });
 });
 

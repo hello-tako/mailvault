@@ -75,6 +75,7 @@ export const outboxRoute = new Hono<AppEnv>()
     const result = await sendOutbound(
       {
         idempotencyKey: sendIdempotencyKey(c.req.header("Idempotency-Key")),
+        workspaceId: ws.id,
         fromAddress: input.fromAddress,
         to: input.to,
         cc: input.cc,
@@ -149,9 +150,10 @@ export const outboxRoute = new Hono<AppEnv>()
    * - <= 24h: dispatched via `SCHEDULER_Q` (or `MAIL_TIMER_WORKFLOW`).
    * - > 24h up to 365 days: dispatched via `MAIL_TIMER_WORKFLOW` when bound, with durable D1
    *   cron sweep as automatic fallback.
-   */
+  */
   .post("/api/outbox/schedule", async (c) => {
     const actor = actorOf(c);
+    const ws = await ensureWorkspaceForActor(c.env.DB, actor);
     if (!isDevelopment(c.env) || c.env.OUTBOX_BURST_PER_MIN) {
       const burstLimit = parsePositiveInt(c.env.OUTBOX_BURST_PER_MIN, 30, 1, 500);
       const rl = await checkRateLimit(c.env.DB, {
@@ -199,6 +201,7 @@ export const outboxRoute = new Hono<AppEnv>()
       c.env.DB,
       {
         kind: body.kind,
+        workspaceId: ws.id,
         payload: parsed.data as unknown as Record<string, unknown>,
         delaySeconds: effectiveDelay,
         ...(body.sendAt ? { sendAt: body.sendAt } : {}),
@@ -224,7 +227,7 @@ export const outboxRoute = new Hono<AppEnv>()
       }
     } catch (err) {
       // Remove orphaned WAITING row when immediate enqueue fails so client retries do not double-send.
-      await cancelScheduledSend(c.env.DB, id, c.env.MAIL_BUCKET).catch(() => false);
+      await cancelScheduledSend(c.env.DB, id, ws.id, c.env.MAIL_BUCKET).catch(() => false);
       throw err;
     }
     log.info("send_scheduled", { id, actor: actorOf(c).email, sendAt, engine });
@@ -233,15 +236,17 @@ export const outboxRoute = new Hono<AppEnv>()
 
   .get("/api/scheduled", async (c) => {
     try {
-      return c.json({ items: await listWaitingScheduled(c.env.DB) });
+      const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
+      return c.json({ items: await listWaitingScheduled(c.env.DB, ws.id) });
     } catch (err) {
       throw asApiError(err);
     }
   })
 
   .post("/api/scheduled/:id/cancel", async (c) => {
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
     const id = c.req.param("id");
-    const cancelled = await cancelScheduledSend(c.env.DB, id, c.env.MAIL_BUCKET);
+    const cancelled = await cancelScheduledSend(c.env.DB, id, ws.id, c.env.MAIL_BUCKET);
     log.info("scheduled_cancelled", { id, cancelled, actor: actorOf(c).email });
     return c.json({ cancelled });
   })

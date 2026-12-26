@@ -529,10 +529,11 @@ export const messagesRoute = new Hono<AppEnv>()
    */
   .post("/api/messages/:id/reply", async (c) => {
     const { id } = IdParam.parse({ id: c.req.param("id") });
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
     const input = await readJson(c, ReplyInputSchema, 25 * 1024 * 1024);
     const result = await sendReply(
       id,
-      { ...input, idempotencyKey: sendIdempotencyKey(c.req.header("Idempotency-Key")) },
+      { ...input, workspaceId: ws.id, idempotencyKey: sendIdempotencyKey(c.req.header("Idempotency-Key")) },
       c.env,
       c.env.DB,
       c.env.MAIL_BUCKET,
@@ -549,10 +550,11 @@ export const messagesRoute = new Hono<AppEnv>()
    * attached as the untouched .eml. Recipients are the owner's choice, as in any compose. */
   .post("/api/messages/:id/forward", async (c) => {
     const { id } = IdParam.parse({ id: c.req.param("id") });
+    const ws = await ensureWorkspaceForActor(c.env.DB, actorOf(c));
     const input = await readJson(c, ForwardInputSchema, 25 * 1024 * 1024);
     const result = await forwardMessage(
       id,
-      { ...input, idempotencyKey: sendIdempotencyKey(c.req.header("Idempotency-Key")) },
+      { ...input, workspaceId: ws.id, idempotencyKey: sendIdempotencyKey(c.req.header("Idempotency-Key")) },
       c.env,
       c.env.DB,
       c.env.MAIL_BUCKET,

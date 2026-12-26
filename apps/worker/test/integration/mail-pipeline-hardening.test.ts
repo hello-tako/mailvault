@@ -7,6 +7,7 @@ import { ingestEmail } from "../../src/mail/ingest";
 import { cancelScheduledSend, processScheduledSend, scheduleSend } from "../../src/mail/scheduled";
 import { sendOutbound } from "../../src/mail/send";
 import { sendVerificationEmail } from "../../src/saas/auth-mail";
+import { ensureWorkspaceForActor } from "../../src/db/saas";
 import { newId } from "../../src/lib/util";
 import { getTestBindings, type TestBindings } from "./_mf";
 
@@ -17,6 +18,7 @@ let bucket: R2Bucket;
 let sentWire: any[] = [];
 let metrics: Array<{ blobs: string[]; doubles: number[] }> = [];
 let aliasAddress = "";
+let workspaceId = "";
 
 const CTX = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
 const H = { "x-mailvault": "1", "content-type": "application/json" };
@@ -63,6 +65,7 @@ beforeAll(async () => {
   env = bindings.env;
   db = bindings.db;
   bucket = bindings.bucket;
+  workspaceId = (await ensureWorkspaceForActor(db, { email: "dev@localhost" })).id;
 });
 
 afterAll(async () => {
@@ -521,6 +524,7 @@ describe("inbound guardrails, traceId & queue backoff", () => {
     const { id } = await scheduleSend(
       db,
       {
+        workspaceId,
         kind: "compose",
         delaySeconds: 10,
         payload: { fromAddress: aliasAddress, to: ["sched@example.net"], subject: "big", text: bigText },
@@ -533,7 +537,7 @@ describe("inbound guardrails, traceId & queue backoff", () => {
 
     // Simulate active claim: cancel must return false and preserve R2 object.
     await db.prepare(`UPDATE scheduled_sends SET error = '__CLAIM__:active-lock' WHERE id = ?1`).bind(id).run();
-    expect(await cancelScheduledSend(db, id, bucket)).toBe(false);
+    expect(await cancelScheduledSend(db, id, workspaceId, bucket)).toBe(false);
     expect(await bucket.head(r2Key)).not.toBeNull();
 
     // Clear claim and force a throw during send: claim is released and R2 payload remains intact for retry.

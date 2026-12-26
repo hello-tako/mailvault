@@ -60,10 +60,6 @@ export function verifyBackupFile({ file, manifest = "", sqliteBin = "sqlite3" })
   const sqlText = rawBuf.toString("utf-8");
 
   const errors = [];
-  if (!sqlText.includes("CREATE TABLE")) {
-    errors.push("Backup file contains no CREATE TABLE statements.");
-  }
-
   let parsedManifest = null;
   if (manifest) {
     const manifestPath = resolve(manifest);
@@ -75,6 +71,15 @@ export function verifyBackupFile({ file, manifest = "", sqliteBin = "sqlite3" })
     if (typeof parsedManifest.bytes === "number" && parsedManifest.bytes !== rawBuf.byteLength) {
       errors.push(`Byte size mismatch: expected ${parsedManifest.bytes}, got ${rawBuf.byteLength}`);
     }
+  }
+  const verifiedEmptySnapshot =
+    parsedManifest?.totalRows === 0 &&
+    parsedManifest?.tables &&
+    Object.keys(parsedManifest.tables).length === 0 &&
+    Array.isArray(parsedManifest.virtualTables) &&
+    parsedManifest.virtualTables.length === 0;
+  if (!/\bCREATE\s+(?:VIRTUAL\s+)?TABLE\b/i.test(sqlText) && !verifiedEmptySnapshot) {
+    errors.push("Backup file contains no table definitions and is not verified as an empty snapshot.");
   }
 
   const workDir = mkdtempSync(join(tmpdir(), "mv-restore-verify-"));

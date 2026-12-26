@@ -1,6 +1,7 @@
 import { MAX_SCHEDULE_HORIZON_SECONDS, SendStatus } from "@mailvault/shared";
 import type { Env } from "../env";
 import { extendStagedAttachmentsExpiry } from "../db/staged-attachments";
+import { badRequest } from "../lib/errors";
 import { notifySendFailed } from "../live/hub";
 import { log } from "../lib/logging";
 import { newId, nowIso } from "../lib/util";
@@ -9,6 +10,7 @@ import { forwardMessage, sendOutbound, sendReply } from "./send";
 
 export interface ScheduledSendInput {
   id?: string;
+  workspaceId: string;
   kind: "compose" | "reply" | "forward";
   payload: Record<string, unknown>;
   delaySeconds: number;
@@ -41,6 +43,8 @@ export async function scheduleSend(
   }
   const delay = Math.min(Math.max(Math.round(rawDelay), MIN_DELAY), maxDelay);
   const id = input.id ?? newId();
+  const workspaceId = input.workspaceId.trim();
+  if (!workspaceId) throw badRequest("A workspace is required to schedule a send.");
   const now = nowIso();
   const sendAtMs = Date.now() + delay * 1000;
   const sendAt = new Date(sendAtMs).toISOString();
@@ -49,6 +53,12 @@ export async function scheduleSend(
     idempotencyKey: `sched-${id}`,
     scheduledKind: input.kind,
   };
+  // Validate ownership and extend TTL before writing a large payload object to R2.
+  if (Array.isArray(fullPayload.stagedAttachmentIds) && fullPayload.stagedAttachmentIds.length > 0) {
+    const ids = fullPayload.stagedAttachmentIds.filter((x): x is string => typeof x === "string");
+    const minExpiresAt = new Date(sendAtMs + 24 * 60 * 60 * 1000).toISOString();
+    await extendStagedAttachmentsExpiry(db, ids, workspaceId, minExpiresAt);
+  }
   let serialized = JSON.stringify(fullPayload);
   if (bucket && serialized.length > D1_INLINE_PAYLOAD_CAP) {
     const r2PayloadKey = `scheduled/${id}.json`;
@@ -66,36 +76,31 @@ export async function scheduleSend(
           : undefined,
     });
   }
-  // Keep any binary-streamed staged attachments alive until 24h after the scheduled send fires.
-  if (Array.isArray(fullPayload.stagedAttachmentIds) && fullPayload.stagedAttachmentIds.length > 0) {
-    const ids = fullPayload.stagedAttachmentIds.filter((x): x is string => typeof x === "string");
-    const minExpiresAt = new Date(sendAtMs + 24 * 60 * 60 * 1000).toISOString();
-    await extendStagedAttachmentsExpiry(db, ids, minExpiresAt);
-  }
   // Migration 0025 constrains `kind IN ('compose', 'reply')`; forwards travel under `'compose'`
   // in the column with `scheduledKind: 'forward'` recorded in `payload_json`.
   const dbKind = input.kind === "reply" ? "reply" : "compose";
   await db
     .prepare(
-      `INSERT INTO scheduled_sends (id, kind, payload_json, send_at, state, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, 'WAITING', ?5, ?5)
+      `INSERT INTO scheduled_sends (id, workspace_id, kind, payload_json, send_at, state, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, 'WAITING', ?6, ?6)
        ON CONFLICT(id) DO NOTHING`,
     )
-    .bind(id, dbKind, serialized, sendAt, now)
+    .bind(id, workspaceId, dbKind, serialized, sendAt, now)
     .run();
   return { id, sendAt, delaySeconds: delay, longHorizon: delay > QUEUE_MAX_DELAY_SECONDS };
 }
 
 /** What the Sent strip shows: sends still waiting, oldest first. */
-export async function listWaitingScheduled(db: D1Database): Promise<
+export async function listWaitingScheduled(db: D1Database, workspaceId: string): Promise<
   Array<{ id: string; kind: string; sendAt: string; subject: string | null; to: string | null }>
 > {
   const { results } = await db
     .prepare(
       `SELECT id, kind, send_at, payload_json FROM scheduled_sends
-       WHERE state = 'WAITING' AND (error IS NULL OR error NOT LIKE '__CLAIM__:%')
+       WHERE workspace_id = ?1 AND state = 'WAITING' AND (error IS NULL OR error NOT LIKE '__CLAIM__:%')
        ORDER BY send_at ASC LIMIT 20`,
     )
+    .bind(workspaceId)
     .all<{ id: string; kind: string; send_at: string; payload_json: string }>();
   return (results ?? []).map((r) => {
     const payload = JSON.parse(r.payload_json) as {
@@ -116,21 +121,22 @@ export async function listWaitingScheduled(db: D1Database): Promise<
 export async function cancelScheduledSend(
   db: D1Database,
   id: string,
+  workspaceId: string,
   bucket?: R2Bucket,
 ): Promise<boolean> {
   const existing = await db
     .prepare(
       `SELECT payload_json FROM scheduled_sends
-        WHERE id = ?1 AND state = 'WAITING' AND (error IS NULL OR error NOT LIKE '__CLAIM__:%')`,
+        WHERE id = ?1 AND workspace_id = ?2 AND state = 'WAITING' AND (error IS NULL OR error NOT LIKE '__CLAIM__:%')`,
     )
-    .bind(id)
+    .bind(id, workspaceId)
     .first<{ payload_json: string }>();
   const res = await db
     .prepare(
       `UPDATE scheduled_sends SET state = 'CANCELLED', updated_at = ?2
-        WHERE id = ?1 AND state = 'WAITING' AND (error IS NULL OR error NOT LIKE '__CLAIM__:%')`,
+        WHERE id = ?1 AND workspace_id = ?3 AND state = 'WAITING' AND (error IS NULL OR error NOT LIKE '__CLAIM__:%')`,
     )
-    .bind(id, nowIso())
+    .bind(id, nowIso(), workspaceId)
     .run();
   const changed = (res.meta.changes ?? 0) > 0;
   if (changed && bucket && existing?.payload_json) {
@@ -164,12 +170,13 @@ export async function processScheduledSend(
       `UPDATE scheduled_sends
           SET error = ?2, updated_at = ?3
         WHERE id = ?1 AND state = 'WAITING'
+          AND workspace_id IS NOT NULL
           ${dueClause}
           AND (error IS NULL OR (error LIKE '__CLAIM__:%' AND updated_at <= ?4))
-       RETURNING id, kind, payload_json, state`,
+       RETURNING id, workspace_id, kind, payload_json, state`,
     )
     .bind(id, claimToken, claimNow, staleCutoff)
-    .first<{ id: string; kind: string; payload_json: string; state: string }>();
+    .first<{ id: string; workspace_id: string; kind: string; payload_json: string; state: string }>();
   if (!row) return "skipped";
 
   let payload = JSON.parse(row.payload_json) as Record<string, unknown> & {
@@ -198,6 +205,7 @@ export async function processScheduledSend(
       : row.kind === "forward" || payload.scheduledKind === "forward" || !!payload.forwardOfMessageId
         ? "forward"
         : "compose";
+  const scopedPayload = { ...payload, workspaceId: row.workspace_id };
 
   const TRANSIENT_CODES = new Set(["SEND_IN_PROGRESS", "RATE_LIMITED"]);
   let result;
@@ -206,16 +214,16 @@ export async function processScheduledSend(
       if (!payload.replyToMessageId) {
         result = { ok: false as const, code: "MISSING_PARENT", message: "Missing replyToMessageId on scheduled reply." };
       } else {
-        result = await sendReply(String(payload.replyToMessageId), payload as never, env, db, env.MAIL_BUCKET);
+        result = await sendReply(String(payload.replyToMessageId), scopedPayload as never, env, db, env.MAIL_BUCKET);
       }
     } else if (effectiveKind === "forward") {
       if (!payload.forwardOfMessageId) {
         result = { ok: false as const, code: "MISSING_PARENT", message: "Missing forwardOfMessageId on scheduled forward." };
       } else {
-        result = await forwardMessage(String(payload.forwardOfMessageId), payload as never, env, db, env.MAIL_BUCKET);
+        result = await forwardMessage(String(payload.forwardOfMessageId), scopedPayload as never, env, db, env.MAIL_BUCKET);
       }
     } else {
-      result = await sendOutbound(payload as never, env, db, env.MAIL_BUCKET);
+      result = await sendOutbound(scopedPayload as never, env, db, env.MAIL_BUCKET);
     }
   } catch (err) {
     // Release the claim so the queue consumer's exponential backoff retry can execute instead of skipping.
@@ -292,7 +300,7 @@ export async function sweepOverdueScheduledSends(env: Env, limit = 20): Promise<
   const { results } = await env.DB
     .prepare(
       `SELECT id FROM scheduled_sends
-        WHERE state = 'WAITING'
+        WHERE state = 'WAITING' AND workspace_id IS NOT NULL
           AND (
             send_at <= ?1
             OR (send_at <= ?2 AND (julianday(send_at) - julianday(created_at)) > 1.0)

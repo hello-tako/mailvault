@@ -1,0 +1,357 @@
+openapi: 3.1.0
+info:
+  title: MailVault Private Mail API
+  version: 1.0.0
+  description: >-
+    Authenticated, inbound-only private inbox API. Inbox content becomes unreadable at
+    expiresAt (createdAt + exactly 600 seconds); expiration is non-sliding. This contract
+    does not expose public anonymous access, outbound mail, attachments, raw EML, push,
+    WebSocket, or URL bearer capabilities.
+servers:
+  - url: /
+    description: Use the authenticated owner-controlled BYOC Worker origin, not the public code-portal host.
+security:
+  - cloudflareAccessAssertion: []
+  - cloudflareAccessCookie: []
+  - saasBearerSession: []
+  - saasSessionCookie: []
+tags:
+  - name: Private inboxes
+  - name: Private messages
+paths:
+  /api/private-mail/v1/inboxes:
+    post:
+      tags: [Private inboxes]
+      operationId: createPrivateInbox
+      summary: Create or replay an idempotent 10-minute private inbox
+      description: >-
+        The zone must be attached to the authenticated workspace and ready for inbound mail.
+        A successful create reserves a cryptographically random address permanently; the
+        address is never reused. Replays of the same workspace-scoped Idempotency-Key return
+        the original inbox, including after expiration. Use a fresh key for a new inbox.
+      parameters:
+        - $ref: '#/components/parameters/MutationHeader'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: 16–128 characters; scoped by the resolved workspace and stored as a SHA-256 digest.
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [zoneId]
+              properties:
+                zoneId:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  description: Cloudflare zone ID already owned by this workspace and ready for mail.
+      responses:
+        '201':
+          description: Inbox created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateInboxResponse'
+        '200':
+          description: Idempotent replay; the original inbox is returned unchanged.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateInboxResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Feature disabled/not allowlisted, or no owned ready domain matches the zone.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: Active inbox limit reached for the workspace.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503':
+          description: Temporary inbox allocation failure.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    get:
+      tags: [Private inboxes]
+      operationId: listPrivateInboxes
+      summary: List the authenticated workspace's private inboxes
+      responses:
+        '200':
+          description: Up to 100 most recently created inboxes. Inactive records are metadata-only.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contractVersion, items]
+                properties:
+                  contractVersion: { const: 1 }
+                  items:
+                    type: array
+                    maxItems: 100
+                    items: { $ref: '#/components/schemas/Inbox' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/FeatureDisabled' }
+  /api/private-mail/v1/inboxes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/InboxId'
+    get:
+      tags: [Private inboxes]
+      operationId: getPrivateInbox
+      summary: Read private inbox metadata
+      responses:
+        '200':
+          description: Metadata; this response never includes message content.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contractVersion, inbox]
+                properties:
+                  contractVersion: { const: 1 }
+                  inbox: { $ref: '#/components/schemas/Inbox' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Private inboxes]
+      operationId: revokePrivateInbox
+      summary: Revoke content access immediately and enqueue physical purge
+      description: >-
+        Revoke is synchronous for reads; physical D1 content purge is asynchronous. Inspect
+        purge.state and the operator-side purge receipt for completion. Repeated DELETE calls
+        are safe; this endpoint is not a promise of immediate physical erasure.
+      parameters:
+        - $ref: '#/components/parameters/MutationHeader'
+      responses:
+        '200':
+          description: Access is no longer available; purge is queued or already in progress/completed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contractVersion, revoked, state, purge]
+                properties:
+                  contractVersion: { const: 1 }
+                  revoked: { type: boolean, const: true }
+                  state: { $ref: '#/components/schemas/InboxState' }
+                  purge:
+                    type: object
+                    required: [state]
+                    properties:
+                      state: { type: string, enum: [PENDING, PROCESSING, RETRY, DONE] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/private-mail/v1/inboxes/{id}/messages:
+    parameters:
+      - $ref: '#/components/parameters/InboxId'
+    get:
+      tags: [Private messages]
+      operationId: listPrivateMessages
+      summary: List message metadata while the inbox is active
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque, server-issued pagination cursor.
+          schema: { type: string, maxLength: 512 }
+      responses:
+        '200':
+          description: Most recent messages first; no attachments or HTML are returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contractVersion, items, nextCursor]
+                properties:
+                  contractVersion: { const: 1 }
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/MessageSummary' }
+                  nextCursor:
+                    oneOf:
+                      - type: string
+                      - type: 'null'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/Expired' }
+  /api/private-mail/v1/inboxes/{id}/messages/{messageId}:
+    parameters:
+      - $ref: '#/components/parameters/InboxId'
+      - name: messageId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Private messages]
+      operationId: getPrivateMessage
+      summary: Read parsed plain-text message content while the inbox is active
+      responses:
+        '200':
+          description: Plain-text only. The Worker enforces the same expiry gate on each read.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contractVersion, message]
+                properties:
+                  contractVersion: { const: 1 }
+                  message: { $ref: '#/components/schemas/Message' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/Expired' }
+components:
+  securitySchemes:
+    cloudflareAccessAssertion:
+      type: apiKey
+      in: header
+      name: cf-access-jwt-assertion
+      description: Cloudflare Access application JWT for an allowed owner identity.
+    cloudflareAccessCookie:
+      type: apiKey
+      in: cookie
+      name: CF_Authorization
+      description: Cloudflare Access cookie accepted by the Worker.
+    saasBearerSession:
+      type: http
+      scheme: bearer
+      bearerFormat: MailVault session token
+      description: Authorization Bearer mv_sess_…; session must be active and workspace role owner/admin.
+    saasSessionCookie:
+      type: apiKey
+      in: cookie
+      name: mv_session
+      description: Native SaaS session cookie; the resolved workspace role must be owner/admin.
+  parameters:
+    InboxId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    MutationHeader:
+      name: x-mailvault
+      in: header
+      required: true
+      description: Required same-origin CSRF custom header for POST and DELETE.
+      schema: { type: string, minLength: 1 }
+  responses:
+    BadRequest:
+      description: Invalid request, query, cursor or idempotency header.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Unauthorized:
+      description: Authentication required.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Forbidden:
+      description: Authenticated identity is not an eligible owner/admin or CSRF origin was rejected.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    NotFound:
+      description: Inbox is not visible to this workspace, or the resource does not exist.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    FeatureDisabled:
+      description: Feature is disabled or this workspace is outside the allowlist.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Expired:
+      description: Inbox has expired or been revoked; message content is unavailable.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    RateLimited:
+      description: Workspace create quota reached; Retry-After may be returned.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+  schemas:
+    InboxState:
+      type: string
+      enum: [ACTIVE, EXPIRED, REVOKED, PURGED]
+    Inbox:
+      type: object
+      required: [id, address, createdAt, expiresAt, state, messageCount]
+      properties:
+        id: { type: string, format: uuid }
+        address: { type: string, format: email }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        state: { $ref: '#/components/schemas/InboxState' }
+        messageCount: { type: integer, minimum: 0 }
+    CreateInboxResponse:
+      type: object
+      required: [contractVersion, inbox, limits]
+      properties:
+        contractVersion: { const: 1 }
+        inbox:
+          allOf:
+            - $ref: '#/components/schemas/Inbox'
+            - type: object
+              required: [ttlSeconds]
+              properties:
+                ttlSeconds: { type: integer, const: 600 }
+        limits:
+          type: object
+          required: [maxActivePerWorkspace, maxMessagesPerInbox, attachments, outbound]
+          properties:
+            maxActivePerWorkspace: { type: integer, const: 3 }
+            maxMessagesPerInbox: { type: integer, const: 20 }
+            attachments: { type: string, const: unsupported }
+            outbound: { type: string, const: unsupported }
+    MessageSummary:
+      type: object
+      required: [id, sender, subject, preview, receivedAt]
+      properties:
+        id: { type: string, format: uuid }
+        sender: { type: [string, 'null'] }
+        subject: { type: [string, 'null'] }
+        preview: { type: string }
+        receivedAt: { type: string, format: date-time }
+    Message:
+      allOf:
+        - $ref: '#/components/schemas/MessageSummary'
+        - type: object
+          required: [bodyText]
+          properties:
+            bodyText: { type: [string, 'null'], description: Parsed plain text only; raw EML, HTML and attachments are not exposed. }
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: {}

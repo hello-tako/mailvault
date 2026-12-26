@@ -2,7 +2,7 @@ import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ZodError, z } from "zod";
 import { ErrorCodes, type ErrorCode } from "@mailvault/shared";
-import { log, safeErrorMessage } from "./logging";
+import { log, redactPrivateMailPathForLog, safeErrorMessage } from "./logging";
 
 /** Application error carrying an HTTP status + stable machine code (section 47). */
 export class AppError extends Error {
@@ -67,7 +67,7 @@ export function handleError(err: Error, c: Context): Response {
     // rejection stayed invisible while every screen reported an internal error.
     log.error("unhandled_error", {
       requestId,
-      path: c.req.path,
+      path: redactPrivateMailPathForLog(c.req.path),
       method: c.req.method,
       errorName: err.name,
       errorMessage: safeErrorMessage(err),

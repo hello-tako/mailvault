@@ -4,14 +4,18 @@ This runbook covers the schema gate, remote migration order, deployment rollback
 
 ## CI schema gate and migration order
 
-The deployment job in `.github/workflows/ci.yml` first requires `verify`, then runs `node scripts/check-schema.mjs --remote` from `apps/worker`, and only then deploys the Worker. The schema gate (`apps/worker/scripts/check-schema.mjs`) is read-only: it asks Wrangler for `SELECT name FROM d1_migrations ORDER BY name`, compares the receipt with the numbered SQL files in `apps/worker/migrations`, and fails closed on a query error, invalid/incomplete JSON receipt, any unapplied/unknown/duplicate migration, or a receipt without explicit success. It never applies migrations. It checks names, not SQL contents or checksums; reviewers must separately enforce append-only integrity of shipped migrations. `apps/worker/test/unit/schema-gate.test.ts` covers a complete ledger, a missing migration, malformed/incomplete receipts, unknown/duplicate migrations, explicit success, and an unreadable database.
+Pushes and pull requests in `.github/workflows/ci.yml` run verification only. Production deploy is manual: an authorized owner dispatches the workflow on `main` with `acknowledge_production_deploy=true`; the `production` GitHub environment should also require human approval. The deploy job runs only after `verify` succeeds.
 
-Remote schema changes are a separate, operator-controlled step. The package script is `pnpm --filter @mailvault/worker db:migrate:remote` (`wrangler d1 migrations apply mail-vault-db --remote`). Recommended order:
+The schema checker (`apps/worker/scripts/check-schema.mjs`) is read-only. `--remote --preflight` reads `SELECT name FROM d1_migrations ORDER BY name`, rejects unknown or duplicate names and malformed receipts, and reports expected migrations still pending. The normal `--remote` check requires every expected migration to be applied. These gates compare migration names, not SQL contents or checksums. A separate pull-request CI check enforces append-only history by rejecting edits, deletions and renames of existing migration files, and fails on duplicate numeric prefixes. The schema-gate unit tests cover preflight with pending migrations, a complete ledger, malformed/incomplete receipts, unknown/duplicate migration names, explicit success, and an unreadable database.
 
-1. Review each new SQL migration and its data effects; run the PR's `verify` checks and migration compatibility tests. Confirm an approved, current D1 recovery/backup point using the organization's Cloudflare procedure before applying data-changing SQL.
-2. From the reviewed revision, the authorized operator applies migrations with `pnpm --filter @mailvault/worker db:migrate:remote`. This is the only documented remote migration command; CI does not migrate automatically.
-3. Confirm the migration ledger read-only with `cd apps/worker && node scripts/check-schema.mjs --remote`. Stop if it fails; do not dispatch a deployment that cannot pass the schema gate.
-4. Dispatch the CI workflow on `main`. It reruns `verify`, downloads the tested SPA artifact, checks the schema read-only, and then deploys. Confirm the resulting production version with the deployment status output.
+Before the first remote write, the deploy job exports D1 with `scripts/ops/d1-offline-backup.mjs`, validates SHA-256/row counts and restores the dump into isolated SQLite with `scripts/ops/d1-restore-verify.mjs`, then stores the snapshot at `mail-vault-backups/d1/predeploy-latest.sql` with its manifest. A failed export, restore check or R2 upload blocks migration. The dated weekly backup workflow remains the historical recovery copy. After the snapshot, CI applies remote migrations, runs the full read-only schema gate, verifies the SHA-256 of the Worker bundle built and dry-run-tested by `verify`, and deploys that exact artifact with `--no-bundle`; it does not rebuild the Worker at publish time.
+
+Recommended order:
+
+1. Review each new SQL migration and its data effects; run all `verify` checks and migration compatibility tests. Confirm the manual deploy is on the reviewed `main` revision and has explicit owner acknowledgement.
+2. Let CI pass the read-only remote preflight and backup/isolated-restore gate. Do not bypass a failed or unavailable gate.
+3. CI applies the remote migrations and runs `cd apps/worker && node scripts/check-schema.mjs --remote`. Stop on any migration or schema-gate failure; do not deploy.
+4. CI verifies the recorded Worker digest and deploys the already-tested bundle. Confirm the resulting production version in deployment status. Worker rollback does not reverse D1 migrations.
 
 Migrations are append-only and are not rolled back by deploying an earlier Worker. Treat migration failures as a halt-and-recover event: do not hand-edit `d1_migrations` or attempt an improvised down migration. Prepare and review a forward repair or use the approved database recovery procedure.
 
@@ -21,7 +25,7 @@ The manual `Roll back production` workflow deploys an already-uploaded Worker ve
 
 The migration compatibility test (`apps/worker/test/integration/migrations.test.ts`) applies the migrations to fresh and legacy fixtures, checks foreign keys and retained mail fields, and executes representative old query shapes. Its comment is intentional: old query shapes remain syntactically valid on the additive schema, but that does **not** prove old Worker behavior is semantically safe.
 
-Local verification: the schema-gate unit tests pass 12/12; fresh and legacy migration
+Local verification: the schema-gate unit tests pass 14/14; fresh and legacy migration
 compatibility tests pass 2/2. The migration fixture parser handles trigger bodies without
 splitting their internal semicolons. This is local Miniflare evidence, not a remote
 ledger or production-runtime receipt.
@@ -91,3 +95,29 @@ FROM deletion_jobs GROUP BY state, error_code;
 No production query or cleanup was run in this remediation. Provider completion bounds,
 Vectorize late writes after a dead worker, and semantic-disable purge recovery remain
 explicit P1/unknown boundaries. A failed purge is not a successful deletion receipt.
+
+
+## Private Mail v1 staging canary gates
+
+`0041_private_mail_v1.sql` is additive and depends on the workspace-scope baseline at `0040_staged_attachment_workspace_scope.sql`. The Worker feature remains default-closed unless `PRIVATE_MAIL_ENABLED=true` and the resolved workspace ID is present in `PRIVATE_MAIL_CANARY_WORKSPACES`. The production Wrangler file has not been given either flag. `apps/worker/wrangler.staging.jsonc` now binds the owner-provisioned staging D1/R2 storage/ingest and scheduler queues, keeps Private Mail false with an empty allowlist, disables `workers.dev`, omits `send_email` and staging routes, and declares a separate Durable Object namespace to be created only by a future authorized staging deployment. The operator-only staging backups bucket is not a Worker binding. No staging migration or deployment has been run. The staging zone still lacks the required MX/SPF records, so real inbound delivery cannot be tested until the owner separately authorizes DNS and Email Routing changes; no DNS or routing changes were made.
+
+Before staging migration, export D1, verify the dump and restore it in an isolated database, and save the existing D1+R2 recovery receipts. Apply `0040` then `0041` only to staging and check the migration ledger. After any later migration, repeat compatibility and restore verification. Do not hand-edit `d1_migrations`, apply a down migration, or use production as a canary. To stop the feature, disable the staging feature flag and clear its exact workspace allowlist; preserve address tombstones and purge receipts.
+
+Private mailbox content is D1-only. At 600 seconds, ingress, queue commit, message-list and message-detail paths deny access; metadata remains available. The scheduled sweep runs on the existing five-minute cron and processes bounded batches of 100. Physical removal is asynchronous and must not be described as complete until the durable `private_mail_purge_jobs` receipt is `DONE`. Proposed purge-age targets and required alerting are documented in `docs/private-mail/CANARY-COMMERCIAL-PLAN.md`; those targets are proposed, and no live staging receipt or on-call alert has been verified here.
+
+For an authorized staging check, aggregate lifecycle state without selecting IDs or message data:
+
+```sql
+SELECT state, reason, error_code, COUNT(*) AS jobs,
+       MIN(requested_at) AS oldest_requested_at,
+       MAX(completed_at) AS latest_completed_at
+FROM private_mail_purge_jobs
+GROUP BY state, reason, error_code;
+
+SELECT COUNT(*) AS unfinished_jobs,
+       CAST((julianday('now') - MIN(julianday(requested_at))) * 86400 AS INTEGER) AS oldest_unfinished_seconds
+FROM private_mail_purge_jobs
+WHERE state <> 'DONE';
+```
+
+The second query returns only aggregate counts and age, not mailbox identifiers. Confirm staging receipt age and alerts before expanding the allowlist. Provider terms, abuse/takedown operations, privacy notice, jurisdictional review, real inbound delivery, retry/DLQ recovery, purge SLA, and measured unit economics remain external release gates. No production deployment or shared-environment write was performed by this run.

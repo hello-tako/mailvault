@@ -6,35 +6,43 @@ import { fileURLToPath } from "node:url";
 /**
  * The offline D1 backup.
  *
- * `wrangler d1 export` refuses any database that contains virtual tables ("cannot export
- * databases with virtual tables (like FTS5)"), and MailVault has had `messages_fts` since
- * migration 0003 — so the export API has never been a path this database could take. This
- * script builds the same plain .sql itself through the ordinary query API, which has no
- * such refusal: schema from sqlite_master (the virtual table's CREATE statement included
- * as text), one INSERT per row of every regular table, then the migration-0003 backfill
- * to repopulate the index on restore. Read-only against the source database.
+ * This script builds a plain .sql dump through the ordinary query API: schema from
+ * sqlite_master (the virtual table's CREATE statement included as text), one INSERT per
+ * row of every regular table, then the migration-0003 backfill to repopulate the index on
+ * restore. Wrangler can also export virtual tables with --compatibility=sqlite3_cli_only,
+ * but that dump is SQLite-CLI-only and cannot be imported back into D1. This dump remains
+ * D1-query-compatible and includes a manifest with SHA-256 and row counts. Read-only on
+ * the source database.
  *
  * Restore: sqlite3 <fresh.db> < mailvault-<date>.sql  (see DEPLOYMENT.md, "Backups &
  * disaster recovery"). FTS contents are rebuilt by the backfill statement at the end.
  */
 
 const args = process.argv.slice(2);
-if (args.some((a) => a !== "--local" && !a.startsWith("--output=") && !a.startsWith("--manifest="))) {
+if (args.some((a) =>
+  a !== "--local" &&
+  !a.startsWith("--output=") &&
+  !a.startsWith("--manifest=") &&
+  !a.startsWith("--config=") &&
+  !a.startsWith("--database="),
+)) {
   console.error(
-    "Usage: node scripts/ops/d1-offline-backup.mjs --output=<file.sql> [--manifest=<file.manifest.json>] [--local]",
+    "Usage: node scripts/ops/d1-offline-backup.mjs --output=<file.sql> [--manifest=<file.manifest.json>] [--config=<wrangler.jsonc>] [--database=<name>] [--local]",
   );
   process.exit(2);
 }
 const local = args.includes("--local");
 const output = args.find((a) => a.startsWith("--output="))?.slice(9);
 const manifestOutput = args.find((a) => a.startsWith("--manifest="))?.slice(11);
+const configArg = args.find((a) => a.startsWith("--config="))?.slice(9);
+const database = args.find((a) => a.startsWith("--database="))?.slice(11) ?? "mail-vault-db";
 if (!output) {
   console.error("d1-offline-backup: --output=<file.sql> is required");
   process.exit(2);
 }
 
 const workerDir = fileURLToPath(new URL("../../apps/worker/", import.meta.url));
-const config = local ? "wrangler.dev.jsonc" : "wrangler.jsonc";
+const config = configArg ?? (local ? "wrangler.dev.jsonc" : "wrangler.jsonc");
 
 /** One D1 query through wrangler, parsed from its --json envelope. */
 // GitHub runners have npx but no pnpm; the owner's machine has the repo's pinned pnpm.
@@ -45,7 +53,7 @@ function query(sql) {
   const res = spawnSync(
     runner,
     [
-      ...runnerArgs, "d1", "execute", "mail-vault-db",
+      ...runnerArgs, "d1", "execute", database,
       local ? "--local" : "--remote",
       "--config", config,
       "--command", sql,
