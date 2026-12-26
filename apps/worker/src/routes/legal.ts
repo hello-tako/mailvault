@@ -6,8 +6,8 @@ function legalPageHtml(opts: { title: string; subtitle: string; sections: Array<
     .map(
       (s) => `
       <section style="margin:24px 0;">
-        <h2 style="margin:0 0 8px;font-size:18px;color:#0f172a;">${s.heading}</h2>
-        <p style="margin:0;color:#334155;font-size:15px;line-height:1.65;">${s.body}</p>
+        <h2 style="margin:0 0 8px;font-size:18px;color:#14201b;">${s.heading}</h2>
+        <p style="margin:0;color:#2c3a33;font-size:15px;line-height:1.65;">${s.body}</p>
       </section>`,
     )
     .join("");
@@ -18,21 +18,21 @@ function legalPageHtml(opts: { title: string; subtitle: string; sections: Array<
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>${opts.title} — MailVault</title>
 </head>
-<body style="margin:0;padding:32px 16px;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
-  <main style="max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;box-shadow:0 8px 30px rgba(15,23,42,0.06);">
-    <header style="padding:24px 32px;background:#0b0d12;color:#e9edf5;">
-      <div style="font-weight:700;font-size:20px;color:#35d6a4;">MailVault BYOC Cloud</div>
-      <div style="margin-top:4px;font-size:13px;color:#97a2b5;">mail.tung.codes</div>
+<body style="margin:0;padding:32px 16px;background:#f2f3ee;font-family:'Be Vietnam Pro',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#14201b;">
+  <main style="max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #dcded6;border-radius:24px;overflow:hidden;box-shadow:0 10px 30px rgba(18,32,27,0.08);">
+    <header style="padding:24px 32px;background:#12352b;color:#eaf2ee;">
+      <div style="font-weight:700;font-size:22px;letter-spacing:-0.02em;color:#ffffff;">MailVault BYOC Cloud</div>
+      <div style="margin-top:4px;font-size:13px;color:#a9c2b7;">mail.tung.codes</div>
     </header>
     <article style="padding:32px;">
-      <h1 style="margin:0 0 6px;font-size:26px;color:#0f172a;">${opts.title}</h1>
-      <p style="margin:0 0 24px;color:#64748b;font-size:14px;">${opts.subtitle}</p>
+      <h1 style="margin:0 0 6px;font-size:32px;letter-spacing:-0.02em;line-height:1.15;color:#14201b;">${opts.title}</h1>
+      <p style="margin:0 0 24px;color:#55635c;font-size:14px;">${opts.subtitle}</p>
       ${blocks}
-      <footer style="margin-top:32px;padding-top:18px;border-top:1px solid #e2e8f0;font-size:13px;color:#64748b;">
-        Contact: <a href="mailto:support@tung.codes" style="color:#087455;">support@tung.codes</a> &middot;
-        <a href="/privacy" style="color:#087455;">Privacy Policy</a> &middot;
-        <a href="/terms" style="color:#087455;">Terms of Service</a> &middot;
-        <a href="/" style="color:#087455;">Open MailVault</a>
+      <footer style="margin-top:32px;padding-top:18px;border-top:1px solid #dcded6;font-size:13px;color:#55635c;">
+        Contact: <a href="mailto:support@tung.codes" style="color:#c2381a;">support@tung.codes</a> &middot;
+        <a href="/privacy" style="color:#c2381a;">Privacy Policy</a> &middot;
+        <a href="/terms" style="color:#c2381a;">Terms of Service</a> &middot;
+        <a href="/" style="color:#c2381a;">Open MailVault</a>
       </footer>
     </article>
   </main>
