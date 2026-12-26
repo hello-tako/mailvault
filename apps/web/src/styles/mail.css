@@ -839,10 +839,16 @@ input.label-inline-input {
   display: none;
 }
 
-/* A narrow list keeps the mailbox name readable; the unread total also shows in the rail. */
-@media (min-width: 900px) and (max-width: 1599px) {
-  .inbox-bar .inbox-bar-count {
-    display: none;
+/* The list column cannot fit the mailbox name and the view controls on one row. */
+@media (min-width: 900px) {
+  .inbox-bar {
+    flex-wrap: wrap;
+    padding-bottom: 4px;
+  }
+
+  .inbox-bar-left {
+    flex-basis: 100%;
+    min-height: 46px;
   }
 }
 
