@@ -7,7 +7,6 @@ import {
 } from "../components/Icons";
 import { Link } from "../lib/router";
 import { useLang } from "../lib/i18n";
-import "../styles/mobile-quiet-signal-categories.css";
 
 const CATEGORY_ITEMS = [
   {

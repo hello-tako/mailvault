@@ -29,7 +29,7 @@ function Icon({ size = 20, children, ...rest }: IconProps) {
 
 /**
  * Sovereign MailVault emblem: geometric vault shield folded around a modern envelope wing
- * with Cobalt Sapphire & Deep Indigo gradient. Matches `/favicon.svg` 1:1.
+ * with pine gradient and a vermilion seal. Matches `/favicon.svg` 1:1.
  */
 export function VaultMark({ size = 28, ...rest }: IconProps) {
   const gradId = useId();
@@ -45,9 +45,9 @@ export function VaultMark({ size = 28, ...rest }: IconProps) {
     >
       <defs>
         <linearGradient id={gradId} x1="4" y1="3" x2="28" y2="30" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#60a5fa" />
-          <stop offset="52%" stopColor="#2563eb" />
-          <stop offset="100%" stopColor="#1e3a8a" />
+          <stop offset="0%" stopColor="#1f5a48" />
+          <stop offset="52%" stopColor="#12352b" />
+          <stop offset="100%" stopColor="#0a211a" />
         </linearGradient>
       </defs>
       <rect x="2.5" y="2.5" width="27" height="27" rx="8" fill={`url(#${gradId})`} />
@@ -61,7 +61,7 @@ export function VaultMark({ size = 28, ...rest }: IconProps) {
         strokeOpacity="0.22"
         strokeWidth="0.9"
       />
-      <path d="M9.5 10.6h13L16 15.1l-6.5-4.5Z" fill="#bfdbfe" fillOpacity="0.65" />
+      <path d="M9.5 10.6h13L16 15.1l-6.5-4.5Z" fill="#ff8a66" fillOpacity="0.65" />
       <path
         d="M8.5 12c0-.8.8-1.3 1.5-.8L16 15.4l6-4.2c.7-.5 1.5 0 1.5.8v8.1c0 1-.8 1.8-1.8 1.8H10.3c-1 0-1.8-.8-1.8-1.8V12Z"
         fill="#ffffff"
@@ -69,12 +69,12 @@ export function VaultMark({ size = 28, ...rest }: IconProps) {
       />
       <path
         d="m9.2 12.8 6.8 4.6 6.8-4.6"
-        stroke="#1e3a8a"
+        stroke="#0a211a"
         strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <path d="M16 15.7 17.5 17.2 16 18.7 14.5 17.2 16 15.7Z" fill="#2563eb" />
+      <path d="M16 15.7 17.5 17.2 16 18.7 14.5 17.2 16 15.7Z" fill="#ff7148" />
     </svg>
   );
 }

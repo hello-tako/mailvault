@@ -23,7 +23,6 @@ import { MailboxSwitcherBar } from "../components/mail/MailboxSwitcherBar";
 import type { NormalizedMailboxItem } from "../lib/mail-adapter";
 import { BulkMessageAction } from "@mailvault/shared/constants";
 import type { InboxCategoryTab, MessageCounters, MessageSummary, SaasSessionView } from "@mailvault/shared";
-import "../styles/mobile-quiet-signal-inbox.css";
 
 const JEV_CATEGORIES: Array<{
   key: InboxCategoryTab;

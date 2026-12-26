@@ -3,7 +3,6 @@ import { api, attachmentHref, listMobileDrafts, type Draft } from "../lib/api";
 import { useComposeDock } from "../lib/composeDock";
 import { useLang } from "../lib/i18n";
 import { Link } from "../lib/router";
-import "../styles/mobile-quiet-signal-collections.css";
 
 type CollectionKind = "drafts" | "attachments";
 type AttachmentFilter = "all" | "images" | "documents";

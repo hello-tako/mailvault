@@ -1,0 +1,308 @@
+/* BYOC mailbox: same stream and reading desk as the owner mailbox. */
+.byoc-split {
+  display: grid;
+  grid-template-columns: var(--list-w) minmax(0, 1fr);
+  min-height: 0;
+  height: 100%;
+}
+
+.byoc-list-pane,
+.byoc-reader-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.byoc-list-pane {
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.byoc-list-pane > * {
+  flex-shrink: 0;
+}
+
+.byoc-list-toolbar {
+  position: sticky;
+  top: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.byoc-list-pane > .stack {
+  padding: 8px 12px;
+}
+
+.byoc-msg-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 13px 14px 13px 16px;
+  border-bottom: 1px solid var(--border-soft);
+  touch-action: pan-y;
+}
+
+.byoc-msg-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+}
+
+.byoc-msg-row:hover {
+  background: var(--hover);
+}
+
+.byoc-msg-row.is-unread::before {
+  background: var(--fab-bg);
+}
+
+.byoc-msg-row.is-selected {
+  background: var(--accent-tint);
+}
+
+.byoc-msg-body-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+button.byoc-msg-open {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+
+button.byoc-msg-open:hover:not(:disabled) {
+  background: transparent;
+}
+
+.byoc-msg-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  width: 100%;
+}
+
+.byoc-msg-head-line,
+.byoc-msg-subj-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.byoc-msg-sender,
+.byoc-msg-subj,
+.byoc-msg-prev {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.byoc-msg-sender {
+  font-size: var(--text-base);
+  font-weight: 500;
+}
+
+.byoc-msg-subj {
+  font-size: var(--text-sm);
+}
+
+.byoc-msg-prev {
+  color: var(--faint);
+  font-size: var(--text-sm);
+}
+
+.byoc-msg-row > input[type="checkbox"] {
+  align-self: center;
+  margin-top: 0 !important;
+}
+
+.byoc-msg-row.is-unread :is(.byoc-msg-sender, .byoc-msg-subj) {
+  font-weight: 700;
+}
+
+.byoc-msg-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.byoc-msg-badges:empty {
+  display: none;
+}
+
+.byoc-msg-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.byoc-msg-meta .icon-btn {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+}
+
+.byoc-empty-state {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 320px;
+  padding: 40px 24px;
+  text-align: center;
+}
+
+.byoc-empty-state h2 {
+  font-size: 22px;
+}
+
+.byoc-reader-pane {
+  background: var(--bg);
+}
+
+.byoc-reader-pane > .reader-bar {
+  flex-shrink: 0;
+}
+
+.byoc-reader-body {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 16px;
+  width: calc(100% - 40px);
+  max-width: 880px;
+  margin: 20px auto 32px;
+  padding: 30px 36px 40px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.byoc-av {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.byoc-ai-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--ai-line);
+  border-radius: var(--radius);
+  background: var(--ai-tint);
+  font-size: var(--text-sm);
+}
+
+.byoc-smart-card,
+.byoc-note-item {
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.byoc-team-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--info-line);
+  border-radius: var(--radius);
+  background: var(--info-tint);
+}
+
+.byoc-otp-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 16px 20px;
+  border: 2px dashed var(--accent-line);
+  border-radius: 14px;
+  background: var(--accent-tint);
+}
+
+.byoc-otp-code {
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+}
+
+@media (max-width: 899px) {
+  .byoc-split {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .byoc-list-pane {
+    overflow: visible;
+    border-right: 0;
+  }
+
+  .byoc-split.has-selection .byoc-list-pane,
+  .byoc-split:not(.has-selection) .byoc-reader-pane {
+    display: none;
+  }
+
+  .byoc-reader-pane {
+    min-height: calc(100dvh - 58px);
+    overflow: visible;
+  }
+
+  .byoc-reader-body {
+    width: calc(100% - 24px);
+    margin-top: 12px;
+    padding: 22px 20px 32px;
+  }
+}
+
+/* The owner of the toolbar is the mailbox name; the view controls take their own row. */
+@media (min-width: 640px) {
+  .byoc-list-toolbar {
+    flex-wrap: wrap;
+    padding-bottom: 6px;
+  }
+
+  .byoc-list-toolbar .inbox-bar-left {
+    flex-basis: 100%;
+    min-height: 46px;
+  }
+
+  .byoc-list-toolbar .inbox-bar-right {
+    flex-wrap: wrap;
+  }
+}

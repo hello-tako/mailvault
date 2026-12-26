@@ -2207,16 +2207,16 @@ export function ByocMailbox({
                         <span className="byoc-msg-main">
                           <span className="byoc-msg-head-line">
                             <span className="byoc-msg-sender">{displayParty}</span>
-                            {m.threadCount && m.threadCount > 1 ? (
-                              <span className="msg-thread-count">{m.threadCount}</span>
-                            ) : null}
-                          </span>
-                          <span className="byoc-msg-subj-line">
                             {rowDomain ? (
                               <span className={`msg-domain-chip ${domainHueClass(rowDomain)}`}>
                                 {rowDomain}
                               </span>
                             ) : null}
+                            {m.threadCount && m.threadCount > 1 ? (
+                              <span className="msg-thread-count">{m.threadCount}</span>
+                            ) : null}
+                          </span>
+                          <span className="byoc-msg-subj-line">
                             <span className="byoc-msg-subj">{subjText}</span>
                           </span>
                           <span className="byoc-msg-prev">{m.preview}</span>
@@ -2389,7 +2389,7 @@ export function ByocMailbox({
                   {!isMobile ? (
                     <button
                       type="button"
-                      className="small"
+                      className="small primary"
                       onClick={() => launchCompose({ mode: "reply", message: detail })}
                     >
                       <IconReply size={14} />

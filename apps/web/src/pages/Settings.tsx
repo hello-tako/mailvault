@@ -8,7 +8,6 @@ import { insightsOpen, setInsightsOpen } from "../lib/insights";
 import { Link } from "../lib/router";
 import { IconAuto, IconMoon, IconSun } from "../components/Icons";
 import { ErrorBanner } from "../components/ui";
-import "../styles/mobile-quiet-signal-account.css";
 
 type Status = { tone: "ok" | "error"; text: string } | null;
 

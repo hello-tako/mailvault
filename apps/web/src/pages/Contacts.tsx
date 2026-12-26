@@ -9,7 +9,6 @@ import { Link } from "../lib/router";
 import { MQ_MOBILE } from "../lib/breakpoints";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading } from "../components/ui";
-import "../styles/mobile-quiet-signal-account.css";
 
 type HubTab = "contacts" | "templates" | "calendar";
 

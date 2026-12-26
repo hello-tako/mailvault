@@ -46,7 +46,6 @@ import {
   IconUsers,
   VaultMark,
 } from "./components/Icons";
-import "./styles/mobile-quiet-signal-shell.css";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { NewMailToast } from "./components/NewMailToast";

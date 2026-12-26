@@ -6,7 +6,7 @@
     var applied = choice === "system" ? (prefersLight ? "paper" : "graphite") : choice;
     document.documentElement.dataset.theme = applied;
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", applied === "paper" ? "#f6f7f5" : "#090b0f");
+    if (meta) meta.setAttribute("content", applied === "paper" ? "#12362c" : "#0a100e");
   } catch (e) {
     // Private browsing or blocked storage; CSS @media handles system preference.
   }
