@@ -115,3 +115,38 @@ DELETE FROM messages_fts WHERE message_id IN
 INSERT INTO messages_fts (message_id, subject, preview, sender)
   SELECT id, COALESCE(subject,''), COALESCE(preview,''), COALESCE(header_from,'')
   FROM messages WHERE id LIKE '00000000-0000-4000-8000-0000000000m%';
+
+-- The Screener (Sàng lọc): two first-time senders waiting for a yes or a no. `screener_state`
+-- = 'pending' keeps them out of the inbox and its counts; the Screener tab shows one card per
+-- sender. Ids use the `s` suffix so the `m%` FTS refresh above leaves them alone.
+INSERT OR REPLACE INTO messages
+  (id, domain_id, alias_id, provider_message_id, dedupe_key, envelope_from, envelope_to,
+   header_from, header_to, subject, preview, received_at, raw_size, raw_r2_key, parsed_r2_key,
+   has_attachments, attachment_count, is_read, extracted_codes_json, verification_links_json,
+   created_at, auth_verdict, auth_json, sender_key, screener_state)
+VALUES
+  ('00000000-0000-4000-8000-0000000000s1', '00000000-0000-4000-8000-000000000demo',
+   '00000000-0000-4000-8000-00000000al01', 'scr-1@atelier-k.example', 'seed-dedupe-s1', 'linh@atelier-k.example',
+   'github-x9f2@demo.example', '"Linh Phạm" <linh@atelier-k.example>', 'github-x9f2@demo.example',
+   'Bản vẽ khung máy CNC – rev.3', 'Anh Tùng ơi, em gửi lại bản rev.3 của khung máy, đã sửa 4 lỗ bắt vít M8 ở tấm đế.',
+   '2026-09-20T01:12:00.000Z', 4210, 'seed/raw/s1.eml', NULL, 0, 0, 0, '[]', '[]',
+   '2026-09-20T01:12:00.000Z', 'UNVERIFIED', NULL, 'linh@atelier-k.example', 'pending'),
+  ('00000000-0000-4000-8000-0000000000s2', '00000000-0000-4000-8000-000000000demo',
+   '00000000-0000-4000-8000-00000000al01', 'scr-2@atelier-k.example', 'seed-dedupe-s2', 'linh@atelier-k.example',
+   'github-x9f2@demo.example', '"Linh Phạm" <linh@atelier-k.example>', 'github-x9f2@demo.example',
+   'Danh sách vật tư (BOM) thép tấm SS400', 'Em đính kèm danh sách vật tư, thép tấm SS400 dày 12 mm, tổng khoảng 38 kg.',
+   '2026-09-20T00:40:00.000Z', 3880, 'seed/raw/s2.eml', NULL, 0, 0, 1, '[]', '[]',
+   '2026-09-20T00:40:00.000Z', 'UNVERIFIED', NULL, 'linh@atelier-k.example', 'pending'),
+  ('00000000-0000-4000-8000-0000000000s3', '00000000-0000-4000-8000-000000000demo',
+   '00000000-0000-4000-8000-00000000al02', 'scr-3@tokyo-gear.example', 'seed-dedupe-s3', 'sales@tokyo-gear.example',
+   'news-d7k2q1@demo.example', 'Tokyo Gear Supply <sales@tokyo-gear.example>', 'news-d7k2q1@demo.example',
+   '見積書の件（治具 x 4）', 'お世話になっております。先日の治具4点の見積書をお送りします。',
+   '2026-09-19T22:05:00.000Z', 2950, 'seed/raw/s3.eml', NULL, 0, 0, 0, '[]', '[]',
+   '2026-09-19T22:05:00.000Z', 'UNVERIFIED', NULL, 'sales@tokyo-gear.example', 'pending');
+
+DELETE FROM messages_fts WHERE message_id IN
+  ('00000000-0000-4000-8000-0000000000s1','00000000-0000-4000-8000-0000000000s2',
+   '00000000-0000-4000-8000-0000000000s3');
+INSERT INTO messages_fts (message_id, subject, preview, sender)
+  SELECT id, COALESCE(subject,''), COALESCE(preview,''), COALESCE(header_from,'')
+  FROM messages WHERE id LIKE '00000000-0000-4000-8000-0000000000s%';

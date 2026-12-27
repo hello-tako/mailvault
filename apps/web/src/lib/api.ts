@@ -133,6 +133,13 @@ import type {
   WorkspaceInviteMemberInput,
   WorkspaceListItem,
   WorkspaceRole,
+  ScreenerDecideResult,
+  ScreenerList,
+  ScreenerSettingsResult,
+  ScreenerUndoResult,
+  SenderDecision,
+  SenderDecisionScope,
+  SenderDecisionValue,
 } from "@mailvault/shared";
 import { grantHeaders } from "./grant";
 
@@ -762,6 +769,16 @@ export const api = {
       mutation(undefined, "DELETE"),
     ),
   addressReuse: () => request<{ items: AddressReuse[] }>("/report/address-reuse"),
+
+  /** Screener (Sàng lọc): first-time senders waiting for a yes or a no. */
+  screener: () => request<ScreenerList>("/screener"),
+  screenerDecide: (sender: string, decision: SenderDecisionValue, scope: SenderDecisionScope = "address") =>
+    request<ScreenerDecideResult>("/screener/decide", mutation({ sender, decision, scope })),
+  screenerUndo: (target: { id: string } | { sender: string; scope?: SenderDecisionScope }) =>
+    request<ScreenerUndoResult>("/screener/undo", mutation(target)),
+  screenerDecisions: () => request<{ enabled: boolean; items: SenderDecision[] }>("/screener/decisions"),
+  screenerSetEnabled: (enabled: boolean) =>
+    request<ScreenerSettingsResult>("/screener/settings", mutation({ enabled }, "PUT")),
 
   semanticStatus: () => request<SemanticStatus>("/semantic"),
   semanticSet: (enabled: boolean) =>
