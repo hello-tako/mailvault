@@ -7,6 +7,7 @@
  * SIGHUP reloads the TLS certificate (renewals); SIGTERM closes gracefully.
  */
 import { readFileSync } from "node:fs";
+import type { Server as HttpsServer } from "node:https";
 import { createSecureContext, type SecureContext } from "node:tls";
 import { WorkerApi } from "./api.js";
 import { RawCache } from "./cache.js";
@@ -108,7 +109,7 @@ export async function startGateway(cfg: Config = loadConfig()): Promise<Gateway>
   };
   const setup = { imapHost: cfg.hostname, smtpHost: cfg.smtpHostname };
   const health = await startHealthServer(cfg.healthHost, cfg.healthPort, source, setup);
-  let publicHealth: import("node:https").Server | null = null;
+  let publicHealth: HttpsServer | null = null;
   if (cfg.publicHttpsPort && material) {
     const m = material;
     await tryListen("https", cfg.publicHttpsPort, async () => {
@@ -132,7 +133,7 @@ export async function startGateway(cfg: Config = loadConfig()): Promise<Gateway>
     }
     imap.reloadTls(next);
     smtp.reloadTls(next);
-    (publicHealth as import("node:https").Server | null)?.setSecureContext({ ...next, minVersion: "TLSv1.2" });
+    (publicHealth as HttpsServer | null)?.setSecureContext({ ...next, minVersion: "TLSv1.2" });
     log.info("tls_reloaded", { notAfter: certInfo(next.cert)?.notAfter });
   };
 
@@ -144,7 +145,7 @@ export async function startGateway(cfg: Config = loadConfig()): Promise<Gateway>
     stop: async () => {
       clearInterval(apiTimer);
       watcher.stop();
-      const ph = publicHealth as import("node:https").Server | null;
+      const ph = publicHealth as HttpsServer | null;
       await Promise.all([
         imap.close(),
         smtp.close(),
