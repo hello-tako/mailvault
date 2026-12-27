@@ -12,7 +12,7 @@ import { WorkerApi } from "./api.js";
 import { RawCache } from "./cache.js";
 import { loadConfig, type Config } from "./config.js";
 import { Guard } from "./guard.js";
-import { certInfo, startHealthServer } from "./health.js";
+import { certInfo, startHealthServer, startPublicHealthServer, type HealthSource } from "./health.js";
 import { ImapServers } from "./imap/server.js";
 import { log, setLogLevel } from "./log.js";
 import { ChangeWatcher } from "./notifier.js";
@@ -86,7 +86,7 @@ export async function startGateway(cfg: Config = loadConfig()): Promise<Gateway>
   const apiTimer = setInterval(() => void checkApi(), 60_000);
   apiTimer.unref();
 
-  const health = await startHealthServer(cfg.healthHost, cfg.healthPort, {
+  const source: HealthSource = {
     snapshot: () => {
       const cert = certInfo(material?.cert ?? null);
       const degraded = cfg.mode === "live" && (!apiHealth.ok || !material);
@@ -105,7 +105,16 @@ export async function startGateway(cfg: Config = loadConfig()): Promise<Gateway>
         cache: cache.stats(),
       };
     },
-  });
+  };
+  const setup = { imapHost: cfg.hostname, smtpHost: cfg.smtpHostname };
+  const health = await startHealthServer(cfg.healthHost, cfg.healthPort, source, setup);
+  let publicHealth: import("node:https").Server | null = null;
+  if (cfg.publicHttpsPort && material) {
+    const m = material;
+    await tryListen("https", cfg.publicHttpsPort, async () => {
+      publicHealth = await startPublicHealthServer(cfg.bindHost, cfg.publicHttpsPort, m, source, setup);
+    });
+  }
 
   const reload = () => {
     const next = readTls(cfg);
@@ -123,6 +132,7 @@ export async function startGateway(cfg: Config = loadConfig()): Promise<Gateway>
     }
     imap.reloadTls(next);
     smtp.reloadTls(next);
+    (publicHealth as import("node:https").Server | null)?.setSecureContext({ ...next, minVersion: "TLSv1.2" });
     log.info("tls_reloaded", { notAfter: certInfo(next.cert)?.notAfter });
   };
 
@@ -134,7 +144,13 @@ export async function startGateway(cfg: Config = loadConfig()): Promise<Gateway>
     stop: async () => {
       clearInterval(apiTimer);
       watcher.stop();
-      await Promise.all([imap.close(), smtp.close(), new Promise<void>((r) => health.close(() => r()))]);
+      const ph = publicHealth as import("node:https").Server | null;
+      await Promise.all([
+        imap.close(),
+        smtp.close(),
+        new Promise<void>((r) => health.close(() => r())),
+        ph ? new Promise<void>((r) => ph.close(() => r())) : Promise.resolve(),
+      ]);
     },
     // exposed for the signal handler below
     ...({ reload } as object),

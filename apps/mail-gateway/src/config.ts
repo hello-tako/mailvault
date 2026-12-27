@@ -18,6 +18,7 @@ export interface Config {
   submissionPort: number;
   healthHost: string;
   healthPort: number;
+  publicHttpsPort: number;
   pollIntervalMs: number;
   maxConnectionsPerIp: number;
   maxConnectionsTotal: number;
@@ -67,6 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     submissionPort: int("GW_SUBMISSION_PORT", 587, env),
     healthHost: env.GW_HEALTH_HOST ?? "127.0.0.1",
     healthPort: int("GW_HEALTH_PORT", 8025, env),
+    publicHttpsPort: int("GW_PUBLIC_HTTPS_PORT", 0, env),
     pollIntervalMs: Math.max(2000, int("GW_POLL_INTERVAL_MS", 15000, env)),
     maxConnectionsPerIp: int("GW_MAX_CONN_PER_IP", 30, env),
     maxConnectionsTotal: int("GW_MAX_CONN_TOTAL", 2000, env),

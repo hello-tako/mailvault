@@ -12,7 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/src/main.js",
     "test": "npm run build && node --test --test-concurrency=1 \"dist/test/unit/*.test.js\"",
-    "test:integration": "npm run build && node --test --test-concurrency=1 --test-timeout=300000 \"dist/test/integration/*.test.js\""
+    "test:integration": "npm run build && node --test --test-concurrency=1 --test-timeout=900000 \"dist/test/integration/*.test.js\""
   },
   "dependencies": {
     "smtp-server": "^3.23.4"

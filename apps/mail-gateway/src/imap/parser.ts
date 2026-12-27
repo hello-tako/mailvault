@@ -199,7 +199,6 @@ export function tokText(t: Token | undefined): string | null {
 export function quote(value: string | Buffer | null | undefined): string | Buffer {
   if (value === null || value === undefined) return "NIL";
   const buf = Buffer.isBuffer(value) ? value : Buffer.from(value, "utf8");
-  // eslint-disable-next-line no-control-regex
   const safe = buf.length < 1000 && !buf.some((b) => b === 0x0d || b === 0x0a || b === 0 || b > 0x7e);
   if (safe) {
     return `"${buf.toString("latin1").replace(/[\\"]/g, (c) => `\\${c}`)}"`;
