@@ -268,23 +268,54 @@ test("phone: the worker turns a new-mail ping into sender and subject, never a c
   expect(JSON.stringify(seen.note)).not.toContain("55905149");
 });
 
-test("desktop: the same inbox markup grids into one-line rows", async ({ page }) => {
+test("desktop: inbox rows are compact cards that fit the list and open on click", async ({ page }) => {
   await openInbox(page);
-  await expect(page.locator(".msg")).toHaveCount(5);
+  const rows = page.locator(".msg");
+  await expect(rows).toHaveCount(5);
   /*
-   * One markup, two shapes: on a phone a row is two short lines, here it is one line of five
-   * columns — tick, star, sender, the message itself, when. The contract is the shape and the
-   * height, because the height is the whole point: at ~120px a screen held four messages, and
-   * the grid is what lets the same rows hold twenty.
+   * The neo-pop redesign replaced the five-column one-line grid with a card row: a 40px
+   * avatar/check slot beside a body that stacks sender + time over subject + preview. The
+   * contract is that every row is that shape, stays inside the list (nothing spills
+   * sideways), stays compact enough that a laptop screen still holds a useful run of mail,
+   * and opens the message when its line is clicked.
    */
-  const row = page.locator(".msg").first().locator(".msg-row");
-  const grid = await row.evaluate((el) => {
-    const s = getComputedStyle(el);
-    return { columns: s.gridTemplateColumns.split(" ").length, height: el.getBoundingClientRect().height };
-  });
-  expect(grid.columns, "five columns: check, star, sender, line, time").toBe(5);
-  expect(Math.round(grid.height), "one compact row, not a tall card").toBeLessThanOrEqual(52);
+  // Measured at 101–130px with code + domain chips; 140px leaves headroom for a wrapped chip
+  // line without letting rows drift back into ~200px tiles.
+  const shapes = await rows.evaluateAll((els) =>
+    els.map((el) => {
+      const row = el.querySelector<HTMLElement>(".msg-row")!;
+      const list = el.closest<HTMLElement>(".msg-list")!;
+      const s = getComputedStyle(row);
+      const r = row.getBoundingClientRect();
+      const l = list.getBoundingClientRect();
+      const visible = (sel: string) => {
+        const n = row.querySelector<HTMLElement>(sel);
+        if (!n) return false;
+        const b = n.getBoundingClientRect();
+        return b.width > 0 && b.height > 0 && getComputedStyle(n).visibility !== "hidden";
+      };
+      return {
+        columns: s.gridTemplateColumns.split(" ").length,
+        height: r.height,
+        insideList: r.left >= l.left - 0.5 && r.right <= l.right + 0.5,
+        overflowX: row.scrollWidth - row.clientWidth,
+        sender: visible(".msg-sender-name"),
+        time: visible(".msg-time"),
+        subject: visible(".msg-subject"),
+      };
+    }),
+  );
+  for (const [i, shape] of shapes.entries()) {
+    expect(shape.columns, `row ${i}: avatar slot + card body`).toBe(2);
+    expect(shape.insideList, `row ${i}: stays inside the list`).toBe(true);
+    expect(shape.overflowX, `row ${i}: no sideways overflow`).toBeLessThanOrEqual(1);
+    expect(shape.sender && shape.time && shape.subject, `row ${i}: sender, time and subject show`).toBe(true);
+    expect(Math.round(shape.height), `row ${i}: a compact card, not a tall tile`).toBeLessThanOrEqual(140);
+  }
   await page.screenshot({ path: "e2e-screens/inbox-desktop.png" });
+
+  await rows.first().locator(".msg-link").click();
+  await expect(page.locator(".msg.is-active")).toHaveCount(1);
 });
 
 test("phone: a row's actions stay folded until it is engaged @mobile", async ({ page }) => {

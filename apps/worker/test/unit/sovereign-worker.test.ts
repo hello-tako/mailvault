@@ -107,10 +107,16 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
   beforeEach(async () => {
     // Keep tables intact once created so schema cache stays accurate, clearing all rows & R2 objects.
     const tables = await db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'byoc_%'")
-      .all<{ name: string }>();
+      .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name LIKE 'byoc_%'")
+      .all<{ name: string; sql: string | null }>();
+    // FTS5 (v4 search index) owns shadow tables like byoc_messages_fts_data that SQLite
+    // refuses to modify directly; clearing the virtual table itself clears them.
+    const virtualTables = (tables.results ?? [])
+      .filter((t) => /^CREATE VIRTUAL TABLE/i.test(t.sql ?? ""))
+      .map((t) => t.name);
     for (const t of tables.results ?? []) {
       if (t.name === "byoc_meta") continue;
+      if (virtualTables.some((vt) => t.name.startsWith(`${vt}_`))) continue;
       await db.prepare(`DELETE FROM ${t.name}`).run();
     }
     const listed = await bucket.list();
@@ -129,7 +135,7 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
   }
 
   it("emits a self-contained single-module ESM bundle passing publishFleetRelease checks", () => {
-    expect(SOVEREIGN_WORKER_VERSION).toBe("3.1.0-sovereign");
+    expect(SOVEREIGN_WORKER_VERSION).toBe("4.0.0-sovereign");
     expect(BYOC_SOVEREIGN_WORKER_MJS.length).toBeGreaterThan(5_000);
     expect(BYOC_SOVEREIGN_WORKER_MJS).toMatch(/OWNER_ACCESS_KEY/);
     expect(BYOC_SOVEREIGN_WORKER_MJS).toMatch(/\basync\s+fetch\s*\(|\bfetch\s*:\s*async\s*\(|\bfetch\s*\(/);
@@ -151,7 +157,7 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
     expect(healthJson).toEqual({
       ok: true,
       service: "mailvault-sovereign",
-      version: "3.1.0-sovereign",
+      version: "4.0.0-sovereign",
       d1: true,
       r2: true,
       ai: true,
@@ -677,6 +683,14 @@ describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
            ) VALUES (?1, 'IN', ?1, 'a@b.example', 'me@c.example', ?2, ?3, ?4, ?5, 0, 0, 0, 0, 0, ?6)`,
         )
         .bind(s.id, s.subj, s.subj, s.body, rawKey, s.at)
+        .run();
+      // v4: ingest/send keep the FTS5 search index in step with byoc_messages; mirror that for seeded rows.
+      await db
+        .prepare(
+          `INSERT INTO byoc_messages_fts (message_id, subject, preview, sender, recipient, text_body)
+           VALUES (?1, ?2, ?3, 'a@b.example', 'me@c.example', ?4)`,
+        )
+        .bind(s.id, s.subj, s.subj, s.body)
         .run();
     }
 

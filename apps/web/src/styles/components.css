@@ -35,12 +35,17 @@ button,
     background-color var(--dur-2) var(--ease-out);
 }
 
-button:hover:not(:disabled),
-.btn:hover,
-.button:hover {
-  transform: translate(-1px, -1px);
-  box-shadow: 3px 3px 0 var(--shadow-c);
-  text-decoration: none;
+/* The lift is a pointer affordance. Touch browsers keep :hover stuck on the last tapped
+   element, which would leave a button shifted (and a menu trigger still moving while its
+   panel is placed), so only hover-capable pointers get it. */
+@media (hover: hover) {
+  button:hover:not(:disabled),
+  .btn:hover,
+  .button:hover {
+    transform: translate(-1px, -1px);
+    box-shadow: 3px 3px 0 var(--shadow-c);
+    text-decoration: none;
+  }
 }
 
 button:active:not(:disabled),
