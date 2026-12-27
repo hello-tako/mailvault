@@ -1344,7 +1344,7 @@ export const en: Record<string, string> = {
   "inbox.filterShort": "Filter",
   "reader.paperMode": "Paper",
   "reader.darkMode": "Dark",
-  "reader.verifiedShort": "SPF/DKIM",
+  "reader.verifiedShort": "Verified",
   "reader.verifiedTitle": "Sender authenticated — click for details",
   "byocmail.aliasFromName": "Sender display name (optional)",
   "byocmail.aliasFromNamePlaceholder": "Support Team",

@@ -1344,7 +1344,7 @@ export const vi: Record<string, string> = {
   "inbox.filterShort": "Lọc",
   "reader.paperMode": "Nền sáng",
   "reader.darkMode": "Nền tối",
-  "reader.verifiedShort": "SPF/DKIM",
+  "reader.verifiedShort": "Đã xác minh",
   "reader.verifiedTitle": "Người gửi đã xác thực — nhấn để xem chi tiết",
   "byocmail.aliasFromName": "Tên người gửi hiển thị (tuỳ chọn)",
   "byocmail.aliasFromNamePlaceholder": "Đội ngũ Hỗ trợ",

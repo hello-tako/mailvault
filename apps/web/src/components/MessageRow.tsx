@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import { bimiLogoHref } from "../lib/api";
 import { Link } from "../lib/router";
 import { domainHueClass } from "../lib/domainIdentity";
-import { relativeTime, senderName } from "../lib/format";
+import { listTime, senderName } from "../lib/format";
 import { copyText } from "../lib/clipboard";
 import { t } from "../lib/i18n";
 import { Monogram } from "./ui";
@@ -184,7 +184,7 @@ export function MsgItem({
             </span>
 
             <span className="msg-card-right">
-              <span className="msg-time">{relativeTime(m.receivedAt)}</span>
+              <span className="msg-time">{listTime(m.receivedAt)}</span>
               {onStar ? (
                 <button
                   type="button"

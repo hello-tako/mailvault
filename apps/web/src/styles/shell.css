@@ -705,7 +705,7 @@
 }
 
 .app-shell .msg-preview::before {
-  content: " — ";
+  content: "\00a0— ";
   color: var(--faint);
 }
 
@@ -1256,7 +1256,7 @@
   }
 
   .list-title {
-    font-size: 28px;
+    font-size: 24px;
   }
 
   .list-search {
@@ -1314,5 +1314,615 @@
 
   .app-shell .reader-content {
     padding: 16px 16px 24px;
+  }
+}
+
+/* ── Rows: compact like dir-a (8px rhythm, one line per fact) ──── */
+.app-shell .msg-row {
+  padding: 8px 14px 8px 14px;
+  line-height: 1.45;
+}
+
+.app-shell .msg-card-body {
+  gap: 1px;
+}
+
+.app-shell .msg-card-top {
+  min-height: 19px;
+  font-size: 13.5px;
+}
+
+.app-shell .msg-sender-name {
+  line-height: 19px;
+}
+
+.app-shell .msg.unread .msg-sender-name {
+  font-weight: 700;
+}
+
+.app-shell .msg-link {
+  line-height: 19px;
+}
+
+.app-shell .msg-line {
+  gap: 4px;
+}
+
+.app-shell .msg-meta-chips {
+  gap: 6px;
+}
+
+.app-shell .msg-avatar-btn {
+  padding: 0;
+  min-height: 0;
+}
+
+.app-shell .msg .star {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  margin-right: -2px;
+  opacity: 0;
+}
+
+.app-shell .msg:hover .star,
+.app-shell .msg .star:focus-visible,
+.app-shell .msg .star.is-on {
+  opacity: 1;
+}
+
+.app-shell .msg-file {
+  height: 18px;
+  min-height: 18px;
+  padding: 0 6px;
+  font: 600 11px var(--font-ui);
+  border-radius: 99px;
+}
+
+/* ── Reader head, dir-a: chips → 21px subject → sender row → AI line → body ── */
+.app-shell .reader-header {
+  gap: 0;
+  margin-bottom: 14px;
+}
+
+.app-shell .reader-header-top {
+  margin-bottom: 10px;
+}
+
+.app-shell .reader-subject {
+  font: 700 21px/1.2 var(--font-display);
+  letter-spacing: -0.02em;
+  margin: 0 0 14px;
+}
+
+.app-shell .reader-from {
+  gap: 10px;
+}
+
+.app-shell .reader-from > .mono-avatar,
+.app-shell .reader-bimi {
+  width: 36px;
+  height: 36px;
+  font-size: 13px;
+  border-width: 1px;
+}
+
+.app-shell .reader-meta {
+  gap: 2px;
+}
+
+.app-shell .reader-from-line {
+  gap: 4px 6px;
+}
+
+.app-shell .reader-from-name {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.app-shell .reader-from-line .addr {
+  font-size: 12px;
+}
+
+.app-shell .reader-to-line {
+  font-size: 12px;
+}
+
+.app-shell .reader-time {
+  font: 500 12px var(--mono);
+  color: var(--faint);
+}
+
+/* Verified: one quiet chip beside the sender, nowhere else. */
+.app-shell .auth-inline-pill,
+[data-surface="app"] .auth-inline-pill {
+  min-height: 0;
+  height: 20px;
+  padding: 0 7px;
+  gap: 4px;
+  border: 1px solid #bdebd3;
+  border-radius: 99px;
+  background: #e3faef;
+  color: var(--mint-t, #1f7a50);
+  font: 600 11px var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+  box-shadow: none;
+}
+
+.app-shell .auth-inline-pill.is-open {
+  box-shadow: none;
+  border-color: var(--mint-t, #1f7a50);
+}
+
+.app-shell .auth-inline-detail {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  box-shadow: none;
+}
+
+/* "Tóm tắt" lives where the summary will appear: under the sender, as a quiet violet line. */
+.app-shell .reader-summary-btn,
+[data-surface="app"] .reader-summary-btn {
+  align-self: flex-start;
+  margin: 14px 0 0;
+  min-height: 0;
+  height: 28px;
+  padding: 0 10px;
+  gap: 6px;
+  border: 1px solid #e4daff;
+  border-radius: var(--radius-sm, 7px);
+  background: #f8f5ff;
+  color: var(--violet-t, #5b3dc4);
+  font: 600 12px var(--font-ui);
+  box-shadow: none;
+}
+
+.app-shell .reader-summary-btn:hover:not(:disabled) {
+  background: #f1ecff;
+  transform: none;
+  box-shadow: none;
+}
+
+/* Codes: the dir-a codebox, a pale lemon strip with a hairline. */
+.app-shell .code-card {
+  max-width: 640px;
+  padding: 12px 14px;
+  border: 1px solid #e9c92a;
+  background: #fff6c7;
+  box-shadow: none;
+}
+
+.app-shell .code-card .code {
+  font: 700 24px/1 var(--mono);
+  letter-spacing: 0.14em;
+}
+
+/* The letter sits on the reader itself — no card, no frame. */
+.app-shell .mail-body {
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  line-height: 1.6;
+}
+
+.app-shell .body-bar {
+  justify-content: flex-end;
+  padding: 0;
+  border: 0;
+}
+
+.app-shell .body-bar h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.app-shell .body-tools {
+  gap: 2px;
+}
+
+.app-shell .body-tools button,
+.app-shell .body-tools .btn {
+  min-height: 0;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font: 500 11.5px var(--font-ui);
+  box-shadow: none;
+}
+
+.app-shell .body-tools button:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
+  transform: none;
+}
+
+.app-shell .attach-section .section-title {
+  font: 600 10.5px var(--font-ui);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--faint);
+}
+
+/* Scope pill: dot + name + caret, the count already reads "· n chưa đọc" beside it. */
+.app-shell .list-head .mbx-switch-pill .mbx-switch-badge {
+  display: none;
+}
+
+.app-shell .list-head .mbx-switch-pill .mbx-all-badge {
+  width: 7px;
+  height: 7px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+  overflow: hidden;
+  color: transparent;
+}
+
+.app-shell .list-head .mbx-switch-pill .mbx-all-badge svg {
+  display: none;
+}
+
+/* ── Settings, dir-a proportions: 228px nav, 720px column, 22px title ── */
+.stg {
+  grid-template-columns: 228px minmax(0, 1fr);
+}
+
+.stg-nav {
+  padding: 20px 10px 24px;
+}
+
+.stg-nav-item {
+  min-height: 32px;
+}
+
+.stg-main {
+  padding: 28px 40px 56px;
+}
+
+.stg-main > .page,
+.stg-main .page {
+  max-width: 720px;
+}
+
+.stg-main .page-head h1 {
+  font: 700 22px/1.2 var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.stg-main .page-head p,
+.stg-main .page-sub {
+  font-size: 13px;
+}
+
+.stg-main h2 {
+  font: 700 15.5px/1.3 var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.stg-main h3 {
+  font: 600 13.5px/1.35 var(--font-ui);
+  letter-spacing: 0;
+}
+
+.stg-crumb a,
+.stg-crumb a:hover {
+  text-decoration: none;
+}
+
+.stg-crumb a:hover {
+  color: var(--ink);
+}
+
+/* ── Quiet primitives inside the app (dir-a): seg, pills, cards ─── */
+.app-shell .seg,
+.app-shell .tabs {
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--rule-2);
+  border-radius: 7px;
+  background: var(--sunk, var(--sunken));
+}
+
+.app-shell .seg > button,
+.app-shell .tabs > button {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 5px;
+  color: var(--ink-2);
+  font: 600 12px var(--font-ui);
+}
+
+.app-shell .seg > button.active,
+.app-shell .tabs > button.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--rule-2);
+}
+
+.app-shell .pill {
+  height: 20px;
+  padding: 0 7px;
+  gap: 4px;
+  border: 1px solid var(--rule);
+  background: var(--sunk, var(--sunken));
+  color: var(--ink-2);
+  font: 600 11px/1 var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.app-shell .pill .pill-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.app-shell .pill.ready,
+.app-shell .pill.ok {
+  border-color: #bdebd3;
+  background: #e3faef;
+  color: var(--mint-t, #1f7a50);
+}
+
+.app-shell .pill.accent {
+  border-color: #e9c92a;
+  background: #fff6c7;
+  color: var(--ink);
+}
+
+.app-shell .pill.ai {
+  border-color: #ddd2ff;
+  background: #f1ecff;
+  color: var(--violet-t, #5b3dc4);
+}
+
+.app-shell .pill.info {
+  border-color: #cfe8fb;
+  background: #eef7ff;
+  color: #1d5f8f;
+}
+
+.app-shell .pill.conflict,
+.app-shell .pill.warn,
+.app-shell .pill.error,
+.app-shell .pill.danger,
+.app-shell .pill.bad {
+  border-color: #ffc9bb;
+  background: #ffe9e3;
+  color: #b23a1e;
+}
+
+.app-shell .pill.neutral {
+  background: var(--paper);
+}
+
+/* One primary per page carries the offset shadow: the one in the page head. */
+.app-shell .stg-main button.primary,
+.app-shell .stg-main .btn.primary,
+.app-shell .onboarding button.primary {
+  box-shadow: none;
+}
+
+.app-shell .stg-main .page-head-actions button.primary,
+.app-shell .stg-main .page-head-actions .btn.primary {
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+.app-shell .stg-main .entity,
+.app-shell .stg-main .entity:hover {
+  border: 1px solid var(--rule);
+  box-shadow: none;
+  transform: none;
+}
+
+.app-shell .stg-main .eyebrow {
+  letter-spacing: 0.07em;
+}
+
+/* Graphite: the same quiet tints, as low-alpha washes on the dark surface. */
+[data-theme="graphite"] .app-shell .pill.ready,
+[data-theme="graphite"] .app-shell .pill.ok,
+[data-theme="graphite"] .app-shell .auth-inline-pill {
+  border-color: rgb(91 224 166 / 0.35);
+  background: rgb(91 224 166 / 0.12);
+  color: #8ff0c4;
+}
+
+[data-theme="graphite"] .app-shell .pill.accent,
+[data-theme="graphite"] .app-shell .code-card {
+  border-color: rgb(255 225 77 / 0.4);
+  background: rgb(255 225 77 / 0.1);
+  color: var(--ink);
+}
+
+[data-theme="graphite"] .app-shell .pill.ai,
+[data-theme="graphite"] .app-shell .reader-summary-btn {
+  border-color: rgb(182 156 255 / 0.35);
+  background: rgb(182 156 255 / 0.12);
+  color: #cdbcff;
+}
+
+[data-theme="graphite"] .app-shell .pill.info {
+  border-color: rgb(124 200 255 / 0.35);
+  background: rgb(124 200 255 / 0.12);
+  color: #a9dbff;
+}
+
+[data-theme="graphite"] .app-shell .pill.conflict,
+[data-theme="graphite"] .app-shell .pill.warn,
+[data-theme="graphite"] .app-shell .pill.error,
+[data-theme="graphite"] .app-shell .pill.danger,
+[data-theme="graphite"] .app-shell .pill.bad {
+  border-color: rgb(255 107 74 / 0.4);
+  background: rgb(255 107 74 / 0.12);
+  color: #ffab98;
+}
+
+/* ── Onboarding: same quiet surface as Settings ───────────────── */
+.app-shell .wizard-rail,
+.app-shell .wizard-card {
+  border: 1px solid var(--rule);
+  box-shadow: none;
+}
+
+.app-shell .wizard-card h1 {
+  font: 700 24px/1.2 var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.app-shell .wizard-rail-step.is-active {
+  background: var(--sel);
+  box-shadow: inset 3px 0 0 var(--ink);
+}
+
+.app-shell .wizard-topo-node.is-active {
+  border-color: #e9c92a;
+  background: #fff6c7;
+}
+
+.app-shell .wizard-card .mkt-tag-pill {
+  display: inline-flex;
+  width: auto;
+  align-self: flex-start;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid #ddd2ff;
+  border-radius: 99px;
+  background: #f1ecff;
+  color: var(--violet-t, #5b3dc4);
+  font: 600 11px var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.app-shell .choice-card,
+.app-shell .choice-card:hover {
+  box-shadow: none;
+  transform: none;
+}
+
+.app-shell .choice-card.is-selected {
+  border: 1px solid var(--ink);
+  background: #fff6c7;
+  box-shadow: none;
+}
+
+.app-shell .wizard-card .btn.small.primary {
+  box-shadow: none;
+}
+
+.app-shell .wizard-card .wizard-cta {
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+[data-theme="graphite"] .app-shell .choice-card.is-selected,
+[data-theme="graphite"] .app-shell .wizard-topo-node.is-active {
+  background: rgb(255 225 77 / 0.1);
+}
+
+/* Banners: a hairline and a pale wash, never a framed shout. */
+.app-shell .banner {
+  padding: 10px 12px;
+  border: 1px solid var(--rule-2);
+  box-shadow: none;
+  font-size: 13px;
+}
+
+.app-shell .banner.error {
+  border-color: #ffc9bb;
+}
+
+.app-shell .banner.error::before {
+  width: 18px;
+  height: 18px;
+  font-size: 11px;
+}
+
+/* Phone reader: subject at 19px, time folded into the "to" line like dir-a. */
+@media (max-width: 639px) {
+  .app-shell .reader-subject {
+    font-size: 19px;
+    margin-bottom: 10px;
+  }
+
+  .app-shell .reader-time {
+    align-self: auto;
+    font-size: 11.5px;
+  }
+
+  .app-shell .reader-from > .mono-avatar,
+  .app-shell .reader-bimi {
+    width: 30px;
+    height: 30px;
+    font-size: 11px;
+  }
+}
+
+/* KPI tiles: white hairline cards, one row of numbers — no colour blocks. */
+.app-shell .kpi-grid {
+  gap: 10px;
+}
+
+.app-shell .kpi-card,
+.app-shell .kpi,
+.app-shell .kpi-grid > .kpi-card:nth-child(1),
+.app-shell .kpi-grid > .kpi-card:nth-child(3),
+.app-shell .kpi--lemon,
+.app-shell .kpi--violet,
+.app-shell .kpi--mint,
+.app-shell .kpi--sky {
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: none;
+}
+
+.app-shell .kpi-grid > .kpi-card .faint {
+  color: var(--faint);
+  font-weight: 600;
+}
+
+.app-shell .kpi-card .faint:first-child,
+.app-shell .kpi-label {
+  font: 600 10.5px var(--font-ui);
+  letter-spacing: 0.07em;
+}
+
+.app-shell .kpi-value,
+.app-shell .kpi-value.t-h3 {
+  font: 700 20px/1.15 var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+@media (max-width: 900px) {
+  .app-shell .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.stg-back,
+.stg-back:hover {
+  text-decoration: none;
+}
+
+@media (max-width: 639px) {
+  .stg-nav-title {
+    font-size: 24px;
   }
 }

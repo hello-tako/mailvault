@@ -13,7 +13,7 @@ import { VIEWS, VIEW_LABEL, queryFor, type View } from "../lib/mailviews";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { MQ_SPLIT_PANE } from "../lib/breakpoints";
 import { NEW_MAIL_EVENT } from "../lib/live";
-import { t, lang } from "../lib/i18n";
+import { t } from "../lib/i18n";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading, SkeletonList, cssVars } from "../components/ui";
 import { IconBell, IconCheck, IconChevronDown, IconCompose, IconCreditCard, IconInbox, IconSparkles, IconTag, IconTrash, IconUsers } from "../components/Icons";
 import { MsgItem } from "../components/MessageRow";
@@ -65,28 +65,6 @@ function readDensity(): "cozy" | "compact" {
   } catch {
     return "cozy";
   }
-}
-
-function daySeparator(prevIso: string | undefined, iso: string): React.ReactNode {
-  const label = (d: Date): string => {
-    const now = new Date();
-    const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-    const diffDays = Math.round((startOf(now) - startOf(d)) / 86_400_000);
-    if (diffDays <= 0) return t("inbox.today");
-    if (diffDays === 1) return t("inbox.yesterday");
-    return d.toLocaleDateString(lang() === "vi" ? "vi-VN" : "en-GB", {
-      day: "numeric",
-      month: "short",
-      year: d.getFullYear() === now.getFullYear() ? undefined : "numeric",
-    });
-  };
-  const current = label(new Date(iso));
-  if (prevIso && label(new Date(prevIso)) === current) return null;
-  return (
-    <li className="list-sep" role="presentation">
-      {current}
-    </li>
-  );
 }
 
 export function Inbox({
@@ -1000,7 +978,6 @@ export function Inbox({
             <ul className={`msg-list${density === "compact" ? " compact" : ""}`}>
               {items.map((m, i) => (
                 <Fragment key={m.id}>
-                  {daySeparator(items[i - 1]?.receivedAt, m.receivedAt)}
                   <MsgItem
                     key={m.id}
                     m={m}
@@ -1067,6 +1044,7 @@ export function Inbox({
               </div>
             ) : null}
           </div>
+          {hasPrev || hasNext ? (
           <div className="pager">
             <span className="faint t-sm">
               {t("inbox.showing", {
@@ -1100,6 +1078,7 @@ export function Inbox({
               </button>
             </div>
           </div>
+          ) : null}
         </>
       )}
     </>

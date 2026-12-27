@@ -16,10 +16,10 @@ import { t, lang } from "../lib/i18n";
 import { MessageHtml } from "../components/MessageHtml";
 import { TextBody } from "../components/TextBody";
 import { AiButton, BottomSheet, ConfirmDialog, EntitlementErrorBanner, ErrorBanner, Loading, Menu, Monogram, cssVars, type MenuItem } from "../components/ui";
-import { IconArchive, IconArrowLeft, IconChevronDown, IconChevronUp, IconClock, IconMoon, IconMoreHorizontal, IconReply, IconShieldCheck, IconSparkles, IconStar, IconSun, IconTag, IconTrash } from "../components/Icons";
+import { IconArchive, IconArrowLeft, IconChevronDown, IconChevronUp, IconClock, IconMoon, IconMoreHorizontal, IconCheck, IconReply, IconSparkles, IconStar, IconSun, IconTag, IconTrash } from "../components/Icons";
 import { AuthBanner, AuthDetail, CodeCard, LinkCard, sortCodes, sortLinks } from "../components/mail/MailInsights";
 import { Fold } from "../components/mail/Fold";
-import { AiCard, AuthChips, FileIcon, attachmentSizeLabel } from "../components/mail/ReaderParts";
+import { AiCard, FileIcon, attachmentSizeLabel } from "../components/mail/ReaderParts";
 import { AttachmentPreviewModal } from "../components/mail/AttachmentPreviewModal";
 import { DeliveryReport } from "../components/mail/DeliveryReport";
 import { UnsubscribeCard, parseUnsubscribe } from "../components/mail/UnsubscribeCard";
@@ -1211,6 +1211,7 @@ export function MessageDetail({
       {data && (
         <>
           <header className="reader-header">
+            {data.labels && data.labels.length > 0 ? (
             <div className="reader-header-top">
               {data.labels && data.labels.length > 0 ? (
                 <div className="reader-labels">
@@ -1222,15 +1223,8 @@ export function MessageDetail({
                   ))}
                 </div>
               ) : null}
-              {!sent && !isMobile ? (
-                <AiButton className="small reader-summary-btn" disabled={summarizing} onClick={runSummarize}>
-                  <IconSparkles size={13} />
-                  <span>{summarizing ? t("common.working") : t("reader.summary")}</span>
-                </AiButton>
-              ) : null}
-              {/* Clean mail says so once, beside the sender; only a failing check earns chips. */}
-              {!sent && !isCleanTrusted ? <AuthChips auth={data.auth} /> : null}
             </div>
+            ) : null}
             <h1 className="reader-subject">{data.subject || t("inbox.noSubject")}</h1>
             <div className="reader-from">
               {!sent &&
@@ -1262,7 +1256,7 @@ export function MessageDetail({
                       title={t("reader.verifiedTitle")}
                       onClick={() => setAuthExpanded((v) => !v)}
                     >
-                      <IconShieldCheck size={13} />
+                      <IconCheck size={11} />
                       <span>{t("reader.verifiedShort")}</span>
                     </button>
                   ) : null}
@@ -1283,6 +1277,12 @@ export function MessageDetail({
               </div>
               <time className="reader-time">{fullTime(data.receivedAt)}</time>
             </div>
+            {!sent && !isMobile && !aiSummary ? (
+              <AiButton className="small reader-summary-btn" disabled={summarizing} onClick={runSummarize}>
+                <IconSparkles size={13} />
+                <span>{summarizing ? t("common.working") : t("reader.summary")}</span>
+              </AiButton>
+            ) : null}
             {isCleanTrusted && authExpanded ? (
               <div className="card auth-inline-detail">
                 <AuthDetail verdict={data.authVerdict} auth={data.auth ?? null} />

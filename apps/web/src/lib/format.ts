@@ -46,6 +46,31 @@ export function relativeTime(iso: string | null | undefined): string {
   return new Date(t0).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
 }
 
+/**
+ * The compact time a list row shows: 08:30 today, "Yesterday", a weekday this week,
+ * then a short date (19/9, or 19/9/25 for another year).
+ */
+export function listTime(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const vi = lang() === "vi";
+  const locale = vi ? "vi-VN" : "en-GB";
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((startOf(now) - startOf(d)) / 86_400_000);
+  if (days <= 0) {
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+  if (days === 1) return t("inbox.yesterday");
+  if (days < 7) {
+    if (vi) return d.getDay() === 0 ? "CN" : `T${d.getDay() + 1}`;
+    return d.toLocaleDateString(locale, { weekday: "short" });
+  }
+  const sameYear = d.getFullYear() === now.getFullYear();
+  if (vi) return sameYear ? `${d.getDate()}/${d.getMonth() + 1}` : `${d.getDate()}/${d.getMonth() + 1}/${String(d.getFullYear()).slice(2)}`;
+  return d.toLocaleDateString(locale, { day: "numeric", month: "short", year: sameYear ? undefined : "2-digit" });
+}
+
 export function fullTime(iso: string | null | undefined): string {
   if (!iso) return "";
   const date = new Date(iso);
