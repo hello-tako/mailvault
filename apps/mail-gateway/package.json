@@ -1,0 +1,28 @@
+{
+  "name": "@mailvault/mail-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MailVault IMAP/SMTP gateway: lets MailVault aliases be added to Gmail, Outlook and Apple Mail. Stateless; talks to the MailVault Worker over the signed /gw/v1 API.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/src/main.js",
+    "test": "npm run build && node --test --test-concurrency=1 \"dist/test/unit/*.test.js\"",
+    "test:integration": "npm run build && node --test --test-concurrency=1 --test-timeout=300000 \"dist/test/integration/*.test.js\""
+  },
+  "dependencies": {
+    "smtp-server": "^3.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/nodemailer": "^8.0.2",
+    "@types/smtp-server": "^3.5.13",
+    "imapflow": "^2.15.2",
+    "nodemailer": "^11.4.1",
+    "typescript": "^5.9.3"
+  }
+}
