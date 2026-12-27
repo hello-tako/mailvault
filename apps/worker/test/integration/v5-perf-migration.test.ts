@@ -114,7 +114,7 @@ beforeEach(async () => {
 });
 
 describe("migration 0037 foreign keys, orphan cleanup & indexes", () => {
-  it("passes PRAGMA foreign_key_check, preserves valid 15-column subscriptions, drops orphans, and cascades workspace deletes", async () => {
+  it("passes PRAGMA foreign_key_check, preserves subscription data through later migrations, drops orphans, and cascades workspace deletes", async () => {
     const files = readdirSync(MIGRATIONS_DIR)
       .filter((f) => /^\d.*\.sql$/.test(f))
       .sort();
@@ -197,9 +197,17 @@ describe("migration 0037 foreign keys, orphan cleanup & indexes", () => {
 
       expect((await upDb.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 
-      // All 15 columns on workspace_subscriptions preserved for valid row; orphan dropped.
-      const subCols = (await upDb.prepare("PRAGMA table_info(workspace_subscriptions)").all()).results ?? [];
-      expect(subCols).toHaveLength(15);
+      // Migration 0037 preserves the original 15-column row; 0039 adds three columns.
+      const subCols =
+        (
+          await upDb
+            .prepare("PRAGMA table_info(workspace_subscriptions)")
+            .all<{ name: string }>()
+        ).results ?? [];
+      expect(subCols).toHaveLength(18);
+      expect(subCols.map((column) => column.name)).toEqual(
+        expect.arrayContaining(["plan_version", "last_invoice_id", "provider_event_at"]),
+      );
       const sub = await upDb
         .prepare("SELECT * FROM workspace_subscriptions")
         .all<Record<string, unknown>>();
