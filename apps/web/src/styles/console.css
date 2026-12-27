@@ -394,6 +394,13 @@
 }
 
 .domain-board > .list-head {
+  /* The mail list header shares this class name (shell.css); keep the board's own box. */
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 16px;
   border: var(--line);
   border-radius: var(--radius);
   background: var(--surface);
