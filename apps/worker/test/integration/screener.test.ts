@@ -6,7 +6,7 @@ import type { Env } from "../../src/env";
 import worker from "../../src/index";
 import { ingestEmail } from "../../src/mail/ingest";
 import { listMessages, messageCounters } from "../../src/db/messages";
-import { listScreener } from "../../src/db/screener";
+import { applyScreenOutcome, listScreener, releaseHeldFrom } from "../../src/db/screener";
 import { getTestBindings, type TestBindings } from "./_mf";
 
 let bindings: TestBindings;
@@ -350,6 +350,181 @@ describe("Screener: decisions", () => {
       body: { sender: "not an address", decision: "allow" },
     });
     expect(res.status).toBe(400);
+  });
+});
+
+async function decide(sender: string, decision: "allow" | "block", scope: "address" | "domain" = "address") {
+  const res = await api("/api/screener/decide", { method: "POST", body: { sender, decision, scope } });
+  expect(res.status).toBe(200);
+  return (await res.json()) as { moved: number; decision: { id: string } };
+}
+
+async function stateOf(id: string) {
+  return DB.prepare(`SELECT screener_state, trashed_at FROM messages WHERE id = ?1`)
+    .bind(id)
+    .first<{ screener_state: string | null; trashed_at: string | null }>();
+}
+
+describe("Screener: hardening (review of PR #53)", () => {
+  it("blocking a domain leaves an address the owner allowed on its own in the inbox", async () => {
+    const ceo = await deliver({ from: "ceo@acme.example", subject: "hello" });
+    const promo = await deliver({ from: "promo@acme.example", subject: "buy" });
+    await decide("ceo@acme.example", "allow");
+    const res = await decide("acme.example", "block", "domain");
+    expect(res.moved).toBe(1);
+    expect(await stateOf(ceo.id)).toMatchObject({ screener_state: "allowed", trashed_at: null });
+    expect((await stateOf(promo.id))?.screener_state).toBe("blocked");
+  });
+
+  it("a domain block the owner made outranks an old history allow", async () => {
+    await DB.prepare(
+      `INSERT INTO sender_decisions (id, scope, value, decision, source, created_at, updated_at)
+       VALUES ('h-news', 'address', 'news@spammy.example', 'allow', 'history', 'x', 'x')`,
+    ).run();
+    expect((await deliver({ from: "news@spammy.example", subject: "old friend" })).screener_state).toBeNull();
+    await decide("spammy.example", "block", "domain");
+    const after = await deliver({ from: "news@spammy.example", subject: "still sending" });
+    expect(after.screener_state).toBe("blocked");
+    expect(after.trashed_at).toBeTruthy();
+  });
+
+  it("a block holds even when the mail carries a one-time code", async () => {
+    await decide("noreply@blocked-otp.example", "block");
+    const m = await deliver({
+      from: "noreply@blocked-otp.example",
+      subject: "Your code",
+      body: "Your verification code is 482913.",
+    });
+    expect(m.screener_state).toBe("blocked");
+    expect(m.trashed_at).toBeTruthy();
+  });
+
+  it("mail screened while the owner decides lands on the right side of the decision", async () => {
+    const m = await deliver({ from: "racer@race.example", subject: "first" });
+    // Rewind to the moment between the Screener's read ("nobody decided") and its write.
+    await DB.prepare(
+      `UPDATE messages SET screener_state = NULL, ingest_status = 'RULES_PENDING' WHERE id = ?1`,
+    )
+      .bind(m.id)
+      .run();
+    await decide("racer@race.example", "allow");
+    await applyScreenOutcome(DB, m.id, "pending", {
+      senderKey: "racer@race.example",
+      threadRootId: null,
+      hasCode: false,
+      spoofed: false,
+      filedByRule: false,
+    });
+    expect((await stateOf(m.id))?.screener_state).toBe("allowed");
+    await DB.prepare(`UPDATE messages SET ingest_status = 'COMMITTED' WHERE id = ?1`).bind(m.id).run();
+  });
+
+  it("undo hands mail to the decision that still covers it, not blindly to the Screener", async () => {
+    const a = await deliver({ from: "x@mail.layer.example", subject: "a" });
+    await decide("layer.example", "allow", "domain");
+    expect((await stateOf(a.id))?.screener_state).toBe("allowed");
+    // A more specific block on the subdomain, then undone: the parent allow takes over again.
+    await decide("mail.layer.example", "block", "domain");
+    expect((await stateOf(a.id))?.screener_state).toBe("blocked");
+    const undo = await api("/api/screener/undo", {
+      method: "POST",
+      body: { sender: "mail.layer.example", scope: "domain" },
+    });
+    expect(await undo.json()).toEqual({ removed: true, returned: 0 });
+    expect(await stateOf(a.id)).toMatchObject({ screener_state: "allowed", trashed_at: null });
+
+    // Undoing an address allow under a domain block sends that mail to Trash, not the Screener.
+    const b = await deliver({ from: "vip@walled.example", subject: "b" });
+    await decide("vip@walled.example", "allow");
+    await decide("walled.example", "block", "domain");
+    const undo2 = await api("/api/screener/undo", { method: "POST", body: { sender: "vip@walled.example" } });
+    expect(await undo2.json()).toEqual({ removed: true, returned: 0 });
+    const s = await stateOf(b.id);
+    expect(s?.screener_state).toBe("blocked");
+    expect(s?.trashed_at).toBeTruthy();
+  });
+
+  it("a second undo of the same decision changes nothing", async () => {
+    await deliver({ from: "twice@undo.example", subject: "x" });
+    const { decision } = await decide("twice@undo.example", "block");
+    const first = await api("/api/screener/undo", { method: "POST", body: { id: decision.id } });
+    expect(await first.json()).toEqual({ removed: true, returned: 1 });
+    const second = await api("/api/screener/undo", { method: "POST", body: { id: decision.id } });
+    expect(await second.json()).toEqual({ removed: false, returned: 0 });
+  });
+
+  it("every listed sender shows their own newest messages, however busy another sender is", async () => {
+    const alias = (await DB.prepare(`SELECT id, domain_id FROM aliases`).first<{ id: string; domain_id: string }>())!;
+    const rows: D1PreparedStatement[] = [];
+    const add = (sender: string, at: string, subject: string) => {
+      const id = crypto.randomUUID();
+      rows.push(
+        DB.prepare(
+          `INSERT INTO messages (id, domain_id, alias_id, dedupe_key, direction, header_from, subject, received_at,
+                                 raw_r2_key, created_at, sender_key, screener_state, ingest_status)
+           VALUES (?1, ?2, ?3, ?4, 'IN', ?5, ?6, ?7, 'raw/x', ?7, ?5, 'pending', 'COMMITTED')`,
+        ).bind(id, alias.domain_id, alias.id, `d-${id}`, sender, subject, at),
+      );
+    };
+    add("quiet@older.example", "2026-12-01T00:00:00.000Z", "the only one");
+    for (let i = 0; i < 20; i += 1) add("loud@flood.example", `2026-12-02T00:00:${String(i).padStart(2, "0")}.000Z`, `flood ${i}`);
+    await DB.batch(rows);
+    const list = await listScreener(DB, 2);
+    expect(list.senders.map((s) => s.sender)).toEqual(["loud@flood.example", "quiet@older.example"]);
+    expect(list.senders[0]!.messages).toHaveLength(3);
+    expect(list.senders[0]!.messages[0]!.subject).toBe("flood 19");
+    expect(list.senders[1]!.messages.map((m) => m.subject)).toEqual(["the only one"]);
+    expect(list.senders[1]!.count).toBe(1);
+  });
+
+  it("writing to a held sender lets what they already sent into the inbox", async () => {
+    const m = await deliver({ from: "Stranger <Stranger@New.example>", subject: "hi" });
+    expect(m.screener_state).toBe("pending");
+    const released = await releaseHeldFrom(DB, ["Stranger <stranger@NEW.example>", "nobody@else.example"]);
+    expect(released).toEqual([m.id]);
+    expect(await inboxIds()).toContain(m.id);
+  });
+
+  it("an IDN sender has one key in either spelling, and its domain can be decided", async () => {
+    const m = await deliver({ from: "Shop <info@Bücher.example>", subject: "neu" });
+    expect(m.sender_key).toBe("info@xn--bcher-kva.example");
+    const res = await decide("bücher.example", "block", "domain");
+    expect(res.moved).toBe(1);
+    expect((await deliver({ from: "info@xn--bcher-kva.example", subject: "again" })).screener_state).toBe("blocked");
+  });
+
+  it("every /api/screener route requires the signed-in owner and the CSRF header", async () => {
+    const prodEnv = { ...TEST_ENV, DEV_AUTH_BYPASS: "false", ENVIRONMENT: "production" } as unknown as Env;
+    const routes: Array<[string, string]> = [
+      ["GET", "/api/screener"],
+      ["GET", "/api/screener/decisions"],
+      ["POST", "/api/screener/decide"],
+      ["POST", "/api/screener/undo"],
+      ["PUT", "/api/screener/settings"],
+    ];
+    for (const [method, path] of routes) {
+      const res = await worker.fetch(
+        new Request(`http://localhost${path}`, {
+          method,
+          headers: { origin: "http://localhost", "content-type": "application/json", "x-mailvault": "1" },
+          body: method === "GET" ? undefined : JSON.stringify({ sender: "a@b.example", decision: "block", enabled: false }),
+        }),
+        prodEnv,
+        CTX,
+      );
+      expect({ path, status: res.status }).toEqual({ path, status: 401 });
+    }
+    const noCsrf = await worker.fetch(
+      new Request("http://localhost/api/screener/decide", {
+        method: "POST",
+        headers: { origin: "http://localhost", "content-type": "application/json" },
+        body: JSON.stringify({ sender: "a@b.example", decision: "block" }),
+      }),
+      TEST_ENV,
+      CTX,
+    );
+    expect(noCsrf.status).toBe(403);
+    expect(await DB.prepare(`SELECT COUNT(*) AS n FROM sender_decisions`).first("n")).toBe(0);
   });
 });
 

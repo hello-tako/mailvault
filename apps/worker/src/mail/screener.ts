@@ -54,17 +54,41 @@ const PUBLIC_MAIL_DOMAINS = new Set([
 const ADDRESS_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]+$/;
 
 /**
+ * A domain in the one spelling every comparison uses: lower-case ASCII, IDN labels in their
+ * punycode (`xn--`) form, no trailing root dot. `Bücher.example` and `xn--bcher-kva.example`
+ * are the same sender domain, so they must be the same key. Null when it is not a hostname.
+ */
+export function canonicalDomain(value: string): string | null {
+  const d = value.trim().toLowerCase().replace(/\.+$/, "");
+  if (!d || d.length > 253) return null;
+  if (/^[\x21-\x7e]+$/.test(d)) return d;
+  try {
+    const host = new URL(`http://${d}/`).hostname;
+    return host && host.length <= 253 && /^[a-z0-9.-]+$/.test(host) ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The bare, lower-cased address in a From header (`"Name" <a@b.example>` or `a@b.example`).
  * Null when the header is empty or ambiguous (two angle-addrs), so the message is simply
- * never screened rather than screened under the wrong sender.
+ * never screened rather than screened under the wrong sender. The domain is canonical
+ * (`canonicalDomain`), so an IDN sender has one key whichever way the header spelled it.
  */
 export function senderAddressOf(value: string | null | undefined): string | null {
   if (!value) return null;
   const unquoted = value.replace(/"(?:\\.|[^"\\])*"/g, " ");
   const angle = [...unquoted.matchAll(/<\s*([^<>\s]+@[^<>\s]+)\s*>/g)];
   if (angle.length > 1) return null;
-  const raw = (angle[0]?.[1] ?? unquoted).trim().toLowerCase();
+  let raw = (angle[0]?.[1] ?? unquoted).trim().toLowerCase();
   if (!angle[0] && (raw.includes("<") || raw.includes(">"))) return null;
+  if (raw.startsWith("mailto:")) raw = raw.slice("mailto:".length);
+  const at = raw.lastIndexOf("@");
+  if (at <= 0) return null;
+  const domain = canonicalDomain(raw.slice(at + 1));
+  if (!domain) return null;
+  raw = `${raw.slice(0, at)}@${domain}`;
   if (raw.length > 320 || !ADDRESS_RE.test(raw)) return null;
   return raw;
 }
@@ -94,9 +118,21 @@ export function isPublicMailDomain(domain: string): boolean {
 
 /** A domain decision value: bare, lower-cased, no leading `@` or dots. */
 export function normalizeDecisionDomain(value: string): string | null {
-  const d = value.trim().toLowerCase().replace(/^@+/, "").replace(/^\.+|\.+$/g, "");
+  const d = canonicalDomain(value.trim().replace(/^@+/, "").replace(/^\.+/, ""));
   if (!d || d.length > 253 || !/^[a-z0-9.-]+\.[a-z0-9-]{2,}$/.test(d) || d.includes("..")) return null;
   return d;
+}
+
+/**
+ * Every domain a domain decision could be stored under for this sender domain, most specific
+ * first: `a.mail.corp.example` → `a.mail.corp.example`, `mail.corp.example`, `corp.example`.
+ * A bare top-level label is never a candidate (normalizeDecisionDomain refuses one).
+ */
+export function domainCandidates(domain: string): string[] {
+  const labels = domain.toLowerCase().split(".").filter(Boolean);
+  const out: string[] = [];
+  for (let i = 0; i <= labels.length - 2 && out.length < 16; i += 1) out.push(labels.slice(i).join("."));
+  return out;
 }
 
 export interface ScreenFacts {

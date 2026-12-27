@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  canonicalDomain,
+  domainCandidates,
   isPublicMailDomain,
   normalizeDecisionDomain,
   screenerExempt,
@@ -26,6 +28,14 @@ describe("screener sender parsing", () => {
     expect(senderAddressOf("a@localhost")).toBeNull();
   });
 
+  it("spells IDN domains one way and drops a trailing root dot", () => {
+    expect(senderAddressOf("info@Bücher.Example")).toBe("info@xn--bcher-kva.example");
+    expect(senderAddressOf("<info@xn--bcher-kva.example>")).toBe("info@xn--bcher-kva.example");
+    expect(senderAddressOf("a@corp.example.")).toBe("a@corp.example");
+    expect(senderAddressOf("mailto:A@B.example")).toBe("a@b.example");
+    expect(canonicalDomain("Bücher.example")).toBe("xn--bcher-kva.example");
+  });
+
   it("reads the display name", () => {
     expect(senderNameOf('"Chị Hoa · Kế toán" <hoa@corp.example>')).toBe("Chị Hoa · Kế toán");
     expect(senderNameOf("Mẹ <me@family.example>")).toBe("Mẹ");
@@ -48,6 +58,13 @@ describe("screener domain rules", () => {
     expect(normalizeDecisionDomain("@Corp.Example.")).toBe("corp.example");
     expect(normalizeDecisionDomain("nodot")).toBeNull();
     expect(normalizeDecisionDomain("a..b.example")).toBeNull();
+    expect(normalizeDecisionDomain("@Bücher.example")).toBe("xn--bcher-kva.example");
+  });
+
+  it("lists every parent domain a decision could sit on, most specific first", () => {
+    expect(domainCandidates("a.mail.corp.example")).toEqual(["a.mail.corp.example", "mail.corp.example", "corp.example"]);
+    expect(domainCandidates("corp.example")).toEqual(["corp.example"]);
+    expect(domainCandidates("localhost")).toEqual([]);
   });
 });
 

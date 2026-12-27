@@ -803,15 +803,15 @@ export async function commitIngest(
     // The Screener runs in the same stage as rules and before the stage is committed, so a
     // redelivery repeats it (the write is idempotent) and a finished message is never moved.
     try {
-      const outcome = await decideScreenOutcome(db, {
-        messageId: job.messageId,
+      const facts = {
         threadRootId: insert.threadRootId ?? null,
         senderKey: insert.senderKey ?? null,
         hasCode: codes.length > 0,
         spoofed: auth.verdict === AuthVerdict.Spoofed || auth.homograph?.suspicious === true,
         filedByRule: filed.archive,
-      });
-      await applyScreenOutcome(db, job.messageId, outcome);
+      };
+      const outcome = await decideScreenOutcome(db, { ...facts, messageId: job.messageId });
+      await applyScreenOutcome(db, job.messageId, outcome, facts);
     } catch (err) {
       // Delivering is always the safe failure: a screening error must never hide mail.
       log.warn("screener_failed", {

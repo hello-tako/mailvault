@@ -9,9 +9,11 @@ import { newId, nowIso } from "../lib/util";
 import { bumpMessagesSync } from "./sync";
 import { visibleMessageSql } from "./visibility";
 import {
+  domainCandidates,
   isPublicMailDomain,
   screenerExempt,
   senderDomainOfAddress,
+  senderAddressOf,
   senderNameOf,
   type ScreenFacts,
   type ScreenOutcome,
@@ -63,24 +65,55 @@ function senderMatchSql(scope: SenderDecisionScope, p: number): string {
 }
 
 /**
- * The decision that applies to a sender: an exact address decision outranks a domain one,
- * and a domain decision covers its subdomains (`mail.example.com` under `example.com`).
+ * Which decision wins for one sender, in one order everywhere (ingest, decide, undo):
+ *  1. the owner's own decision on that exact address;
+ *  2. the owner's decision on its domain, the most specific domain first
+ *     (`mail.corp.example` before `corp.example`);
+ *  3. a `history` allow (known before the Screener existed) — weaker than anything the
+ *     owner decided since, so blocking a whole domain also covers its old newsletters.
+ */
+const DECISION_RANK_SQL = `CASE WHEN d.scope = 'address' AND d.source = 'user' THEN 0 WHEN d.scope = 'domain' THEN 1 ELSE 2 END, length(d.value) DESC`;
+
+/**
+ * A correlated sub-select: the column `col` of the decision that wins for `m.sender_key`
+ * (NULL when no decision applies). Used where a statement moves many messages at once, so
+ * each one goes where its own winning decision says — never where a weaker decision says.
+ */
+function winningDecisionSql(col: "id" | "decision" | "source"): string {
+  const dom = `substr(m.sender_key, instr(m.sender_key, '@') + 1)`;
+  return `(SELECT d.${col} FROM sender_decisions d
+            WHERE (d.scope = 'address' AND d.value = m.sender_key)
+               OR (d.scope = 'domain' AND (d.value = ${dom} OR ${dom} LIKE '%.' || d.value))
+            ORDER BY ${DECISION_RANK_SQL} LIMIT 1)`;
+}
+
+function rankOf(r: DecisionRow): number {
+  if (r.scope === "address" && r.source === "user") return 0;
+  return r.scope === "domain" ? 1 : 2;
+}
+
+/**
+ * The decision that applies to a sender (see DECISION_RANK_SQL). One indexed lookup: the
+ * exact address plus each parent domain, so it never scans the decision table, which holds
+ * one history row per known sender and can be large.
  */
 export async function findDecisionFor(
   db: D1Database,
   senderKey: string,
 ): Promise<DecisionRow | null> {
-  const domain = senderDomainOfAddress(senderKey);
-  return db
+  const domains = domainCandidates(senderDomainOfAddress(senderKey));
+  const marks = domains.map((_, i) => `?${i + 2}`).join(", ");
+  const { results } = await db
     .prepare(
       `SELECT * FROM sender_decisions
-        WHERE (scope = 'address' AND value = ?1)
-           OR (scope = 'domain' AND (value = ?2 OR ?2 LIKE '%.' || value))
-        ORDER BY CASE scope WHEN 'address' THEN 0 ELSE 1 END, length(value) DESC
-        LIMIT 1`,
+        WHERE (scope = 'address' AND value = ?1)${domains.length > 0 ? ` OR (scope = 'domain' AND value IN (${marks}))` : ""}`,
     )
-    .bind(senderKey, domain)
-    .first<DecisionRow>();
+    .bind(senderKey, ...domains)
+    .all<DecisionRow>();
+  const rows = results ?? [];
+  if (rows.length === 0) return null;
+  rows.sort((x, y) => rankOf(x) - rankOf(y) || y.value.length - x.value.length);
+  return rows[0] ?? null;
 }
 
 /** A sender the owner already deals with: a saved contact, or someone they wrote to. */
@@ -128,11 +161,14 @@ export async function decideScreenOutcome(
   db: D1Database,
   input: ScreenFacts & { messageId: string; threadRootId: string | null },
 ): Promise<ScreenOutcome> {
-  if (screenerExempt(input) || !input.senderKey) return "deliver";
+  if (!input.senderKey) return "deliver";
   const senderKey = input.senderKey;
   const decision = await findDecisionFor(db, senderKey);
-  // A block holds even when the Screener is switched off: the owner said no to this sender.
+  // A block holds whatever else is true — the Screener switched off, a code in the body, a
+  // rule that filed it, a failed spoof check: the owner said no to this sender, and Trash is
+  // recoverable. Checked before the exemptions so "Your code is 123456" is no way past it.
   if (decision?.decision === "block") return "blocked";
+  if (screenerExempt(input)) return "deliver";
   if (decision?.decision === "allow") return decision.source === "user" ? "allowed" : "deliver";
   if (!(await screenerEnabled(db))) return "deliver";
   if (await isOwnDomain(db, senderKey)) return "deliver";
@@ -144,27 +180,46 @@ export async function decideScreenOutcome(
 /**
  * Writes the outcome onto the message. Only while the message is still in its rules stage,
  * so a redelivered job can never move mail the owner has already handled.
+ *
+ * The write re-checks the decision it rests on in the same statement: mail that arrives
+ * while the owner is deciding (or undoing) must not land on the far side of that decision.
+ * Returns false when the decision changed between the read and the write.
  */
+async function writeScreenOutcome(db: D1Database, messageId: string, outcome: ScreenOutcome): Promise<boolean> {
+  if (outcome === "deliver") return true;
+  const winning = winningDecisionSql("decision");
+  const guard =
+    outcome === "pending" ? `${winning} IS NULL` : outcome === "allowed" ? `${winning} = 'allow'` : `${winning} = 'block'`;
+  const res = await db
+    .prepare(
+      `UPDATE messages AS m
+          SET screener_state = ?2,
+              trashed_at = CASE WHEN ?2 = 'blocked' THEN COALESCE(m.trashed_at, ?3) ELSE m.trashed_at END
+        WHERE m.id = ?1 AND m.ingest_status = 'RULES_PENDING' AND m.sender_key IS NOT NULL AND ${guard}`,
+    )
+    .bind(messageId, outcome, nowIso())
+    .run();
+  if (Number(res.meta?.changes ?? 0) > 0) return true;
+  // Nothing written: either the stage moved on (nothing to do), or the decision changed.
+  const row = await db
+    .prepare(`SELECT ingest_status FROM messages WHERE id = ?1`)
+    .bind(messageId)
+    .first<{ ingest_status: string | null }>();
+  return row?.ingest_status !== "RULES_PENDING";
+}
+
 export async function applyScreenOutcome(
   db: D1Database,
   messageId: string,
   outcome: ScreenOutcome,
+  facts?: ScreenFacts & { threadRootId: string | null },
 ): Promise<void> {
-  if (outcome === "deliver") return;
-  if (outcome === "blocked") {
-    await db
-      .prepare(
-        `UPDATE messages SET screener_state = 'blocked', trashed_at = COALESCE(trashed_at, ?2)
-          WHERE id = ?1 AND ingest_status = 'RULES_PENDING'`,
-      )
-      .bind(messageId, nowIso())
-      .run();
-    return;
-  }
-  await db
-    .prepare(`UPDATE messages SET screener_state = ?2 WHERE id = ?1 AND ingest_status = 'RULES_PENDING'`)
-    .bind(messageId, outcome)
-    .run();
+  if (await writeScreenOutcome(db, messageId, outcome)) return;
+  if (!facts) return;
+  // The owner decided while this message was being screened: decide again on the new state.
+  // One retry; if the decision keeps changing, delivering is the safe default.
+  const again = await decideScreenOutcome(db, { ...facts, messageId });
+  await writeScreenOutcome(db, messageId, again);
 }
 
 interface PendingGroupRow {
@@ -187,7 +242,11 @@ interface PendingMessageRow {
 
 const PENDING_SQL = `m.screener_state = 'pending' AND m.trashed_at IS NULL AND m.is_spam = 0 AND m.sender_key IS NOT NULL`;
 
-/** Everyone waiting in the Screener, newest sender first, with up to three of their messages. */
+/**
+ * Everyone waiting in the Screener, newest sender first, with up to three of their messages.
+ * The three are picked per sender (a window over just the listed senders), so a sender whose
+ * mail is older than everyone else's still shows what they sent.
+ */
 export async function listScreener(db: D1Database, limit = 100): Promise<ScreenerList> {
   const [groups, totals, recent] = await db.batch([
     db
@@ -198,7 +257,7 @@ export async function listScreener(db: D1Database, limit = 100): Promise<Screene
            FROM messages m
           WHERE ${PENDING_SQL} AND ${visibleMessageSql()}
           GROUP BY m.sender_key
-          ORDER BY latest DESC
+          ORDER BY latest DESC, m.sender_key
           LIMIT ?1`,
       )
       .bind(limit),
@@ -208,14 +267,27 @@ export async function listScreener(db: D1Database, limit = 100): Promise<Screene
     ),
     db
       .prepare(
-        `SELECT m.id, m.sender_key, m.header_from, m.subject, m.preview, m.received_at, m.is_read,
+        `WITH listed AS (
+           SELECT m.sender_key, MAX(m.received_at) AS latest
+             FROM messages m
+            WHERE ${PENDING_SQL} AND ${visibleMessageSql()}
+            GROUP BY m.sender_key
+            ORDER BY latest DESC, m.sender_key
+            LIMIT ?1
+         ), ranked AS (
+           SELECT m.id, m.sender_key, m.header_from, m.subject, m.preview, m.received_at, m.is_read,
+                  m.alias_id,
+                  ROW_NUMBER() OVER (PARTITION BY m.sender_key ORDER BY m.received_at DESC, m.id DESC) AS rn
+             FROM messages m JOIN listed l ON l.sender_key = m.sender_key
+            WHERE ${PENDING_SQL} AND ${visibleMessageSql()}
+         )
+         SELECT r.id, r.sender_key, r.header_from, r.subject, r.preview, r.received_at, r.is_read,
                 a.address AS alias_address
-           FROM messages m LEFT JOIN aliases a ON a.id = m.alias_id
-          WHERE ${PENDING_SQL} AND ${visibleMessageSql()}
-          ORDER BY m.received_at DESC, m.id DESC
-          LIMIT ?1`,
+           FROM ranked r LEFT JOIN aliases a ON a.id = r.alias_id
+          WHERE r.rn <= 3
+          ORDER BY r.received_at DESC, r.id DESC`,
       )
-      .bind(Math.min(limit * 6, 600)),
+      .bind(limit),
   ]);
   const bySender = new Map<string, PendingMessageRow[]>();
   for (const r of (recent?.results ?? []) as PendingMessageRow[]) {
@@ -274,24 +346,27 @@ export async function decideSender(
     .first<DecisionRow>();
   if (!row) throw new Error("sender_decision_not_saved");
 
+  // Only mail this decision now governs moves: an address the owner decided on its own (or
+  // a more specific domain) keeps going where its own decision says.
   const match = senderMatchSql(input.scope, 1);
+  const governs = `${winningDecisionSql("id")} = ?3`;
   const moved =
     input.decision === "allow"
       ? await db
           .prepare(
             `UPDATE messages AS m SET screener_state = 'allowed'
-              WHERE m.screener_state = 'pending' AND ${match}
+              WHERE m.screener_state = 'pending' AND ${match} AND ${governs}
               RETURNING id`,
           )
-          .bind(input.value)
+          .bind(input.value, now, row.id)
           .all<{ id: string }>()
       : await db
           .prepare(
             `UPDATE messages AS m SET screener_state = 'blocked', trashed_at = COALESCE(m.trashed_at, ?2)
-              WHERE m.screener_state IN ('pending', 'allowed') AND ${match}
+              WHERE m.screener_state IN ('pending', 'allowed') AND ${match} AND ${governs}
               RETURNING id`,
           )
-          .bind(input.value, now)
+          .bind(input.value, now, row.id)
           .all<{ id: string }>();
   const ids = (moved.results ?? []).map((r) => r.id);
   await bumpMessagesSync(db, ids, "upsert").catch(() => undefined);
@@ -302,6 +377,11 @@ export async function decideSender(
  * Takes a decision back: the sender is undecided again and everything the decision moved
  * returns to the Screener — mail an allow let into the inbox, and mail a block sent to Trash.
  * Mail that was known before the Screener existed is never touched.
+ *
+ * When another decision still covers a message once this one is gone (the domain is blocked
+ * while this address's allow is undone; a parent domain is allowed while a subdomain's block
+ * is undone), that decision applies instead of the Screener — in the same statement, so the
+ * message is never left on the wrong side of a decision that still stands.
  */
 export async function undoDecision(
   db: D1Database,
@@ -318,29 +398,29 @@ export async function undoDecision(
           .bind(where.scope, where.value)
           .first<DecisionRow>();
   if (!row) return { removed: false, returned: 0 };
-  await db.prepare(`DELETE FROM sender_decisions WHERE id = ?1`).bind(row.id).run();
+  const deleted = await db.prepare(`DELETE FROM sender_decisions WHERE id = ?1`).bind(row.id).run();
+  // Two undos of one decision at once (a double tap, two tabs): only the one that removed it
+  // moves mail, so the second never re-sorts what the first already returned.
+  if (Number(deleted.meta?.changes ?? 0) === 0) return { removed: false, returned: 0 };
   const match = senderMatchSql(row.scope, 1);
-  const res =
-    row.decision === "allow"
-      ? await db
-          .prepare(
-            `UPDATE messages AS m SET screener_state = 'pending'
-              WHERE m.screener_state = 'allowed' AND ${match}
-              RETURNING id`,
-          )
-          .bind(row.value)
-          .all<{ id: string }>()
-      : await db
-          .prepare(
-            `UPDATE messages AS m SET screener_state = 'pending', trashed_at = NULL
-              WHERE m.screener_state = 'blocked' AND ${match}
-              RETURNING id`,
-          )
-          .bind(row.value)
-          .all<{ id: string }>();
-  const ids = (res.results ?? []).map((r) => r.id);
+  const winning = winningDecisionSql("decision");
+  const res = await db
+    .prepare(
+      `UPDATE messages AS m
+          SET screener_state = CASE ${winning} WHEN 'allow' THEN 'allowed' WHEN 'block' THEN 'blocked' ELSE 'pending' END,
+              trashed_at = CASE
+                WHEN ${winning} = 'block' THEN COALESCE(m.trashed_at, ?3)
+                WHEN m.screener_state = 'blocked' THEN NULL
+                ELSE m.trashed_at END
+        WHERE m.screener_state = ?2 AND ${match}
+        RETURNING id, screener_state`,
+    )
+    .bind(row.value, row.decision === "allow" ? "allowed" : "blocked", nowIso())
+    .all<{ id: string; screener_state: string }>();
+  const rows = res.results ?? [];
+  const ids = rows.map((r) => r.id);
   await bumpMessagesSync(db, ids, "upsert").catch(() => undefined);
-  return { removed: true, returned: ids.length };
+  return { removed: true, returned: rows.filter((r) => r.screener_state === "pending").length };
 }
 
 /** The owner's own decisions (history rows are not decisions anyone made), newest first. */
@@ -390,4 +470,27 @@ export async function setScreenerEnabled(
   const ids = (res.results ?? []).map((r) => r.id);
   await bumpMessagesSync(db, ids, "upsert").catch(() => undefined);
   return { enabled, released: ids.length };
+}
+
+/**
+ * The owner wrote to these people, so they are no longer strangers: anything of theirs still
+ * waiting in the Screener goes to the inbox (their future mail already does — someone the
+ * owner wrote to is a known correspondent). A block is left alone; writing to a blocked
+ * address is not an unblock. Returns the released message ids.
+ */
+export async function releaseHeldFrom(db: D1Database, addresses: readonly string[]): Promise<string[]> {
+  const keys = [...new Set(addresses.map((a) => senderAddressOf(a)).filter((a): a is string => !!a))].slice(0, 90);
+  if (keys.length === 0) return [];
+  const marks = keys.map((_, i) => `?${i + 1}`).join(", ");
+  const res = await db
+    .prepare(
+      `UPDATE messages SET screener_state = NULL
+        WHERE screener_state = 'pending' AND sender_key IN (${marks})
+        RETURNING id`,
+    )
+    .bind(...keys)
+    .all<{ id: string }>();
+  const ids = (res.results ?? []).map((r) => r.id);
+  if (ids.length > 0) await bumpMessagesSync(db, ids, "upsert").catch(() => undefined);
+  return ids;
 }
