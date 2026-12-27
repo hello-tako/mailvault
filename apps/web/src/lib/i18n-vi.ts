@@ -1624,7 +1624,7 @@ export const vi: Record<string, string> = {
   "scr.emptyHint": "Thư từ người lần đầu viết cho bạn sẽ chờ ở đây cho đến khi bạn quyết định.",
   "scr.off": "Sàng lọc đang tắt — thư từ người gửi mới vào thẳng hộp thư.",
   "scr.turnOn": "Bật",
-  "scr.keys": "j / k chọn · y cho vào · n chặn · Enter mở",
+  "scr.keys": "j / k chọn · y cho vào · n chặn · Enter mở · z hoàn tác",
   "scr.failed": "Không lưu được quyết định",
   "scr.manage": "Quy tắc & sàng lọc",
   "scr.settingsTitle": "Sàng lọc người gửi mới",
@@ -1641,5 +1641,9 @@ export const vi: Record<string, string> = {
   "scr.revert": "Đưa về Sàng lọc",
   "scr.revertedToast": "{value} đã về Sàng lọc · {n} thư",
   "scr.domainTag": "tên miền",
+  "scr.cardLabel": "{sender}, {n} thư đang chờ",
+  "scr.allowLabel": "Cho vào: {sender}",
+  "scr.blockLabel": "Chặn: {sender}",
+  "scr.revertLabel": "Đưa về Sàng lọc: {value}",
   "scr.searchDecisions": "Lọc người gửi…",
 };

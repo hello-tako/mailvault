@@ -136,3 +136,22 @@ test("@mobile the Screener cards fit a phone and decide with one tap", async ({ 
   await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
   await expect(page.locator(".scr-card")).toHaveCount(2);
 });
+
+test("z takes the last decision back, and every button says whose mail it decides", async ({ page }) => {
+  await page.goto("/#/inbox?tab=screener");
+  const cards = page.locator(".scr-card");
+  await expect(cards).toHaveCount(2);
+  const linh = cards.filter({ hasText: "Linh Phạm" });
+  await expect(linh.getByRole("button", { name: "Let in: Linh Phạm" })).toBeVisible();
+  await expect(linh.getByRole("button", { name: "Block: Linh Phạm" })).toBeVisible();
+  await expect(cards.first()).toHaveAttribute("aria-current", "true");
+  await expect(cards.first()).toHaveAttribute("tabindex", "0");
+  await expect(cards.nth(1)).toHaveAttribute("tabindex", "-1");
+
+  await page.keyboard.press("y");
+  await expect(page.locator(".toast")).toBeVisible();
+  await expect(cards).toHaveCount(1);
+  await page.keyboard.press("z");
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await expect(cards).toHaveCount(2);
+});

@@ -140,6 +140,7 @@ export function ScreenerSettingsCard() {
                       type="button"
                       className="ghost small"
                       disabled={busy}
+                      aria-label={t("scr.revertLabel", { value: d.scope === "domain" ? `@${d.value}` : d.value })}
                       onClick={() => void revert(d)}
                     >
                       {t("scr.revert")}

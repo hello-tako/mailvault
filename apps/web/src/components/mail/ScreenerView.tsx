@@ -19,7 +19,9 @@ interface Toast {
  * undone from the toast, or later from Settings › Rules & screening.
  *
  * Keyboard: j / k (or ↓ / ↑) move between cards, y lets the sender in, n blocks, Enter opens
- * the newest message.
+ * the newest message, z takes the last decision back while its toast is showing. Cards use a
+ * roving tabindex, so Tab reaches the focused card and its buttons, and a screen reader hears
+ * which sender a button decides on.
  */
 export function ScreenerView({
   data,
@@ -29,6 +31,7 @@ export function ScreenerView({
   openId,
   onOpen,
   onChanged,
+  onRetry,
 }: {
   data: ScreenerList | null;
   loading: boolean;
@@ -37,6 +40,8 @@ export function ScreenerView({
   openId: string | null;
   onOpen: (messageId: string) => void;
   onChanged: () => void;
+  /** Loads the list again after it failed to load. */
+  onRetry: () => void;
 }) {
   const [focus, setFocus] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
@@ -136,17 +141,23 @@ export function ScreenerView({
         (el instanceof HTMLElement &&
           (el.isContentEditable || Boolean(el.closest(".compose-win, .inbox-pane-reader"))));
       if (typing) return;
-      if (senders.length === 0) return;
       const key = e.key;
+      if ((key === "z" || key === "Z") && toast) {
+        e.preventDefault();
+        void undo();
+        return;
+      }
+      if (senders.length === 0) return;
       const current = senders[Math.min(focus, senders.length - 1)];
       if (key === "j" || key === "ArrowDown" || key === "k" || key === "ArrowUp") {
         e.preventDefault();
         const step = key === "j" || key === "ArrowDown" ? 1 : -1;
         const next = Math.max(0, Math.min(senders.length - 1, focus + step));
         setFocus(next);
-        listRef.current
-          ?.querySelector<HTMLElement>(`[data-scr-index="${next}"]`)
-          ?.scrollIntoView({ block: "nearest" });
+        const card = listRef.current?.querySelector<HTMLElement>(`[data-scr-index="${next}"]`);
+        card?.scrollIntoView({ block: "nearest" });
+        // Keep keyboard focus with the highlighted card when focus is already in the list.
+        if (listRef.current?.contains(document.activeElement)) card?.focus({ preventScroll: true });
         return;
       }
       if (!current) return;
@@ -163,11 +174,18 @@ export function ScreenerView({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [senders, focus, decide, open]);
+  }, [senders, focus, decide, open, toast, undo]);
 
   return (
     <div className="scr">
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? (
+        <div className="scr-error">
+          <ErrorBanner message={error} />
+          <button type="button" className="small" onClick={onRetry} disabled={loading}>
+            {t("common.retry")}
+          </button>
+        </div>
+      ) : null}
       {problem ? <ErrorBanner message={problem} /> : null}
 
       {data && !data.enabled ? (
@@ -181,7 +199,7 @@ export function ScreenerView({
 
       {loading && !data ? <SkeletonList rows={4} /> : null}
 
-      {data && senders.length === 0 ? (
+      {data && senders.length === 0 && !error ? (
         <EmptyState art="mailbox" title={t("scr.empty")} hint={t("scr.emptyHint")} />
       ) : null}
 
@@ -202,7 +220,12 @@ export function ScreenerView({
                   className={`scr-card${focused ? " is-focused" : ""}`}
                   data-scr-index={i}
                   data-sender={s.sender}
+                  tabIndex={focused ? 0 : -1}
+                  aria-current={focused ? "true" : undefined}
+                  aria-busy={busy === s.sender ? "true" : undefined}
+                  aria-label={t("scr.cardLabel", { sender: s.name ? `${s.name} <${s.sender}>` : s.sender, n: s.count })}
                   onClick={() => setFocus(i)}
+                  onFocus={() => setFocus(i)}
                 >
                   <Monogram name={display} />
                   <div className="scr-body">
@@ -249,6 +272,7 @@ export function ScreenerView({
                         className={focused ? "small primary" : "small"}
                         disabled={busy !== null}
                         aria-keyshortcuts={focused ? "y" : undefined}
+                        aria-label={t("scr.allowLabel", { sender: display })}
                         onClick={(e) => {
                           e.stopPropagation();
                           void decide(s, "allow");
@@ -262,6 +286,7 @@ export function ScreenerView({
                         className="small"
                         disabled={busy !== null}
                         aria-keyshortcuts={focused ? "n" : undefined}
+                        aria-label={t("scr.blockLabel", { sender: display })}
                         onClick={(e) => {
                           e.stopPropagation();
                           void decide(s, "block");
@@ -283,7 +308,7 @@ export function ScreenerView({
           <div className="toast" role="status">
             <span>{toast.text}</span>
             <span className="actions">
-              <button type="button" className="small primary" onClick={() => void undo()}>
+              <button type="button" className="small primary" aria-keyshortcuts="z" onClick={() => void undo()}>
                 {t("scr.undo")}
               </button>
               <button

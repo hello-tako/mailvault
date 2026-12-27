@@ -1624,7 +1624,7 @@ export const en: Record<string, string> = {
   "scr.emptyHint": "Mail from people writing to you for the first time waits here until you decide.",
   "scr.off": "The Screener is off — mail from new senders goes straight to your inbox.",
   "scr.turnOn": "Turn on",
-  "scr.keys": "j / k move · y let in · n block · Enter open",
+  "scr.keys": "j / k move · y let in · n block · Enter open · z undo",
   "scr.failed": "Couldn't save the decision",
   "scr.manage": "Rules & screening",
   "scr.settingsTitle": "Screen new senders",
@@ -1641,5 +1641,9 @@ export const en: Record<string, string> = {
   "scr.revert": "Back to Screener",
   "scr.revertedToast": "{value} is back in the Screener · {n} messages",
   "scr.domainTag": "domain",
+  "scr.cardLabel": "{sender}, {n} waiting",
+  "scr.allowLabel": "Let in: {sender}",
+  "scr.blockLabel": "Block: {sender}",
+  "scr.revertLabel": "Back to Screener: {value}",
   "scr.searchDecisions": "Filter senders…",
 };

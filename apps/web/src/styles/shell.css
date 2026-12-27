@@ -2003,6 +2003,28 @@
   background: var(--surface-2);
 }
 
+.scr-card:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.scr-card[aria-busy="true"] {
+  opacity: 0.6;
+  transition: opacity 120ms ease;
+}
+
+.scr-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.scr-error .banner {
+  flex: 1;
+  margin: 0;
+}
+
 .scr-card.is-focused::before {
   content: "";
   position: absolute;

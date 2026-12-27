@@ -955,6 +955,7 @@ export function Inbox({
       openId={openId}
       onOpen={(id) => openMessage(id)}
       onChanged={screenerChanged}
+      onRetry={reloadScreener}
     />
   ) : (
     <>
