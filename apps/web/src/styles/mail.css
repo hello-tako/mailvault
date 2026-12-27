@@ -2440,14 +2440,31 @@ select.prefix-input-select {
     display: none;
   }
 
+  /* Wrapping is for the wide list pane, where Threads/Labels would otherwise squash the
+     mailbox switcher. Here those two are hidden, so the bar stays one row and the
+     switcher's label ellipsizes instead: two rows of controls push mail off the first screen. */
   .inbox-bar {
+    flex-wrap: nowrap;
     min-height: 0;
     padding: 4px 16px 8px;
     border-bottom: 0;
   }
 
+  .inbox-bar-left {
+    flex: 1 1 0;
+  }
+
+  .inbox-bar-right {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+
   .split-stream-bar {
-    padding: 4px 16px 12px;
+    padding: 4px 16px 10px;
+  }
+
+  .list-sep {
+    padding-top: 8px;
   }
 
   .split-stream-btn:not(.active) {

@@ -38,6 +38,10 @@ test("desktop: mailbox rail preserves domain scope across folder switches and co
   const collapseBtn = page.locator(".gmail-topbar-left .icon-btn").first();
   await collapseBtn.click();
   await expect(page.locator(".gmail-shell")).toHaveClass(/rail-collapsed/);
+  // The shell animates grid-template-columns, so read the rail once the collapse settles.
+  await expect
+    .poll(async () => (await page.locator(".gmail-rail").boundingBox())?.width ?? Infinity)
+    .toBeLessThanOrEqual(80);
   const railBox = await page.locator(".gmail-rail").boundingBox();
   expect(railBox, "collapsed mini-rail must remain visible").toBeTruthy();
   expect(railBox!.width).toBeGreaterThanOrEqual(56);
