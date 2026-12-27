@@ -147,3 +147,45 @@ export function PillTabs<T extends string>({
     </div>
   );
 }
+
+/**
+ * A titled card: display-face heading, optional one-line description and actions on the
+ * right, then the body. The building block for settings-style pages.
+ */
+export function SectionCard({
+  title,
+  titleId,
+  description,
+  actions,
+  tone,
+  flush,
+  className = "",
+  children,
+}: {
+  title?: React.ReactNode;
+  titleId?: string;
+  description?: React.ReactNode;
+  actions?: React.ReactNode;
+  tone?: "lemon" | "mint" | "sky" | "violet";
+  flush?: boolean;
+  className?: string;
+  children?: React.ReactNode;
+}) {
+  const cls = ["card", "section-card", flush ? "card--flush" : "", tone ? `card--${tone}` : "", className]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <section className={cls} aria-labelledby={title && titleId ? titleId : undefined}>
+      {title || description || actions ? (
+        <header className="card-head">
+          <div className="card-head-text">
+            {title ? <h2 id={titleId}>{title}</h2> : null}
+            {description ? <p>{description}</p> : null}
+          </div>
+          {actions ? <div className="card-head-actions">{actions}</div> : null}
+        </header>
+      ) : null}
+      {children}
+    </section>
+  );
+}

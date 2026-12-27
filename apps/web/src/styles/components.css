@@ -474,6 +474,20 @@ input[type="radio"]:focus-visible {
   color: var(--paper);
 }
 
+/* Phones: a segmented control wraps onto a second line instead of clipping its last option. */
+@media (max-width: 559px) {
+  .tabs {
+    flex-wrap: wrap;
+    border-radius: var(--radius);
+    overflow-x: visible;
+  }
+
+  .tabs > button {
+    flex: 1 1 auto;
+    white-space: nowrap;
+  }
+}
+
 /* ── Cards ─────────────────────────────────────────────────────── */
 .card {
   background: var(--surface);
@@ -487,6 +501,89 @@ input[type="radio"]:focus-visible {
 .card.card--flush {
   padding: 0;
   overflow: hidden;
+}
+
+/* Titled section card (SectionCard). */
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: 16px;
+}
+
+.card--flush > .card-head {
+  margin: 0;
+  padding: 16px 18px;
+  border-bottom: var(--line);
+}
+
+.card-head-text {
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.card-head h2 {
+  margin: 0;
+  font: 800 var(--text-h3) / 1.15 var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.card-head p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.card-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1.5px dashed var(--rule-dash);
+}
+
+.card--lemon {
+  background: var(--accent-tint);
+}
+
+.card--mint {
+  background: var(--ok-tint);
+}
+
+.card--sky {
+  background: var(--info-tint);
+}
+
+.card--violet {
+  background: var(--ai-tint);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+.form-grid > .span-2 {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 819px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .card-subtle {
@@ -798,6 +895,13 @@ td {
 
 tbody tr:hover {
   background: var(--surface-2);
+}
+
+/* Narrow screens scroll the table sideways inside its card rather than crushing columns. */
+@media (max-width: 819px) {
+  .table-wrap > table:not(.mkt-compare-table) {
+    min-width: 560px;
+  }
 }
 
 /* ── Fold (details/summary) ────────────────────────────────────── */

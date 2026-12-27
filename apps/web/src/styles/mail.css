@@ -45,6 +45,7 @@
 /* ── Inbox toolbar ─────────────────────────────────────────────── */
 .inbox-bar {
   position: relative;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -95,6 +96,7 @@
 
 .inbox-filter-btn {
   position: relative;
+  flex-shrink: 0;
   width: 40px;
   padding: 0;
 }
@@ -260,6 +262,7 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 
 /* Pill tabs: one dark pill is the current stream. */
 .split-stream-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -325,7 +328,7 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 }
 
 .mbx-switch-pill {
-  max-width: min(240px, 52vw);
+  max-width: min(240px, 100%);
   gap: 8px;
   padding: 5px 10px 5px 6px;
   border-radius: var(--radius-pill);
@@ -2439,9 +2442,9 @@ select.prefix-input-select {
     padding: 4px 16px 12px;
   }
 
-  .split-stream-btn {
+  .split-stream-btn:not(.active) {
+    --btn-bg: var(--surface);
     border-color: var(--border);
-    background: var(--surface);
   }
 
   .msg.is-active {

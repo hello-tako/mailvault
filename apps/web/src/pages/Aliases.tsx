@@ -7,7 +7,7 @@ import { withStepUp } from "../lib/passkeys";
 import { useAsync } from "../lib/useAsync";
 import { relativeTime } from "../lib/format";
 import { localPartPhrases, t } from "../lib/i18n";
-import { ConfirmDialog, CopyButton, EmptyState, ErrorBanner, Loading, Menu, Modal, Row, SkeletonList, useOpenRow } from "../components/ui";
+import { ConfirmDialog, CopyButton, EmptyState, ErrorBanner, Loading, Menu, Modal, PageHeader, Row, SkeletonList, useOpenRow } from "../components/ui";
 import { AddressReuseCard, RulesCard } from "../components/RulesCard";
 
 function describeError(e: unknown): string {
@@ -273,9 +273,11 @@ export function Aliases({ openNew }: { openNew: boolean }) {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <h1>{t("aliases.title")}</h1>
-        <div className="actions">
+      <PageHeader
+        title={t("aliases.title")}
+        lede={t("console.tileAliasesDesc")}
+        actions={
+        <>
           <button type="button" className="small ghost" onClick={() => (window.location.href = ALIASES_EXPORT_HREF)}>
             {t("aliases.export")}
           </button>
@@ -298,8 +300,9 @@ export function Aliases({ openNew }: { openNew: boolean }) {
           <button type="button" className="primary" onClick={() => setShowNew(true)}>
             {t("dash.newAlias")}
           </button>
-        </div>
-      </div>
+        </>
+        }
+      />
 
       {notice && (
         <div
@@ -343,7 +346,7 @@ export function Aliases({ openNew }: { openNew: boolean }) {
               open={folded.open === a.id}
               onToggle={folded.toggle}
               summary={
-                <>
+                <div className="alias-row">
                   <div className="entity-title">
                     <div className="entity-name">
                       {a.pinned ? "📌 " : null}
@@ -365,7 +368,7 @@ export function Aliases({ openNew }: { openNew: boolean }) {
                     <span>{t("common.created", { at: relativeTime(a.createdAt) })}</span>
                     {a.archived ? <span>{t("aliases.archived")}</span> : null}
                   </div>
-                </>
+                </div>
               }
               actions={
                 <>

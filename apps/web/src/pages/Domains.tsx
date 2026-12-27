@@ -528,8 +528,8 @@ export function Domains() {
     <div className="page">
       <div className="page-head">
         <div className="page-head-text">
-          <div className="eyebrow">{t("console.title")}</div>
           <h1>{t("dom.title")}</h1>
+          <p className="page-lede">{t("console.tileDomainsDesc")}</p>
         </div>
         <div className="actions">
           <button type="button" className="primary" onClick={runSync} disabled={busy}>

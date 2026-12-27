@@ -996,7 +996,12 @@ button.rail-util-btn:hover:not(:disabled) {
     display: none;
   }
 
+  /* One "Back to Mail" link sits inline beside the mark; a multi-tab set takes its own row. */
   .gmail-topbar-tabs {
+    flex: 1 1 auto;
+  }
+
+  .gmail-topbar-tabs:has(> :nth-child(2)) {
     order: 3;
     flex-basis: 100%;
   }
@@ -1113,6 +1118,21 @@ button.rail-util-btn:hover:not(:disabled) {
 
   .mobile-compose-fab:hover:not(:disabled) {
     box-shadow: 5px 5px 0 var(--shadow-c);
+  }
+
+  /* Icon-only square (as in the mockup); the word stays as the accessible name. */
+  .mobile-compose-fab > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .mobile-compose-fab > svg {
+    width: 24px;
+    height: 24px;
   }
 }
 

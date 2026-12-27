@@ -1907,18 +1907,20 @@ th.mkt-compare-pop {
     margin-top: 40px;
   }
 
+  /* Below the language/theme toggles, beside (never over) the eyebrow and heading. */
   .auth-blob--coral {
-    width: 96px;
-    height: 96px;
-    top: 18px;
-    right: 18px;
+    width: 64px;
+    height: 64px;
+    top: 62px;
+    right: 64px;
   }
 
   .auth-blob--mint {
-    width: 64px;
-    height: 64px;
-    top: 92px;
-    right: 110px;
+    width: 44px;
+    height: 44px;
+    top: 150px;
+    right: 20px;
+    border-radius: 12px;
   }
 
   .auth-blob--violet,
