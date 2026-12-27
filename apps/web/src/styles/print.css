@@ -1,5 +1,5 @@
 /*
- * MailVault Workspace — Print Stylesheet v5
+ * MailVault — Print Stylesheet (neo-pop v8)
  * Hides all navigation, chrome, lists, overlays, and controls so the active message
  * or document prints cleanly at full width on white paper.
  */
@@ -19,6 +19,7 @@
   .compose-dock,
   .inbox-bar,
   .split-stream-bar,
+  .cat-tabs,
   .bulkbar,
   .inbox-split .inbox-pane-list,
   .reader-bar,
@@ -52,12 +53,15 @@
   html,
   body,
   .gmail-shell,
-  .gmail-body,
   .gmail-main,
   .gmail-sheet,
+  .studio-stage,
+  .inbox-workspace,
+  .mail-body,
   .inbox-split,
   .inbox-split.has-open,
   .inbox-pane-reader,
+  .inbox-pane-reader-idle,
   .reader-shell,
   .reader-content,
   .byoc-split,

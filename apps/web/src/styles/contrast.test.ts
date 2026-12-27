@@ -3,10 +3,13 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /*
- * Contrast is a design constraint, not a review comment. These pairs are the combinations a
- * screen actually paints — meta text on a card, a link on a card, a status word on its own
- * tint, inks on solid accent/status/AI/info/toast fills, 10-hue domain identities, and BYOC
- * avatar discs — measured using WCAG's relative-luminance ratio.
+ * Contrast is a design constraint, not a review comment. Neo-pop paints ink on loud fills and
+ * deep "-text" status shades on paper/cards, so every pair below is a combination a screen
+ * actually paints, measured with WCAG 2.x relative luminance. Small text needs 4.5:1 (AA).
+ *
+ * Themes: `:root` is Paper (light). `[data-theme="graphite"]` (Night pop) overrides a subset of
+ * tokens, so its effective palette is :root merged with the graphite block — exactly what the
+ * cascade does in the browser.
  */
 
 // jsdom gives import.meta.url an http form, so resolve from the workspace root instead.
@@ -49,7 +52,7 @@ const rgb = (hex: string): [number, number, number] => {
 
 const luminance = (hex: string): number => {
   const [r, g, b] = rgb(hex);
-  const lin = (v: number) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 };
 
@@ -58,62 +61,82 @@ const ratio = (a: string, b: string): number => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-/** Small text: 4.5:1. */
-const pairs: Array<[string, string, string, number]> = [
-  ["--text", "--bg", "body text on the page", 4.5],
-  ["--text", "--surface", "body text on a card", 4.5],
-  ["--text", "--sunken", "text in a code well", 4.5],
-  ["--muted", "--surface", "secondary text on a card", 4.5],
-  ["--faint", "--surface", "meta text on a card", 4.5],
-  ["--faint", "--surface-2", "meta text on a raised strip", 4.5],
-  ["--accent", "--surface", "a link on a card", 4.5],
-  ["--accent", "--accent-tint", "the accent on its own tint", 4.5],
-  ["--ai", "--surface", "AI label on a card", 4.5],
-  ["--ai", "--ai-tint", "AI text on its own tint", 4.5],
-  ["--ai-ink", "--ai", "ink on solid AI fill", 4.5],
-  ["--info", "--surface", "info label on a card", 4.5],
-  ["--info", "--info-tint", "info text on its own tint", 4.5],
-  ["--info-ink", "--info", "ink on solid info fill", 4.5],
-  ["--ok", "--surface", "a verified status word", 4.5],
-  ["--warn", "--surface", "a warning word", 4.5],
-  ["--danger", "--surface", "a danger word", 4.5],
-  ["--ok", "--ok-tint", "verified text on its own tint", 4.5],
-  ["--warn", "--warn-tint", "warning text on its own tint", 4.5],
-  ["--danger", "--danger-tint", "danger text on its own tint", 4.5],
-  ["--primary-ink", "--primary", "the label on a primary button", 4.5],
-  ["--primary-ink", "--primary-press", "the label on a pressed primary button", 4.5],
-  ["--fab-ink", "--fab-bg", "the label on a compose FAB", 4.5],
-  ["--accent-ink", "--accent", "ink on solid accent fill", 4.5],
-  ["--on-accent", "--accent", "on-accent alias on solid accent fill", 4.5],
-  ["--ok-ink", "--ok", "ink on solid verified fill", 4.5],
-  ["--warn-ink", "--warn", "ink on solid warning fill", 4.5],
-  ["--danger-ink", "--danger", "ink on solid danger fill", 4.5],
-  ["--toast-text", "--toast-bg", "toast message text", 4.5],
-  ["--toast-action", "--toast-bg", "toast action button text", 4.5],
+const AA = 4.5;
+
+/** [foreground, background, what it is] — all small text, 4.5:1. */
+const pairs: Array<[string, string, string]> = [
+  // Ink on paper and cards.
+  ["--text", "--bg", "body text on the page"],
+  ["--text", "--surface", "body text on a card"],
+  ["--text", "--surface-2", "body text on a raised strip"],
+  ["--text", "--sunken", "text in a code well"],
+  ["--text", "--hover", "text on a hovered row"],
+  ["--muted", "--bg", "secondary text on the page"],
+  ["--muted", "--surface", "secondary text on a card"],
+  ["--muted", "--surface-2", "secondary text on a raised strip"],
+  ["--faint", "--bg", "meta text on the page"],
+  ["--faint", "--surface", "meta text on a card"],
+  ["--faint", "--surface-2", "meta text on a raised strip"],
+  ["--faint", "--sunken", "meta text in a code well"],
+  ["--accent", "--surface", "a link on a card"],
+  ["--accent", "--bg", "a link on the page"],
+  ["--accent", "--accent-tint", "the accent on its own tint"],
+  // Status words (deep shades) on cards and their own tints.
+  ["--ai", "--surface", "AI label on a card"],
+  ["--ai", "--ai-tint", "AI text on its own tint"],
+  ["--info", "--surface", "info label on a card"],
+  ["--info", "--info-tint", "info text on its own tint"],
+  ["--ok", "--surface", "a verified status word"],
+  ["--ok", "--ok-tint", "verified text on its own tint"],
+  ["--warn", "--surface", "a warning word"],
+  ["--warn", "--warn-tint", "warning text on its own tint"],
+  ["--danger", "--surface", "a danger word"],
+  ["--danger", "--danger-tint", "danger text on its own tint"],
+  // Ink on loud fills — the neo-pop rule: fills always carry ink.
+  ["--on-fill", "--lemon", "ink on a lemon fill"],
+  ["--on-fill", "--coral", "ink on a coral fill (white fails here; that is why it is ink)"],
+  ["--on-fill", "--mint", "ink on a mint fill"],
+  ["--on-fill", "--sky", "ink on a sky fill"],
+  ["--on-fill", "--violet", "ink on a violet fill"],
+  ["--on-fill", "--pink", "ink on a pink fill"],
+  ["--primary-ink", "--primary", "the label on a primary button"],
+  ["--primary-ink", "--primary-press", "the label on a pressed primary button"],
+  ["--cta-ink", "--cta", "the label on a send/CTA button"],
+  ["--fab-ink", "--fab-bg", "the label on a compose FAB"],
+  ["--ai-ink", "--ai-fill", "ink on solid AI fill"],
+  ["--info-ink", "--info-fill", "ink on solid info fill"],
+  ["--ok-ink", "--ok-fill", "ink on solid verified fill"],
+  ["--warn-ink", "--warn-fill", "ink on solid warning fill"],
+  ["--danger-ink", "--danger-fill", "ink on solid danger fill"],
+  // Toasts.
+  ["--toast-text", "--toast-bg", "toast message text"],
+  ["--toast-action", "--toast-bg", "toast action button text"],
 ];
 
-describe("colour tokens stay readable", () => {
-  for (const [selector, label] of [
-    [":root", "graphite"],
-    ['[data-theme="paper"]', "paper"],
-    [":root:not([data-theme])", "paper (prefers-color-scheme: light fallback)"],
-  ] as const) {
-    const tokens = block(selector);
-    it(`${label}: every pair clears its ratio`, () => {
-      for (const [fg, bg, name, min] of pairs) {
+const paper = block(":root");
+const themes: Array<[string, Record<string, string>]> = [
+  ["paper", paper],
+  ["graphite", { ...paper, ...block('[data-theme="graphite"]') }],
+];
+
+describe("colour tokens stay readable (WCAG AA)", () => {
+  for (const [label, tokens] of themes) {
+    it(`${label}: every painted pair clears 4.5:1`, () => {
+      const failures: string[] = [];
+      for (const [fg, bg, name] of pairs) {
         const f = resolveHex(tokens, fg);
         const b = resolveHex(tokens, bg);
-        expect(ratio(f, b), `${label}: ${name} (${fg}=${f} on ${bg}=${b})`).toBeGreaterThanOrEqual(min);
+        const r = ratio(f, b);
+        if (r < AA) failures.push(`${name}: ${fg}=${f} on ${bg}=${b} → ${r.toFixed(2)}:1`);
       }
+      expect(failures, `${label} pairs below AA`).toEqual([]);
     });
 
-    it(`${label}: 10-hue domain identity tokens (--mbx-0..9) clear 4.5:1 on their bg and surface`, () => {
-      const surface = resolveHex(tokens, "--surface");
+    it(`${label}: 10-hue identity discs (--mbx-N on --mbx-N-bg) clear 4.5:1`, () => {
       for (let i = 0; i <= 9; i += 1) {
         const fg = resolveHex(tokens, `--mbx-${i}`);
         const bg = resolveHex(tokens, `--mbx-${i}-bg`);
-        expect(ratio(fg, bg), `${label}: --mbx-${i} (${fg}) on --mbx-${i}-bg (${bg})`).toBeGreaterThanOrEqual(4.5);
-        expect(ratio(fg, surface), `${label}: --mbx-${i} (${fg}) on --surface (${surface})`).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(fg, bg), `${label}: --mbx-${i} (${fg}) on --mbx-${i}-bg (${bg})`).toBeGreaterThanOrEqual(AA);
       }
     });
 
@@ -137,16 +160,20 @@ describe("colour tokens stay readable", () => {
     });
   }
 
-  it("prefers-color-scheme: light fallback matches [data-theme=\"paper\"]", () => {
-    expect(block(":root:not([data-theme])")).toEqual(block('[data-theme="paper"]'));
+  it("fills never change ink between themes (a lemon button reads the same in both)", () => {
+    const graphite = themes[1]![1];
+    for (const t of ["--on-fill", "--primary-ink", "--cta-ink", "--fab-ink"]) {
+      expect(resolveHex(graphite, t), t).toBe(resolveHex(paper, t));
+    }
   });
 
-  it("BYOC avatar colours (.byoc-av.c0..c5) all clear 4.6:1 against #ffffff", () => {
+  it("BYOC avatar fills (.byoc-av.c0..c5) all clear 4.6:1 against their ink", () => {
+    const ink = resolveHex(paper, "--on-fill");
     for (let i = 0; i <= 5; i += 1) {
       const m = new RegExp(`\\.byoc-av\\.c${i}\\s*\\{[^}]*background:\\s*(#[0-9a-fA-F]{6})`).exec(mailCss);
       expect(m, `mail.css is missing .byoc-av.c${i} hex background`).toBeTruthy();
       const hex = m![1] as string;
-      expect(ratio(hex, "#ffffff"), `.byoc-av.c${i} (${hex}) vs #ffffff`).toBeGreaterThanOrEqual(4.6);
+      expect(ratio(hex, ink), `.byoc-av.c${i} (${hex}) vs ink ${ink}`).toBeGreaterThanOrEqual(4.6);
     }
   });
 });

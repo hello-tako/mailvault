@@ -6,7 +6,7 @@ import { useComposeDock } from "../lib/composeDock";
 import { fullTime } from "../lib/format";
 import { t } from "../lib/i18n";
 import { Link } from "../lib/router";
-import { ConfirmDialog, EmptyState, ErrorBanner, Loading } from "../components/ui";
+import { ConfirmDialog, EmptyState, ErrorBanner, Loading, Monogram, PageHeader } from "../components/ui";
 
 type HubTab = "contacts" | "templates" | "calendar";
 
@@ -225,8 +225,9 @@ export function Contacts() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <h1>{t("hub.title")}</h1>
+      <PageHeader
+        title={t("hub.title")}
+        actions={
         <div className="tabs" role="tablist" aria-label={t("hub.title")}>
           <button
             type="button"
@@ -256,76 +257,68 @@ export function Contacts() {
             {t("hub.tabCalendar")}
           </button>
         </div>
-      </div>
+        }
+      />
 
       {notice ? <div className="banner ok" role="status">{notice}</div> : null}
       {err ? <ErrorBanner message={err} /> : null}
 
       {tab === "contacts" ? (
-        <div className="stack" style={{ gap: 16 }}>
-          <form className="card stack" style={{ gap: 10 }} onSubmit={(e) => void submitContact(e)}>
-            <b>{editingContactId ? t("hub.editContact") : t("hub.addContact")}</b>
-            <div className="row wrap" style={{ gap: 8 }}>
-              <label htmlFor={`${fieldId}-c-addr`} className="sr-only">
-                {t("hub.contactEmail")}
-              </label>
-              <input
-                id={`${fieldId}-c-addr`}
-                className="search"
-                type="email"
-                required
-                disabled={Boolean(editingContactId)}
-                placeholder={t("hub.contactEmail")}
-                value={cAddr}
-                onChange={(e) => setCAddr(e.target.value)}
-                style={{ flex: "1 1 220px" }}
-              />
-              <label htmlFor={`${fieldId}-c-name`} className="sr-only">
-                {t("hub.contactName")}
-              </label>
-              <input
-                id={`${fieldId}-c-name`}
-                className="search"
-                placeholder={t("hub.contactName")}
-                value={cName}
-                onChange={(e) => setCName(e.target.value)}
-                style={{ flex: "1 1 180px" }}
-              />
-              <label htmlFor={`${fieldId}-c-org`} className="sr-only">
-                {t("hub.contactOrg")}
-              </label>
-              <input
-                id={`${fieldId}-c-org`}
-                className="search"
-                placeholder={t("hub.contactOrg")}
-                value={cOrg}
-                onChange={(e) => setCOrg(e.target.value)}
-                style={{ flex: "1 1 160px" }}
-              />
-              <label htmlFor={`${fieldId}-c-phone`} className="sr-only">
-                {t("hub.contactPhone")}
-              </label>
-              <input
-                id={`${fieldId}-c-phone`}
-                className="search"
-                placeholder={t("hub.contactPhone")}
-                value={cPhone}
-                onChange={(e) => setCPhone(e.target.value)}
-                style={{ flex: "1 1 140px" }}
-              />
+        <div className="hub-split">
+          <form className="card section-card hub-form" onSubmit={(e) => void submitContact(e)} aria-labelledby={`${fieldId}-c-title`}>
+            <header className="card-head">
+              <div className="card-head-text">
+                <h2 id={`${fieldId}-c-title`}>{editingContactId ? t("hub.editContact") : t("hub.addContact")}</h2>
+              </div>
+            </header>
+            <div className="form-grid">
+              <div className="field span-2">
+                <label htmlFor={`${fieldId}-c-addr`}>{t("hub.contactEmail")}</label>
+                <input
+                  id={`${fieldId}-c-addr`}
+                  type="email"
+                  required
+                  disabled={Boolean(editingContactId)}
+                  placeholder="name@example.com"
+                  value={cAddr}
+                  onChange={(e) => setCAddr(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fieldId}-c-name`}>{t("hub.contactName")}</label>
+                <input
+                  id={`${fieldId}-c-name`}
+                  value={cName}
+                  onChange={(e) => setCName(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fieldId}-c-org`}>{t("hub.contactOrg")}</label>
+                <input
+                  id={`${fieldId}-c-org`}
+                  value={cOrg}
+                  onChange={(e) => setCOrg(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fieldId}-c-phone`}>{t("hub.contactPhone")}</label>
+                <input
+                  id={`${fieldId}-c-phone`}
+                  type="tel"
+                  value={cPhone}
+                  onChange={(e) => setCPhone(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fieldId}-c-note`}>{t("hub.contactNote")}</label>
+                <input
+                  id={`${fieldId}-c-note`}
+                  value={cNote}
+                  onChange={(e) => setCNote(e.target.value)}
+                />
+              </div>
             </div>
-            <div className="row spread wrap" style={{ gap: 8 }}>
-              <label htmlFor={`${fieldId}-c-note`} className="sr-only">
-                {t("hub.contactNote")}
-              </label>
-              <input
-                id={`${fieldId}-c-note`}
-                className="search"
-                placeholder={t("hub.contactNote")}
-                value={cNote}
-                onChange={(e) => setCNote(e.target.value)}
-                style={{ flex: "1 1 280px" }}
-              />
+            <div className="card-foot card-foot--spread">
               <label htmlFor={`${fieldId}-c-vip`} className="check small">
                 <input
                   id={`${fieldId}-c-vip`}
@@ -335,7 +328,7 @@ export function Contacts() {
                 />
                 ★ {t("hub.contactVip")}
               </label>
-              <div className="row" style={{ gap: 6 }}>
+              <div className="row g-6">
                 {editingContactId ? (
                   <button type="button" className="ghost small" disabled={savingContact} onClick={resetContactForm}>
                     {t("common.cancel")}
@@ -348,31 +341,33 @@ export function Contacts() {
             </div>
           </form>
 
-          <div className="row spread wrap" style={{ gap: 8 }}>
+          <div className="hub-main">
+          <div className="toolbar spread">
             <label htmlFor={`${fieldId}-c-search`} className="sr-only">
               {t("common.search")}
             </label>
             <input
               id={`${fieldId}-c-search`}
-              className="search"
+              className="search maxw-320"
               type="search"
               aria-label={t("common.search")}
               placeholder={t("common.search")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              style={{ maxWidth: 320 }}
             />
-            <div className="row" style={{ gap: 6 }}>
+            <div className="tabs" role="group" aria-label={t("hub.vipOnly")}>
               <button
                 type="button"
-                className={`small ${!vipOnly ? "primary" : "ghost"}`}
+                aria-pressed={!vipOnly}
+                className={!vipOnly ? "active" : ""}
                 onClick={() => setVipOnly(false)}
               >
                 {t("hub.allContacts")}
               </button>
               <button
                 type="button"
-                className={`small ${vipOnly ? "primary" : "ghost"}`}
+                aria-pressed={vipOnly}
+                className={vipOnly ? "active" : ""}
                 onClick={() => setVipOnly(true)}
               >
                 ★ {t("hub.vipOnly")}
@@ -385,26 +380,27 @@ export function Contacts() {
           {contacts.data && contacts.data.items.length === 0 ? (
             <EmptyState art="alias" title={t("hub.noContacts")} />
           ) : (
-            <div className="stack" style={{ gap: 8 }}>
+            <div className="card card--flush hub-list">
               {(contacts.data?.items ?? []).map((ct) => (
-                <div key={ct.id} className="card row spread wrap" style={{ gap: 10 }}>
-                  <div>
-                    <div className="row" style={{ gap: 6, alignItems: "center" }}>
-                      {ct.isVip ? <span className="pill accent">★ VIP</span> : null}
+                <div key={ct.id} className="hub-row">
+                  <Monogram name={ct.name || ct.address} />
+                  <div className="hub-row-main">
+                    <div className="row g-6 items-center wrap">
+                      {ct.isVip ? <span className="chip chip--lemon">★ VIP</span> : null}
                       <b>{ct.name || ct.address}</b>
                       {ct.org ? <span className="faint">({ct.org})</span> : null}
                     </div>
-                    <div className="addr muted" style={{ fontSize: 13 }}>
+                    <div className="addr muted t-sm">
                       {ct.address}
                       {ct.phone ? ` | ${ct.phone}` : ""}
                     </div>
                     {ct.note ? (
-                      <div className="faint" style={{ fontSize: 12, marginTop: 2 }}>
+                      <div className="faint t-xs mt-2">
                         {ct.note}
                       </div>
                     ) : null}
                   </div>
-                  <div className="row wrap" style={{ gap: 6 }}>
+                  <div className="hub-row-actions">
                     <button
                       type="button"
                       className="small primary"
@@ -444,51 +440,48 @@ export function Contacts() {
               ))}
             </div>
           )}
+          </div>
         </div>
       ) : null}
 
       {tab === "templates" ? (
-        <div className="stack" style={{ gap: 16 }}>
-          <form className="card stack" style={{ gap: 10 }} onSubmit={(e) => void submitTemplate(e)}>
-            <b>{editingTemplateId ? t("hub.editTemplate") : t("hub.addTemplate")}</b>
-            <div className="row wrap" style={{ gap: 8 }}>
-              <label htmlFor={`${fieldId}-t-name`} className="sr-only">
-                {t("hub.templateName")}
-              </label>
-              <input
-                id={`${fieldId}-t-name`}
-                className="search"
-                required
-                placeholder={t("hub.templateName")}
-                value={tName}
-                onChange={(e) => setTName(e.target.value)}
-                style={{ flex: "1 1 200px" }}
-              />
-              <label htmlFor={`${fieldId}-t-subject`} className="sr-only">
-                {t("hub.templateSubject")}
-              </label>
-              <input
-                id={`${fieldId}-t-subject`}
-                className="search"
-                placeholder={t("hub.templateSubject")}
-                value={tSubject}
-                onChange={(e) => setTSubject(e.target.value)}
-                style={{ flex: "2 1 260px" }}
-              />
+        <div className="hub-split">
+          <form className="card section-card hub-form" onSubmit={(e) => void submitTemplate(e)} aria-labelledby={`${fieldId}-t-title`}>
+            <header className="card-head">
+              <div className="card-head-text">
+                <h2 id={`${fieldId}-t-title`}>{editingTemplateId ? t("hub.editTemplate") : t("hub.addTemplate")}</h2>
+              </div>
+            </header>
+            <div className="form-grid">
+              <div className="field span-2">
+                <label htmlFor={`${fieldId}-t-name`}>{t("hub.templateName")}</label>
+                <input
+                  id={`${fieldId}-t-name`}
+                  required
+                  value={tName}
+                  onChange={(e) => setTName(e.target.value)}
+                />
+              </div>
+              <div className="field span-2">
+                <label htmlFor={`${fieldId}-t-subject`}>{t("hub.templateSubject")}</label>
+                <input
+                  id={`${fieldId}-t-subject`}
+                  value={tSubject}
+                  onChange={(e) => setTSubject(e.target.value)}
+                />
+              </div>
+              <div className="field span-2">
+                <label htmlFor={`${fieldId}-t-body`}>{t("hub.templateBody")}</label>
+                <textarea
+                  id={`${fieldId}-t-body`}
+                  className="w-full resize-v"
+                  rows={6}
+                  value={tBody}
+                  onChange={(e) => setTBody(e.target.value)}
+                />
+              </div>
             </div>
-            <label htmlFor={`${fieldId}-t-body`} className="sr-only">
-              {t("hub.templateBody")}
-            </label>
-            <textarea
-              id={`${fieldId}-t-body`}
-              className="search"
-              rows={4}
-              placeholder={t("hub.templateBody")}
-              value={tBody}
-              onChange={(e) => setTBody(e.target.value)}
-              style={{ width: "100%" }}
-            />
-            <div className="row-end">
+            <div className="card-foot">
               {editingTemplateId ? (
                 <button type="button" className="ghost small" disabled={savingTemplate} onClick={resetTemplateForm}>
                   {t("common.cancel")}
@@ -500,24 +493,25 @@ export function Contacts() {
             </div>
           </form>
 
+          <div className="hub-main">
           {templates.error ? <ErrorBanner message={templates.error} /> : null}
           {(templates.loading || !templates.data) && !templates.error ? <Loading /> : null}
           {templates.data && templates.data.items.length === 0 ? (
             <EmptyState art="mailbox" title={t("hub.noTemplates")} />
           ) : (
-            <div className="stack" style={{ gap: 8 }}>
+            <div className="card card--flush hub-list">
               {(templates.data?.items ?? []).map((tpl) => (
-                <div key={tpl.id} className="card stack" style={{ gap: 6 }}>
+                <div key={tpl.id} className="hub-row hub-row--stack">
                   <div className="row spread wrap">
                     <div>
                       <b>{tpl.name}</b>
                       {tpl.subject ? (
-                        <span className="muted" style={{ marginLeft: 8, fontSize: 13 }}>
+                        <span className="muted ml-8 t-sm">
                           {tpl.subject}
                         </span>
                       ) : null}
                     </div>
-                    <div className="row wrap" style={{ gap: 6 }}>
+                    <div className="row wrap g-6">
                       <button
                         type="button"
                         className="small primary"
@@ -551,27 +545,28 @@ export function Contacts() {
                       </button>
                     </div>
                   </div>
-                  <div className="muted" style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>
+                  <div className="muted pre-wrap t-sm">
                     {tpl.bodyText.slice(0, 300)}
                   </div>
                 </div>
               ))}
             </div>
           )}
+          </div>
         </div>
       ) : null}
 
       {tab === "calendar" ? (
-        <div className="stack" style={{ gap: 10 }}>
+        <div className="stack g-10 hub-calendar">
           {events.error ? <ErrorBanner message={events.error} /> : null}
           {(events.loading || !events.data) && !events.error ? <Loading /> : null}
           {events.data && events.data.items.length === 0 ? (
             <EmptyState art="mailbox" title={t("hub.noEvents")} />
           ) : (
             (events.data?.items ?? []).map((ev) => (
-              <div key={ev.id} className="card row spread wrap" style={{ gap: 10 }}>
-                <div className="stack" style={{ gap: 4 }}>
-                  <div className="row" style={{ gap: 8, alignItems: "center" }}>
+              <div key={ev.id} className="card hub-event">
+                <div className="stack g-4">
+                  <div className="row g-8 items-center">
                     <span
                       className={`pill ${
                         ev.status === "ACCEPTED"
@@ -586,18 +581,18 @@ export function Contacts() {
                     <b>{ev.summary || ev.eventUid}</b>
                   </div>
                   {ev.startsAt ? (
-                    <div className="muted" style={{ fontSize: 13 }}>
+                    <div className="muted t-sm">
                       🕒 {fullTime(ev.startsAt)}
                       {ev.endsAt ? ` → ${fullTime(ev.endsAt)}` : ""}
                     </div>
                   ) : null}
                   {ev.location ? (
-                    <div className="faint" style={{ fontSize: 12 }}>
+                    <div className="faint t-xs">
                       📍 {ev.location}
                     </div>
                   ) : null}
                   {ev.organizer ? (
-                    <div className="faint addr" style={{ fontSize: 12 }}>
+                    <div className="faint addr t-xs">
                       {t("msg.rsvpOrganizer", { email: ev.organizer })} | {fullTime(ev.respondedAt)}
                     </div>
                   ) : null}
@@ -625,7 +620,7 @@ export function Contacts() {
                 {t("common.delete")} <strong>{deleteTarget.label}</strong>?
               </div>
               {deleteError ? (
-                <div style={{ marginTop: 10 }}>
+                <div className="mt-10">
                   <ErrorBanner message={deleteError} />
                 </div>
               ) : null}

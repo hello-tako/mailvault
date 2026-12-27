@@ -4,19 +4,8 @@ import { Link, navigate } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
 import { fullTime, relativeTime } from "../lib/format";
 import { t } from "../lib/i18n";
-import { CopyButton, ErrorBanner, Loading } from "../components/ui";
+import { Chip, CopyButton, EmptyState, ErrorBanner, Kpi, Loading, SectionCard } from "../components/ui";
 import { PortalLinks } from "../components/PortalLinks";
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="card" style={{ padding: "10px 12px" }}>
-      <div className="faint" style={{ fontSize: 12 }}>
-        {label}
-      </div>
-      <div style={{ fontWeight: 600, marginTop: 2 }}>{value}</div>
-    </div>
-  );
-}
 
 export function AliasDetail({ id }: { id: string }) {
   const { data, error, loading, reload } = useAsync(() => api.getAlias(id), [id]);
@@ -91,9 +80,9 @@ export function AliasDetail({ id }: { id: string }) {
 
   return (
     <div className="page">
-      <div style={{ marginBottom: 14 }}>
-        <Link to="/aliases">{t("alias.back")}</Link>
-      </div>
+      <Link to="/aliases" className="back-link">
+        {t("alias.back")}
+      </Link>
 
       {notice && (
         <div
@@ -107,132 +96,142 @@ export function AliasDetail({ id }: { id: string }) {
 
       {a && stats && (
         <>
-          <div className="card">
-            <div className="row spread wrap" style={{ gap: 12 }}>
-              <div style={{ minWidth: 0 }}>
-                <h1 style={{ marginBottom: 4, wordBreak: "break-all" }}>
-                  {a.pinned ? "📌 " : null}
-                  {a.label || t("aliases.noLabel")}
-                </h1>
-                <div className="addr muted">{a.address}</div>
-                <div className="faint" style={{ fontSize: 12, marginTop: 6 }}>
-                  {t(a.status === "ACTIVE" ? "alias.receiving" : "alias.notReceiving")} / {a.domainName} /{" "}
-                  {t("common.created", { at: relativeTime(a.createdAt) })}
-                </div>
+          <section className="card alias-hero">
+            <div className="alias-hero-text">
+              <div className="row wrap g-8 mb-4">
+                <Chip tone={a.status === "ACTIVE" ? "mint" : "plain"}>
+                  {t(a.status === "ACTIVE" ? "alias.receiving" : "alias.notReceiving")}
+                </Chip>
+                {a.pinned ? <Chip tone="lemon">{t("aliases.pin")}</Chip> : null}
+                {a.archived ? <Chip tone="plain">{t("aliases.archived")}</Chip> : null}
               </div>
-              <div className="row wrap" style={{ justifyContent: "flex-end" }}>
-                <CopyButton text={a.address} label={t("common.copyAddress")} />
-                <button type="button" className="small" onClick={() => patch({ pinned: !a.pinned })}>
-                  {t(a.pinned ? "aliases.unpin" : "aliases.pin")}
-                </button>
-                <button type="button" className="small" onClick={() => patch({ archived: !a.archived })}>
-                  {t(a.archived ? "aliases.unarchive" : "aliases.archive")}
-                </button>
-                <button type="button" className="small" onClick={() => navigate(`/inbox?alias=${a.id}`)}>
-                  {t("alias.openInbox")}
-                </button>
-                <button
-                  type="button"
-                  className="small"
-                  title={t("alias.muteHint")}
-                  onClick={() => void toggleMute(a.id, notificationsMuted)}
-                >
-                  {t(notificationsMuted ? "alias.unmute" : "alias.mute")}
-                </button>
+              <h1 className="break-all">
+                {a.pinned ? "📌 " : null}
+                {a.label || t("aliases.noLabel")}
+              </h1>
+              <div className="addr alias-hero-addr">{a.address}</div>
+              <div className="faint t-xs mt-6">
+                {a.domainName} / {t("common.created", { at: relativeTime(a.createdAt) })}
               </div>
             </div>
-          </div>
+            <div className="alias-hero-actions">
+              <CopyButton text={a.address} label={t("common.copyAddress")} />
+              <button type="button" className="small" onClick={() => patch({ pinned: !a.pinned })}>
+                {t(a.pinned ? "aliases.unpin" : "aliases.pin")}
+              </button>
+              <button type="button" className="small" onClick={() => patch({ archived: !a.archived })}>
+                {t(a.archived ? "aliases.unarchive" : "aliases.archive")}
+              </button>
+              <button type="button" className="small" onClick={() => navigate(`/inbox?alias=${a.id}`)}>
+                {t("alias.openInbox")}
+              </button>
+              <button
+                type="button"
+                className="small"
+                title={t("alias.muteHint")}
+                onClick={() => void toggleMute(a.id, notificationsMuted)}
+              >
+                {t(notificationsMuted ? "alias.unmute" : "alias.mute")}
+              </button>
+            </div>
+          </section>
 
-          <div className="grid mt" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
-            <Stat label={t("alias.statMessages")} value={String(stats.messages)} />
-            <Stat label={t("alias.statUnread")} value={String(stats.unread)} />
-            <Stat label={t("alias.statFirst")} value={stats.firstReceivedAt ? fullTime(stats.firstReceivedAt) : t("common.dash")} />
-            <Stat label={t("alias.statLast")} value={stats.lastReceivedAt ? relativeTime(stats.lastReceivedAt) : t("common.dash")} />
+          <div className="alias-kpis">
+            <Kpi tone="lemon" label={t("alias.statMessages")} value={String(stats.messages)} />
+            <Kpi label={t("alias.statUnread")} value={String(stats.unread)} />
+            <Kpi
+              label={t("alias.statFirst")}
+              value={<span className="kpi-value--sm">{stats.firstReceivedAt ? fullTime(stats.firstReceivedAt) : t("common.dash")}</span>}
+            />
+            <Kpi
+              label={t("alias.statLast")}
+              value={<span className="kpi-value--sm">{stats.lastReceivedAt ? relativeTime(stats.lastReceivedAt) : t("common.dash")}</span>}
+            />
           </div>
 
           <PortalLinks aliasId={a.id} />
 
-          <div className="mt">
-            <h2>
-              <label htmlFor={`${fieldId}-notes`}>{t("alias.notes")}</label>
-            </h2>
-            <textarea
-              id={`${fieldId}-notes`}
-              className="search"
-              rows={3}
-              style={{ width: "100%", resize: "vertical" }}
-              placeholder={t("alias.notesPlaceholder")}
-              value={notes}
-              maxLength={1000}
-              onChange={(e) => {
-                setNotes(e.target.value);
-                setDirty(true);
-              }}
-            />
-          </div>
+          <SectionCard title={t("alias.notes")} titleId={`${fieldId}-edit-title`}>
+            <div className="form-grid">
+              <div className="field">
+                <label htmlFor={`${fieldId}-label`}>{t("alias.label")}</label>
+                <input
+                  id={`${fieldId}-label`}
+                  value={label}
+                  maxLength={120}
+                  placeholder={t("alias.labelPlaceholder")}
+                  onChange={(e) => {
+                    setLabel(e.target.value);
+                    setDirty(true);
+                  }}
+                />
+              </div>
+              <div className="field span-2">
+                <label htmlFor={`${fieldId}-notes`}>{t("alias.notes")}</label>
+                <textarea
+                  id={`${fieldId}-notes`}
+                  className="w-full resize-v"
+                  rows={3}
+                  placeholder={t("alias.notesPlaceholder")}
+                  value={notes}
+                  maxLength={1000}
+                  onChange={(e) => {
+                    setNotes(e.target.value);
+                    setDirty(true);
+                  }}
+                />
+              </div>
+              <div className="field span-2">
+                <label htmlFor={`${fieldId}-signature`}>{t("alias.signature")}</label>
+                <textarea
+                  id={`${fieldId}-signature`}
+                  className="mono w-full resize-v"
+                  rows={4}
+                  placeholder={t("alias.signaturePlaceholder")}
+                  value={signatureHtml}
+                  maxLength={4000}
+                  aria-describedby={`${fieldId}-signature-hint`}
+                  onChange={(e) => {
+                    setSignatureHtml(e.target.value);
+                    setDirty(true);
+                  }}
+                />
+                <div className="field-hint" id={`${fieldId}-signature-hint`}>
+                  {t("alias.signatureHint")}
+                </div>
+              </div>
+            </div>
+            <div className="card-foot">
+              <button type="button" className="primary" disabled={!dirty || saving} onClick={() => void save()}>
+                {saving ? t("common.working") : t("common.save")}
+              </button>
+            </div>
+          </SectionCard>
 
-          <div className="mt">
-            <h2>
-              <label htmlFor={`${fieldId}-label`}>{t("alias.label")}</label>
-            </h2>
-            <input
-              id={`${fieldId}-label`}
-              className="search"
-              value={label}
-              maxLength={120}
-              placeholder={t("alias.labelPlaceholder")}
-              onChange={(e) => {
-                setLabel(e.target.value);
-                setDirty(true);
-              }}
-            />
-          </div>
-
-          <div className="mt">
-            <h2>
-              <label htmlFor={`${fieldId}-signature`}>{t("alias.signature")}</label>
-            </h2>
-            <textarea
-              id={`${fieldId}-signature`}
-              className="search mono"
-              rows={4}
-              style={{ width: "100%", resize: "vertical" }}
-              placeholder={t("alias.signaturePlaceholder")}
-              value={signatureHtml}
-              maxLength={4000}
-              onChange={(e) => {
-                setSignatureHtml(e.target.value);
-                setDirty(true);
-              }}
-            />
-            <div className="field-hint">{t("alias.signatureHint")}</div>
-          </div>
-
-          <div className="row-end mt">
-            <button type="button" className="primary" disabled={!dirty || saving} onClick={() => void save()}>
-              {saving ? t("common.working") : t("common.save")}
-            </button>
-          </div>
-
-          <div className="mt">
-            <h2>{t("alias.senders")}</h2>
+          <SectionCard title={t("alias.senders")} flush>
             {stats.senders.length === 0 ? (
-              <p className="muted">{t("alias.noSenders")}</p>
+              <EmptyState art="alias" title={t("alias.noSenders")} />
             ) : (
-              <div className="stack">
-                {stats.senders.map((s) => (
-                  <div key={s.name} className="row spread" style={{ borderBottom: "1px solid var(--border)", paddingBottom: 6 }}>
-                    <span className="mono" style={{ fontSize: 13, wordBreak: "break-all" }}>
-                      {s.name}
-                    </span>
-                    <span className="faint" style={{ fontSize: 12 }}>
-                      {s.count}
-                    </span>
-                  </div>
-                ))}
+              <div className="table-wrap table-wrap--bare">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("alias.senders")}</th>
+                      <th scope="col" className="num">{t("alias.statMessages")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {stats.senders.map((s) => (
+                      <tr key={s.name}>
+                        <td className="mono break-all">{s.name}</td>
+                        <td className="num mono">{s.count}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
-          </div>
+          </SectionCard>
         </>
       )}
     </div>

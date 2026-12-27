@@ -7,7 +7,7 @@ import { THEME_CHOICES, setTheme, themeName, useTheme, type ThemeChoice } from "
 import { insightsOpen, setInsightsOpen } from "../lib/insights";
 import { Link } from "../lib/router";
 import { IconAuto, IconMoon, IconSun } from "../components/Icons";
-import { ErrorBanner } from "../components/ui";
+import { ErrorBanner, PageHeader, SectionCard } from "../components/ui";
 
 type Status = { tone: "ok" | "error"; text: string } | null;
 
@@ -29,13 +29,12 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
   const [insights, setInsights] = useState(() => insightsOpen());
 
   return (
-    <div className="card">
-      <h2 style={{ fontSize: 17, marginBottom: 4 }}>{t("set.appearanceTitle")}</h2>
+    <SectionCard title={t("set.appearanceTitle")}>
 
       <div className="setting-row">
         <span className="label">
           <b>{t("set.themeTitle")}</b>
-          <span className="faint" style={{ fontSize: 13 }}>{t("set.themeHint")}</span>
+          <span className="faint t-sm">{t("set.themeHint")}</span>
         </span>
         <div className="seg" role="group" aria-label={t("set.themeLabel")}>
           {THEME_CHOICES.map((c: ThemeChoice) => {
@@ -58,7 +57,7 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
       <div className="setting-row">
         <span className="label">
           <b>{t("set.langTitle")}</b>
-          <span className="faint" style={{ fontSize: 13 }}>{t("set.langHint")}</span>
+          <span className="faint t-sm">{t("set.langHint")}</span>
         </span>
         <div className="seg" role="group" aria-label={t("set.langLabel")}>
           {LANGS.map((l: Lang) => (
@@ -79,7 +78,7 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
           <div className="setting-row">
             <span className="label">
               <b>{t("set.density")}</b>
-              <span className="faint" style={{ fontSize: 13 }}>
+              <span className="faint t-sm">
                 {t("set.densityCozy")} / {t("set.densityCompact")}
               </span>
             </span>
@@ -109,7 +108,7 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
           <div className="setting-row">
             <span className="label">
               <b>{t("set.insightsTitle")}</b>
-              <span className="faint" style={{ fontSize: 13 }}>{t("set.insightsHint")}</span>
+              <span className="faint t-sm">{t("set.insightsHint")}</span>
             </span>
             <div className="seg" role="group" aria-label={t("set.insightsLabel")}>
               <button
@@ -136,7 +135,7 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
           </div>
         </>
       ) : null}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -203,15 +202,11 @@ function NotificationsCard() {
                 : null;
 
   return (
-    <div className="card">
-      <div className="row spread wrap" style={{ gap: 10 }}>
-        <div>
-          <h2 style={{ fontSize: 17 }}>{t("set.notifTitle")}</h2>
-          <p className="muted" style={{ margin: "4px 0 0", fontSize: 13.5 }}>
-            {t("set.notifIntro")}
-          </p>
-        </div>
-        <div className="row wrap" style={{ gap: 8 }}>
+    <SectionCard
+      title={t("set.notifTitle")}
+      description={t("set.notifIntro")}
+      actions={
+        <>
           {!subscribed ? (
             <button
               type="button"
@@ -249,11 +244,11 @@ function NotificationsCard() {
               </button>
             </>
           )}
-        </div>
-      </div>
-
+        </>
+      }
+    >
       {!subscribed && disabledReason && !loadError ? (
-        <p className="field-hint" style={{ margin: "10px 0 0" }}>
+        <p className="field-hint m-0">
           {disabledReason}
         </p>
       ) : null}
@@ -272,7 +267,7 @@ function NotificationsCard() {
           {status.text}
         </div>
       ) : null}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -286,16 +281,16 @@ export function Settings() {
 
   return (
     <div className="console-content">
-      <div className="page stack" style={{ gap: 16 }}>
-        <div className="page-head">
-          <div>
-            <h1>{t("set.title")}</h1>
-            <p>{t("console.settingsSubtitle")}</p>
-          </div>
-          <Link to="/console" className="btn small">
-            {t("mkt.openConsole")}
-          </Link>
-        </div>
+      <div className="page page--narrow stack g-16">
+        <PageHeader
+          title={t("set.title")}
+          lede={t("console.settingsSubtitle")}
+          actions={
+            <Link to="/console" className="btn small">
+              {t("mkt.openConsole")}
+            </Link>
+          }
+        />
 
         {sessionError ? <ErrorBanner message={sessionError} /> : null}
         <AppearanceCard controlPlaneOnly={controlPlaneOnly} />

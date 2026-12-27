@@ -4,7 +4,7 @@ import { withStepUp } from "../../lib/passkeys";
 import { copyText } from "../../lib/clipboard";
 import { fullTime } from "../../lib/format";
 import { t } from "../../lib/i18n";
-import { Modal } from "../ui";
+import { Modal, Stepper } from "../ui";
 import { MailStatus, PreflightClassification } from "@mailvault/shared/constants";
 import type { OwnerDomainHealResult, OwnerProbeAuthResults } from "@mailvault/shared";
 
@@ -73,12 +73,12 @@ function StepCard({
   children?: React.ReactNode;
 }) {
   return (
-    <div className={`card setup-step ${tone}`} style={{ marginTop: 10 }}>
+    <div className={`card setup-step ${tone} mt-10`}>
       <div className="row spread wrap">
         <b>{title}</b>
         {children}
       </div>
-      {detail ? <div className="faint" style={{ marginTop: 6 }}>{detail}</div> : null}
+      {detail ? <div className="faint mt-6">{detail}</div> : null}
     </div>
   );
 }
@@ -367,9 +367,21 @@ export function SetupWizard({
 
       {data ? (
         <>
+          <Stepper
+            label={t("wiz.title", { name: data.domain.name })}
+            current={
+              !data.token.readsZone ? 0 : !receivingOk ? 1 : !data.sending.enabled ? 2 : probe?.arrived ? 4 : 3
+            }
+            steps={[
+              { title: t("wiz.tokenTitle") },
+              { title: t("wiz.receivingTitle") },
+              { title: t("wiz.sendingTitle") },
+              { title: t("wiz.probeTitle") },
+            ]}
+          />
           {/* Deliverability Health Score + 1-click Auto-Heal DNS & Subscriptions */}
-          <div className="card setup-step quiet stack" style={{ marginTop: 10, gap: 10 }}>
-            <div className="row spread wrap" style={{ gap: 10 }}>
+          <div className="card setup-step quiet stack mt-10 g-10">
+            <div className="row spread wrap g-10">
               <div className="deliv-head">
                 <div
                   className={`deliv-score ${
@@ -384,8 +396,8 @@ export function SetupWizard({
                 >
                   {deliv ? deliv.score : "—"}
                 </div>
-                <div className="stack" style={{ gap: 4 }}>
-                  <div className="row wrap" style={{ gap: 6 }}>
+                <div className="stack g-4">
+                  <div className="row wrap g-6">
                     <b>{t("deliverability.title")}</b>
                     {deliv ? (
                       <>
@@ -400,7 +412,7 @@ export function SetupWizard({
                       <span className="pill neutral">{t("common.loading")}</span>
                     ) : null}
                   </div>
-                  <span className="faint" style={{ fontSize: 12.5 }}>
+                  <span className="faint t-xs">
                     {deliv?.sendingIdentity ?? data.domain.name}
                   </span>
                 </div>
@@ -432,14 +444,14 @@ export function SetupWizard({
                       >
                         {chk.label}
                       </span>
-                      <span className="faint" style={{ fontSize: 12.5 }}>
+                      <span className="faint t-xs">
                         {chk.summary}
                       </span>
                     </div>
                   ))}
                 </div>
                 {deliv.recommendations.length > 0 ? (
-                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }} className="muted">
+                  <ul className="muted m-0 pl-18 t-xs">
                     {deliv.recommendations.map((rec, idx) => (
                       <li key={idx}>{rec}</li>
                     ))}
@@ -450,19 +462,18 @@ export function SetupWizard({
           </div>
 
           {/* The one button (W6): the whole clean-path chain, server-side. */}
-          <div className="card setup-step quiet" style={{ marginTop: 10 }}>
+          <div className="card setup-step quiet mt-10">
             <div className="row spread wrap">
               <div>
                 <b>{t("wiz.runTitle")}</b>
-                <div className="faint" style={{ marginTop: 4 }}>{t("wiz.runDetail")}</div>
+                <div className="faint mt-4">{t("wiz.runDetail")}</div>
               </div>
-              <div className="row" style={{ gap: 8 }}>
-                <input
+              <div className="row g-8">
+                <input className="w-110"
                   aria-label={t("wiz.runLocal")}
                   placeholder="hello"
                   defaultValue={primaryLocal}
                   onChange={(e) => setPrimaryLocal(e.target.value.trim().toLowerCase())}
-                  style={{ width: 110 }}
                 />
                 <button
                   type="button"
@@ -491,7 +502,7 @@ export function SetupWizard({
               </div>
             </div>
             {runResult ? (
-              <ol className="help-list" style={{ marginTop: 10 }}>
+              <ol className="help-list mt-10">
                 {runResult.map((st) => (
                   <li key={st.id}>
                     <kbd>{t(`wiz.step.${st.id === "sending-via" ? "sendingVia" : st.id}`)}</kbd>
@@ -530,7 +541,7 @@ export function SetupWizard({
             }
           >
             {next.includes("enable-receiving") ? (
-              <span className="row wrap" style={{ gap: 8 }}>
+              <span className="row wrap g-8">
                 {canShowTakeover ? (
                   <label className="check small">
                     <input type="checkbox" checked={takeover} onChange={(e) => setTakeover(e.target.checked)} />
@@ -566,18 +577,17 @@ export function SetupWizard({
                 <>
                   <div>{t("wiz.queueDetail")}</div>
                   {data.queueSubscription?.error ? (
-                    <div style={{ marginTop: 4 }}>{data.queueSubscription.error}</div>
+                    <div className="mt-4">{data.queueSubscription.error}</div>
                   ) : null}
-                  <details className="fold" style={{ marginTop: 8 }}>
+                  <details className="fold mt-8">
                     <summary>{t("byoc.advancedManual")}</summary>
                     <div className="fold-body">
-                      <code className="mono" style={{ display: "block", wordBreak: "break-all" }}>
+                      <code className="mono d-block break-all">
                         {queueCmd}
                       </code>
                       <button
                         type="button"
-                        className="ghost small"
-                        style={{ marginTop: 6 }}
+                        className="ghost small mt-6"
                         onClick={() => {
                           void copyText(queueCmd).then((ok) => {
                             if (ok) {
@@ -607,7 +617,7 @@ export function SetupWizard({
 
           {next.includes("spf-merge") ? (
             <StepCard tone="warn" title={t("wiz.spfTitle")} detail={data.spf.records.join(" | ")}>
-              <span className="row wrap" style={{ gap: 8, alignItems: "center" }}>
+              <span className="row wrap g-8 items-center">
                 <span className="faint">{t("wiz.spfDetail")}</span>
                 <button
                   type="button"
@@ -640,10 +650,10 @@ export function SetupWizard({
               detail={
                 probe ? (
                   probe.arrived ? (
-                    <div className="stack" style={{ gap: 6 }}>
+                    <div className="stack g-6">
                       <span>{t("wiz.probeArrived")}</span>
                       {probe.authResults ? (
-                        <div className="row wrap" style={{ gap: 6 }}>
+                        <div className="row wrap g-6">
                           {probe.authVerdict ? (
                             <span
                               className={`pill ${
@@ -686,7 +696,7 @@ export function SetupWizard({
               }
             >
               {probe && !probe.arrived ? (
-                <span className="row" style={{ gap: 8 }}>
+                <span className="row g-8">
                   <span className="faint">{probeElapsed > 0 ? `${probeElapsed}s` : ""}</span>
                   <button
                     type="button"
@@ -739,8 +749,7 @@ export function SetupWizard({
           ) : null}
 
           <details
-            className="fold"
-            style={{ marginTop: 10 }}
+            className="fold mt-10"
             onToggle={(e) => {
               if (e.currentTarget.open && events === null && !eventsBusy) {
                 void loadEvents();
@@ -749,7 +758,7 @@ export function SetupWizard({
           >
             <summary>{t("wiz.eventsTitle")}</summary>
             <div className="fold-body">
-              <div className="row spread wrap" style={{ gap: 8 }}>
+              <div className="row spread wrap g-8">
                 <span className="faint">{data.domain.name}</span>
                 <button
                   type="button"
@@ -760,13 +769,13 @@ export function SetupWizard({
                   {t(eventsBusy ? "common.loading" : "common.refresh")}
                 </button>
               </div>
-              {eventsError ? <div className="banner error" style={{ marginTop: 8 }}>{eventsError}</div> : null}
+              {eventsError ? <div className="banner error mt-8">{eventsError}</div> : null}
               {eventsBusy && events === null ? (
-                <div className="faint" style={{ marginTop: 8 }}>{t("common.loading")}</div>
+                <div className="faint mt-8">{t("common.loading")}</div>
               ) : events && events.length === 0 ? (
-                <div className="faint" style={{ marginTop: 8 }}>{t("dom.noSteps")}</div>
+                <div className="faint mt-8">{t("dom.noSteps")}</div>
               ) : events && events.length > 0 ? (
-                <ol className="help-list" style={{ marginTop: 8 }}>
+                <ol className="help-list mt-8">
                   {events.map((ev) => (
                     <li key={ev.id}>
                       <kbd>{ev.step}</kbd>
@@ -774,7 +783,7 @@ export function SetupWizard({
                         {ev.status ? `${ev.status} ` : ""}
                         <span className="faint">{fullTime(ev.createdAt) || ev.createdAt}</span>
                         {ev.detail ? (
-                          <div className="mono faint" style={{ marginTop: 2, wordBreak: "break-word" }}>
+                          <div className="mono faint mt-2 break-word">
                             {JSON.stringify(ev.detail)}
                           </div>
                         ) : null}

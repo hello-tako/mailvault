@@ -7,7 +7,7 @@ import { withStepUp } from "../lib/passkeys";
 import { useAsync } from "../lib/useAsync";
 import { relativeTime } from "../lib/format";
 import { localPartPhrases, t } from "../lib/i18n";
-import { ConfirmDialog, CopyButton, EmptyState, ErrorBanner, Loading, Menu, Modal, Row, SkeletonList, useOpenRow } from "../components/ui";
+import { ConfirmDialog, CopyButton, EmptyState, ErrorBanner, Loading, Menu, Modal, PageHeader, Row, SkeletonList, useOpenRow } from "../components/ui";
 import { AddressReuseCard, RulesCard } from "../components/RulesCard";
 
 function describeError(e: unknown): string {
@@ -72,7 +72,7 @@ function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreat
         <ErrorBanner message={domainsError} />
       ) : ready.length === 0 ? (
         <>
-          <div className="muted" style={{ marginBottom: 14 }}>
+          <div className="muted mb-14">
             {t("aliases.noReadyDomain")}
           </div>
           <button type="button" className="primary" onClick={() => (onClose(), navigate("/domains"))}>
@@ -140,7 +140,7 @@ function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreat
               {domain && <Preview local={normalizeLocalPartInput(localPart) || "…"} domain={domain.name} />}
             </div>
           )}
-          <div className="row-end" style={{ marginTop: 8 }}>
+          <div className="row-end mt-8">
             <button type="button" onClick={onClose}>
               {t("common.cancel")}
             </button>
@@ -156,7 +156,7 @@ function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreat
 
 function Preview({ local, domain }: { local: string; domain: string }) {
   return (
-    <div className="muted" style={{ marginTop: 6, fontSize: 13 }}>
+    <div className="muted mt-6 t-sm">
       {t("aliases.willCreate")} <span className="addr">{local}@{domain}</span>
     </div>
   );
@@ -273,9 +273,11 @@ export function Aliases({ openNew }: { openNew: boolean }) {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <h1>{t("aliases.title")}</h1>
-        <div className="actions">
+      <PageHeader
+        title={t("aliases.title")}
+        lede={t("console.tileAliasesDesc")}
+        actions={
+        <>
           <button type="button" className="small ghost" onClick={() => (window.location.href = ALIASES_EXPORT_HREF)}>
             {t("aliases.export")}
           </button>
@@ -298,8 +300,9 @@ export function Aliases({ openNew }: { openNew: boolean }) {
           <button type="button" className="primary" onClick={() => setShowNew(true)}>
             {t("dash.newAlias")}
           </button>
-        </div>
-      </div>
+        </>
+        }
+      />
 
       {notice && (
         <div
@@ -343,7 +346,7 @@ export function Aliases({ openNew }: { openNew: boolean }) {
               open={folded.open === a.id}
               onToggle={folded.toggle}
               summary={
-                <>
+                <div className="alias-row">
                   <div className="entity-title">
                     <div className="entity-name">
                       {a.pinned ? "📌 " : null}
@@ -365,7 +368,7 @@ export function Aliases({ openNew }: { openNew: boolean }) {
                     <span>{t("common.created", { at: relativeTime(a.createdAt) })}</span>
                     {a.archived ? <span>{t("aliases.archived")}</span> : null}
                   </div>
-                </>
+                </div>
               }
               actions={
                 <>
@@ -403,26 +406,25 @@ export function Aliases({ openNew }: { openNew: boolean }) {
           confirmLabel={t(purge ? "aliases.deleteConfirmPurge" : "aliases.deleteConfirm")}
           description={
             <>
-              <div style={{ marginBottom: 10 }}>
+              <div className="mb-10">
                 {t("aliases.deleteBody", { address: deleting.address })}
               </div>
-              <label htmlFor={purgeId} className="row" style={{ cursor: "pointer" }}>
-                <input
+              <label htmlFor={purgeId} className="row cursor-pointer">
+                <input className="w-auto"
                   id={purgeId}
                   type="checkbox"
-                  style={{ width: "auto" }}
                   checked={purge}
                   onChange={(e) => setPurge(e.target.checked)}
                 />
                 {t("aliases.purgeChoice")}
               </label>
               {purge && (
-                <div className="banner error" style={{ marginTop: 10, marginBottom: 0 }}>
+                <div className="banner error mt-10 mb-0">
                   {t("aliases.purgeWarning", { n: deleting.messageCount ?? 0 })}
                 </div>
               )}
               {deleteError && (
-                <div style={{ marginTop: 10 }}>
+                <div className="mt-10">
                   <ErrorBanner message={deleteError} />
                 </div>
               )}

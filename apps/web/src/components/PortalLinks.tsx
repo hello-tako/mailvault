@@ -50,13 +50,13 @@ function viewsProblem(raw: string): string | null {
 function CreatedOnce({ created, onClose }: { created: PortalLinkCreated; onClose: () => void }) {
   return (
     <Modal title={t("portal.onceTitle")} onClose={onClose}>
-      <p className="muted" style={{ marginTop: 0 }}>
+      <p className="muted mt-0">
         {t("portal.onceBody")}
       </p>
       <p className="addr mono-box" translate="no">
         {created.url}
       </p>
-      <div className="row wrap mt" style={{ gap: 10, alignItems: "center" }}>
+      <div className="row wrap mt g-10 items-center">
         <CopyButton text={created.url} label={t("portal.copyLink")} />
         <a href={created.url} target="_blank" rel="noopener noreferrer">
           {t("portal.openLink")}
@@ -117,8 +117,8 @@ export function PortalLinks({ aliasId }: { aliasId: string }) {
 
   return (
     <div className="card mt">
-      <h2 style={{ marginTop: 0 }}>{t("portal.title")}</h2>
-      <p className="muted" style={{ marginTop: 0 }}>
+      <h2 className="mt-0">{t("portal.title")}</h2>
+      <p className="muted mt-0">
         {t("portal.intro")}
       </p>
 
@@ -126,7 +126,7 @@ export function PortalLinks({ aliasId }: { aliasId: string }) {
       {problem && <div className="banner error">{problem}</div>}
 
       {links.length > 0 && (
-        <ul className="msglist" style={{ marginBottom: 12 }}>
+        <ul className="msglist mb-12">
           {links.map((l) => {
             const s = stateOf(l);
             return (
@@ -157,7 +157,7 @@ export function PortalLinks({ aliasId }: { aliasId: string }) {
         <summary>{t("portal.newTitle")}</summary>
         <div className="fold-body">
           <form onSubmit={add}>
-            <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(200px, 100%), 1fr))" }}>
+            <div className="grid grid-auto-200">
               <div className="field">
                 <label htmlFor="portal-ttl">{t("portal.ttl")}</label>
                 <select id="portal-ttl" value={ttlMinutes} onChange={(e) => setTtlMinutes(Number(e.target.value))}>

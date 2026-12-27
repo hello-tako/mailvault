@@ -15,7 +15,6 @@ import { t, useLang } from "./lib/i18n";
 import { NEW_MAIL_EVENT, connectLive } from "./lib/live";
 import {
   BYOC_RAIL_REFRESH_EVENT,
-  buildFolderHref,
   normalizeByocMailboxes,
   normalizeOwnerMailboxes,
   notifyByocRailRefresh,
@@ -25,36 +24,21 @@ import { Link, matchRoute, navigate, useRoute } from "./lib/router";
 import { setTheme, theme, useTheme } from "./lib/theme";
 import { useMediaQuery } from "./lib/useMediaQuery";
 import {
-  IconAlias,
-  IconArchive,
   IconArrowLeft,
-  IconClock,
-  IconCloud,
-  IconCompose,
-  IconGlobe,
-  IconInbox,
   IconMenu,
   IconMoon,
   IconSearch,
-  IconSent,
-  IconShieldAlert,
-  IconSliders,
-  IconSparkles,
-  IconStar,
   IconSun,
-  IconTrash,
-  IconUsers,
   VaultMark,
 } from "./components/Icons";
 import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { NewMailToast } from "./components/NewMailToast";
-import {
-  MailboxRail,
-  WorkspaceSwitcher,
-  switchWorkspaceSession,
-} from "./components/mail/MailboxRail";
-import { Loading, Menu, Modal } from "./components/ui";
+import { switchWorkspaceSession } from "./components/mail/MailboxRail";
+import { MobileTabBar } from "./components/shell/MobileTabBar";
+import { buildByocFolders, buildOwnerFolders } from "./components/shell/folders";
+import { WorkspaceRail } from "./components/shell/WorkspaceRail";
+import { Avatar, Loading, Menu, Modal } from "./components/ui";
 import type { ByocFolder, ByocMailboxCounts, ByocSyncPayload } from "./pages/ByocMailbox";
 import type { ConsoleSection } from "./pages/Console";
 
@@ -191,6 +175,7 @@ function GmailWorkspaceShell({
   const consoleSection = resolveConsoleSection(path, query);
   const isOnboarding = path === "/onboarding";
   const isSettings = path === "/settings";
+  const isReading = path.startsWith("/messages/");
   const isOwnerMailSurface = !isControlPlaneOnly && !consoleSection && !isOnboarding && !isSettings;
   const isByocMailSurface =
     isControlPlaneOnly &&
@@ -362,141 +347,8 @@ function GmailWorkspaceShell({
   const counters = shared.ownerCounters;
   const byocCounts = shared.byocCounts;
 
-  const ownerMailFolders = [
-    {
-      id: "all",
-      to: buildFolderHref("owner", searchString, "all"),
-      label: t("nav.inbox"),
-      Icon: IconInbox,
-      folderTone: "inbox",
-      count: counters?.inbox?.unread ?? 0,
-      unreadStyle: true,
-      active: (path === "/inbox" || path === "/") && (activeView === "all" || activeView === "unread"),
-    },
-    {
-      id: "starred",
-      to: buildFolderHref("owner", searchString, "starred"),
-      label: t("inbox.starredTab"),
-      Icon: IconStar,
-      folderTone: "starred",
-      count: counters?.starred?.total ?? 0,
-      unreadStyle: false,
-      active: path === "/inbox" && activeView === "starred",
-    },
-    {
-      id: "snoozed",
-      to: buildFolderHref("owner", searchString, "snoozed"),
-      label: t("inbox.snoozedTab"),
-      Icon: IconClock,
-      folderTone: "snoozed",
-      count: counters?.snoozed?.total ?? 0,
-      unreadStyle: false,
-      active: path === "/inbox" && activeView === "snoozed",
-    },
-    {
-      id: "sent",
-      to: buildFolderHref("owner", searchString, "sent"),
-      label: t("inbox.sentTab"),
-      Icon: IconSent,
-      folderTone: "sent",
-      count: 0,
-      unreadStyle: false,
-      active: path === "/inbox" && activeView === "sent",
-    },
-    {
-      id: "archived",
-      to: buildFolderHref("owner", searchString, "archived"),
-      label: t("inbox.filed"),
-      Icon: IconArchive,
-      folderTone: "filed",
-      count: counters?.filed?.total ?? 0,
-      unreadStyle: false,
-      active: path === "/inbox" && activeView === "archived",
-    },
-    {
-      id: "spam",
-      to: buildFolderHref("owner", searchString, "spam"),
-      label: t("inbox.spamTab"),
-      Icon: IconShieldAlert,
-      folderTone: "spam",
-      count: counters?.spam?.total ?? 0,
-      unreadStyle: false,
-      active: path === "/inbox" && activeView === "spam",
-    },
-    {
-      id: "trash",
-      to: buildFolderHref("owner", searchString, "trash"),
-      label: t("inbox.trashTab"),
-      Icon: IconTrash,
-      folderTone: "trash",
-      count: counters?.trash?.total ?? 0,
-      unreadStyle: false,
-      active: path === "/inbox" && activeView === "trash",
-    },
-  ];
-
-  const byocMailFolders = [
-    {
-      id: "inbox",
-      to: buildFolderHref("byoc", searchString, "inbox"),
-      label: t("byocmail.navInbox"),
-      Icon: IconInbox,
-      folderTone: "inbox",
-      count: byocCounts.unread,
-      unreadStyle: byocCounts.unread > 0,
-      active: byocFolder === "inbox" || byocFolder === "unread",
-    },
-    {
-      id: "starred",
-      to: buildFolderHref("byoc", searchString, "starred"),
-      label: t("byocmail.navStarred"),
-      Icon: IconStar,
-      folderTone: "starred",
-      count: byocCounts.starred,
-      unreadStyle: false,
-      active: byocFolder === "starred",
-    },
-    {
-      id: "sent",
-      to: buildFolderHref("byoc", searchString, "sent"),
-      label: t("inbox.sentTab"),
-      Icon: IconSent,
-      folderTone: "sent",
-      count: byocCounts.sent,
-      unreadStyle: false,
-      active: byocFolder === "sent",
-    },
-    {
-      id: "archived",
-      to: buildFolderHref("byoc", searchString, "archived"),
-      label: t("byocmail.navArchived"),
-      Icon: IconArchive,
-      folderTone: "filed",
-      count: byocCounts.archived,
-      unreadStyle: false,
-      active: byocFolder === "archived",
-    },
-    {
-      id: "spam",
-      to: buildFolderHref("byoc", searchString, "spam"),
-      label: t("inbox.spamTab"),
-      Icon: IconShieldAlert,
-      folderTone: "spam",
-      count: byocCounts.spam,
-      unreadStyle: false,
-      active: byocFolder === "spam",
-    },
-    {
-      id: "trash",
-      to: buildFolderHref("byoc", searchString, "trash"),
-      label: t("byocmail.navTrash"),
-      Icon: IconTrash,
-      folderTone: "trash",
-      count: byocCounts.trash,
-      unreadStyle: false,
-      active: byocFolder === "trash",
-    },
-  ];
+  const ownerMailFolders = buildOwnerFolders({ path, activeView, searchString, counters });
+  const byocMailFolders = buildByocFolders({ byocFolder, searchString, counts: byocCounts });
 
   const activeFolders = isByocMailSurface ? byocMailFolders : ownerMailFolders;
   const activeMailboxes = isByocMailSurface ? shared.byocMailboxes : shared.ownerMailboxes;
@@ -509,12 +361,6 @@ function GmailWorkspaceShell({
       session.authMode === "saas-session" &&
       session.user?.emailVerified === false,
   );
-
-  const userInitial = (
-    session?.user?.displayName?.[0] ??
-    session?.user?.email?.[0] ??
-    "M"
-  ).toUpperCase();
 
   const renderMainContent = () => {
     if (isOnboarding) return <Onboarding onComplete={onSessionRefresh} />;
@@ -625,13 +471,55 @@ function GmailWorkspaceShell({
         ? t("console.title")
         : "MailVault";
 
+  const activeFolderLabel = activeFolders.find((f) => f.active)?.label ?? t("nav.inbox");
+  const homeHref = isControlPlaneOnly && !byocReady ? "/onboarding" : "/inbox";
+  const accountMenu = session?.user ? (
+    <Menu
+      ariaLabel={t("nav.accountMenu")}
+      triggerClassName="account-trigger"
+      label={<Avatar name={session.user.displayName || session.user.email} src={session.user.avatarUrl} title={session.user.email} />}
+      items={accountMenuItems}
+    />
+  ) : null;
+
   return (
     <div
-      className={`gmail-shell${inMailSurface ? " is-mail-surface" : ""}${railCollapsed && inMailSurface ? " is-rail-collapsed" : ""}`}
+      className={`gmail-shell${inMailSurface ? " is-mail-surface" : ""}${isReading ? " is-reading" : ""}${railCollapsed && inMailSurface ? " is-rail-collapsed" : ""}`}
     >
-      {/* Main Stage Column */}
+      {inMailSurface ? (
+        <>
+          <div
+            className={`drawer-backdrop${drawerOpen ? " is-open" : ""}`}
+            onClick={() => setDrawerOpen(false)}
+          />
+          <WorkspaceRail
+            open={drawerOpen}
+            homeHref={homeHref}
+            session={session}
+            collapsed={desktopCollapsed}
+            isByoc={isByocMailSurface}
+            isControlPlaneOnly={isControlPlaneOnly}
+            byocReady={byocReady}
+            canCompose={!isByocMailSurface || canShowByocCompose}
+            folders={activeFolders}
+            mailboxes={activeMailboxes}
+            totalUnread={activeTotalUnread}
+            activeDomain={activeDomain}
+            activeAlias={activeAlias}
+            searchString={searchString}
+            nodeUrl={isByocMailSurface ? shared.byocMeta.nodeUrl : null}
+            planLabel={activePlanLabel}
+            accountMenuItems={accountMenuItems}
+            onCompose={handleOpenCompose}
+            onHelp={() => setHelp(true)}
+            onNavigate={handleRailNavigate}
+            onSwitchWorkspace={handleSwitchWorkspace}
+          />
+        </>
+      ) : null}
+
       <div className="studio-stage">
-        <header className={`gmail-topbar${inMailSurface ? " is-mobile-only" : ""}`}>
+        <header className="gmail-topbar">
           <div className="gmail-topbar-left">
             {inMailSurface ? (
               <button
@@ -644,21 +532,26 @@ function GmailWorkspaceShell({
                 <IconMenu size={19} />
               </button>
             ) : null}
-            <Link
-              to={isControlPlaneOnly && !byocReady ? "/onboarding" : "/inbox"}
-              className="gmail-brand"
-            >
-              <VaultMark size={24} />
+            <Link to={homeHref} className="gmail-brand">
+              <VaultMark size={30} className="brand-mark" />
               <span>MailVault</span>
             </Link>
-            {!inMailSurface ? <span className="studio-context-title">{contextTitle}</span> : null}
+            {inMailSurface ? (
+              <span className="topbar-title" aria-hidden="true">
+                {activeFolderLabel}
+                {activeTotalUnread > 0 ? <span className="topbar-count">{activeTotalUnread}</span> : null}
+              </span>
+            ) : (
+              <span className="studio-context-title">{contextTitle}</span>
+            )}
           </div>
 
           {inMailSurface ? (
-            <form className="gmail-topbar-center" onSubmit={handleSearchSubmit}>
+            <form className="gmail-topbar-center" role="search" onSubmit={handleSearchSubmit}>
               <div className="search-pill">
-                <IconSearch size={15} style={{ color: "var(--faint)", flexShrink: 0 }} />
+                <IconSearch size={17} className="search-pill-icon" />
                 <input
+                  ref={searchInputRef}
                   type="search"
                   aria-label={t("inbox.searchPlaceholder")}
                   placeholder={t("inbox.searchPlaceholder")}
@@ -677,11 +570,21 @@ function GmailWorkspaceShell({
                   >
                     ✕
                   </button>
-                ) : null}
+                ) : (
+                  <button
+                    type="button"
+                    className="search-kbd hide-mobile"
+                    aria-label={t("pal.title")}
+                    title={t("pal.title")}
+                    onClick={() => setPalette(true)}
+                  >
+                    ⌘K
+                  </button>
+                )}
               </div>
             </form>
           ) : (
-            <div className="gmail-topbar-center gmail-topbar-tabs row" style={{ gap: 6 }}>
+            <nav className="gmail-topbar-center gmail-topbar-tabs" aria-label={t("console.title")}>
               {!isControlPlaneOnly ? (
                 <Link to="/inbox" className="btn ghost small">
                   <IconArrowLeft size={14} />
@@ -692,21 +595,15 @@ function GmailWorkspaceShell({
                   <Link to="/inbox" className={`btn small ${path === "/inbox" ? "tonal" : "ghost"}`}>
                     {t("byocmail.mailboxTab")}
                   </Link>
-                  <Link
-                    to="/onboarding"
-                    className={`btn small ${isOnboarding ? "tonal" : "ghost"}`}
-                  >
+                  <Link to="/onboarding" className={`btn small ${isOnboarding ? "tonal" : "ghost"}`}>
                     {t("console.launch60s")}
                   </Link>
-                  <Link
-                    to="/console/byoc"
-                    className={`btn small ${consoleSection ? "tonal" : "ghost"}`}
-                  >
+                  <Link to="/console/byoc" className={`btn small ${consoleSection ? "tonal" : "ghost"}`}>
                     {t("console.title")}
                   </Link>
                 </>
               )}
-            </div>
+            </nav>
           )}
 
           <div className="gmail-topbar-right">
@@ -718,7 +615,7 @@ function GmailWorkspaceShell({
                 title={t("pal.title")}
                 onClick={() => setPalette(true)}
               >
-                <IconSearch size={16} />
+                <IconSearch size={17} />
               </button>
             ) : null}
             <button
@@ -728,7 +625,7 @@ function GmailWorkspaceShell({
               title={t("help.title")}
               onClick={() => setHelp(true)}
             >
-              <span style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 700 }}>?</span>
+              <span className="kbd-glyph">?</span>
             </button>
             <button
               type="button"
@@ -737,24 +634,9 @@ function GmailWorkspaceShell({
               title={t("set.themeLabel")}
               onClick={() => setTheme(currentTheme === "paper" ? "graphite" : "paper")}
             >
-              {currentTheme === "paper" ? <IconMoon size={17} /> : <IconSun size={17} />}
+              {currentTheme === "paper" ? <IconMoon size={18} /> : <IconSun size={18} />}
             </button>
-            {session?.user ? (
-              <Menu
-                ariaLabel={t("nav.accountMenu")}
-                triggerClassName="icon-btn"
-                label={
-                  <span className="avatar sm" title={session.user.email}>
-                    {session.user.avatarUrl ? (
-                      <img src={session.user.avatarUrl} alt="" />
-                    ) : (
-                      userInitial
-                    )}
-                  </span>
-                }
-                items={accountMenuItems}
-              />
-            ) : null}
+            {accountMenu}
           </div>
         </header>
 
@@ -775,278 +657,15 @@ function GmailWorkspaceShell({
         ) : null}
 
         {inMailSurface ? (
-          <div className="gmail-body">
-            <div
-              className={`drawer-backdrop${drawerOpen ? " is-open" : ""}`}
-              onClick={() => setDrawerOpen(false)}
-            />
-            <aside
-              className={`gmail-rail${drawerOpen ? " is-open" : ""}`}
-              aria-label={t("nav.mailGroup")}
-            >
-              {/* Brand + Collapse + Quick Theme Header (Integrated — ZERO top Gmail bar on desktop!) */}
-              <div className="rail-head-bar">
-                <Link
-                  to={isControlPlaneOnly && !byocReady ? "/onboarding" : "/inbox"}
-                  className="rail-brand"
-                  title="MailVault"
-                >
-                  <VaultMark size={24} />
-                  <span className="rail-brand-text">MailVault</span>
-                </Link>
-                <div className="rail-head-actions">
-                  <button
-                    type="button"
-                    className="rail-head-icon"
-                    aria-label={t("set.themeLabel")}
-                    title={t("set.themeLabel")}
-                    onClick={() => setTheme(currentTheme === "paper" ? "graphite" : "paper")}
-                  >
-                    {currentTheme === "paper" ? <IconMoon size={15} /> : <IconSun size={15} />}
-                  </button>
-                  <button
-                    type="button"
-                    className="rail-head-icon"
-                    aria-label={t("nav.toggleRail")}
-                    title={t("nav.toggleRail")}
-                    aria-expanded={drawerOpen || !railCollapsed}
-                    onClick={toggleNavigation}
-                  >
-                    <IconMenu size={16} />
-                  </button>
-                </div>
-              </div>
-
-              <WorkspaceSwitcher
-                session={session}
-                collapsed={desktopCollapsed}
-                isByoc={isByocMailSurface}
-                onSwitchWorkspace={handleSwitchWorkspace}
-                onNavigate={handleRailNavigate}
-              />
-
-              {/* Command Search & Primary Compose Cluster */}
-              <div className="rail-command-cluster">
-                <form className="rail-search-form" onSubmit={handleSearchSubmit}>
-                  <IconSearch size={14} className="rail-search-icon" />
-                  <input
-                    ref={searchInputRef}
-                    type="search"
-                    className="rail-search-input"
-                    aria-label={t("inbox.searchPlaceholder")}
-                    placeholder={t("inbox.searchPlaceholder")}
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                  />
-                  {searchInput ? (
-                    <button
-                      type="button"
-                      className="rail-search-clear"
-                      aria-label={t("common.clearSearch")}
-                      onClick={() => {
-                        setSearchInput("");
-                        navigate(buildSearchUrl(""));
-                      }}
-                    >
-                      ✕
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="rail-search-kbd"
-                      aria-label={t("pal.title")}
-                      title={t("pal.title")}
-                      onClick={() => setPalette(true)}
-                    >
-                      ⌘K
-                    </button>
-                  )}
-                </form>
-
-                {desktopCollapsed ? (
-                  <button
-                    type="button"
-                    className="rail-mini-search"
-                    title={t("pal.title")}
-                    aria-label={t("pal.title")}
-                    onClick={() => setPalette(true)}
-                  >
-                    <IconSearch size={16} />
-                  </button>
-                ) : null}
-
-                {!isByocMailSurface || canShowByocCompose ? (
-                  <button
-                    type="button"
-                    className="gmail-compose-fab"
-                    title={t("inbox.compose")}
-                    aria-label={t("inbox.compose")}
-                    onClick={handleOpenCompose}
-                  >
-                    <IconCompose size={15} />
-                    <span className="gmail-compose-label">{t("inbox.compose")}</span>
-                  </button>
-                ) : null}
-              </div>
-
-              <nav className="rail-nav">
-                {activeFolders.map(({ id, to, label, Icon, folderTone, count, unreadStyle, active }) => (
-                  <Link
-                    key={id}
-                    to={to}
-                    title={label}
-                    data-folder={folderTone}
-                    className={`rail-link${active ? " active" : ""}`}
-                  >
-                    <span className="rail-icon-wrap">
-                      <Icon size={16} />
-                      {unreadStyle && count > 0 ? (
-                        <span className="rail-unread-dot" aria-hidden="true" />
-                      ) : null}
-                    </span>
-                    <span className="rail-link-label">{label}</span>
-                    {count > 0 ? (
-                      <span className={`rail-count${unreadStyle ? " is-unread" : ""}`}>{count}</span>
-                    ) : null}
-                  </Link>
-                ))}
-              </nav>
-
-              <div className="rail-divider" role="separator" />
-
-              <MailboxRail
-                mode={isByocMailSurface ? "byoc" : "owner"}
-                mailboxes={activeMailboxes}
-                totalUnread={activeTotalUnread}
-                currentDomainKey={activeDomain}
-                currentAliasKey={activeAlias}
-                currentSearch={searchString}
-                collapsed={desktopCollapsed}
-                addDomainHref={
-                  isByocMailSurface ? "/onboarding?step=2&addDomain=1" : "/console/domains"
-                }
-                onNavigate={handleRailNavigate}
-              />
-
-              <div className="gmail-rail-footer">
-                {isByocMailSurface && shared.byocMeta.nodeUrl ? (
-                  <a
-                    href={shared.byocMeta.nodeUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rail-link"
-                    title={t("onboard.openStandaloneNode")}
-                  >
-                    <IconCloud size={15} />
-                    <span className="rail-link-label">{t("onboard.openStandaloneNode")} ↗</span>
-                  </a>
-                ) : null}
-
-                {/* Compact Workspace Utility Strip (Console, Domains, Aliases, Contacts, Settings, Shortcuts) */}
-                <div className="rail-util-strip" role="navigation" aria-label={t("console.title")}>
-                  <Link
-                    to={isByocMailSurface ? "/console/byoc" : "/console"}
-                    className="rail-util-btn"
-                    title={t("console.title")}
-                    aria-label={t("console.title")}
-                  >
-                    <IconCloud size={15} />
-                  </Link>
-                  {!isControlPlaneOnly ? (
-                    <>
-                      <Link
-                        to="/console/domains"
-                        className="rail-util-btn"
-                        title={t("nav.domains")}
-                        aria-label={t("nav.domains")}
-                      >
-                        <IconGlobe size={15} />
-                      </Link>
-                      <Link
-                        to="/console/aliases"
-                        className="rail-util-btn"
-                        title={t("nav.aliases")}
-                        aria-label={t("nav.aliases")}
-                      >
-                        <IconAlias size={15} />
-                      </Link>
-                      <Link
-                        to="/console/contacts"
-                        className="rail-util-btn"
-                        title={t("nav.contacts")}
-                        aria-label={t("nav.contacts")}
-                      >
-                        <IconUsers size={15} />
-                      </Link>
-                    </>
-                  ) : !byocReady ? (
-                    <Link
-                      to="/onboarding"
-                      className="rail-util-btn"
-                      title={t("console.launch60s")}
-                      aria-label={t("console.launch60s")}
-                    >
-                      <IconSparkles size={15} />
-                    </Link>
-                  ) : null}
-                  <Link
-                    to="/settings"
-                    className="rail-util-btn"
-                    title={t("nav.settings")}
-                    aria-label={t("nav.settings")}
-                  >
-                    <IconSliders size={15} />
-                  </Link>
-                  <button
-                    type="button"
-                    className="rail-util-btn"
-                    title={t("help.title")}
-                    aria-label={t("help.title")}
-                    onClick={() => setHelp(true)}
-                  >
-                    <span className="mono" style={{ fontSize: 12, fontWeight: 700 }}>?</span>
-                  </button>
-                </div>
-
-                {session?.user ? (
-                  <div className="rail-account-row">
-                    <Menu
-                      ariaLabel={t("nav.accountMenu")}
-                      triggerClassName="rail-account-trigger"
-                      label={
-                        <span className="rail-account-inner">
-                          <span className="avatar sm" title={session.user.email}>
-                            {session.user.avatarUrl ? (
-                              <img src={session.user.avatarUrl} alt="" />
-                            ) : (
-                              userInitial
-                            )}
-                          </span>
-                          <span className="rail-account-meta">
-                            <span className="rail-account-name">
-                              {session.user.displayName || session.user.email}
-                            </span>
-                            <span className="rail-account-plan">{activePlanLabel}</span>
-                          </span>
-                        </span>
-                      }
-                      items={accountMenuItems}
-                    />
-                  </div>
-                ) : null}
-              </div>
-            </aside>
-
-            <main className="gmail-main">
-              <div className="gmail-sheet">
-                <ErrorBoundary>
-                  <Suspense fallback={<Loading />}>{renderMainContent()}</Suspense>
-                </ErrorBoundary>
-              </div>
-            </main>
-          </div>
+          <main className="gmail-main">
+            <div className="gmail-sheet">
+              <ErrorBoundary>
+                <Suspense fallback={<Loading />}>{renderMainContent()}</Suspense>
+              </ErrorBoundary>
+            </div>
+          </main>
         ) : (
-          <main style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+          <main className="studio-main">
             <ErrorBoundary>
               <Suspense fallback={<Loading />}>{renderMainContent()}</Suspense>
             </ErrorBoundary>
@@ -1054,30 +673,14 @@ function GmailWorkspaceShell({
         )}
       </div>
 
-      {/* Thumb-friendly sticky Mobile Bottom Navigation Bar (< 820px) */}
-      <nav className="mobile-bottom-nav" aria-label={t("nav.mobileNav")}>
-        <Link to="/inbox" className={`mobile-bottom-link${inMailSurface ? " active" : ""}`}>
-          <IconInbox size={19} />
-          <span>{t("nav.mailShort")}</span>
-        </Link>
-        {isControlPlaneOnly && !byocReady ? (
-          <Link to="/onboarding" className={`mobile-bottom-link${isOnboarding ? " active" : ""}`}>
-            <IconSparkles size={19} />
-            <span>{t("nav.setupShort")}</span>
-          </Link>
-        ) : null}
-        <Link
-          to={isControlPlaneOnly ? "/console/byoc" : "/console"}
-          className={`mobile-bottom-link${consoleSection ? " active" : ""}`}
-        >
-          <IconCloud size={19} />
-          <span>{t("nav.consoleShort")}</span>
-        </Link>
-        <Link to="/settings" className={`mobile-bottom-link${isSettings ? " active" : ""}`}>
-          <IconSliders size={19} />
-          <span>{t("nav.settings")}</span>
-        </Link>
-      </nav>
+      <MobileTabBar
+        inMailSurface={inMailSurface}
+        isOnboarding={isOnboarding}
+        isSettings={isSettings}
+        consoleActive={Boolean(consoleSection)}
+        isControlPlaneOnly={isControlPlaneOnly}
+        byocReady={byocReady}
+      />
 
       {help ? (
         <Modal title={t("help.title")} onClose={() => setHelp(false)}>
@@ -1473,10 +1076,10 @@ export function App() {
   if (sessionError || !session) {
     return (
       <div className="auth-page">
-        <main className="auth-box stack" style={{ textAlign: "center", gap: 14 }}>
+        <main className="auth-box stack text-center g-14">
           <VaultMark size={40} />
           <h1>MailVault</h1>
-          <p className="muted" style={{ margin: 0 }}>
+          <p className="muted m-0">
             {t("console.sessionError")}
           </p>
           <button

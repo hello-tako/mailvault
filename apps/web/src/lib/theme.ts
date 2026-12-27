@@ -5,9 +5,9 @@ import { t as tr } from "./i18n";
  * Theme choice, mirroring lib/i18n.ts: a display preference, so localStorage is the right
  * place and nothing secret or session-shaped is ever stored there.
  *
- * The default is `system`, because a mail client opened at a desk in daylight and on a phone
- * at night is not one theme's job. An explicit choice wins over the media query and survives
- * a reload. The Worker's CSP forbids inline scripts, so the theme is applied when this module
+ * The default is `paper` — the neo-pop light theme is the primary design. `system` is still
+ * offered for people who want the night palette to follow their device; an explicit choice
+ * survives a reload. The Worker's CSP forbids inline scripts, so the theme is applied when this module
  * is imported — a few milliseconds after first paint at worst, and only on the first visit.
  */
 
@@ -25,14 +25,14 @@ export function resolveTheme(choice: ThemeChoice, prefersLight: boolean): Theme 
 function readStored(): ThemeChoice {
   try {
     const v = localStorage.getItem(STORAGE_KEY);
-    return v === "graphite" || v === "paper" || v === "system" ? v : "system";
+    return v === "graphite" || v === "paper" || v === "system" ? v : "paper";
   } catch {
-    return "system";
+    return "paper";
   }
 }
 
 function prefersLight(): boolean {
-  return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-color-scheme: light)").matches;
+  return typeof window === "undefined" || !window.matchMedia?.("(prefers-color-scheme: dark)").matches;
 }
 
 let choice: ThemeChoice = readStored();
@@ -44,7 +44,7 @@ function apply(): void {
   if (typeof document !== "undefined") {
     document.documentElement.dataset.theme = applied;
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", applied === "paper" ? "#f6f7f5" : "#090b0f");
+    if (meta) meta.setAttribute("content", applied === "paper" ? "#fff8ec" : "#17150f");
   }
 }
 

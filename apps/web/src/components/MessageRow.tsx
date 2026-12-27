@@ -143,12 +143,11 @@ export function MsgItem({
             {selected ? (
               <IconCheck size={15} />
             ) : showBimi ? (
-              <img
+              <img className="rounded"
                 src={bimiLogoHref(m.id)}
                 alt=""
                 width={22}
                 height={22}
-                style={{ borderRadius: "6px" }}
                 onError={() => setBimiFailed(true)}
               />
             ) : (
@@ -157,7 +156,7 @@ export function MsgItem({
           </button>
 
           {onSelect ? (
-            <label className="msg-check">
+            <label className="msg-check" onClick={(e) => e.stopPropagation()}>
               <input
                 type="checkbox"
                 checked={!!selected}

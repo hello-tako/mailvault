@@ -1,0 +1,617 @@
+/*
+ * Utilities — single-purpose classes that replaced inline style={{}} objects in the
+ * redesign. Spacing keeps exact px so composition did not shift; type sizes snap to the
+ * scale. Only classes that are actually used live here (check-css-contract enforces it).
+ */
+
+.basis-full {
+  flex-basis: 100%;
+}
+
+.break-all {
+  word-break: break-all;
+}
+
+.break-word {
+  overflow-wrap: anywhere;
+}
+
+.c-accent {
+  color: var(--accent);
+}
+
+.c-ai {
+  color: var(--ai);
+}
+
+.c-danger {
+  color: var(--danger);
+}
+
+.c-faint {
+  color: var(--faint);
+}
+
+.c-muted {
+  color: var(--muted);
+}
+
+.c-ok {
+  color: var(--ok);
+}
+
+.c-warn {
+  color: var(--warn);
+}
+
+.col {
+  flex-direction: column;
+}
+
+.cursor-default {
+  cursor: default;
+}
+
+.cursor-pointer {
+  cursor: pointer;
+}
+
+.d-block {
+  display: block;
+}
+
+.d-flex {
+  display: flex;
+}
+
+.d-none {
+  display: none;
+}
+
+.dim {
+  opacity: 0.72;
+}
+
+.ellipsis {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fill-160 {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.fill-180 {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.fill-200 {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.fill-220 {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.fill-240 {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.flex-wrap {
+  flex-wrap: wrap;
+}
+
+.fw-5 {
+  font-weight: 500;
+}
+
+.fw-6 {
+  font-weight: 650;
+}
+
+.fw-7 {
+  font-weight: 700;
+}
+
+.g-2 {
+  gap: 2px;
+}
+
+.g-3 {
+  gap: 3px;
+}
+
+.g-4 {
+  gap: 4px;
+}
+
+.g-6 {
+  gap: 6px;
+}
+
+.g-7 {
+  gap: 7px;
+}
+
+.g-8 {
+  gap: 8px;
+}
+
+.g-10 {
+  gap: 10px;
+}
+
+.g-12 {
+  gap: 12px;
+}
+
+.g-14 {
+  gap: 14px;
+}
+
+.g-16 {
+  gap: 16px;
+}
+
+.g-20 {
+  gap: 20px;
+}
+
+.grid-auto-200 {
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+}
+
+.grow {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.h-auto {
+  height: auto;
+}
+
+.items-center {
+  align-items: center;
+}
+
+.items-start {
+  align-items: flex-start;
+}
+
+.items-stretch {
+  align-items: stretch;
+}
+
+.justify-between {
+  justify-content: space-between;
+}
+
+.justify-center {
+  justify-content: center;
+}
+
+.justify-end {
+  justify-content: flex-end;
+}
+
+.justify-start {
+  justify-content: flex-start;
+}
+
+.lh-body {
+  line-height: 1.5;
+}
+
+.lh-relaxed {
+  line-height: 1.65;
+}
+
+.m-0 {
+  margin: 0;
+}
+
+.maxh-160 {
+  max-height: 160px;
+}
+
+.maxh-180 {
+  max-height: 180px;
+}
+
+.maxh-320 {
+  max-height: 320px;
+}
+
+.maxh-65vh {
+  max-height: 65dvh;
+}
+
+.maxh-70vh {
+  max-height: 70dvh;
+}
+
+.maxw-120 {
+  max-width: 120px;
+}
+
+.maxw-160 {
+  max-width: 160px;
+}
+
+.maxw-220 {
+  max-width: 220px;
+}
+
+.maxw-240 {
+  max-width: 240px;
+}
+
+.maxw-260 {
+  max-width: 260px;
+}
+
+.maxw-300 {
+  max-width: 300px;
+}
+
+.maxw-320 {
+  max-width: 320px;
+}
+
+.maxw-520 {
+  max-width: 520px;
+}
+
+.maxw-full {
+  max-width: 100%;
+}
+
+.mb-0 {
+  margin-bottom: 0;
+}
+
+.mb-4 {
+  margin-bottom: 4px;
+}
+
+.mb-6 {
+  margin-bottom: 6px;
+}
+
+.mb-8 {
+  margin-bottom: 8px;
+}
+
+.mb-10 {
+  margin-bottom: 10px;
+}
+
+.mb-12 {
+  margin-bottom: 12px;
+}
+
+.mb-14 {
+  margin-bottom: 14px;
+}
+
+.minh-0 {
+  min-height: 0;
+}
+
+.minh-30 {
+  min-height: 30px;
+}
+
+.minh-48 {
+  min-height: 48px;
+}
+
+.minw-0 {
+  min-width: 0;
+}
+
+.minw-100 {
+  min-width: 100px;
+}
+
+.minw-124 {
+  min-width: 124px;
+}
+
+.minw-160 {
+  min-width: 160px;
+}
+
+.minw-200 {
+  min-width: 200px;
+}
+
+.minw-220 {
+  min-width: 220px;
+}
+
+.ml-0 {
+  margin-left: 0;
+}
+
+.ml-8 {
+  margin-left: 8px;
+}
+
+.ml-10 {
+  margin-left: 10px;
+}
+
+.ml-12 {
+  margin-left: 12px;
+}
+
+.ml-auto {
+  margin-left: auto;
+}
+
+.mr-0 {
+  margin-right: 0;
+}
+
+.mr-10 {
+  margin-right: 10px;
+}
+
+.mr-12 {
+  margin-right: 12px;
+}
+
+.mt-0 {
+  margin-top: 0;
+}
+
+.mt-2 {
+  margin-top: 2px;
+}
+
+.mt-3 {
+  margin-top: 3px;
+}
+
+.mt-4 {
+  margin-top: 4px;
+}
+
+.mt-6 {
+  margin-top: 6px;
+}
+
+.mt-8 {
+  margin-top: 8px;
+}
+
+.mt-9 {
+  margin-top: 9px;
+}
+
+.mt-10 {
+  margin-top: 10px;
+}
+
+.mt-12 {
+  margin-top: 12px;
+}
+
+.mt-14 {
+  margin-top: 14px;
+}
+
+.mt-18 {
+  margin-top: 18px;
+}
+
+.mt-auto {
+  margin-top: auto;
+}
+
+.no-underline {
+  text-decoration: none;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.ov-auto {
+  overflow: auto;
+}
+
+.ov-hidden {
+  overflow: hidden;
+}
+
+.p-10 {
+  padding: 10px;
+}
+
+.p-12 {
+  padding: 12px;
+}
+
+.p-16 {
+  padding: 16px;
+}
+
+.pb-0 {
+  padding-bottom: 0;
+}
+
+.pb-1 {
+  padding-bottom: 1px;
+}
+
+.pb-2 {
+  padding-bottom: 2px;
+}
+
+.pb-4 {
+  padding-bottom: 4px;
+}
+
+.pl-2 {
+  padding-left: 2px;
+}
+
+.pl-6 {
+  padding-left: 6px;
+}
+
+.pl-7 {
+  padding-left: 7px;
+}
+
+.pl-8 {
+  padding-left: 8px;
+}
+
+.pl-18 {
+  padding-left: 18px;
+}
+
+.pl-22 {
+  padding-left: 22px;
+}
+
+.pr-2 {
+  padding-right: 2px;
+}
+
+.pr-6 {
+  padding-right: 6px;
+}
+
+.pr-7 {
+  padding-right: 7px;
+}
+
+.pr-8 {
+  padding-right: 8px;
+}
+
+.pr-22 {
+  padding-right: 22px;
+}
+
+.pr-48 {
+  padding-right: 48px;
+}
+
+.pre-wrap {
+  white-space: pre-wrap;
+}
+
+.pt-0 {
+  padding-top: 0;
+}
+
+.pt-1 {
+  padding-top: 1px;
+}
+
+.pt-2 {
+  padding-top: 2px;
+}
+
+.pt-4 {
+  padding-top: 4px;
+}
+
+
+.pt-8 {
+  padding-top: 8px;
+}
+
+.pt-12 {
+  padding-top: 12px;
+}
+
+.resize-v {
+  resize: vertical;
+}
+
+.rounded {
+  border-radius: var(--radius-sm);
+}
+
+.rule-all {
+  border: var(--line);
+}
+
+
+
+.rule-top {
+  border-top: 1.5px dashed var(--rule-dash);
+}
+
+.self-end {
+  align-self: flex-end;
+}
+
+.shrink-0 {
+  flex-shrink: 0;
+}
+
+.t-2xs {
+  font-size: var(--text-2xs);
+}
+
+.t-base {
+  font-size: var(--text-base);
+}
+
+.t-h3 {
+  font-size: var(--text-h3);
+}
+
+.t-lg {
+  font-size: var(--text-lg);
+}
+
+.t-md {
+  font-size: var(--text-md);
+}
+
+.t-sm {
+  font-size: var(--text-sm);
+}
+
+.t-xs {
+  font-size: var(--text-xs);
+}
+
+.text-center {
+  text-align: center;
+}
+
+
+
+
+
+
+
+.w-110 {
+  width: 110px;
+}
+
+.w-auto {
+  width: auto;
+}
+
+.w-fit {
+  width: fit-content;
+}
+
+.w-full {
+  width: 100%;
+}

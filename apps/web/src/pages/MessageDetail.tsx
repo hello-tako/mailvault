@@ -8,51 +8,29 @@ import { useAsync } from "../lib/useAsync";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useSharedOutbox } from "../lib/composeDock";
 import type { Outbox } from "../lib/useOutbox";
-import { formatBytes, fullTime, senderName } from "../lib/format";
+import { fullTime, senderName } from "../lib/format";
 import { htmlHasContent } from "../lib/bodies";
 import { insightsOpen } from "../lib/insights";
-import {
-  E2eDecryptError,
-  decryptArmoredMessage,
-  extractArmoredKeyId,
-  hasArmoredPgpMessage,
-} from "../lib/pgp";
+import { E2eDecryptError, decryptArmoredMessage, extractArmoredKeyId, hasArmoredPgpMessage } from "../lib/pgp";
 import { t, lang } from "../lib/i18n";
 import { MessageHtml } from "../components/MessageHtml";
 import { TextBody } from "../components/TextBody";
-import {
-  AiButton,
-  BottomSheet,
-  ConfirmDialog,
-  EntitlementErrorBanner,
-  ErrorBanner,
-  Loading,
-  Menu,
-  type MenuItem,
-} from "../components/ui";
-import {
-  IconArchive,
-  IconMoon,
-  IconMoreHorizontal,
-  IconReply,
-  IconShieldCheck,
-  IconSparkles,
-  IconStar,
-  IconSun,
-  IconTrash,
-} from "../components/Icons";
+import { AiButton, BottomSheet, ConfirmDialog, EntitlementErrorBanner, ErrorBanner, Loading, Menu, Monogram, cssVars, type MenuItem } from "../components/ui";
+import { IconArchive, IconMoon, IconMoreHorizontal, IconReply, IconShieldCheck, IconSparkles, IconStar, IconSun, IconTrash } from "../components/Icons";
 import { AuthBanner, AuthDetail, CodeCard, LinkCard, sortCodes, sortLinks } from "../components/mail/MailInsights";
 import { Fold } from "../components/mail/Fold";
+import { AiCard, AuthChips, FileIcon, attachmentSizeLabel } from "../components/mail/ReaderParts";
 import { AttachmentPreviewModal } from "../components/mail/AttachmentPreviewModal";
 import { DeliveryReport } from "../components/mail/DeliveryReport";
 import { UnsubscribeCard, parseUnsubscribe } from "../components/mail/UnsubscribeCard";
 import { AuthVerdict, BulkMessageAction, MessageDirection, SendStatus } from "@mailvault/shared/constants";
 import type { AiGenerationOutcome, Attachment, CalendarRsvpStatus, Label, MessageAiDecision, MessageAssignment, MessageDetail as MessageDetailDto, MessageInternalNote, MessagePresenceViewer, SharedTicketPriority, SharedTicketStatus, SmartReplyOption } from "@mailvault/shared";
+import { SAFE_INLINE_IMAGE_RE, extractAddresses, readZoom, saveZoom, toLocalDatetimeMin } from "./message/helpers";
+import { ThreadEntry } from "./message/ThreadEntry";
 
 // The editor is needed only when a reply starts; the reader should not carry it.
 const Composer = lazy(() => import("../components/Composer").then((m) => ({ default: m.Composer })));
 
-const SAFE_INLINE_IMAGE_RE = /^image\/(png|jpeg|gif|webp|avif)$/i;
 const EMPTY_OUTBOX: Outbox = { capabilities: null, aliases: [], reload: () => undefined };
 const TRANSLATE_LANGS: ReadonlyArray<{ code: "en" | "vi" | "ja"; label: string }> = [
   { code: "en", label: "English" },
@@ -61,32 +39,6 @@ const TRANSLATE_LANGS: ReadonlyArray<{ code: "en" | "vi" | "ja"; label: string }
 ];
 
 type NoticeState = { tone: "ok" | "error"; text: string } | null;
-
-function readZoom(): number {
-  try {
-    const raw = localStorage.getItem("mailvault-zoom");
-    if (raw === null) return 1;
-    const n = Number(raw);
-    if (Number.isNaN(n)) return 1;
-    return Math.max(0, Math.min(2, Math.round(n)));
-  } catch {
-    return 1;
-  }
-}
-
-function saveZoom(next: number): void {
-  try {
-    localStorage.setItem("mailvault-zoom", String(next));
-  } catch {
-    /* ignore storage errors */
-  }
-}
-
-function toLocalDatetimeMin(offsetMs = 60_000): string {
-  const d = new Date(Date.now() + offsetMs);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
 
 async function readHeadText(res: Response, maxBytes = 32768): Promise<string> {
   if (res.status === 206 || !res.body) return (await res.text()).slice(0, maxBytes);
@@ -111,18 +63,6 @@ async function readHeadText(res: Response, maxBytes = 32768): Promise<string> {
     offset += chunk.byteLength;
   }
   return new TextDecoder().decode(merged);
-}
-
-function extractAddresses(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  const out: string[] = [];
-  const withoutQuotes = raw.replace(/"(?:\\.|[^"\\])*"/g, " ");
-  for (const part of withoutQuotes.split(/[,;]+/)) {
-    const angle = /<\s*([^<>\s]+@[^<>\s]+)\s*>/.exec(part);
-    const candidate = (angle ? angle[1] : part)?.trim().toLowerCase() ?? "";
-    if (/^[^@\s<>]+@[^@\s<>]+$/.test(candidate)) out.push(candidate);
-  }
-  return out;
 }
 
 /**
@@ -1160,9 +1100,9 @@ export function MessageDetail({
         </div>
       ) : null}
       {trashedUndoId ? (
-        <div className="banner ok row spread wrap" role="status" style={{ gap: 8 }}>
+        <div className="banner ok row spread wrap g-8" role="status">
           <span>{t("trash.movedToast", { n: 1 })}</span>
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row g-6">
             <button type="button" className="small primary" onClick={() => void undoTrash()}>
               {t("trash.undo")}
             </button>
@@ -1187,72 +1127,75 @@ export function MessageDetail({
 
       {data && (
         <>
-          <header className="stack reader-header" style={{ gap: 8 }}>
+          <header className="reader-header">
+            <div className="reader-header-top">
+              {data.labels && data.labels.length > 0 ? (
+                <div className="reader-labels">
+                  {data.labels.map((lbl) => (
+                    <span key={lbl.id} className="pill label-pill" style={cssVars({ "--label": lbl.color })}>
+                      <span className="label-dot" aria-hidden="true" />
+                      {lbl.name}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              {!sent ? <AuthChips auth={data.auth} /> : null}
+            </div>
             <h1 className="reader-subject">{data.subject || t("inbox.noSubject")}</h1>
-            <div className="row wrap muted reader-meta" style={{ gap: 8 }}>
+            <div className="reader-from">
               {!sent &&
               data.authVerdict === AuthVerdict.Trusted &&
               data.bimiLogoUrl &&
               !bimiBroken ? (
                 <img
+                  className="reader-bimi"
                   src={bimiLogoHref(data.id)}
                   alt={t("msg.bimiAlt")}
-                  width={20}
-                  height={20}
-                  style={{ borderRadius: 4, verticalAlign: "middle" }}
+                  width={44}
+                  height={44}
                   onError={() => setBimiBroken(true)}
                 />
-              ) : null}
-              <b style={{ color: "var(--text)" }}>
-                {sent ? t("msg.youSent") : senderName(data.headerFrom, data.envelopeFrom)}
-              </b>
-              {!sent && <span className="addr">&lt;{data.envelopeFrom}&gt;</span>}
-              {isCleanTrusted ? (
-                <button
-                  type="button"
-                  className={`auth-inline-pill${authExpanded ? " is-open" : ""}`}
-                  aria-expanded={authExpanded}
-                  title={t("reader.verifiedTitle")}
-                  onClick={() => setAuthExpanded((v) => !v)}
-                >
-                  <IconShieldCheck size={13} />
-                  <span>{t("reader.verifiedShort")}</span>
-                </button>
-              ) : null}
-              <span>{fullTime(data.receivedAt)}</span>
-              <span>
-                {sent
-                  ? t("msg.sentFrom", { address: data.aliasAddress })
-                  : t("msg.arrivedAt", { address: data.aliasAddress })}
-                {data.aliasLabel ? ` (${data.aliasLabel})` : ""}
-              </span>
-              {data.headerTo && (sent || data.headerTo !== data.aliasAddress) ? (
-                <span>
-                  {t("msg.to")} <span className="addr">{data.headerTo}</span>
-                </span>
-              ) : null}
+              ) : (
+                <Monogram name={sent ? data.aliasAddress : senderName(data.headerFrom, data.envelopeFrom)} large />
+              )}
+              <div className="reader-meta">
+                <div className="reader-from-line">
+                  <b className="reader-from-name">
+                    {sent ? t("msg.youSent") : senderName(data.headerFrom, data.envelopeFrom)}
+                  </b>
+                  {!sent && <span className="addr">&lt;{data.envelopeFrom}&gt;</span>}
+                  {isCleanTrusted ? (
+                    <button
+                      type="button"
+                      className={`auth-inline-pill${authExpanded ? " is-open" : ""}`}
+                      aria-expanded={authExpanded}
+                      title={t("reader.verifiedTitle")}
+                      onClick={() => setAuthExpanded((v) => !v)}
+                    >
+                      <IconShieldCheck size={13} />
+                      <span>{t("reader.verifiedShort")}</span>
+                    </button>
+                  ) : null}
+                </div>
+                <div className="reader-to-line">
+                  <span>
+                    {sent
+                      ? t("msg.sentFrom", { address: data.aliasAddress })
+                      : t("msg.arrivedAt", { address: data.aliasAddress })}
+                    {data.aliasLabel ? ` (${data.aliasLabel})` : ""}
+                  </span>
+                  {data.headerTo && (sent || data.headerTo !== data.aliasAddress) ? (
+                    <span>
+                      {t("msg.to")} <span className="addr">{data.headerTo}</span>
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              <time className="reader-time">{fullTime(data.receivedAt)}</time>
             </div>
             {isCleanTrusted && authExpanded ? (
               <div className="card auth-inline-detail">
                 <AuthDetail verdict={data.authVerdict} auth={data.auth ?? null} />
-              </div>
-            ) : null}
-            {data.labels && data.labels.length > 0 ? (
-              <div className="row wrap" style={{ gap: 6 }}>
-                {data.labels.map((lbl) => (
-                  <span
-                    key={lbl.id}
-                    className="pill"
-                    style={{
-                      background: `color-mix(in srgb, ${lbl.color} 18%, var(--surface))`,
-                      borderColor: `color-mix(in srgb, ${lbl.color} 45%, var(--border))`,
-                      color: "var(--text)",
-                    }}
-                  >
-                    <span className="label-dot" aria-hidden="true" style={{ background: lbl.color }} />
-                    {lbl.name}
-                  </span>
-                ))}
               </div>
             ) : null}
           </header>
@@ -1260,7 +1203,7 @@ export function MessageDetail({
           {data.parseDegraded && <div className="banner error mt">{t("msg.degraded")}</div>}
 
           {data.trashedAt ? (
-            <div className="banner mt row spread wrap" style={{ gap: 8 }}>
+            <div className="banner mt row spread wrap g-8">
               <span>{t("msg.trashBanner")}</span>
               <button type="button" className="small primary" onClick={() => void restoreFromTrash()}>
                 {t("msg.restoreFromTrash")}
@@ -1269,7 +1212,7 @@ export function MessageDetail({
           ) : null}
 
           {data.isSpam ? (
-            <div className="banner error mt row spread wrap" style={{ gap: 8 }}>
+            <div className="banner error mt row spread wrap g-8">
               <span>{t("msg.spamBanner")}</span>
               <button type="button" className="small" onClick={() => void toggleSpam(false)}>
                 {t("msg.notSpam")}
@@ -1278,7 +1221,7 @@ export function MessageDetail({
           ) : null}
 
           {data.snoozedUntil ? (
-            <div className="banner mt row spread wrap" style={{ gap: 8 }}>
+            <div className="banner mt row spread wrap g-8">
               <span>{t("snooze.banner", { at: fullTime(data.snoozedUntil) })}</span>
               <button type="button" className="small" onClick={() => void cancelSnooze()}>
                 {t("snooze.cancel")}
@@ -1287,42 +1230,31 @@ export function MessageDetail({
           ) : null}
 
           {labelPanelOpen ? (
-            <div className="card mt" style={{ padding: 12 }}>
-              <div className="row spread" style={{ marginBottom: 8 }}>
+            <div className="card mt p-12">
+              <div className="row spread mb-8">
                 <b>{t("labels.manage")}</b>
                 <button type="button" className="ghost small" onClick={() => setLabelPanelOpen(false)}>
                   ✕
                 </button>
               </div>
               {availableLabels.length === 0 ? (
-                <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                <p className="muted m-0 t-sm">
                   {t("labels.empty")}
                 </p>
               ) : (
-                <div className="row wrap" style={{ gap: 6 }}>
+                <div className="row wrap g-6">
                   {availableLabels.map((lbl) => {
                     const active = Boolean(data.labels?.some((x) => x.id === lbl.id));
                     return (
                       <button
                         key={lbl.id}
                         type="button"
-                        className={active ? "small" : "small ghost"}
+                        className={active ? "small is-tinted" : "small ghost"}
                         aria-pressed={active}
-                        style={
-                          active
-                            ? {
-                                background: `color-mix(in srgb, ${lbl.color} 18%, var(--surface))`,
-                                borderColor: `color-mix(in srgb, ${lbl.color} 45%, var(--border))`,
-                                color: "var(--text)",
-                              }
-                            : {
-                                borderColor: `color-mix(in srgb, ${lbl.color} 35%, var(--border))`,
-                                color: "var(--text)",
-                              }
-                        }
+                        style={cssVars({ "--label": lbl.color })}
                         onClick={() => void toggleMessageLabel(lbl.id, active)}
                       >
-                        <span className="label-dot" aria-hidden="true" style={{ background: lbl.color }} />
+                        <span className="label-dot" aria-hidden="true" style={cssVars({ "--label": lbl.color })} />
                         {active ? "✓ " : "+ "}
                         {lbl.name}
                       </button>
@@ -1334,7 +1266,7 @@ export function MessageDetail({
           ) : null}
 
           {teamOpen ? (
-            <div className="card mt stack" style={{ padding: 12, gap: 10 }}>
+            <div className="card mt stack p-12 g-10">
               <div className="row spread">
                 <b>{t("team.title")}</b>
                 <button type="button" className="ghost small" onClick={() => setTeamOpen(false)}>
@@ -1342,7 +1274,7 @@ export function MessageDetail({
                 </button>
               </div>
               {activeViewers.length > 0 ? (
-                <div className="row wrap" style={{ gap: 6, fontSize: 12 }}>
+                <div className="row wrap g-6 t-xs">
                   <span className="pill neutral">
                     {lang() === "vi" ? "Đang hoạt động:" : "Active now:"}{" "}
                     {activeViewers
@@ -1361,14 +1293,13 @@ export function MessageDetail({
                   </span>
                 </div>
               ) : null}
-              <div className="row wrap" style={{ gap: 6 }}>
+              <div className="row wrap g-6">
                 <input
-                  className="search"
+                  className="search fill-200"
                   type="email"
                   placeholder={t("team.assignee")}
                   value={assigneeInput}
                   onChange={(e) => setAssigneeInput(e.target.value)}
-                  style={{ flex: "1 1 200px" }}
                 />
                 <select
                   aria-label="Ticket status"
@@ -1392,8 +1323,8 @@ export function MessageDetail({
                   {t("team.saveAssign")}
                 </button>
               </div>
-              <div className="row wrap" style={{ gap: 6, alignItems: "center" }}>
-                <span className="faint" style={{ fontSize: 12 }}>
+              <div className="row wrap g-6 items-center">
+                <span className="faint t-xs">
                   {lang() === "vi" ? "Hạn SLA:" : "SLA target:"}
                 </span>
                 {[1, 4, 24].map((hrs) => (
@@ -1433,8 +1364,7 @@ export function MessageDetail({
                       : `SLA: ${remainMin}m`;
                   return (
                     <span
-                      className={`pill ${overdue ? "bad" : urgent ? "warn" : "neutral"}`}
-                      style={{ fontSize: 11 }}
+                      className={`pill ${overdue ? "bad" : urgent ? "warn" : "neutral"} t-2xs`}
                     >
                       {label}
                     </span>
@@ -1442,22 +1372,22 @@ export function MessageDetail({
                 })() : null}
               </div>
               {assignment ? (
-                <div className="faint" style={{ fontSize: 12 }}>
+                <div className="faint t-xs">
                   Status: {assignment.status} · Priority: {assignment.priority ?? "NORMAL"} · Assignee:{" "}
                   {assignment.assigneeEmail ?? "Unassigned"}
                 </div>
               ) : null}
-              <div className="stack" style={{ gap: 6 }}>
+              <div className="stack g-6">
                 {internalNotes.length === 0 ? (
-                  <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+                  <p className="muted m-0 t-xs">
                     {t("team.noNotes")}
                   </p>
                 ) : (
                   internalNotes.map((n) => (
-                    <div key={n.id} className="banner row spread" style={{ gap: 8 }}>
+                    <div key={n.id} className="banner row spread g-8">
                       <div>
-                        <b style={{ fontSize: 12 }}>{n.authorEmail}</b>
-                        <div style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{n.body}</div>
+                        <b className="t-xs">{n.authorEmail}</b>
+                        <div className="pre-wrap t-sm">{n.body}</div>
                       </div>
                       <button
                         type="button"
@@ -1482,13 +1412,12 @@ export function MessageDetail({
                     </div>
                   ))
                 )}
-                <div className="row wrap" style={{ gap: 6 }}>
+                <div className="row wrap g-6">
                   <input
-                    className="search"
+                    className="search fill-220"
                     placeholder={t("team.notePlaceholder")}
                     value={noteDraft}
                     onChange={(e) => setNoteDraft(e.target.value)}
-                    style={{ flex: "1 1 220px" }}
                   />
                   <button
                     type="button"
@@ -1504,14 +1433,14 @@ export function MessageDetail({
           ) : null}
 
           {snoozeOpen ? (
-            <div className="card mt" style={{ padding: 12 }}>
-              <div className="row spread" style={{ marginBottom: 8 }}>
+            <div className="card mt p-12">
+              <div className="row spread mb-8">
                 <b>{t("snooze.title")}</b>
                 <button type="button" className="ghost small" onClick={() => setSnoozeOpen(false)}>
                   ✕
                 </button>
               </div>
-              <div className="row wrap" style={{ gap: 6 }}>
+              <div className="row wrap g-6">
                 <button
                   type="button"
                   className="small"
@@ -1588,7 +1517,7 @@ export function MessageDetail({
             const highRisk = dec.phishingProb >= 0.45;
             return (
               <div className={`banner ${highRisk ? "error" : ""} mt`}>
-                <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
+                <div className="row wrap g-8 items-center">
                   <b>{t("ai.jevStripTitle")}:</b>
                   <span className="pill accent">{dec.category.toUpperCase()}</span>
                   <span className={`pill ${dec.urgencyLabel === "critical" || dec.urgencyLabel === "high" ? "conflict" : "neutral"}`}>
@@ -1602,7 +1531,7 @@ export function MessageDetail({
                       ? t("ai.needsReplyYes", { pct: Math.round(dec.needsReplyProb * 100) })
                       : t("ai.needsReplyNo")}
                   </span>
-                  <span className="faint addr" style={{ fontSize: 12 }}>
+                  <span className="faint addr t-xs">
                     ({dec.engine === "typesafe-jev" ? `TypeSafe ${dec.model}` : "Calibrated Fallback"})
                   </span>
                 </div>
@@ -1611,36 +1540,32 @@ export function MessageDetail({
           })()}
 
           {aiSummary ? (
-            <div className="mt">
-              <Fold
-                title={`${t("ai.summaryTitle")} (${aiSummary.provider} - ${aiSummary.latencyMs}ms)`}
-                open
-              >
-                <div className="stack" style={{ gap: 8 }}>
-                  <div>{aiSummary.data.summary}</div>
-                  {aiSummary.data.keyPoints.length > 0 ? (
-                    <div>
-                      <b>{t("ai.keyPoints")}:</b>
-                      <ul style={{ margin: "4px 0 0 18px" }}>
-                        {aiSummary.data.keyPoints.map((pt, idx) => (
-                          <li key={idx}>{pt}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                  {aiSummary.data.actionItems.length > 0 ? (
-                    <div>
-                      <b>{t("ai.actionItems")}:</b>
-                      <ul style={{ margin: "4px 0 0 18px" }}>
-                        {aiSummary.data.actionItems.map((act, idx) => (
-                          <li key={idx}>{act}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
+            <AiCard
+              title={t("ai.summaryTitle")}
+              meta={`${aiSummary.provider} · ${aiSummary.latencyMs}ms`}
+            >
+              <p className="ai-card-lede">{aiSummary.data.summary}</p>
+              {aiSummary.data.keyPoints.length > 0 ? (
+                <div>
+                  <b>{t("ai.keyPoints")}:</b>
+                  <ul className="ai-card-list">
+                    {aiSummary.data.keyPoints.map((pt, idx) => (
+                      <li key={idx}>{pt}</li>
+                    ))}
+                  </ul>
                 </div>
-              </Fold>
-            </div>
+              ) : null}
+              {aiSummary.data.actionItems.length > 0 ? (
+                <div>
+                  <b>{t("ai.actionItems")}:</b>
+                  <ul className="ai-card-list">
+                    {aiSummary.data.actionItems.map((act, idx) => (
+                      <li key={idx}>{act}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </AiCard>
           ) : null}
 
           {smartReplies ? (
@@ -1649,10 +1574,10 @@ export function MessageDetail({
                 title={`${t("ai.smartRepliesTitle")} (${smartReplies.provider} - ${smartReplies.latencyMs}ms)`}
                 open
               >
-                <div className="stack" style={{ gap: 8 }}>
+                <div className="stack g-8">
                   {smartReplies.data.replies.map((opt, idx) => (
-                    <div key={`${opt.tone}-${idx}`} className="card" style={{ padding: 10 }}>
-                      <div className="row spread wrap" style={{ marginBottom: 6 }}>
+                    <div key={`${opt.tone}-${idx}`} className="card p-10">
+                      <div className="row spread wrap mb-6">
                         <div>
                           <span className="pill accent">{opt.tone}</span>{" "}
                           <b>{opt.label}</b>
@@ -1669,7 +1594,7 @@ export function MessageDetail({
                           {t("ai.useDraft")}
                         </button>
                       </div>
-                      <div style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{opt.body}</div>
+                      <div className="pre-wrap t-sm">{opt.body}</div>
                     </div>
                   ))}
                 </div>
@@ -1699,8 +1624,7 @@ export function MessageDetail({
               </div>
               <button
                 type="button"
-                className="small danger"
-                style={{ marginTop: 8 }}
+                className="small danger mt-8"
                 onClick={() => setRevealedUnverifiedId(id)}
               >
                 {t("msg.showAnyway", { n: codes.length + links.length })}
@@ -1709,7 +1633,7 @@ export function MessageDetail({
           ) : null}
 
           {!hidingSecrets && hasArmoredPgpMessage(data.textBody) ? (
-            <div className="banner mt stack" style={{ gap: 8 }}>
+            <div className="banner mt stack g-8">
               <b>
                 🔒{" "}
                 {lang() === "vi"
@@ -1718,23 +1642,22 @@ export function MessageDetail({
               </b>
               {pgpDecrypted !== null ? (
                 <div>
-                  <div className="faint" style={{ fontSize: 12, marginBottom: 4 }}>
+                  <div className="faint t-xs mb-4">
                     {lang() === "vi"
                       ? "Nội dung MailVault E2E đã giải mã (chỉ trong RAM trình duyệt)"
                       : "Decrypted MailVault E2E content (local RAM only)"}
                   </div>
-                  <div style={{ whiteSpace: "pre-wrap" }}>{pgpDecrypted}</div>
+                  <div className="pre-wrap">{pgpDecrypted}</div>
                 </div>
               ) : (
-                <div className="row wrap" style={{ gap: 6 }}>
+                <div className="row wrap g-6">
                   <input
-                    className="search"
+                    className="search maxw-240"
                     type="password"
                     placeholder={t("eco.pgpPassHint")}
                     value={pgpPass}
                     disabled={pgpDecrypting}
                     onChange={(e) => setPgpPass(e.target.value)}
-                    style={{ maxWidth: 240 }}
                   />
                   <button
                     type="button"
@@ -1764,7 +1687,7 @@ export function MessageDetail({
           )}
 
           {!hidingSecrets && (
-          <section className="mail-body mt" style={{ fontSize: [14, 15, 17][zoom] }}>
+          <section className="mail-body mt" style={cssVars({ "--reader-size": `${[14, 15, 17][zoom] ?? 14}px` })}>
             <div className="row spread wrap body-bar">
               <h2>{t("msg.body")}</h2>
               <div className="row wrap body-tools">
@@ -1848,15 +1771,17 @@ export function MessageDetail({
           )}
 
           {!hidingSecrets && data.attachments.length > 0 && (
-            <section className="mt">
-              <h2>{t("msg.attachments")}</h2>
-              <div className="stack">
+            <section className="mt attach-section">
+              <h2 className="section-title">{t("msg.attachments")}</h2>
+              <div className="attach-grid">
                 {data.attachments.map((a) => (
                   <div key={a.id} className="attach">
-                    <span className="file-name">{a.filename}</span>
-                    <span className="faint file-size">
-                      {a.contentType} · {formatBytes(a.size)}
+                    <FileIcon filename={a.filename} />
+                    <span className="attach-meta">
+                      <span className="file-name">{a.filename}</span>
+                      <span className="faint file-size">{attachmentSizeLabel(a.contentType, a.size)}</span>
                     </span>
+                    <span className="attach-actions">
                     {/* Authenticated same-origin download; never a public URL. */}
                     <a className="btn small" href={attachmentHref(data.id, a.id)} rel="noreferrer">
                       {t("msg.download")}
@@ -1878,6 +1803,7 @@ export function MessageDetail({
                         {t("msg.viewImage")}
                       </a>
                     ) : null}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -1888,8 +1814,8 @@ export function MessageDetail({
           {translated ? (
             <div className="mt">
               <Fold title={`${t("msg.translated")} (${translated.to.toUpperCase()})`} open>
-                <div className="row spread wrap" style={{ marginBottom: 8, gap: 6 }}>
-                  <div className="row wrap" style={{ gap: 4 }}>
+                <div className="row spread wrap mb-8 g-6">
+                  <div className="row wrap g-4">
                     {TRANSLATE_LANGS.map((tl) => (
                       <button
                         key={tl.code}
@@ -1911,7 +1837,7 @@ export function MessageDetail({
                     ✕
                   </button>
                 </div>
-                <div className="text-body" style={{ whiteSpace: "pre-wrap" }}>{translated.text}</div>
+                <div className="text-body pre-wrap">{translated.text}</div>
               </Fold>
             </div>
           ) : null}
@@ -1921,7 +1847,7 @@ export function MessageDetail({
           {headers ? (
             <div className="mt">
               <Fold title={t("msg.fullHeaders")} open>
-                <pre className="text-plain" style={{ maxHeight: 320, overflow: "auto" }}>{headers}</pre>
+                <pre className="text-plain maxh-320 ov-auto">{headers}</pre>
               </Fold>
             </div>
           ) : null}
@@ -1930,13 +1856,13 @@ export function MessageDetail({
           {data.calendar ? (
             <div className="mt">
               <Fold title={t("msg.inviteTitle")} open>
-                <div className="stack" style={{ gap: 8 }}>
+                <div className="stack g-8">
                   {data.calendar.summary ? <div><b>{data.calendar.summary}</b></div> : null}
                   {data.calendar.startsAt ? <div>🕒 {fullTime(data.calendar.startsAt)}</div> : null}
                   {data.calendar.endsAt ? <div>→ {fullTime(data.calendar.endsAt)}</div> : null}
                   {data.calendar.location ? <div>📍 {data.calendar.location}</div> : null}
                   {data.calendar.organizer ? (
-                    <div className="faint addr" style={{ fontSize: 12 }}>
+                    <div className="faint addr t-xs">
                       {t("msg.rsvpOrganizer", { email: data.calendar.organizer })}
                     </div>
                   ) : null}
@@ -1949,7 +1875,7 @@ export function MessageDetail({
                       </span>
                     </div>
                   ) : null}
-                  <div className="row wrap" style={{ gap: 6 }}>
+                  <div className="row wrap g-6">
                     <button
                       type="button"
                       className="small primary"
@@ -2056,7 +1982,7 @@ export function MessageDetail({
                 <strong>{t("msg.resendNotice")}</strong>
                 {t("msg.resendBody")}
               </div>
-              <button type="button" className="small" style={{ marginTop: 8 }} onClick={() => setConfirmResend(true)}>
+              <button type="button" className="small mt-8" onClick={() => setConfirmResend(true)}>
                 {t("msg.resendAction")}
               </button>
             </div>
@@ -2087,8 +2013,8 @@ export function MessageDetail({
       */}
       {data && thread && thread.items.length > 1 ? (
         <section className="thread mt">
-          <div className="row spread wrap" style={{ marginBottom: 8 }}>
-            <h2 className="thread-title" style={{ margin: 0 }}>
+          <div className="row spread wrap mb-8">
+            <h2 className="thread-title m-0">
               {t("msg.threadTitle")} <span className="faint">{thread.items.length}</span>
             </h2>
             <button type="button" className="ghost small" onClick={() => void toggleStackedThread()}>
@@ -2096,7 +2022,7 @@ export function MessageDetail({
             </button>
           </div>
           {stackedThread ? (
-            <div className="stack" style={{ gap: 10 }}>
+            <div className="stack g-10">
               {thread.items.map((m) => {
                 const outgoing = m.direction === MessageDirection.Out;
                 const full = m.id === data.id ? data : stackedDetails[m.id];
@@ -2133,12 +2059,12 @@ export function MessageDetail({
                             : senderName(m.headerFrom, m.envelopeFrom)}
                         </b>
                         {m.subject ? (
-                          <span className="muted" style={{ marginLeft: 8, fontSize: 13 }}>
+                          <span className="muted ml-8 t-sm">
                             {m.subject}
                           </span>
                         ) : null}
                       </span>
-                      <span className="faint" style={{ fontSize: 12 }}>
+                      <span className="faint t-xs">
                         {fullTime(m.receivedAt)} {isOpen ? "▾" : "▸"}
                       </span>
                     </button>
@@ -2192,7 +2118,7 @@ export function MessageDetail({
                                 </button>
                               </div>
                             ) : null}
-                            <div className="row wrap" style={{ gap: 6 }}>
+                            <div className="row wrap g-6">
                               {!itemRemoteImages ? (
                                 <button
                                   type="button"
@@ -2425,26 +2351,5 @@ export function MessageDetail({
         </div>
       ) : null}
     </div>
-  );
-}
-
-function ThreadEntry({
-  outgoing,
-  label,
-  subject,
-  when,
-}: {
-  outgoing: boolean;
-  label: string;
-  subject: string | null;
-  when: string;
-}) {
-  return (
-    <>
-      <span className={`thread-dir ${outgoing ? "out" : ""}`}>{outgoing ? "↗" : "↘"}</span>
-      <span className="thread-who">{label}</span>
-      <span className="thread-preview">{subject || t("inbox.noSubject")}</span>
-      <span className="thread-time faint">{fullTime(when)}</span>
-    </>
   );
 }

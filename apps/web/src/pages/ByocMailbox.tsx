@@ -1,20 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  AiGenerationOutcome,
-  ByocAliasCount,
-  ByocAssignment,
-  ByocBulkMessagesInput,
-  ByocInternalNote,
-  ByocMailboxAlias,
-  ByocMailboxAttachment,
-  ByocMailboxCounts,
-  ByocMailboxDomainStat,
-  ByocMailboxMessage,
-  ByocPatchMessageInput,
-  MessageAiDecision,
-  SaasSessionView,
-  SmartReplyOption,
-} from "@mailvault/shared";
+import type { AiGenerationOutcome, ByocAliasCount, ByocAssignment, ByocBulkMessagesInput, ByocInternalNote, ByocMailboxAlias, ByocMailboxAttachment, ByocMailboxCounts, ByocMailboxDomainStat, ByocMailboxMessage, ByocPatchMessageInput, MessageAiDecision, SaasSessionView, SmartReplyOption } from "@mailvault/shared";
 import { api, ApiClientError } from "../lib/api";
 import { MQ_BELOW_DESKTOP, MQ_MOBILE } from "../lib/breakpoints";
 import { copyText } from "../lib/clipboard";
@@ -23,56 +8,16 @@ import { domainHueClass } from "../lib/domainIdentity";
 import { parseEntitlementError } from "../lib/entitlementError";
 import { formatBytes, fullTime } from "../lib/format";
 import { lang, t, useLang } from "../lib/i18n";
-import {
-  buildFolderHref,
-  extractDomainFromAddress,
-  notifyByocRailRefresh,
-  type NormalizedMailboxItem,
-} from "../lib/mail-adapter";
+import { buildFolderHref, extractDomainFromAddress, notifyByocRailRefresh, type NormalizedMailboxItem } from "../lib/mail-adapter";
 import { Link, navigate, useRoute } from "../lib/router";
 import { theme } from "../lib/theme";
 import { useMediaQuery } from "../lib/useMediaQuery";
-import {
-  IconAlias,
-  IconArchive,
-  IconArrowLeft,
-  IconCheck,
-  IconCheckCircle,
-  IconCloud,
-  IconCompose,
-  IconFilter,
-  IconInbox,
-  IconMailCheck,
-  IconMoon,
-  IconMoreHorizontal,
-  IconPaperclip,
-  IconRefresh,
-  IconReply,
-  IconSearch,
-  IconSent,
-  IconShieldAlert,
-  IconShieldCheck,
-  IconSparkles,
-  IconStar,
-  IconSun,
-  IconTrash,
-  IconUsers,
-} from "../components/Icons";
+import { IconAlias, IconArchive, IconArrowLeft, IconCheck, IconCheckCircle, IconCloud, IconCompose, IconFilter, IconInbox, IconMailCheck, IconMoon, IconMoreHorizontal, IconPaperclip, IconRefresh, IconReply, IconSearch, IconSent, IconShieldAlert, IconShieldCheck, IconSparkles, IconStar, IconSun, IconTrash, IconUsers } from "../components/Icons";
 import { MessageHtml } from "../components/MessageHtml";
 import { MailboxSwitcherBar } from "../components/mail/MailboxSwitcherBar";
-import {
-  AiButton,
-  BottomSheet,
-  ConfirmDialog,
-  CopyButton,
-  EntitlementErrorBanner,
-  ErrorBanner,
-  Loading,
-  Menu,
-  Modal,
-  SkeletonList,
-  type MenuItem,
-} from "../components/ui";
+import { AiButton, BottomSheet, ConfirmDialog, CopyButton, EntitlementErrorBanner, ErrorBanner, Loading, Menu, Modal, SkeletonList, type MenuItem } from "../components/ui";
+import { LOCAL_PART_RE, applyCountDelta, avatarColorIndex, bi, emptyFolderCopy, extractEmail, formatShortTime, hasRemoteImageMarkup, isAuthenticatedVerdict, isSpoofedOrFail, matchesFolder, mergeUniqueById, parseRecipients, quoteBody, toHttpsUrl } from "./byoc/helpers";
+import { ByocAttachmentPreviewModal } from "./byoc/ByocAttachmentPreviewModal";
 
 export type ByocFolder = "inbox" | "unread" | "starred" | "sent" | "archived" | "spam" | "trash";
 export type { ByocMailboxCounts } from "@mailvault/shared";
@@ -115,24 +60,7 @@ type ConfirmState =
 
 const PAGE_LIMIT = 30;
 const POLL_INTERVAL_MS = 15_000;
-const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
-const LOCAL_PART_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
-const REMOTE_IMAGE_RE = /<img\b|\bsrc\s*=|\burl\s*\(/i;
-const RASTER_RE = /^image\/(png|jpeg|gif|webp|avif)$/i;
-const TEXT_RE = /^(text\/|application\/json|application\/xml|message\/rfc822)/i;
-const TEXT_EXT_RE = /\.(txt|md|csv|json|xml|log|eml|ics|vcf)$/i;
-const MAX_PREVIEW_BYTES = 10 * 1024 * 1024;
 const MQ_NARROW_BYOC = "(max-width: 899px)";
-
-const ALL_FOLDERS: readonly ByocFolder[] = [
-  "inbox",
-  "unread",
-  "starred",
-  "sent",
-  "archived",
-  "spam",
-  "trash",
-];
 
 const EMPTY_COUNTS: ByocMailboxCounts = {
   inbox: 0,
@@ -153,295 +81,6 @@ const EMPTY_META: ByocListMeta = {
   domains: [],
   canSend: false,
 };
-
-function bi(viText: string, enText: string): string {
-  return lang() === "vi" ? viText : enText;
-}
-
-function avatarColorIndex(seed: string): number {
-  let h = 0;
-  for (let i = 0; i < seed.length; i += 1) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
-  return h % 6;
-}
-
-function formatShortTime(iso: string): string {
-  try {
-    const d = new Date(iso);
-    const now = new Date();
-    if (d.toDateString() === now.toDateString()) {
-      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    }
-    return d.toLocaleDateString([], { month: "short", day: "numeric" });
-  } catch {
-    return iso.slice(0, 10);
-  }
-}
-
-function toHttpsUrl(raw: string): string {
-  const trimmed = raw.trim();
-  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-}
-
-function isSpoofedOrFail(verdict: string | null | undefined): boolean {
-  const v = (verdict ?? "").toUpperCase();
-  return v === "SPOOFED" || v === "FAIL";
-}
-
-function isAuthenticatedVerdict(verdict: string | null | undefined): boolean {
-  const v = (verdict ?? "").toUpperCase();
-  return v === "PASS" || v === "TRUSTED";
-}
-
-function hasRemoteImageMarkup(html: string): boolean {
-  return REMOTE_IMAGE_RE.test(html);
-}
-
-function extractEmail(raw: string | null | undefined): string {
-  if (!raw) return "";
-  const match = /<([^<>]+)>/.exec(raw);
-  return (match?.[1] ?? raw).trim().toLowerCase();
-}
-
-function parseRecipients(raw: string): { valid: string[]; invalid: string[] } {
-  const parts = raw
-    .split(/[,;\n]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const seen = new Set<string>();
-  const valid: string[] = [];
-  const invalid: string[] = [];
-  for (const part of parts) {
-    const candidate = extractEmail(part);
-    if (!EMAIL_RE.test(candidate)) {
-      invalid.push(part);
-    } else if (!seen.has(candidate)) {
-      seen.add(candidate);
-      valid.push(candidate);
-    }
-  }
-  return { valid, invalid };
-}
-
-function quoteBody(text: string): string {
-  return text
-    .split(/\r?\n/)
-    .map((line) => `> ${line}`)
-    .join("\n");
-}
-
-function mergeUniqueById(
-  prev: ByocMailboxMessage[],
-  next: ByocMailboxMessage[],
-): ByocMailboxMessage[] {
-  const seen = new Set(prev.map((m) => m.id));
-  const out = [...prev];
-  for (const item of next) {
-    if (!seen.has(item.id)) {
-      seen.add(item.id);
-      out.push(item);
-    }
-  }
-  return out;
-}
-
-function matchesFolder(m: ByocMailboxMessage, f: ByocFolder): boolean {
-  const trashed = Boolean(m.trashed);
-  const spam = Boolean(m.isSpam);
-  const archived = Boolean(m.archived);
-  const isOut = m.direction === "OUT";
-  switch (f) {
-    case "inbox":
-      return !trashed && !spam && !archived && !isOut;
-    case "unread":
-      return !m.isRead && !trashed && !spam && !isOut;
-    case "starred":
-      return Boolean(m.starred) && !trashed && !spam;
-    case "sent":
-      return isOut && !trashed;
-    case "archived":
-      return archived && !trashed && !spam && !isOut;
-    case "spam":
-      return spam && !trashed;
-    case "trash":
-      return trashed;
-  }
-}
-
-function applyCountDelta(
-  prev: ByocMailboxCounts,
-  before: ByocMailboxMessage | null,
-  after: ByocMailboxMessage | null,
-): ByocMailboxCounts {
-  const next: ByocMailboxCounts = { ...prev };
-  for (const f of ALL_FOLDERS) {
-    const wasIn = before ? (matchesFolder(before, f) ? 1 : 0) : 0;
-    const isIn = after ? (matchesFolder(after, f) ? 1 : 0) : 0;
-    next[f] = Math.max(0, next[f] + (isIn - wasIn));
-  }
-  return next;
-}
-
-function emptyFolderCopy(folder: ByocFolder, primaryAddr: string): { title: string; desc: string } {
-  switch (folder) {
-    case "inbox":
-      return {
-        title: t("byocmail.emptyTitle"),
-        desc: t("byocmail.emptyDesc", { address: primaryAddr }),
-      };
-    case "unread":
-      return {
-        title: bi("Không có thư chưa đọc", "No unread messages"),
-        desc: bi("Bạn đã đọc hết thư trong hộp thư này.", "You are all caught up."),
-      };
-    case "starred":
-      return {
-        title: bi("Chưa có thư gắn sao", "No starred messages"),
-        desc: bi(
-          "Gắn sao các thư quan trọng để tìm lại nhanh hơn.",
-          "Star important messages to find them quickly.",
-        ),
-      };
-    case "sent":
-      return {
-        title: bi("Chưa có thư đã gửi", "No sent messages yet"),
-        desc: bi(
-          "Thư bạn gửi từ hộp thư BYOC sẽ xuất hiện tại đây.",
-          "Messages you send from your BYOC mailbox will appear here.",
-        ),
-      };
-    case "archived":
-      return {
-        title: bi("Chưa có thư lưu trữ", "No archived messages"),
-        desc: bi(
-          "Lưu trữ thư để giữ Hộp thư đến luôn gọn gàng.",
-          "Archive messages to keep your Inbox tidy.",
-        ),
-      };
-    case "spam":
-      return {
-        title: bi("Không có thư rác", "No spam messages"),
-        desc: bi(
-          "Thư bị đánh dấu rác sẽ hiển thị tại đây.",
-          "Messages marked as spam will appear here.",
-        ),
-      };
-    case "trash":
-      return {
-        title: bi("Thùng rác trống", "Trash is empty"),
-        desc: t("trash.retentionHint"),
-      };
-  }
-}
-
-function ByocAttachmentPreviewModal({
-  messageId,
-  attachment,
-  onClose,
-}: {
-  messageId: string;
-  attachment: ByocMailboxAttachment;
-  onClose: () => void;
-}) {
-  const mime = (attachment.contentType || "").split(";")[0]?.trim().toLowerCase() ?? "";
-  const withinLimit = attachment.size <= MAX_PREVIEW_BYTES;
-  const isImage = withinLimit && RASTER_RE.test(mime);
-  const isPdf = withinLimit && (mime === "application/pdf" || /\.pdf$/i.test(attachment.filename));
-  const isText = withinLimit && (TEXT_RE.test(mime) || TEXT_EXT_RE.test(attachment.filename));
-
-  const [loading, setLoading] = useState(isPdf || isText);
-  const [textContent, setTextContent] = useState<string | null>(null);
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isPdf && !isText) return;
-    let active = true;
-    let createdBlobUrl: string | null = null;
-    setLoading(true);
-    setError(null);
-    const href = api.byocAttachmentInlineHref(messageId, attachment.id);
-
-    void fetch(href)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        if (isPdf) {
-          const buf = await res.arrayBuffer();
-          if (!active) return;
-          const header = new TextDecoder("ascii").decode(
-            new Uint8Array(buf, 0, Math.min(5, buf.byteLength)),
-          );
-          if (header !== "%PDF-") {
-            throw new Error(t("msg.previewUnsupported"));
-          }
-          createdBlobUrl = URL.createObjectURL(new Blob([buf], { type: "application/pdf" }));
-          setPdfUrl(createdBlobUrl);
-        } else {
-          const txt = await res.text();
-          if (active) setTextContent(txt.slice(0, 120_000));
-        }
-      })
-      .catch((err: unknown) => {
-        if (active) setError(err instanceof Error ? err.message : t("common.error"));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-      if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
-    };
-  }, [messageId, attachment.id, isPdf, isText]);
-
-  const inlineUrl = api.byocAttachmentInlineHref(messageId, attachment.id);
-  const downloadUrl = api.byocAttachmentHref(messageId, attachment.id);
-
-  return (
-    <Modal title={t("msg.previewTitle", { name: attachment.filename })} onClose={onClose}>
-      <div className="stack" style={{ gap: 12 }}>
-        {loading ? <Loading /> : null}
-        {error ? <ErrorBanner message={error} /> : null}
-
-        {isImage ? (
-          <div style={{ textAlign: "center", overflow: "auto", maxHeight: "70dvh" }}>
-            <img
-              src={inlineUrl}
-              alt={attachment.filename}
-              style={{ maxWidth: "100%", height: "auto", borderRadius: 8 }}
-            />
-          </div>
-        ) : isPdf && pdfUrl ? (
-          <object
-            className="preview-frame"
-            data={pdfUrl}
-            type="application/pdf"
-            aria-label={attachment.filename}
-          >
-            <p className="muted">{t("msg.previewUnsupported")}</p>
-          </object>
-        ) : isText && textContent !== null ? (
-          <pre
-            className="text-plain"
-            style={{ maxHeight: "65dvh", overflow: "auto", margin: 0, whiteSpace: "pre-wrap" }}
-          >
-            {textContent}
-          </pre>
-        ) : !loading && !error ? (
-          <p className="muted">{t("msg.previewUnsupported")}</p>
-        ) : null}
-
-        <div className="row-end">
-          <a className="btn small primary" href={downloadUrl} download={attachment.filename}>
-            {t("msg.download")}
-          </a>
-          <button type="button" className="small" onClick={onClose}>
-            {t("common.close")}
-          </button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
 
 export function ByocMailbox({
   session,
@@ -1654,25 +1293,15 @@ export function ByocMailbox({
   // Case 1: Customer has not provisioned Cloudflare BYOC yet -> warm prominent CTA to 60s Wizard
   if (!d1Ready) {
     return (
-      <div className="byoc-empty-state" style={{ maxWidth: 520 }}>
-        <div
-          style={{
-            width: 58,
-            height: 58,
-            borderRadius: 18,
-            background: "var(--accent-tint)",
-            color: "var(--accent)",
-            display: "grid",
-            placeItems: "center",
-          }}
-        >
+      <div className="byoc-empty-state maxw-520">
+        <div className="hero-tile hero-tile--accent">
           <IconCloud size={28} />
         </div>
-        <h1 style={{ fontSize: 22, margin: 0 }}>{t("byocmail.notReadyTitle")}</h1>
-        <p className="muted" style={{ margin: 0, lineHeight: 1.6 }}>
+        <h1 className="t-h3 m-0">{t("byocmail.notReadyTitle")}</h1>
+        <p className="muted m-0 lh-relaxed">
           {t("byocmail.notReadyDesc")}
         </p>
-        <div className="row wrap" style={{ gap: 10, justifyContent: "center", marginTop: 6 }}>
+        <div className="row wrap g-10 justify-center mt-6">
           <Link to="/onboarding" className="btn primary wizard-cta">
             <IconSparkles size={16} />
             <span>{t("byocmail.startSetupBtn")} →</span>
@@ -1690,25 +1319,15 @@ export function ByocMailbox({
     const standaloneTarget = byoc?.customDomain || byoc?.workersDevUrl || null;
     const standaloneHref = standaloneTarget ? toHttpsUrl(standaloneTarget) : null;
     return (
-      <div className="byoc-empty-state" style={{ maxWidth: 520 }}>
-        <div
-          style={{
-            width: 58,
-            height: 58,
-            borderRadius: 18,
-            background: "var(--ok-tint)",
-            color: "var(--ok)",
-            display: "grid",
-            placeItems: "center",
-          }}
-        >
+      <div className="byoc-empty-state maxw-520">
+        <div className="hero-tile hero-tile--ok">
           <IconCheckCircle size={28} />
         </div>
-        <h1 style={{ fontSize: 22, margin: 0 }}>{t("byocmail.ephemeralTitle")}</h1>
-        <p className="muted" style={{ margin: 0, lineHeight: 1.6 }}>
+        <h1 className="t-h3 m-0">{t("byocmail.ephemeralTitle")}</h1>
+        <p className="muted m-0 lh-relaxed">
           {t("byocmail.ephemeralDesc")}
         </p>
-        <div className="row wrap" style={{ gap: 10, justifyContent: "center", marginTop: 6 }}>
+        <div className="row wrap g-10 justify-center mt-6">
           {standaloneHref && standaloneTarget ? (
             <a
               href={standaloneHref}
@@ -1878,7 +1497,6 @@ export function ByocMailbox({
         <div
           className={toastClassName}
           role={toast.tone === "error" ? "alert" : "status"}
-          style={{ borderRadius: 0, borderLeft: 0, borderRight: 0, borderTop: 0 }}
         >
           <span>{toast.text}</span>
           <button
@@ -1916,9 +1534,8 @@ export function ByocMailbox({
               />
               {trimmedSearch ? (
                 <span
-                  className="pill accent"
+                  className="pill accent maxw-120 ov-hidden ellipsis"
                   title={trimmedSearch}
-                  style={{ maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis" }}
                 >
                   {trimmedSearch}
                 </span>
@@ -2075,7 +1692,7 @@ export function ByocMailbox({
           ) : null}
 
           {error ? (
-            <div className="stack" style={{ padding: 16 }}>
+            <div className="stack p-16">
               <ErrorBanner message={error} />
               <div>
                 <button type="button" className="small" onClick={() => void loadList()}>
@@ -2087,17 +1704,7 @@ export function ByocMailbox({
             <SkeletonList rows={6} />
           ) : items.length === 0 ? (
             <div className="byoc-empty-state">
-              <div
-                style={{
-                  width: 52,
-                  height: 52,
-                  borderRadius: 16,
-                  background: "var(--accent-tint)",
-                  color: "var(--accent)",
-                  display: "grid",
-                  placeItems: "center",
-                }}
-              >
+              <div className="hero-tile hero-tile--accent">
                 {trimmedSearch ? (
                   <IconSearch size={24} />
                 ) : folder === "sent" ? (
@@ -2114,14 +1721,14 @@ export function ByocMailbox({
                   <IconInbox size={24} />
                 )}
               </div>
-              <h2 style={{ fontSize: 18, margin: 0 }}>
+              <h2 className="t-h3 m-0">
                 {trimmedSearch ? t("inbox.noMatch") : emptyCopy.title}
               </h2>
-              <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
+              <p className="muted m-0 t-sm lh-body">
                 {trimmedSearch ? t("inbox.filterHint") : emptyCopy.desc}
               </p>
               {folder === "inbox" && !trimmedSearch ? (
-                <div className="row wrap" style={{ gap: 8, justifyContent: "center" }}>
+                <div className="row wrap g-8 justify-center">
                   {isManagedMode ? (
                     <button
                       type="button"
@@ -2186,12 +1793,11 @@ export function ByocMailbox({
                       }
                     }}
                   >
-                    <input
+                    <input className="mt-9"
                       type="checkbox"
                       checked={isChecked}
                       onChange={() => toggleSelectRow(m.id)}
                       aria-label={t("inbox.selectRow", { subject: subjText })}
-                      style={{ marginTop: 9 }}
                     />
 
                     <div className="byoc-msg-body-col">
@@ -2277,7 +1883,7 @@ export function ByocMailbox({
               })}
 
               {nextCursor ? (
-                <div className="pager" style={{ justifyContent: "center" }}>
+                <div className="pager justify-center">
                   <button
                     type="button"
                     className="tonal small"
@@ -2296,21 +1902,11 @@ export function ByocMailbox({
         <section className="byoc-reader-pane" aria-label={t("byocmail.readerLabel")}>
           {!selectedId ? (
             <div className="byoc-empty-state">
-              <div
-                style={{
-                  width: 54,
-                  height: 54,
-                  borderRadius: 16,
-                  background: "var(--sunken)",
-                  color: "var(--muted)",
-                  display: "grid",
-                  placeItems: "center",
-                }}
-              >
+              <div className="hero-tile hero-tile--muted">
                 <IconInbox size={25} />
               </div>
-              <h2 style={{ fontSize: 17, margin: 0 }}>{t("byocmail.selectPromptTitle")}</h2>
-              <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
+              <h2 className="t-lg m-0">{t("byocmail.selectPromptTitle")}</h2>
+              <p className="muted m-0 t-sm lh-body">
                 {t("byocmail.selectPromptDesc")}
               </p>
             </div>
@@ -2480,28 +2076,27 @@ export function ByocMailbox({
                 <div className="reader-header">
                   <h1 className="reader-subject">{detail.subject || t("inbox.noSubject")}</h1>
                   <div className="reader-meta">
-                    <div className="row" style={{ gap: 10, minWidth: 0, flex: "1 1 220px" }}>
+                    <div className="row g-10 minw-0 fill-220">
                       <span
                         className={`byoc-av c${avatarColorIndex(detail.sender)}`}
                         aria-hidden="true"
                       >
                         {((detail.senderName || detail.sender)[0] || "M").toUpperCase()}
                       </span>
-                      <div className="stack" style={{ gap: 2, minWidth: 0 }}>
-                        <b style={{ fontSize: 14, overflowWrap: "anywhere" }}>
+                      <div className="stack g-2 minw-0">
+                        <b className="t-base break-word">
                           {detail.senderName
                             ? `${detail.senderName} <${detail.sender}>`
                             : detail.sender}
                         </b>
                         <span
-                          className="muted"
-                          style={{ fontSize: 12.5, overflowWrap: "anywhere" }}
+                          className="muted t-xs break-word"
                         >
                           → {detail.recipient}
                         </span>
                       </div>
                     </div>
-                    <div className="row wrap" style={{ gap: 6 }}>
+                    <div className="row wrap g-6">
                       {detailAuthenticated ? (
                         <button
                           type="button"
@@ -2514,7 +2109,7 @@ export function ByocMailbox({
                           <span>{t("reader.verifiedShort")}</span>
                         </button>
                       ) : null}
-                      <span className="faint" style={{ fontSize: 12.5 }}>
+                      <span className="faint t-xs">
                         {fullTime(detail.receivedAt)}
                       </span>
                     </div>
@@ -2572,14 +2167,14 @@ export function ByocMailbox({
                 {/* System-1 Jev Triage Decision Strip */}
                 {aiDecision ? (
                   <div className="byoc-ai-box">
-                    <div className="row spread wrap" style={{ gap: 8 }}>
-                      <b className="row" style={{ gap: 6, color: "var(--ai)", fontSize: 13 }}>
+                    <div className="row spread wrap g-8">
+                      <b className="row g-6 c-ai t-sm">
                         <IconSparkles size={14} />
                         <span>{t("ai.jevStripTitle")}</span>
                       </b>
                       <span className="pill ai">{aiDecision.category}</span>
                     </div>
-                    <div className="row wrap" style={{ gap: 6 }}>
+                    <div className="row wrap g-6">
                       <span
                         className={`pill ${aiDecision.phishingProb >= 0.6 ? "danger" : aiDecision.phishingProb >= 0.3 ? "warn" : "ok"}`}
                       >
@@ -2604,20 +2199,20 @@ export function ByocMailbox({
                 {/* Dual-Brain AI Summary Panel */}
                 {aiSummary ? (
                   <div className="byoc-ai-box">
-                    <div className="row spread wrap" style={{ gap: 8 }}>
-                      <b className="row" style={{ gap: 6, color: "var(--ai)", fontSize: 13.5 }}>
+                    <div className="row spread wrap g-8">
+                      <b className="row g-6 c-ai t-sm">
                         <IconSparkles size={15} />
                         <span>{t("ai.summaryTitle")}</span>
                       </b>
-                      <span className="faint" style={{ fontSize: 11.5 }}>
+                      <span className="faint t-2xs">
                         {aiSummary.provider}
                       </span>
                     </div>
-                    <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55 }}>{aiSummary.summary}</p>
+                    <p className="m-0 t-base lh-body">{aiSummary.summary}</p>
                     {aiSummary.keyPoints.length > 0 ? (
-                      <div className="stack" style={{ gap: 4 }}>
-                        <b style={{ fontSize: 12.5 }}>{t("ai.keyPoints")}</b>
-                        <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: 1.5 }}>
+                      <div className="stack g-4">
+                        <b className="t-xs">{t("ai.keyPoints")}</b>
+                        <ul className="m-0 pl-18 t-sm lh-body">
                           {aiSummary.keyPoints.map((pt, i) => (
                             <li key={`${i}-${pt.slice(0, 24)}`}>{pt}</li>
                           ))}
@@ -2625,9 +2220,9 @@ export function ByocMailbox({
                       </div>
                     ) : null}
                     {aiSummary.actionItems.length > 0 ? (
-                      <div className="stack" style={{ gap: 4 }}>
-                        <b style={{ fontSize: 12.5 }}>{t("ai.actionItems")}</b>
-                        <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: 1.5 }}>
+                      <div className="stack g-4">
+                        <b className="t-xs">{t("ai.actionItems")}</b>
+                        <ul className="m-0 pl-18 t-sm lh-body">
                           {aiSummary.actionItems.map((item, i) => (
                             <li key={`${i}-${item.slice(0, 24)}`}>{item}</li>
                           ))}
@@ -2640,19 +2235,19 @@ export function ByocMailbox({
                 {/* AI Smart Reply Drafts */}
                 {smartReplies && smartReplies.data.replies.length > 0 ? (
                   <div className="byoc-ai-box">
-                    <div className="row spread wrap" style={{ gap: 8 }}>
-                      <b className="row" style={{ gap: 6, color: "var(--ai)", fontSize: 13.5 }}>
+                    <div className="row spread wrap g-8">
+                      <b className="row g-6 c-ai t-sm">
                         <IconSparkles size={15} />
                         <span>{t("ai.smartRepliesTitle")}</span>
                       </b>
-                      <span className="faint" style={{ fontSize: 11.5 }}>
+                      <span className="faint t-2xs">
                         {smartReplies.provider}
                       </span>
                     </div>
-                    <div className="stack" style={{ gap: 8 }}>
+                    <div className="stack g-8">
                       {smartReplies.data.replies.map((opt, idx) => (
                         <div key={`${idx}-${opt.label}`} className="byoc-smart-card">
-                          <div className="row spread wrap" style={{ gap: 6 }}>
+                          <div className="row spread wrap g-6">
                             <span className="pill accent">{opt.label || opt.tone}</span>
                             <button
                               type="button"
@@ -2668,7 +2263,7 @@ export function ByocMailbox({
                               {t("ai.useDraft")}
                             </button>
                           </div>
-                          <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5 }}>
+                          <p className="muted m-0 t-sm lh-body">
                             {opt.body}
                           </p>
                         </div>
@@ -2680,8 +2275,8 @@ export function ByocMailbox({
                 {/* Shared Inbox Assignment & Internal Notes Panel */}
                 {teamOpen ? (
                   <section className="byoc-team-box" aria-label={t("team.title")}>
-                    <div className="row spread wrap" style={{ gap: 8 }}>
-                      <b className="row" style={{ gap: 6, fontSize: 13.5 }}>
+                    <div className="row spread wrap g-8">
+                      <b className="row g-6 t-sm">
                         <IconUsers size={15} />
                         <span>{t("team.title")}</span>
                       </b>
@@ -2694,27 +2289,24 @@ export function ByocMailbox({
                     ) : (
                       <>
                         <form
-                          className="row wrap"
-                          style={{ gap: 8 }}
+                          className="row wrap g-8"
                           onSubmit={(e) => void handleSaveAssignment(e)}
                         >
-                          <input
+                          <input className="fill-180"
                             type="email"
                             placeholder={t("team.assignee")}
                             aria-label={t("team.assignee")}
                             value={assigneeInput}
                             disabled={teamBusy}
                             onChange={(e) => setAssigneeInput(e.target.value)}
-                            style={{ flex: "1 1 180px" }}
                           />
-                          <select
+                          <select className="w-auto minw-124"
                             aria-label={t("console.colStatus")}
                             value={ticketStatus}
                             disabled={teamBusy}
                             onChange={(e) =>
                               setTicketStatus(e.target.value as ByocAssignment["status"])
                             }
-                            style={{ width: "auto", minWidth: 124 }}
                           >
                             <option value="OPEN">OPEN</option>
                             <option value="PENDING">PENDING</option>
@@ -2726,19 +2318,19 @@ export function ByocMailbox({
                         </form>
 
                         {notes.length === 0 ? (
-                          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                          <p className="muted m-0 t-sm">
                             {t("team.noNotes")}
                           </p>
                         ) : (
-                          <div className="stack" style={{ gap: 6 }}>
+                          <div className="stack g-6">
                             {notes.map((n) => (
                               <div key={n.id} className="byoc-note-item">
-                                <div className="row spread wrap" style={{ gap: 6 }}>
-                                  <b style={{ fontSize: 12.5 }}>
+                                <div className="row spread wrap g-6">
+                                  <b className="t-xs">
                                     {n.authorName || n.authorEmail}
                                   </b>
-                                  <div className="row" style={{ gap: 6 }}>
-                                    <span className="faint" style={{ fontSize: 11.5 }}>
+                                  <div className="row g-6">
+                                    <span className="faint t-2xs">
                                       {fullTime(n.createdAt)}
                                     </span>
                                     <button
@@ -2751,7 +2343,7 @@ export function ByocMailbox({
                                     </button>
                                   </div>
                                 </div>
-                                <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5 }}>
+                                <p className="m-0 t-sm lh-body">
                                   {n.body}
                                 </p>
                               </div>
@@ -2760,18 +2352,16 @@ export function ByocMailbox({
                         )}
 
                         <form
-                          className="row wrap"
-                          style={{ gap: 8 }}
+                          className="row wrap g-8"
                           onSubmit={(e) => void handleAddNote(e)}
                         >
-                          <input
+                          <input className="fill-200"
                             type="text"
                             placeholder={t("team.notePlaceholder")}
                             aria-label={t("team.notePlaceholder")}
                             value={noteDraft}
                             disabled={teamBusy}
                             onChange={(e) => setNoteDraft(e.target.value)}
-                            style={{ flex: "1 1 200px" }}
                           />
                           <button
                             type="submit"
@@ -2788,9 +2378,9 @@ export function ByocMailbox({
 
                 {hidingSpoofed ? (
                   <div className="banner error" role="alert">
-                    <div className="stack" style={{ gap: 4, flex: "1 1 240px" }}>
+                    <div className="stack g-4 fill-240">
                       <strong>{t("msg.secretsHidden")}</strong>
-                      <span style={{ fontSize: 13 }}>
+                      <span className="t-sm">
                         {bi(
                           "Nội dung HTML, ảnh từ xa và tệp đính kèm được ẩn tạm thời vì thư không đạt xác thực SPF/DKIM/DMARC.",
                           "HTML content, remote images, and attachments are hidden because this message failed SPF/DKIM/DMARC authentication.",
@@ -2810,8 +2400,8 @@ export function ByocMailbox({
                     {/* Automatic OTP Verification Banner */}
                     {detail.otpCode ? (
                       <div className="byoc-otp-strip">
-                        <div className="stack" style={{ gap: 2 }}>
-                          <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--ok)" }}>
+                        <div className="stack g-2">
+                          <span className="t-xs fw-6 c-ok">
                             {t("byocmail.otpBanner")}
                           </span>
                           <span className="byoc-otp-code">{detail.otpCode}</span>
@@ -2876,7 +2466,7 @@ export function ByocMailbox({
                           darkCanvas={darkCanvas}
                         />
                       ) : (
-                        <pre className="text-body" style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+                        <pre className="text-body m-0 pre-wrap">
                           {detail.textBody || detail.preview || t("msg.noBody")}
                         </pre>
                       )}
@@ -2884,9 +2474,9 @@ export function ByocMailbox({
 
                     {/* Attachments with Inline Preview + Download */}
                     {detail.attachments && detail.attachments.length > 0 ? (
-                      <section className="stack" style={{ gap: 8 }}>
-                        <h2 style={{ fontSize: 15, margin: 0 }}>{t("msg.attachments")}</h2>
-                        <div className="stack" style={{ gap: 8 }}>
+                      <section className="stack g-8">
+                        <h2 className="t-md m-0">{t("msg.attachments")}</h2>
+                        <div className="stack g-8">
                           {detail.attachments.map((att) => (
                             <div key={att.id} className="attach">
                               <span className="file-name">{att.filename}</span>
@@ -3119,8 +2709,8 @@ export function ByocMailbox({
       {/* Create & Manage Domain Aliases Modal (with fromName & HTML signature) */}
       {aliasModalOpen ? (
         <Modal title={t("byocmail.aliasesHeading")} onClose={closeAliasModal}>
-          <form onSubmit={(e) => void handleCreateAlias(e)} className="stack" style={{ gap: 12 }}>
-            <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+          <form onSubmit={(e) => void handleCreateAlias(e)} className="stack g-12">
+            <p className="muted m-0 t-sm">
               {t("byocmail.aliasHint")}
             </p>
             <div className="prefix-input-group">
@@ -3133,19 +2723,10 @@ export function ByocMailbox({
               />
               {availableDomains.length > 1 ? (
                 <select
-                  className="prefix-input-suffix"
+                  className="prefix-input-suffix prefix-input-select"
                   aria-label={t("aliases.domain")}
                   value={effectiveAliasDomain}
                   onChange={(e) => setNewAliasDomain(e.target.value)}
-                  style={{
-                    width: "auto",
-                    minWidth: 140,
-                    minHeight: 48,
-                    padding: "0 12px",
-                    border: 0,
-                    borderLeft: "1px solid var(--border-soft)",
-                    borderRadius: 0,
-                  }}
                 >
                   {availableDomains.map((d) => (
                     <option key={d} value={d}>
@@ -3196,20 +2777,20 @@ export function ByocMailbox({
             </div>
           </form>
 
-          <hr style={{ borderTop: "1px solid var(--border-soft)", margin: "18px 0 14px" }} />
+          <hr className="rule-top mt-18 mb-14 ml-0 mr-0" />
 
-          <div className="stack" style={{ gap: 10 }}>
+          <div className="stack g-10">
             <div className="row spread">
-              <b style={{ fontSize: 14 }}>{t("byocmail.aliasesHeading")}</b>
+              <b className="t-base">{t("byocmail.aliasesHeading")}</b>
               <span className="pill">{aliases.length}</span>
             </div>
 
             {aliases.length === 0 ? (
-              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+              <p className="muted m-0 t-sm">
                 {t("aliases.emptyTitle")}
               </p>
             ) : (
-              <div className="stack" style={{ gap: 8 }}>
+              <div className="stack g-8">
                 {aliases.map((al) => {
                   const paused = al.status === "PAUSED";
                   const rowBusy = aliasRowBusy === al.address;
@@ -3217,32 +2798,18 @@ export function ByocMailbox({
                   return (
                     <div
                       key={al.address}
-                      className="stack"
-                      style={{
-                        gap: 8,
-                        padding: "10px 12px",
-                        borderRadius: "var(--radius)",
-                        border: "1px solid var(--border-soft)",
-                        background: "var(--sunken)",
-                      }}
+                      className="stack well g-8"
                     >
-                      <div className="row spread wrap" style={{ gap: 6 }}>
-                        <div className="row" style={{ gap: 8, minWidth: 0 }}>
+                      <div className="row spread wrap g-6">
+                        <div className="row g-8 minw-0">
                           <span
-                            className="mono"
-                            style={{
-                              fontSize: 13,
-                              fontWeight: 650,
-                              overflowWrap: "anywhere",
-                              opacity: paused ? 0.6 : 1,
-                            }}
+                            className={`mono t-sm fw-6 break-word${paused ? " dim" : ""}`}
                           >
                             {al.address}
                           </span>
                           {paused ? (
                             <span
-                              className="pill neutral"
-                              style={{ fontSize: 10.5, padding: "1px 7px" }}
+                              className="pill neutral t-2xs pt-1 pb-1 pl-7 pr-7"
                             >
                               {t("rule.paused")}
                             </span>
@@ -3252,7 +2819,7 @@ export function ByocMailbox({
                       </div>
 
                       {isEditing ? (
-                        <div className="stack" style={{ gap: 8 }}>
+                        <div className="stack g-8">
                           <input
                             type="text"
                             aria-label={t("alias.label")}
@@ -3277,7 +2844,7 @@ export function ByocMailbox({
                             disabled={rowBusy}
                             onChange={(e) => setEditingAliasSignature(e.target.value)}
                           />
-                          <div className="row-end" style={{ gap: 6 }}>
+                          <div className="row-end g-6">
                             <button
                               type="button"
                               className="ghost small"
@@ -3302,16 +2869,16 @@ export function ByocMailbox({
                           </div>
                         </div>
                       ) : (
-                        <div className="row spread wrap" style={{ gap: 6 }}>
-                          <div className="row wrap" style={{ gap: 6 }}>
-                            <span className="faint" style={{ fontSize: 12.5 }}>
+                        <div className="row spread wrap g-6">
+                          <div className="row wrap g-6">
+                            <span className="faint t-xs">
                               {al.label || t("aliases.noLabel")}
                             </span>
                             {al.fromName ? (
                               <span className="pill neutral">{al.fromName}</span>
                             ) : null}
                           </div>
-                          <div className="row wrap" style={{ gap: 4 }}>
+                          <div className="row wrap g-4">
                             <button
                               type="button"
                               className="ghost small"
@@ -3352,7 +2919,7 @@ export function ByocMailbox({
               </div>
             )}
 
-            <div className="row-end" style={{ marginTop: 4 }}>
+            <div className="row-end mt-4">
               <button type="button" className="ghost" onClick={closeAliasModal}>
                 {t("common.close")}
               </button>

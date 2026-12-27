@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type SVGProps } from "react";
+import { type ReactNode, type SVGProps } from "react";
 
 /**
  * Bespoke crisp 1.75px-stroke SVG icon set + MailVault sovereign emblem.
@@ -15,7 +15,7 @@ function Icon({ size = 20, children, ...rest }: IconProps) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.75}
+      strokeWidth={2}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -32,49 +32,22 @@ function Icon({ size = 20, children, ...rest }: IconProps) {
  * with Cobalt Sapphire & Deep Indigo gradient. Matches `/favicon.svg` 1:1.
  */
 export function VaultMark({ size = 28, ...rest }: IconProps) {
-  const gradId = useId();
+  // Neo-pop mark: a lemon tile with an ink outline, hard shadow and envelope glyph.
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 32 32"
+      viewBox="0 0 34 34"
       fill="none"
       aria-hidden="true"
       focusable="false"
       {...rest}
     >
-      <defs>
-        <linearGradient id={gradId} x1="4" y1="3" x2="28" y2="30" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#60a5fa" />
-          <stop offset="52%" stopColor="#2563eb" />
-          <stop offset="100%" stopColor="#1e3a8a" />
-        </linearGradient>
-      </defs>
-      <rect x="2.5" y="2.5" width="27" height="27" rx="8" fill={`url(#${gradId})`} />
-      <rect
-        x="3.3"
-        y="3.3"
-        width="25.4"
-        height="25.4"
-        rx="7.2"
-        stroke="#ffffff"
-        strokeOpacity="0.22"
-        strokeWidth="0.9"
-      />
-      <path d="M9.5 10.6h13L16 15.1l-6.5-4.5Z" fill="#bfdbfe" fillOpacity="0.65" />
-      <path
-        d="M8.5 12c0-.8.8-1.3 1.5-.8L16 15.4l6-4.2c.7-.5 1.5 0 1.5.8v8.1c0 1-.8 1.8-1.8 1.8H10.3c-1 0-1.8-.8-1.8-1.8V12Z"
-        fill="#ffffff"
-        fillOpacity="0.97"
-      />
-      <path
-        d="m9.2 12.8 6.8 4.6 6.8-4.6"
-        stroke="#1e3a8a"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M16 15.7 17.5 17.2 16 18.7 14.5 17.2 16 15.7Z" fill="#2563eb" />
+      <rect x="4" y="4" width="28" height="28" rx="8" fill="#141414" />
+      <rect x="1.5" y="1.5" width="28" height="28" rx="8" fill="#FFE14D" stroke="#141414" strokeWidth="2.4" />
+      <rect x="8" y="10" width="15" height="11" rx="2" fill="#ffffff" stroke="#141414" strokeWidth="2" />
+      <path d="M8.8 11.2 15.5 16.2l6.7-5" stroke="#141414" strokeWidth="2" strokeLinejoin="round" />
+      <circle cx="24.5" cy="8" r="3.4" fill="#FF6B4A" stroke="#141414" strokeWidth="1.8" />
     </svg>
   );
 }

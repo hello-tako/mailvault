@@ -62,6 +62,15 @@ export function InboxToolbar({
           </button>
         ) : null}
 
+        <button
+          type="button"
+          className={`stream-pill-btn stream-desktop-only${threaded ? " active" : ""}`}
+          aria-pressed={threaded}
+          onClick={onToggleThreaded}
+        >
+          {t("inbox.threaded")}
+        </button>
+
         <span className="stream-desktop-labels">{labelsMenu}</span>
 
         <button
@@ -136,7 +145,7 @@ export function InboxToolbar({
                     setFilterOpen(false);
                   }}
                 >
-                  <span className="row" style={{ gap: 8 }}>
+                  <span className="row g-8">
                     <IconMailCheck size={15} />
                     {t("inbox.markAllRead")}
                   </span>

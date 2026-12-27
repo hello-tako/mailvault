@@ -22,7 +22,7 @@ export function DeliveryReport({
   const failed = !!status && sendPill(status) === "error";
   return (
     <div className={`banner mt ${failed ? "error" : ""}`}>
-      <div className="stack" style={{ gap: 6, width: "100%" }}>
+      <div className="stack g-6 w-full">
         <span className="muted">{t(`send.status.${status ?? "QUEUED"}`)}</span>
         {error ? <div className="faint detail">{error}</div> : null}
         {recipients.length > 0 ? (
