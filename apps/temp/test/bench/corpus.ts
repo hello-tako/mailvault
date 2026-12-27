@@ -31,7 +31,7 @@ const b64 = (s: string | Uint8Array) => Buffer.from(s).toString("base64").replac
 const qp = (s: string) =>
   Buffer.from(s, "utf8")
     .toString("binary")
-    .replace(/[^\x20-\x3c\x3e-\x7e]/g, (c) => "=" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"))
+    .replace(/[^\x20-\x3c\x3e-\x7e]/g, (c: string) => "=" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"))
     .replace(/.{72}/g, "$&=\r\n");
 const encWord = (s: string) => `=?utf-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
 
