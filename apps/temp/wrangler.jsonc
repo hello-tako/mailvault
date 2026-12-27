@@ -1,0 +1,65 @@
+// mailvault-temp — PRODUCTION config for the SEPARATE free Cloudflare account (tempmail only).
+// Nothing here is deployed by the main CI. Fill every TODO from SETUP.md, then deploy by hand
+// (or with .github/workflows/temp-deploy.yml once the owner enables it).
+// NEVER put the owner's real domains (tung.codes, tungjp.store, omnipos.tech or subdomains)
+// in this file: test/unit/config-guard.test.ts fails the build if you do.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mailvault-temp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // TODO(owner): account id of the NEW free account created only for tempmail.
+  "account_id": "TODO_TEMP_ACCOUNT_ID",
+  // Bootstrap on workers.dev is fine for a smoke test, but the per-IP daily cap (Cache API)
+  // only works on a custom domain. Set to false once the brand route below is live.
+  "workers_dev": true,
+  // TODO(owner): brand site domain (NOT a pool domain, NOT an owner domain), e.g. temp-brand.example
+  // "routes": [{ "pattern": "TODO_BRAND_DOMAIN", "custom_domain": true }],
+  "assets": {
+    "directory": "./site/dist",
+    "binding": "ASSETS",
+    // Only these paths run the worker; every page, script and font is a free static asset.
+    "run_worker_first": ["/api/*", "/admin/*"],
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "TEMP_INBOX", "class_name": "TempInbox" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TempInbox"] }],
+  "d1_databases": [
+    {
+      "binding": "TEMP_DB",
+      "database_name": "mailvault-temp-db",
+      // TODO(owner): `npx wrangler d1 create mailvault-temp-db` on the temp account, paste the id.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "analytics_engine_datasets": [{ "binding": "TEMP_EVENTS", "dataset": "mailvault_temp_events" }],
+  // Rate Limiting binding: confirm it is available on the Free plan at deploy time
+  // (SETUP.md step 6). The code fails open without it; Turnstile + daily cap still apply.
+  "ratelimits": [
+    { "name": "TEMP_CREATE", "namespace_id": "41001", "simple": { "limit": 5, "period": 60 } },
+    { "name": "TEMP_API", "namespace_id": "41002", "simple": { "limit": 60, "period": 60 } },
+    { "name": "TEMP_MAIL", "namespace_id": "41003", "simple": { "limit": 12, "period": 60 } }
+  ],
+  // One cron (Free allows 5 per account): budget mode + retention.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": true, "head_sampling_rate": 0.05 },
+  "vars": {
+    "ENVIRONMENT": "production",
+    // Bootstrap pool only; once D1 `domains` has an active row, D1 wins.
+    // TODO(owner): replace the placeholder with the cheap domains bought for the pool.
+    "POOL_DOMAINS": "sunbox.click",
+    // TODO(owner): https://<brand domain>
+    "SITE_ORIGIN": "https://temp.example",
+    // TODO(owner): MailVault main product origin for the claim/CTA links.
+    "MAILVAULT_URL": "https://mailvault.example",
+    "TTL_OPTIONS": "600,3600",
+    "HARD_CAP_SEC": "7200"
+  }
+  // Secrets (wrangler secret put …): ADDR_KEY, IP_SALT, CLAIM_SECRET, ADMIN_TOKEN,
+  // TURNSTILE_SECRET, optional CF_ANALYTICS_TOKEN + CF_ACCOUNT_ID. See SETUP.md.
+  // Deliberately NO "send_email" binding: the temp plane never sends mail.
+}

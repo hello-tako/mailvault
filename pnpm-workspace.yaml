@@ -1,6 +1,9 @@
 packages:
   - "apps/*"
   - "packages/*"
+  # MailVault Temp is a standalone npm project (own package-lock.json, separate Cloudflare
+  # account); CI verifies it in its own steps and the main deploy never touches it.
+  - "!apps/temp"
 
 onlyBuiltDependencies:
   - esbuild
