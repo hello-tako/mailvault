@@ -957,7 +957,8 @@
   padding: 1px 8px;
   border: 1.5px solid #141414;
   border-radius: var(--radius-pill);
-  background: var(--card);
+  /* The showcase panel is lemon in both themes, so the pill is fixed white-on-ink too. */
+  background: #ffffff;
   color: #141414;
   font: 700 var(--text-2xs) var(--mono);
 }
@@ -1647,7 +1648,8 @@ th.mkt-compare-pop {
   padding: 3px 10px;
   border: 1.5px solid #141414;
   border-radius: var(--radius-pill);
-  background: var(--card);
+  /* The showcase panel is lemon in both themes, so the pill is fixed white-on-ink too. */
+  background: #ffffff;
   color: #141414;
   font: 700 var(--text-2xs) var(--font-ui);
   letter-spacing: 0.06em;

@@ -82,8 +82,6 @@ button.primary:hover:not(:disabled),
   --btn-bg: var(--primary-press);
 }
 
-button.send,
-.btn.send,
 button.cta,
 .btn.cta {
   --btn-bg: var(--coral);

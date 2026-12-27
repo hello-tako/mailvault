@@ -79,6 +79,78 @@
   padding: 6px 10px;
 }
 
+/* Disabled primary: a flat sunken chip, not a washed-out lemon (which read as "pressed"). */
+[data-surface="app"] button.primary:disabled,
+[data-surface="app"] .btn.primary:disabled {
+  --btn-bg: var(--surface-2);
+  --btn-fg: var(--faint);
+  --btn-sh: none;
+  border-color: var(--border);
+  opacity: 1;
+}
+
+/* Focus: a thin ink ring for buttons, a hairline + soft lemon halo for fields. */
+[data-surface="app"] button:focus-visible,
+[data-surface="app"] .btn:focus-visible,
+[data-surface="app"] .button:focus-visible,
+[data-surface="app"] input[type="checkbox"]:focus-visible,
+[data-surface="app"] input[type="radio"]:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+[data-surface="app"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
+[data-surface="app"] textarea:focus,
+[data-surface="app"] select:focus {
+  border-color: var(--text);
+  box-shadow: 0 0 0 3px rgb(255 225 77 / 0.45);
+}
+
+[data-surface="app"] [aria-invalid="true"]:focus {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px rgb(255 107 74 / 0.3) !important;
+}
+
+/* Fields embedded in a framed control: the frame shows focus, the field stays flat. */
+[data-surface="app"] :is(.palette-input, .list-search, .stg-search, .prefix-input-group, .phone-cmdbar) input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+[data-surface="app"] .prefix-input-group:focus-within {
+  border-color: var(--text);
+  box-shadow: 0 0 0 3px rgb(255 225 77 / 0.45);
+}
+
+/* Tables: a hairline card with a quiet caption-style header, never an ink bar. */
+[data-surface="app"] .table-wrap {
+  border: 1px solid var(--rule-2);
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+[data-surface="app"] th {
+  border-bottom: 1px solid var(--rule-2);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+[data-surface="app"] td {
+  border-top: 1px solid var(--rule-2);
+}
+
+[data-surface="app"] tbody tr:first-child td {
+  border-top: 0;
+}
+
+/* The dialog element itself takes focus on open; it is not a control, so no ring. */
+.modal:focus,
+.sheet-panel:focus {
+  outline: none;
+}
+
 [data-surface="app"] kbd {
   display: inline-block;
   min-width: 16px;
@@ -1848,12 +1920,14 @@
 
 .app-shell .wizard-rail-step.is-active {
   background: var(--sel);
+  color: var(--text);
   box-shadow: inset 3px 0 0 var(--ink);
 }
 
 .app-shell .wizard-topo-node.is-active {
   border-color: #e9c92a;
   background: #fff6c7;
+  color: var(--text);
 }
 
 .app-shell .wizard-card .mkt-tag-pill {
@@ -1878,8 +1952,10 @@
 }
 
 .app-shell .choice-card.is-selected {
+  --btn-fg: var(--text);
   border: 1px solid var(--ink);
   background: #fff6c7;
+  color: var(--text);
   box-shadow: none;
 }
 
@@ -1891,8 +1967,13 @@
   box-shadow: 2px 2px 0 var(--ink);
 }
 
+.app-shell .wizard-card .wizard-cta:disabled {
+  box-shadow: none;
+}
+
 [data-theme="graphite"] .app-shell .choice-card.is-selected,
 [data-theme="graphite"] .app-shell .wizard-topo-node.is-active {
+  border-color: rgb(255 225 77 / 0.55);
   background: rgb(255 225 77 / 0.1);
 }
 

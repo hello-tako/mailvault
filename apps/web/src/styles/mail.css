@@ -1541,7 +1541,7 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   padding-bottom: calc(var(--mobile-nav-h) + 110px);
 }
 
-/* ── Compose dock: sheets with lemon headers ───────────────────── */
+/* ── Compose dock: quiet sheets — a hairline header, the lemon is the Send button ── */
 .compose-dock {
   position: fixed;
   right: 24px;
@@ -1595,25 +1595,32 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 54px;
-  padding: 8px 10px 8px 16px;
+  min-height: 46px;
+  padding: 6px 8px 6px 16px;
   border-bottom: var(--line);
   border-radius: 14px 14px 0 0;
-  background: var(--lemon);
-  color: var(--on-fill);
+  background: var(--surface);
+  color: var(--text);
 }
 
 .compose-win-head button.ghost {
-  --btn-fg: var(--on-fill);
+  --btn-fg: var(--text);
 }
 
 .compose-win-head .row button.ghost {
-  width: 32px;
-  min-height: 32px;
+  width: 30px;
+  min-height: 30px;
   padding: 0;
-  border-color: var(--on-fill);
-  background: var(--card);
-  box-shadow: 2px 2px 0 #141414;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+.compose-win-head .row button.ghost:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--hover);
+  color: var(--text);
 }
 
 .compose-win-title {
@@ -1627,7 +1634,7 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
-  font: 800 var(--text-lg) var(--font-display);
+  font: 700 var(--text-md) var(--font-ui);
 }
 
 .compose-win-title:hover:not(:disabled) {
@@ -1800,11 +1807,44 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   width: auto;
 }
 
-.composer-foot button.send {
-  min-height: 46px;
-  padding: 10px 20px;
-  font-size: var(--text-md);
-  --btn-sh: var(--sh);
+.composer-actions {
+  align-items: center;
+}
+
+/* Delay picker and Send are one control: the picker sits flush against the lemon button,
+   so "when" reads as part of "send", and the button stays the only filled thing here. */
+.send-group {
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.send-group > select,
+[data-surface="app"] .send-group > select {
+  width: auto;
+  min-height: 38px;
+  height: auto;
+  max-width: 150px;
+  border-right: 0;
+  border-radius: 7px 0 0 7px;
+  background-color: var(--surface);
+  font-size: var(--text-sm);
+}
+
+.send-group > button.send,
+[data-surface="app"] .send-group > button.send {
+  min-height: 38px;
+  padding: 7px 16px;
+  border-radius: 0 7px 7px 0;
+  font-size: var(--text-sm);
+}
+
+.send-group.is-solo > button.send,
+[data-surface="app"] .send-group.is-solo > button.send {
+  border-radius: 7px;
+}
+
+.composer-schedule {
+  width: auto;
 }
 
 .code-well {
@@ -2131,8 +2171,14 @@ select.prefix-input-select {
     border-bottom: 0;
   }
 
-  .composer-foot select {
-    width: 100%;
+  .composer-actions {
+    flex: 1;
+    justify-content: flex-end;
+  }
+
+  .composer-foot .send-group > select {
+    width: auto;
+    flex: 1;
   }
 
   /* iOS zooms any focused control under 16px; the compose sheet keeps every field at 16. */
