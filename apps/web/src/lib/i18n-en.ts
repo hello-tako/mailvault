@@ -1232,6 +1232,7 @@ export const en: Record<string, string> = {
   "console.setPwNoCurrentHint": "You currently sign in with Google or an invitation link and do not have a password yet. Leave current password blank to set one.",
   "console.sessionError": "Unable to verify your session right now. Check your connection and try again.",
   "auth.selectedPlan": "Selected plan: {plan}",
+  "auth.tempClaim": "From MailVault Temp: keep {name} as a permanent address on your own domain once you connect it.",
   "auth.acceptInviteTitle": "Accept workspace invitation",
   "auth.acceptInviteSub": "Join the invited workspace on MailVault.",
   "auth.acceptInviteBtn": "Accept invitation",

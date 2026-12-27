@@ -1232,6 +1232,7 @@ export const vi: Record<string, string> = {
   "console.setPwNoCurrentHint": "Bạn đang đăng nhập qua Google hoặc lời mời nên chưa có mật khẩu. Để trống mật khẩu hiện tại để thiết lập mật khẩu mới.",
   "console.sessionError": "Không thể xác minh phiên đăng nhập lúc này. Hãy kiểm tra kết nối và thử lại.",
   "auth.selectedPlan": "Gói đã chọn: {plan}",
+  "auth.tempClaim": "Từ MailVault Temp: giữ {name} làm địa chỉ vĩnh viễn trên domain của bạn sau khi kết nối.",
   "auth.acceptInviteTitle": "Chấp nhận lời mời workspace",
   "auth.acceptInviteSub": "Tham gia workspace được mời trên MailVault.",
   "auth.acceptInviteBtn": "Tham gia workspace",

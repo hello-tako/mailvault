@@ -40,6 +40,7 @@ import { legalRoute } from "./routes/legal";
 import { suppressionsRoute } from "./routes/suppressions";
 import { webhooksRoute } from "./routes/webhooks";
 import { opsRoute } from "./routes/ops";
+import { tempClaimRoute } from "./routes/temp-claim";
 
 const PUBLIC_API_PATHS = new Set([
   "/api/health",
@@ -56,6 +57,8 @@ const PUBLIC_API_PATHS = new Set([
   "/api/saas/auth/google/callback",
   "/api/saas/cloudflare/oauth/callback",
   "/api/saas/workspace/invitations/accept",
+  // MailVault Temp funnel: verifies a signed name suggestion; grants nothing (off without TEMP_CLAIM_SECRET)
+  "/api/saas/temp-claim",
 ]);
 
 function isPublicWebhookPath(path: string): boolean {
@@ -226,6 +229,7 @@ export function createApp(): Hono<AppEnv> {
   app.route("/", suppressionsRoute);
   app.route("/", webhooksRoute);
   app.route("/", opsRoute);
+  app.route("/", tempClaimRoute);
 
   return app;
 }

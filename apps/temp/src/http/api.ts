@@ -6,6 +6,7 @@ import { b64urlEncode, hex, hmac, randomInt, sha256, timingSafeEqual } from "../
 import { type ParsedToken, bearerFrom, mintToken, parseToken, replaceFrom, tokenHash } from "../token";
 import { generateAddress, verifyAddress } from "../ingest/address";
 import { WS_CLOSE, type Mode, type ServerFrame } from "../inbox/protocol";
+import { signClaimTicket } from "../claim";
 import { dailyCapHit, ipHash, rateLimit, verifyTurnstile } from "../guard/guards";
 import { getBans, getControl, getDomains, meter, pendingCounters, uniqueDomains } from "../state";
 import { RESET_LABEL } from "../budget/mode";
@@ -243,11 +244,9 @@ async function del(c: Ctx): Promise<Response> {
   return new Response(null, { status: 204 });
 }
 
-/** Claim ticket for MailVault: HMAC(CLAIM_SECRET), 15 min, suggested local-part + locale. */
-export async function signClaim(env: Env, words: string, lang: string, now = Date.now()): Promise<string> {
-  const payload = b64urlEncode(new TextEncoder().encode(JSON.stringify({ l: words, lc: lang, exp: Math.floor(now / 1000) + 900 })));
-  const sig = b64urlEncode(await hmac(secret(env, "CLAIM_SECRET"), `claim.v1.${payload}`));
-  return `${payload}.${sig}`;
+/** Claim ticket for MailVault: HMAC(CLAIM_SECRET), 15 min, suggested local-part + locale (src/claim.ts). */
+export function signClaim(env: Env, words: string, lang: string, now = Date.now()): Promise<string> {
+  return signClaimTicket(secret(env, "CLAIM_SECRET"), words, lang, now);
 }
 
 async function claim(c: Ctx): Promise<Response> {
