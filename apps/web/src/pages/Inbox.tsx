@@ -14,7 +14,7 @@ import { useMediaQuery } from "../lib/useMediaQuery";
 import { MQ_BELOW_DESKTOP, MQ_SPLIT_PANE } from "../lib/breakpoints";
 import { NEW_MAIL_EVENT } from "../lib/live";
 import { t, lang } from "../lib/i18n";
-import { ConfirmDialog, EmptyState, ErrorBanner, Loading, SkeletonList } from "../components/ui";
+import { ConfirmDialog, EmptyState, ErrorBanner, Loading, SkeletonList, cssVars } from "../components/ui";
 import { IconBell, IconChevronDown, IconCompose, IconCreditCard, IconInbox, IconShieldAlert, IconSparkles, IconTag, IconTrash, IconUsers } from "../components/Icons";
 import { MsgItem } from "../components/MessageRow";
 import { BulkBar } from "../components/mail/BulkBar";
@@ -38,12 +38,9 @@ const JEV_CATEGORIES: Array<{
 
 const LABEL_COLORS = ["#4f46e5", "#047857", "#b45309", "#dc2626", "#0369a1", "#be185d", "#7c3aed"];
 
+/** A label's colour reaches CSS as `--label`; `.is-tinted` mixes it into the chip. */
 function labelChipStyle(color: string) {
-  return {
-    background: `color-mix(in srgb, ${color} 18%, var(--surface))`,
-    borderColor: `color-mix(in srgb, ${color} 45%, var(--border))`,
-    color: "var(--text)",
-  };
+  return cssVars({ "--label": color });
 }
 
 const MessageDetail = lazy(() => import("./MessageDetail").then((m) => ({ default: m.MessageDetail })));
@@ -710,7 +707,7 @@ export function Inbox({
       <button
         ref={labelTriggerRef}
         type="button"
-        className={`small label-trigger${activeLabel ? " is-active" : ""}`}
+        className={`small label-trigger${activeLabel ? " is-active is-tinted" : ""}`}
         aria-expanded={labelsOpen}
         aria-haspopup="dialog"
         style={activeLabel ? labelChipStyle(activeLabel.color) : undefined}
@@ -725,7 +722,7 @@ export function Inbox({
         }}
       >
         {activeLabel ? (
-          <span className="label-dot" aria-hidden="true" style={{ background: activeLabel.color }} />
+          <span className="label-dot" aria-hidden="true" style={cssVars({ "--label": activeLabel.color })} />
         ) : (
           <IconTag size={14} />
         )}
@@ -826,20 +823,15 @@ export function Inbox({
                   <div key={lbl.id} className="row" style={{ gap: 2 }}>
                     <button
                       type="button"
-                      className={`label-pop-item${labelId === lbl.id ? " active" : ""}`}
-                      style={{
-                        width: "auto",
-                        flex: 1,
-                        minWidth: 0,
-                        ...(labelId === lbl.id ? labelChipStyle(lbl.color) : {}),
-                      }}
+                      className={`label-pop-item${labelId === lbl.id ? " active is-tinted" : ""}`}
+                      style={labelChipStyle(lbl.color)}
                       onClick={() => {
                         selectLabel(labelId === lbl.id ? null : lbl.id);
                         setLabelsOpen(false);
                         setEditingLabelId(null);
                       }}
                     >
-                      <span className="label-dot" aria-hidden="true" style={{ background: lbl.color }} />
+                      <span className="label-dot" aria-hidden="true" style={cssVars({ "--label": lbl.color })} />
                       <span className="label-pop-name">{lbl.name}</span>
                       {(lbl.messageCount ?? 0) > 0 ? (
                         <span className="faint" style={{ fontSize: 11, marginLeft: "auto" }}>
@@ -1182,11 +1174,11 @@ export function Inbox({
                     <button
                       key={lbl.id}
                       type="button"
-                      className={`small${isSel ? "" : " ghost"}`}
-                      style={isSel ? labelChipStyle(lbl.color) : undefined}
+                      className={`small${isSel ? " is-tinted" : " ghost"}`}
+                      style={labelChipStyle(lbl.color)}
                       onClick={() => selectLabel(isSel ? null : lbl.id)}
                     >
-                      <span className="label-dot" aria-hidden="true" style={{ background: lbl.color }} />
+                      <span className="label-dot" aria-hidden="true" style={cssVars({ "--label": lbl.color })} />
                       <span>{lbl.name}</span>
                     </button>
                   );

@@ -28,6 +28,8 @@ import {
   ErrorBanner,
   Loading,
   Menu,
+  Monogram,
+  cssVars,
   type MenuItem,
 } from "../components/ui";
 import {
@@ -43,6 +45,7 @@ import {
 } from "../components/Icons";
 import { AuthBanner, AuthDetail, CodeCard, LinkCard, sortCodes, sortLinks } from "../components/mail/MailInsights";
 import { Fold } from "../components/mail/Fold";
+import { AiCard, AuthChips, FileIcon, attachmentSizeLabel } from "../components/mail/ReaderParts";
 import { AttachmentPreviewModal } from "../components/mail/AttachmentPreviewModal";
 import { DeliveryReport } from "../components/mail/DeliveryReport";
 import { UnsubscribeCard, parseUnsubscribe } from "../components/mail/UnsubscribeCard";
@@ -1187,72 +1190,75 @@ export function MessageDetail({
 
       {data && (
         <>
-          <header className="stack reader-header" style={{ gap: 8 }}>
+          <header className="reader-header">
+            <div className="reader-header-top">
+              {data.labels && data.labels.length > 0 ? (
+                <div className="reader-labels">
+                  {data.labels.map((lbl) => (
+                    <span key={lbl.id} className="pill label-pill" style={cssVars({ "--label": lbl.color })}>
+                      <span className="label-dot" aria-hidden="true" />
+                      {lbl.name}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              {!sent ? <AuthChips auth={data.auth} /> : null}
+            </div>
             <h1 className="reader-subject">{data.subject || t("inbox.noSubject")}</h1>
-            <div className="row wrap muted reader-meta" style={{ gap: 8 }}>
+            <div className="reader-from">
               {!sent &&
               data.authVerdict === AuthVerdict.Trusted &&
               data.bimiLogoUrl &&
               !bimiBroken ? (
                 <img
+                  className="reader-bimi"
                   src={bimiLogoHref(data.id)}
                   alt={t("msg.bimiAlt")}
-                  width={20}
-                  height={20}
-                  style={{ borderRadius: 4, verticalAlign: "middle" }}
+                  width={44}
+                  height={44}
                   onError={() => setBimiBroken(true)}
                 />
-              ) : null}
-              <b style={{ color: "var(--text)" }}>
-                {sent ? t("msg.youSent") : senderName(data.headerFrom, data.envelopeFrom)}
-              </b>
-              {!sent && <span className="addr">&lt;{data.envelopeFrom}&gt;</span>}
-              {isCleanTrusted ? (
-                <button
-                  type="button"
-                  className={`auth-inline-pill${authExpanded ? " is-open" : ""}`}
-                  aria-expanded={authExpanded}
-                  title={t("reader.verifiedTitle")}
-                  onClick={() => setAuthExpanded((v) => !v)}
-                >
-                  <IconShieldCheck size={13} />
-                  <span>{t("reader.verifiedShort")}</span>
-                </button>
-              ) : null}
-              <span>{fullTime(data.receivedAt)}</span>
-              <span>
-                {sent
-                  ? t("msg.sentFrom", { address: data.aliasAddress })
-                  : t("msg.arrivedAt", { address: data.aliasAddress })}
-                {data.aliasLabel ? ` (${data.aliasLabel})` : ""}
-              </span>
-              {data.headerTo && (sent || data.headerTo !== data.aliasAddress) ? (
-                <span>
-                  {t("msg.to")} <span className="addr">{data.headerTo}</span>
-                </span>
-              ) : null}
+              ) : (
+                <Monogram name={sent ? data.aliasAddress : senderName(data.headerFrom, data.envelopeFrom)} large />
+              )}
+              <div className="reader-meta">
+                <div className="reader-from-line">
+                  <b className="reader-from-name">
+                    {sent ? t("msg.youSent") : senderName(data.headerFrom, data.envelopeFrom)}
+                  </b>
+                  {!sent && <span className="addr">&lt;{data.envelopeFrom}&gt;</span>}
+                  {isCleanTrusted ? (
+                    <button
+                      type="button"
+                      className={`auth-inline-pill${authExpanded ? " is-open" : ""}`}
+                      aria-expanded={authExpanded}
+                      title={t("reader.verifiedTitle")}
+                      onClick={() => setAuthExpanded((v) => !v)}
+                    >
+                      <IconShieldCheck size={13} />
+                      <span>{t("reader.verifiedShort")}</span>
+                    </button>
+                  ) : null}
+                </div>
+                <div className="reader-to-line">
+                  <span>
+                    {sent
+                      ? t("msg.sentFrom", { address: data.aliasAddress })
+                      : t("msg.arrivedAt", { address: data.aliasAddress })}
+                    {data.aliasLabel ? ` (${data.aliasLabel})` : ""}
+                  </span>
+                  {data.headerTo && (sent || data.headerTo !== data.aliasAddress) ? (
+                    <span>
+                      {t("msg.to")} <span className="addr">{data.headerTo}</span>
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              <time className="reader-time">{fullTime(data.receivedAt)}</time>
             </div>
             {isCleanTrusted && authExpanded ? (
               <div className="card auth-inline-detail">
                 <AuthDetail verdict={data.authVerdict} auth={data.auth ?? null} />
-              </div>
-            ) : null}
-            {data.labels && data.labels.length > 0 ? (
-              <div className="row wrap" style={{ gap: 6 }}>
-                {data.labels.map((lbl) => (
-                  <span
-                    key={lbl.id}
-                    className="pill"
-                    style={{
-                      background: `color-mix(in srgb, ${lbl.color} 18%, var(--surface))`,
-                      borderColor: `color-mix(in srgb, ${lbl.color} 45%, var(--border))`,
-                      color: "var(--text)",
-                    }}
-                  >
-                    <span className="label-dot" aria-hidden="true" style={{ background: lbl.color }} />
-                    {lbl.name}
-                  </span>
-                ))}
               </div>
             ) : null}
           </header>
@@ -1306,23 +1312,12 @@ export function MessageDetail({
                       <button
                         key={lbl.id}
                         type="button"
-                        className={active ? "small" : "small ghost"}
+                        className={active ? "small is-tinted" : "small ghost"}
                         aria-pressed={active}
-                        style={
-                          active
-                            ? {
-                                background: `color-mix(in srgb, ${lbl.color} 18%, var(--surface))`,
-                                borderColor: `color-mix(in srgb, ${lbl.color} 45%, var(--border))`,
-                                color: "var(--text)",
-                              }
-                            : {
-                                borderColor: `color-mix(in srgb, ${lbl.color} 35%, var(--border))`,
-                                color: "var(--text)",
-                              }
-                        }
+                        style={cssVars({ "--label": lbl.color })}
                         onClick={() => void toggleMessageLabel(lbl.id, active)}
                       >
-                        <span className="label-dot" aria-hidden="true" style={{ background: lbl.color }} />
+                        <span className="label-dot" aria-hidden="true" style={cssVars({ "--label": lbl.color })} />
                         {active ? "✓ " : "+ "}
                         {lbl.name}
                       </button>
@@ -1611,36 +1606,32 @@ export function MessageDetail({
           })()}
 
           {aiSummary ? (
-            <div className="mt">
-              <Fold
-                title={`${t("ai.summaryTitle")} (${aiSummary.provider} - ${aiSummary.latencyMs}ms)`}
-                open
-              >
-                <div className="stack" style={{ gap: 8 }}>
-                  <div>{aiSummary.data.summary}</div>
-                  {aiSummary.data.keyPoints.length > 0 ? (
-                    <div>
-                      <b>{t("ai.keyPoints")}:</b>
-                      <ul style={{ margin: "4px 0 0 18px" }}>
-                        {aiSummary.data.keyPoints.map((pt, idx) => (
-                          <li key={idx}>{pt}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                  {aiSummary.data.actionItems.length > 0 ? (
-                    <div>
-                      <b>{t("ai.actionItems")}:</b>
-                      <ul style={{ margin: "4px 0 0 18px" }}>
-                        {aiSummary.data.actionItems.map((act, idx) => (
-                          <li key={idx}>{act}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
+            <AiCard
+              title={t("ai.summaryTitle")}
+              meta={`${aiSummary.provider} · ${aiSummary.latencyMs}ms`}
+            >
+              <p className="ai-card-lede">{aiSummary.data.summary}</p>
+              {aiSummary.data.keyPoints.length > 0 ? (
+                <div>
+                  <b>{t("ai.keyPoints")}:</b>
+                  <ul className="ai-card-list">
+                    {aiSummary.data.keyPoints.map((pt, idx) => (
+                      <li key={idx}>{pt}</li>
+                    ))}
+                  </ul>
                 </div>
-              </Fold>
-            </div>
+              ) : null}
+              {aiSummary.data.actionItems.length > 0 ? (
+                <div>
+                  <b>{t("ai.actionItems")}:</b>
+                  <ul className="ai-card-list">
+                    {aiSummary.data.actionItems.map((act, idx) => (
+                      <li key={idx}>{act}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </AiCard>
           ) : null}
 
           {smartReplies ? (
@@ -1764,7 +1755,7 @@ export function MessageDetail({
           )}
 
           {!hidingSecrets && (
-          <section className="mail-body mt" style={{ fontSize: [14, 15, 17][zoom] }}>
+          <section className="mail-body mt" style={cssVars({ "--reader-size": `${[14, 15, 17][zoom] ?? 14}px` })}>
             <div className="row spread wrap body-bar">
               <h2>{t("msg.body")}</h2>
               <div className="row wrap body-tools">
@@ -1848,15 +1839,17 @@ export function MessageDetail({
           )}
 
           {!hidingSecrets && data.attachments.length > 0 && (
-            <section className="mt">
-              <h2>{t("msg.attachments")}</h2>
-              <div className="stack">
+            <section className="mt attach-section">
+              <h2 className="section-title">{t("msg.attachments")}</h2>
+              <div className="attach-grid">
                 {data.attachments.map((a) => (
                   <div key={a.id} className="attach">
-                    <span className="file-name">{a.filename}</span>
-                    <span className="faint file-size">
-                      {a.contentType} · {formatBytes(a.size)}
+                    <FileIcon filename={a.filename} />
+                    <span className="attach-meta">
+                      <span className="file-name">{a.filename}</span>
+                      <span className="faint file-size">{attachmentSizeLabel(a.contentType, a.size)}</span>
                     </span>
+                    <span className="attach-actions">
                     {/* Authenticated same-origin download; never a public URL. */}
                     <a className="btn small" href={attachmentHref(data.id, a.id)} rel="noreferrer">
                       {t("msg.download")}
@@ -1878,6 +1871,7 @@ export function MessageDetail({
                         {t("msg.viewImage")}
                       </a>
                     ) : null}
+                    </span>
                   </div>
                 ))}
               </div>
