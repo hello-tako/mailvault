@@ -41,7 +41,7 @@ async function wipe() {
   ]) {
     await DB.prepare(`DELETE FROM ${table}`).run();
   }
-  await DB.prepare(`DELETE FROM app_settings WHERE key = 'screener.enabled'`).run();
+  await DB.prepare(`UPDATE screener_settings SET enabled = 0`).run();
 }
 
 beforeEach(async () => {
@@ -59,10 +59,7 @@ beforeEach(async () => {
     .bind(crypto.randomUUID(), domainId, ALIAS)
     .run();
   // Turned on the way migration 0041 does it for a real mailbox.
-  await DB.prepare(
-    `INSERT INTO app_settings (key, value, updated_at) VALUES ('screener.enabled', '1', '2026-12-28T00:00:00Z')
-     ON CONFLICT(key) DO UPDATE SET value = '1'`,
-  ).run();
+  await DB.prepare(`UPDATE screener_settings SET enabled = 1`).run();
 });
 
 afterEach(async () => {
@@ -453,9 +450,7 @@ describe("migration 0041 backfill", () => {
         "plain@bare.example",
       ]);
       expect(new Set(results.map((r) => `${r.decision}/${r.source}`))).toEqual(new Set(["allow/history"]));
-      expect(
-        await db.prepare(`SELECT value FROM app_settings WHERE key = 'screener.enabled'`).first("value"),
-      ).toBe("1");
+      expect(await db.prepare(`SELECT enabled FROM screener_settings WHERE id = 1`).first("enabled")).toBe(1);
       // Nothing already in the mailbox is held.
       expect(
         await db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE screener_state IS NOT NULL`).first("n"),

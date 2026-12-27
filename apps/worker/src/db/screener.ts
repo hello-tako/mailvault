@@ -6,7 +6,6 @@ import type {
   SenderDecisionValue,
 } from "@mailvault/shared";
 import { newId, nowIso } from "../lib/util";
-import { getSetting, setSetting } from "./settings";
 import { bumpMessagesSync } from "./sync";
 import { visibleMessageSql } from "./visibility";
 import {
@@ -23,14 +22,16 @@ import {
  * decision is the mailbox owner's for every address and domain they receive on.
  */
 
-export const SCREENER_SETTING = "screener.enabled";
-
 /**
- * Migration 0041 switches it on ("1"); a database without the row has it off, so nothing is
- * held unless the migration ran or the owner turned it on. Only first-time senders are held.
+ * Migration 0041 switches it on; a database without the `screener_settings` row has it off,
+ * so nothing is held unless the migration ran or the owner turned it on. Only first-time
+ * senders are ever held.
  */
 export async function screenerEnabled(db: D1Database): Promise<boolean> {
-  return (await getSetting(db, SCREENER_SETTING)) === "1";
+  const row = await db
+    .prepare(`SELECT enabled FROM screener_settings WHERE id = 1`)
+    .first<{ enabled: number }>();
+  return Number(row?.enabled ?? 0) === 1;
 }
 
 interface DecisionRow {
@@ -361,7 +362,13 @@ export async function setScreenerEnabled(
   db: D1Database,
   enabled: boolean,
 ): Promise<{ enabled: boolean; released: number }> {
-  await setSetting(db, SCREENER_SETTING, enabled ? "1" : "0");
+  await db
+    .prepare(
+      `INSERT INTO screener_settings (id, enabled, updated_at) VALUES (1, ?1, ?2)
+       ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at`,
+    )
+    .bind(enabled ? 1 : 0, nowIso())
+    .run();
   if (enabled) {
     // Everyone whose mail was delivered while the Screener was off is known by now; turning
     // it back on must not send them to the Screener as if they were strangers.

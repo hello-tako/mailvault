@@ -71,7 +71,12 @@ SELECT lower(hex(randomblob(16))), 'address', addr, 'allow', 'history',
   FROM (SELECT DISTINCT lower(trim(address)) AS addr FROM contacts)
  WHERE addr LIKE '_%@_%' AND addr NOT LIKE '% %' AND length(addr) <= 320;
 
--- On for this mailbox from now on. A database without this row (or with '0') has the
--- Screener off, so nothing is ever held unless this migration ran or the owner turned it on.
-INSERT OR IGNORE INTO app_settings (key, value, updated_at)
-VALUES ('screener.enabled', '1', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+-- The switch. One row; a database without it has the Screener off, so nothing is ever held
+-- unless this migration ran or the owner turned it on. On for this mailbox from now on.
+CREATE TABLE IF NOT EXISTS screener_settings (
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled     INTEGER NOT NULL DEFAULT 0,
+  updated_at  TEXT NOT NULL
+);
+INSERT OR IGNORE INTO screener_settings (id, enabled, updated_at)
+VALUES (1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
