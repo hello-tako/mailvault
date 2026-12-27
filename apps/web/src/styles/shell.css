@@ -1883,6 +1883,17 @@
   color: var(--ink);
 }
 
+[data-theme="graphite"] .app-shell .code-card .faint {
+  color: var(--muted);
+}
+
+/* The popular plan card stays lemon in the dark theme; its accent pill stays ink on white. */
+[data-theme="graphite"] .app-shell .pricing-card.is-popular .pill.accent {
+  border-color: #141414;
+  background: #ffffff;
+  color: #141414;
+}
+
 [data-theme="graphite"] .app-shell .pill.ai,
 [data-theme="graphite"] .app-shell .reader-summary-btn {
   border-color: rgb(182 156 255 / 0.35);

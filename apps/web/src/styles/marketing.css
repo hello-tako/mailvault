@@ -907,7 +907,7 @@
 .mkt-pipe-tag {
   flex: none;
   border-color: currentColor;
-  background: var(--card);
+  background: #ffffff;
   color: #141414;
 }
 
@@ -1017,7 +1017,7 @@
 }
 
 .mkt-sys-tag.is-ai {
-  background: var(--card);
+  background: #ffffff;
   color: #141414;
   border-color: #141414;
 }
@@ -1060,7 +1060,7 @@
   border-radius: var(--radius-pill);
   box-shadow: none;
   font-size: var(--text-xs);
-  --btn-bg: var(--card);
+  --btn-bg: #ffffff;
   --btn-fg: #141414;
 }
 
@@ -1073,7 +1073,7 @@
   padding: 10px 12px;
   border: 1.5px solid #141414;
   border-radius: var(--radius-sm);
-  background: var(--card);
+  background: #ffffff;
   color: #141414;
   font-size: var(--text-sm);
 }
@@ -1304,6 +1304,15 @@
   transform: rotate(-0.6deg);
 }
 
+/* The popular card stays lemon in the dark theme, so its text tokens stay ink too. */
+[data-theme="graphite"] .pricing-card.is-popular {
+  --text: #141414;
+  --muted: #3d3d3d;
+  --faint: #4f4a42;
+  --accent: #141414;
+  --on-accent: #fff8ec;
+}
+
 .pricing-card.is-selected {
   outline: 4px solid var(--coral);
   outline-offset: 3px;
@@ -1395,7 +1404,7 @@
 }
 
 .pricing-feat-item.is-muted {
-  opacity: 0.6;
+  opacity: 0.7;
 }
 
 .pricing-feat-icon {
