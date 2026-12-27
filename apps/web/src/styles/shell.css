@@ -1941,3 +1941,141 @@
     height: auto;
   }
 }
+
+/* ---- Settings › Tài khoản & bảo mật › Thêm vào Gmail/Outlook (IMAP/SMTP gateway) ----------- */
+.mapp-block {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+}
+.mapp-h {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.mapp-kv {
+  display: grid;
+  grid-template-columns: minmax(110px, 160px) 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+.mapp-kv dt {
+  color: var(--muted);
+}
+.mapp-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.mapp-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.mapp-secret-box {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-soft);
+  border-left: 4px solid var(--lemon);
+  border-radius: 10px;
+  background: var(--accent-tint);
+}
+.mapp-secret-head {
+  font-weight: 600;
+}
+.mapp-secret {
+  font-size: 22px;
+  letter-spacing: 0.08em;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.mapp-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.mapp-steps li {
+  display: grid;
+  gap: 2px;
+}
+.mapp-audit {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.mapp-audit li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-soft);
+}
+.mapp-audit li:first-child {
+  border-top: 0;
+}
+.mapp-ok {
+  font-weight: 600;
+}
+.mapp-bad {
+  font-weight: 600;
+  color: var(--coral);
+}
+@media (max-width: 640px) {
+  .mapp-form,
+  .mapp-kv {
+    grid-template-columns: 1fr;
+  }
+  .mapp-kv dt {
+    margin-top: 6px;
+  }
+}
+.mapp-pw-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+}
+.mapp-pw-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-soft);
+}
+.mapp-pw-list li:first-child {
+  border-top: 0;
+}
+.mapp-pw-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.mapp-pw-name {
+  font-weight: 600;
+}
+.mapp-pw-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .mapp-secret {
+    font-size: 18px;
+    letter-spacing: 0.04em;
+  }
+}
