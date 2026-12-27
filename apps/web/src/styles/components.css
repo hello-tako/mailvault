@@ -1399,15 +1399,48 @@ tbody tr:hover {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 0;
-  border-bottom: 1.5px dashed var(--rule-dash);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--text-sm);
 }
 
+.help-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.help-group-title {
+  margin: 0 0 4px;
+  color: var(--faint);
+  font: 700 10.5px var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.help-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 56px;
+}
+
+.help-or {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+/* Quiet keycaps: a hairline, not a fill — the sheet has no primary action. */
 .help-list kbd {
-  min-width: 52px;
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--rule-2, var(--rule));
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font: 600 11px var(--mono);
   text-align: center;
-  background: var(--lemon);
-  color: var(--on-fill);
+  box-shadow: none;
 }
 
 /* ── Command palette ───────────────────────────────────────────── */

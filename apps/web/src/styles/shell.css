@@ -727,6 +727,67 @@
   border-width: 1px;
 }
 
+/* BYOC empty states (no mail, nothing open): quiet text, no floating card. */
+.app-shell .byoc-empty-state {
+  max-width: 420px;
+  margin: 64px auto;
+  padding: 0 24px;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.app-shell .byoc-empty-state .hero-tile {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: none;
+  transform: none;
+  color: var(--muted);
+}
+
+.app-shell .byoc-empty-state h2 {
+  font: 600 15px/1.3 var(--font-display);
+}
+
+/* BYOC rows use the owner row; their subject line is a button, so it drops button chrome. */
+.app-shell .byoc-msg-list {
+  padding-bottom: 12px;
+}
+
+.app-shell .byoc-msg .msg-link-btn {
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+
+.app-shell .byoc-msg .msg-link-btn:hover:not(:disabled) {
+  transform: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.app-shell .byoc-msg .msg-link-btn:focus-visible {
+  outline: none;
+}
+
+.danger-text,
+[data-surface="app"] button.danger-text {
+  color: var(--danger);
+}
+
 .msg-id-dot {
   width: 7px;
   height: 7px;
@@ -1870,6 +1931,9 @@
     width: 30px;
     height: 30px;
     font-size: 11px;
+    /* Beside the name + "to" lines it introduces, not centred on the whole block (time included). */
+    grid-row: 1;
+    align-self: center;
   }
 }
 
@@ -1939,5 +2003,34 @@
   .app-shell .tabs > button {
     min-height: 40px;
     height: auto;
+  }
+}
+
+/* ── Phone list header: the account avatar sits top-right (no rail on a phone) ── */
+.list-head-avatar {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  .list-head-avatar {
+    display: inline-flex;
+    flex: none;
+  }
+
+  .list-head-avatar-btn,
+  [data-surface="app"] .list-head-avatar-btn {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .list-head-avatar-btn:hover:not(:disabled) {
+    transform: none;
+    box-shadow: none;
   }
 }

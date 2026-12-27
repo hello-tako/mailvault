@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   Alias,
   ByocAliasCount,
@@ -21,6 +21,8 @@ import {
   type NormalizedMailboxItem,
 } from "./lib/mail-adapter";
 import { currentPath, matchRoute, navigate, useRoute } from "./lib/router";
+import { AccountMenuContext } from "./components/shell/AccountMenu";
+import { GO_PREFIX_MS, SHORTCUT_GROUPS, goShortcutTarget } from "./components/shell/shortcuts";
 import { useTheme } from "./lib/theme";
 import { useMediaQuery } from "./lib/useMediaQuery";
 import { VaultMark } from "./components/Icons";
@@ -67,24 +69,6 @@ const AUTH_ROUTES = new Set([
   "/accept-invite",
 ]);
 
-const SHORTCUTS: Array<[string, string]> = [
-  ["⌘K", "help.palette"],
-  ["⌘ ,", "nav.settings"],
-  ["/", "help.search"],
-  ["j / k", "help.move"],
-  ["c", "help.compose"],
-  ["r", "help.reply"],
-  ["a", "msg.replyAll"],
-  ["f", "help.forward"],
-  ["e", "reader.done"],
-  ["h", "reader.snooze"],
-  ["l", "reader.label"],
-  ["#", "reader.delete"],
-  ["x", "help.select"],
-  ["s", "help.star"],
-  ["u", "help.unread"],
-  ["?", "help.help"],
-];
 
 const EMPTY_BYOC_COUNTS: ByocMailboxCounts = {
   inbox: 0,
@@ -225,6 +209,43 @@ function AppShell({
     return connectLive().stop;
   }, [isControlPlaneOnly]);
 
+  // Go-to shortcuts (g i, g s, g t, g a, g ,). Capture phase, so the second key never also
+  // reaches the list's own single-key shortcuts (s would star, a would reply-all).
+  const goScope = useRef({ mode: "owner" as "owner" | "byoc", search: "" });
+  goScope.current = { mode: isControlPlaneOnly ? "byoc" : "owner", search: searchString };
+  useEffect(() => {
+    let pendingAt = 0;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        pendingAt = 0;
+        return;
+      }
+      if (isTypingTarget(document.activeElement)) return;
+      if (document.querySelector(".palette, .modal, [role='dialog']")) {
+        pendingAt = 0;
+        return;
+      }
+      if (pendingAt && Date.now() - pendingAt <= GO_PREFIX_MS) {
+        pendingAt = 0;
+        const href = goShortcutTarget(e.key, goScope.current.mode, goScope.current.search);
+        if (href) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          navigate(href);
+        }
+        return;
+      }
+      pendingAt = 0;
+      if (e.key === "g" && !e.shiftKey) {
+        pendingAt = Date.now();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -354,6 +375,20 @@ function AppShell({
       ]
     : [];
 
+  const accountMenu = useMemo(
+    () =>
+      session?.user
+        ? {
+            name: session.user.displayName || session.user.email,
+            email: session.user.email,
+            avatarUrl: session.user.avatarUrl,
+            items: accountMenuItems,
+          }
+        : null,
+    // accountMenuItems is rebuilt each render; the user and the sign-out state are what change it.
+    [session?.user, signingOut],
+  );
+
   const renderMainContent = () => {
     if (isOnboarding) return <Onboarding onComplete={onSessionRefresh} />;
     if (isSettings) {
@@ -407,6 +442,7 @@ function AppShell({
   const readingOnPhone = isPhone && Boolean(msgMatch?.id);
 
   return (
+    <AccountMenuContext.Provider value={accountMenu}>
     <div className={`app-shell${isPhone ? " is-phone" : ""}${inMail ? " is-mail" : ""}`}>
       {!isPhone ? (
         <AppRail
@@ -458,14 +494,29 @@ function AppShell({
 
       {help ? (
         <Modal title={t("help.title")} onClose={() => setHelp(false)}>
-          <ul className="help-list">
-            {SHORTCUTS.map(([keys, label]) => (
-              <li key={keys}>
-                <kbd>{keys}</kbd>
-                <span>{t(label)}</span>
-              </li>
+          <div className="help-groups">
+            {SHORTCUT_GROUPS.map((group) => (
+              <section key={group.title} aria-label={t(group.title)}>
+                <h3 className="help-group-title">{t(group.title)}</h3>
+                <ul className="help-list">
+                  {group.keys.map(([keys, label]) => (
+                    <li key={keys}>
+                      <span className="help-keys">
+                        {keys.split(" ").map((k, i) =>
+                          k === "/" && keys.includes(" / ") ? (
+                            <span key={i} className="help-or">/</span>
+                          ) : (
+                            <kbd key={i}>{k}</kbd>
+                          ),
+                        )}
+                      </span>
+                      <span>{t(label)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ))}
-          </ul>
+          </div>
         </Modal>
       ) : null}
 
@@ -486,6 +537,7 @@ function AppShell({
       ) : null}
       {!isControlPlaneOnly ? <NewMailToast /> : null}
     </div>
+    </AccountMenuContext.Provider>
   );
 }
 
