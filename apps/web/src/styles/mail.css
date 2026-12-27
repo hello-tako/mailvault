@@ -47,6 +47,7 @@
   position: relative;
   flex-shrink: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -65,11 +66,12 @@
 }
 
 .inbox-bar-left {
-  flex: 1 1 0;
+  flex: 1 1 180px;
 }
 
 .inbox-bar-right {
-  flex: none;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   margin-left: auto;
 }
 

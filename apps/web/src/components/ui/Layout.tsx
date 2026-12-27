@@ -152,6 +152,13 @@ export function PillTabs<T extends string>({
  * A titled card: display-face heading, optional one-line description and actions on the
  * right, then the body. The building block for settings-style pages.
  */
+const SECTION_TONE_CLS = {
+  lemon: "card--lemon",
+  mint: "card--mint",
+  sky: "card--sky",
+  violet: "card--violet",
+} as const;
+
 export function SectionCard({
   title,
   titleId,
@@ -171,7 +178,7 @@ export function SectionCard({
   className?: string;
   children?: React.ReactNode;
 }) {
-  const cls = ["card", "section-card", flush ? "card--flush" : "", tone ? `card--${tone}` : "", className]
+  const cls = ["card", "section-card", flush ? "card--flush" : "", tone ? SECTION_TONE_CLS[tone] : "", className]
     .filter(Boolean)
     .join(" ");
   return (

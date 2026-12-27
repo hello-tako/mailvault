@@ -1701,3 +1701,22 @@ body:has(.modal) .toast {
 .card-head:last-child {
   margin-bottom: 0;
 }
+
+/* Composition hooks for the redesigned pages. */
+.section-card {
+  display: block;
+}
+
+.byoc-express .card-head-text h2 {
+  display: flex;
+  align-items: center;
+}
+
+.hub-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.hub-calendar {
+  min-width: 0;
+}
