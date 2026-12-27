@@ -9,7 +9,7 @@ import { api, ApiClientError } from "../lib/api";
 import { t, useLang } from "../lib/i18n";
 import { useAsync } from "../lib/useAsync";
 import { IconCheckCircle, IconCloud, IconEye, IconEyeOff, IconKey, IconSparkles } from "./Icons";
-import { ConfirmDialog, CopyButton, EntitlementErrorBanner, ErrorBanner, Loading } from "./ui";
+import { ConfirmDialog, CopyButton, EntitlementErrorBanner, ErrorBanner, Loading, SectionCard } from "./ui";
 
 type Banner = { tone: "ok" | "warn" | "error"; text: string } | null;
 
@@ -302,12 +302,17 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         Boolean(byoc?.connected && byoc.hasStoredToken && !isConnectionBroken);
 
   return (
-    <div className="card mt">
-      <div className="row spread wrap g-8">
-        <div className="row g-8">
+    <SectionCard
+      className="byoc-express"
+      title={
+        <span className="row g-8">
           <IconCloud className="c-accent" size={20} />
-          <h2 className="m-0">{t("byoc.expressTitle")}</h2>
-        </div>
+          <span>{t("byoc.expressTitle")}</span>
+        </span>
+      }
+      description={t("byoc.expressIntro")}
+      actions={
+        <>
         {sessionLoading && !session ? (
           <span className="pill neutral">{t("common.loading")}</span>
         ) : byoc?.connected && !isConnectionBroken ? (
@@ -323,11 +328,9 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         ) : (
           <span className="pill neutral">{t("byoc.notConnected")}</span>
         )}
-      </div>
-
-      <p className="muted mt-6">
-        {t("byoc.expressIntro")}
-      </p>
+        </>
+      }
+    >
 
       {sessionLoading && !session ? <Loading /> : null}
       {sessionError ? (
@@ -550,8 +553,8 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
       </div>
 
       <div className="stack g-10">
-        <div className="row wrap g-8">
-          <div className="pw-wrap minw-260 fill-280">
+        <div className="express-row">
+          <div className="pw-wrap">
             <input
               type={showToken ? "text" : "password"}
               autoComplete="off"
@@ -574,7 +577,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
             </button>
           </div>
           {byoc?.zones?.length ? (
-            <select className="w-auto minw-180"
+            <select
               aria-label={t("byoc.zoneLabel")}
               value={zoneId}
               onChange={(e) => setZoneId(e.target.value)}
@@ -586,7 +589,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
               ))}
             </select>
           ) : null}
-          <input className="w-120"
+          <input
             type="text"
             aria-label={t("byoc.aliasLocalLabel")}
             placeholder="hello"
@@ -770,6 +773,6 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
           }}
         />
       ) : null}
-    </div>
+    </SectionCard>
   );
 }

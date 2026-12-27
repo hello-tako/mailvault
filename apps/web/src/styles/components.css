@@ -476,12 +476,14 @@ input[type="radio"]:focus-visible {
 
 /* Phones: a segmented control wraps onto a second line instead of clipping its last option. */
 @media (max-width: 559px) {
+  .seg,
   .tabs {
     flex-wrap: wrap;
     border-radius: var(--radius);
     overflow-x: visible;
   }
 
+  .seg > button,
   .tabs > button {
     flex: 1 1 auto;
     white-space: nowrap;

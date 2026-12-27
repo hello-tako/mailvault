@@ -1466,3 +1466,32 @@ td.num {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* BYOC express: token grows, zone/local-part/button keep their size. */
+.express-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.express-row > .pw-wrap {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.express-row > select {
+  flex: 0 1 220px;
+  width: auto;
+}
+
+.express-row > input {
+  flex: 0 1 140px;
+  min-width: 100px;
+}
+
+@media (max-width: 559px) {
+  .express-row > * {
+    flex: 1 1 100%;
+  }
+}
