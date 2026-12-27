@@ -9,6 +9,12 @@
  *   3. Every `<button>` in live TSX declares an explicit `type=` attribute.
  *   4. Every `<a>` / `<Link>` using button modifier classes (`primary`, `ghost`, `tonal`,
  *      `danger`, `block`, `small`) also carries `btn` (or `button`, `icon-btn`, `rail-link`).
+ *
+ * Class tokens are read from `className` and from any prop named `*ClassName` (e.g. a
+ * Menu's `triggerClassName`), and through lookup maps: a `const X = { a: "cls-a" }` object
+ * whose values are class strings counts when `X[key]` is used in a class expression. This
+ * is how the neo-pop library expresses tone modifiers (`chip--mint`, `file-ic--pdf` …)
+ * without the checker going blind to them.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -208,6 +214,20 @@ function extractStringTokens(expr, out, scopeVars) {
     for (const el of expr.elements) extractStringTokens(el, out, scopeVars);
     return;
   }
+  if (ts.isElementAccessExpression(expr)) {
+    extractStringTokens(expr.expression, out, scopeVars);
+    return;
+  }
+  if (ts.isObjectLiteralExpression(expr)) {
+    for (const prop of expr.properties) {
+      if (ts.isPropertyAssignment(prop)) extractStringTokens(prop.initializer, out, scopeVars);
+    }
+    return;
+  }
+  if (ts.isAsExpression(expr) || ts.isSatisfiesExpression?.(expr)) {
+    extractStringTokens(expr.expression, out, scopeVars);
+    return;
+  }
   if (ts.isCallExpression(expr)) {
     if (ts.isPropertyAccessExpression(expr.expression)) {
       extractStringTokens(expr.expression.expression, out, scopeVars);
@@ -236,7 +256,8 @@ function scanTsx() {
       if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
         const toks = new Set();
         extractStringTokens(node.initializer, toks, scopeVars);
-        if (toks.size > 0 && toks.size <= 10) scopeVars.set(node.name.text, toks);
+        const isMap = ts.isObjectLiteralExpression(node.initializer) || (ts.isAsExpression(node.initializer) && ts.isObjectLiteralExpression(node.initializer.expression));
+        if (toks.size > 0 && (toks.size <= 10 || isMap)) scopeVars.set(node.name.text, toks);
       }
       ts.forEachChild(node, collectVars);
     };
@@ -265,7 +286,7 @@ function scanTsx() {
           if (!ts.isJsxAttribute(attr)) continue;
           const name = attr.name.getText(sf);
           if (name === "type") hasType = true;
-          if (name === "className" && attr.initializer) {
+          if ((name === "className" || /ClassName$/.test(name)) && attr.initializer) {
             extractStringTokens(attr.initializer, elClasses, scopeVars);
           }
         }

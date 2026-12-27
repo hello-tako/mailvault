@@ -8,41 +8,15 @@ import { useAsync } from "../lib/useAsync";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useSharedOutbox } from "../lib/composeDock";
 import type { Outbox } from "../lib/useOutbox";
-import { formatBytes, fullTime, senderName } from "../lib/format";
+import { fullTime, senderName } from "../lib/format";
 import { htmlHasContent } from "../lib/bodies";
 import { insightsOpen } from "../lib/insights";
-import {
-  E2eDecryptError,
-  decryptArmoredMessage,
-  extractArmoredKeyId,
-  hasArmoredPgpMessage,
-} from "../lib/pgp";
+import { E2eDecryptError, decryptArmoredMessage, extractArmoredKeyId, hasArmoredPgpMessage } from "../lib/pgp";
 import { t, lang } from "../lib/i18n";
 import { MessageHtml } from "../components/MessageHtml";
 import { TextBody } from "../components/TextBody";
-import {
-  AiButton,
-  BottomSheet,
-  ConfirmDialog,
-  EntitlementErrorBanner,
-  ErrorBanner,
-  Loading,
-  Menu,
-  Monogram,
-  cssVars,
-  type MenuItem,
-} from "../components/ui";
-import {
-  IconArchive,
-  IconMoon,
-  IconMoreHorizontal,
-  IconReply,
-  IconShieldCheck,
-  IconSparkles,
-  IconStar,
-  IconSun,
-  IconTrash,
-} from "../components/Icons";
+import { AiButton, BottomSheet, ConfirmDialog, EntitlementErrorBanner, ErrorBanner, Loading, Menu, Monogram, cssVars, type MenuItem } from "../components/ui";
+import { IconArchive, IconMoon, IconMoreHorizontal, IconReply, IconShieldCheck, IconSparkles, IconStar, IconSun, IconTrash } from "../components/Icons";
 import { AuthBanner, AuthDetail, CodeCard, LinkCard, sortCodes, sortLinks } from "../components/mail/MailInsights";
 import { Fold } from "../components/mail/Fold";
 import { AiCard, AuthChips, FileIcon, attachmentSizeLabel } from "../components/mail/ReaderParts";
@@ -51,11 +25,12 @@ import { DeliveryReport } from "../components/mail/DeliveryReport";
 import { UnsubscribeCard, parseUnsubscribe } from "../components/mail/UnsubscribeCard";
 import { AuthVerdict, BulkMessageAction, MessageDirection, SendStatus } from "@mailvault/shared/constants";
 import type { AiGenerationOutcome, Attachment, CalendarRsvpStatus, Label, MessageAiDecision, MessageAssignment, MessageDetail as MessageDetailDto, MessageInternalNote, MessagePresenceViewer, SharedTicketPriority, SharedTicketStatus, SmartReplyOption } from "@mailvault/shared";
+import { SAFE_INLINE_IMAGE_RE, extractAddresses, readZoom, saveZoom, toLocalDatetimeMin } from "./message/helpers";
+import { ThreadEntry } from "./message/ThreadEntry";
 
 // The editor is needed only when a reply starts; the reader should not carry it.
 const Composer = lazy(() => import("../components/Composer").then((m) => ({ default: m.Composer })));
 
-const SAFE_INLINE_IMAGE_RE = /^image\/(png|jpeg|gif|webp|avif)$/i;
 const EMPTY_OUTBOX: Outbox = { capabilities: null, aliases: [], reload: () => undefined };
 const TRANSLATE_LANGS: ReadonlyArray<{ code: "en" | "vi" | "ja"; label: string }> = [
   { code: "en", label: "English" },
@@ -64,32 +39,6 @@ const TRANSLATE_LANGS: ReadonlyArray<{ code: "en" | "vi" | "ja"; label: string }
 ];
 
 type NoticeState = { tone: "ok" | "error"; text: string } | null;
-
-function readZoom(): number {
-  try {
-    const raw = localStorage.getItem("mailvault-zoom");
-    if (raw === null) return 1;
-    const n = Number(raw);
-    if (Number.isNaN(n)) return 1;
-    return Math.max(0, Math.min(2, Math.round(n)));
-  } catch {
-    return 1;
-  }
-}
-
-function saveZoom(next: number): void {
-  try {
-    localStorage.setItem("mailvault-zoom", String(next));
-  } catch {
-    /* ignore storage errors */
-  }
-}
-
-function toLocalDatetimeMin(offsetMs = 60_000): string {
-  const d = new Date(Date.now() + offsetMs);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
 
 async function readHeadText(res: Response, maxBytes = 32768): Promise<string> {
   if (res.status === 206 || !res.body) return (await res.text()).slice(0, maxBytes);
@@ -114,18 +63,6 @@ async function readHeadText(res: Response, maxBytes = 32768): Promise<string> {
     offset += chunk.byteLength;
   }
   return new TextDecoder().decode(merged);
-}
-
-function extractAddresses(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  const out: string[] = [];
-  const withoutQuotes = raw.replace(/"(?:\\.|[^"\\])*"/g, " ");
-  for (const part of withoutQuotes.split(/[,;]+/)) {
-    const angle = /<\s*([^<>\s]+@[^<>\s]+)\s*>/.exec(part);
-    const candidate = (angle ? angle[1] : part)?.trim().toLowerCase() ?? "";
-    if (/^[^@\s<>]+@[^@\s<>]+$/.test(candidate)) out.push(candidate);
-  }
-  return out;
 }
 
 /**
@@ -2414,26 +2351,5 @@ export function MessageDetail({
         </div>
       ) : null}
     </div>
-  );
-}
-
-function ThreadEntry({
-  outgoing,
-  label,
-  subject,
-  when,
-}: {
-  outgoing: boolean;
-  label: string;
-  subject: string | null;
-  when: string;
-}) {
-  return (
-    <>
-      <span className={`thread-dir ${outgoing ? "out" : ""}`}>{outgoing ? "↗" : "↘"}</span>
-      <span className="thread-who">{label}</span>
-      <span className="thread-preview">{subject || t("inbox.noSubject")}</span>
-      <span className="thread-time faint">{fullTime(when)}</span>
-    </>
   );
 }

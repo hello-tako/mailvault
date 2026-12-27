@@ -1119,6 +1119,14 @@ tbody tr:hover {
   gap: 2px;
 }
 
+.menu-pop.menu-up {
+  transform-origin: bottom right;
+}
+
+.menu-pop.menu-left {
+  transform-origin: top left;
+}
+
 .menu-pop.is-measuring {
   visibility: hidden;
 }

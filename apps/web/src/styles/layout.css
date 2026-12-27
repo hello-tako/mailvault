@@ -823,6 +823,10 @@ button.rail-util-btn:hover:not(:disabled) {
   display: flex;
 }
 
+.mbx-all-btn {
+  font-weight: 750;
+}
+
 .rail-account-row .menu {
   width: 100%;
 }

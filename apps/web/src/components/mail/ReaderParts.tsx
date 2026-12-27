@@ -56,28 +56,28 @@ export function AiCard({
   );
 }
 
-const EXT_TONE: Record<string, string> = {
-  pdf: "coral",
-  doc: "sky",
-  docx: "sky",
-  xls: "mint",
-  xlsx: "mint",
-  csv: "mint",
-  png: "pink",
-  jpg: "pink",
-  jpeg: "pink",
-  gif: "pink",
-  webp: "pink",
-  zip: "lemon",
-  ics: "violet",
+const FILE_TONE_CLS: Record<string, string> = {
+  pdf: "file-ic--coral",
+  doc: "file-ic--sky",
+  docx: "file-ic--sky",
+  xls: "file-ic--mint",
+  xlsx: "file-ic--mint",
+  csv: "file-ic--mint",
+  png: "file-ic--pink",
+  jpg: "file-ic--pink",
+  jpeg: "file-ic--pink",
+  gif: "file-ic--pink",
+  webp: "file-ic--pink",
+  zip: "file-ic--lemon",
+  ics: "file-ic--violet",
 };
 
 /** File-type tile used on attachment cards. */
 export function FileIcon({ filename }: { filename: string }) {
   const ext = (filename.split(".").pop() ?? "").toLowerCase().slice(0, 4);
-  const tone = EXT_TONE[ext] ?? "plain";
+  const toneCls = FILE_TONE_CLS[ext] ?? "file-ic--plain";
   return (
-    <span className={`file-ic file-ic--${tone}`} aria-hidden="true">
+    <span className={`file-ic ${toneCls}`} aria-hidden="true">
       {ext ? ext.toUpperCase() : "FILE"}
     </span>
   );

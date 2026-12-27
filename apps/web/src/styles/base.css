@@ -223,13 +223,6 @@ kbd {
   border-radius: var(--radius-xs);
 }
 
-/* Paper texture for marketing & auth canvases. */
-.dots {
-  background-color: var(--paper);
-  background-image: radial-gradient(var(--dots) 1.2px, transparent 1.2px);
-  background-size: 18px 18px;
-}
-
 /* ── Layout primitives ─────────────────────────────────────────── */
 .row {
   display: flex;

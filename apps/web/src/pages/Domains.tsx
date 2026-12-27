@@ -527,9 +527,12 @@ export function Domains() {
   return (
     <div className="page">
       <div className="page-head">
-        <h1>{t("dom.title")}</h1>
+        <div className="page-head-text">
+          <div className="eyebrow">{t("console.title")}</div>
+          <h1>{t("dom.title")}</h1>
+        </div>
         <div className="actions">
-          <button type="button" onClick={runSync} disabled={busy}>
+          <button type="button" className="primary" onClick={runSync} disabled={busy}>
             {busy ? t("common.working") : t("dom.sync")}
           </button>
           <button
@@ -601,7 +604,7 @@ export function Domains() {
               }
             />
           ) : (
-            <div className="card card--flush">
+            <div className="domain-board">
               <div className="list-head">
                 <label className="row g-10 cursor-pointer m-0">
                   <input className="w-auto minh-0"
@@ -637,6 +640,7 @@ export function Domains() {
                   </button>
                 </div>
               </div>
+              <div className="domain-grid">
               {visible.map((d) => {
                 const zoneId = d.cloudflareZoneId;
                 const pf = preflights[zoneId];
@@ -808,6 +812,7 @@ export function Domains() {
                   </Row>
                 );
               })}
+              </div>
             </div>
           )}
 

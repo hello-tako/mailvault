@@ -4,7 +4,7 @@ import { withStepUp } from "../../lib/passkeys";
 import { copyText } from "../../lib/clipboard";
 import { fullTime } from "../../lib/format";
 import { t } from "../../lib/i18n";
-import { Modal } from "../ui";
+import { Modal, Stepper } from "../ui";
 import { MailStatus, PreflightClassification } from "@mailvault/shared/constants";
 import type { OwnerDomainHealResult, OwnerProbeAuthResults } from "@mailvault/shared";
 
@@ -367,6 +367,18 @@ export function SetupWizard({
 
       {data ? (
         <>
+          <Stepper
+            label={t("wiz.title", { name: data.domain.name })}
+            current={
+              !data.token.readsZone ? 0 : !receivingOk ? 1 : !data.sending.enabled ? 2 : probe?.arrived ? 4 : 3
+            }
+            steps={[
+              { title: t("wiz.tokenTitle") },
+              { title: t("wiz.receivingTitle") },
+              { title: t("wiz.sendingTitle") },
+              { title: t("wiz.probeTitle") },
+            ]}
+          />
           {/* Deliverability Health Score + 1-click Auto-Heal DNS & Subscriptions */}
           <div className="card setup-step quiet stack mt-10 g-10">
             <div className="row spread wrap g-10">

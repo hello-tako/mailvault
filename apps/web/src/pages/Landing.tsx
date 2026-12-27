@@ -654,6 +654,13 @@ function SecurityScorecardShowcase({ isVi }: { isVi: boolean }) {
   );
 }
 
+const FEAT_ICO_CLS = {
+  lemon: "mkt-feat-ico--lemon",
+  mint: "mkt-feat-ico--mint",
+  violet: "mkt-feat-ico--violet",
+  sky: "mkt-feat-ico--sky",
+} as const;
+
 export function Landing({ authenticated = false }: { authenticated?: boolean }) {
   const isVi = lang() === "vi";
   const startTo = authenticated ? "/onboarding" : "/register";
@@ -756,7 +763,7 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
                 ] as const
               ).map(([title, desc, Ico, tone]) => (
                 <article key={title} className="mkt-feat-card">
-                  <span className={`mkt-feat-ico mkt-feat-ico--${tone}`} aria-hidden="true">
+                  <span className={`mkt-feat-ico ${FEAT_ICO_CLS[tone]}`} aria-hidden="true">
                     <Ico size={24} />
                   </span>
                   <h3>{t(title)}</h3>

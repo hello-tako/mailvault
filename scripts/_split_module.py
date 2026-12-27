@@ -38,6 +38,7 @@ import_block = "\n".join(lines[:imports_end])
 
 # top-level declaration starts
 starts = []
+KIND = {}
 for idx in range(imports_end, len(lines)):
     m = DECL.match(lines[idx])
     if m:
@@ -46,6 +47,7 @@ for idx in range(imports_end, len(lines)):
         while s - 1 >= imports_end and (lines[s - 1].startswith(("/**", " *", " */", "//")) or lines[s - 1].strip().startswith("*")):
             s -= 1
         starts.append((s, idx, m.group(4), bool(m.group(1))))
+        KIND[m.group(4)] = m.group(3)
 
 ranges = {}
 for n, (s, idx, name, exported) in enumerate(starts):
@@ -69,6 +71,17 @@ def local_name(spec):
 
 def uses(body, name):
     return re.search(r"(?<![\w$.])" + re.escape(name) + r"(?![\w$])", body) is not None
+
+def emit(names, mod):
+    vals = [n for n in names if KIND.get(n) not in ("type", "interface")]
+    types = [n for n in names if KIND.get(n) in ("type", "interface")]
+    out = []
+    if vals:
+        out.append(f"import {{ {', '.join(sorted(vals))} }} from \"{mod}\";")
+    if types:
+        out.append(f"import type {{ {', '.join(sorted(types))} }} from \"{mod}\";")
+    return out
+
 
 def rel_module(from_file, to_file):
     r = os.path.relpath(os.path.splitext(to_file)[0], os.path.dirname(from_file))
@@ -119,11 +132,11 @@ def build_imports(body, target_file):
         if target != target_file and uses(body, name):
             sib.setdefault(target, []).append(name)
     for target, names in sib.items():
-        out.append(f"import {{ {', '.join(sorted(names))} }} from \"{rel_module(target_file, target)}\";")
+        out.extend(emit(names, rel_module(target_file, target)))
     # names that stay in the source file
     stay = [n for n in ranges if n not in moved and uses(body, n)]
     if stay:
-        out.append(f"import {{ {', '.join(sorted(stay))} }} from \"{rel_module(target_file, src_path)}\";")
+        out.extend(emit(stay, rel_module(target_file, src_path)))
     return "\n".join(out)
 
 for target, items in by_target.items():
@@ -147,11 +160,12 @@ for name, (target, _, exported) in moved.items():
     if uses(remaining_body, name):
         need.setdefault(target, []).append(name)
 for target, names in need.items():
-    new_imports.append(f"import {{ {', '.join(sorted(names))} }} from \"{rel_module(src_path, target)}\";")
+    new_imports.extend(emit(names, rel_module(src_path, target)))
 # re-export moved exported names so outside importers keep working
 reexp = [(n, moved[n][0]) for n in moved if moved[n][2]]
 for n, target in reexp:
-    new_imports.append(f"export {{ {n} }} from \"{rel_module(src_path, target)}\";")
+    kw = "export type" if KIND.get(n) in ("type", "interface") else "export"
+    new_imports.append(f"{kw} {{ {n} }} from \"{rel_module(src_path, target)}\";")
 open(src_path, "w").write("\n".join(new_imports) + "\n" + remaining_body)
 # names used in moved files that remain in source must be exported from source
 src_new = open(src_path).read()

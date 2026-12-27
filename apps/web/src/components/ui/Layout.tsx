@@ -26,6 +26,25 @@ export function PageHeader({
 
 export type ChipTone = "lemon" | "coral" | "mint" | "sky" | "violet" | "pink" | "plain" | "ink";
 
+const CHIP_CLS: Record<ChipTone, string> = {
+  lemon: "chip--lemon",
+  coral: "chip--coral",
+  mint: "chip--mint",
+  sky: "chip--sky",
+  violet: "chip--violet",
+  pink: "chip--pink",
+  plain: "chip--plain",
+  ink: "chip--ink",
+};
+
+const KPI_CLS = {
+  plain: "kpi",
+  lemon: "kpi kpi--lemon",
+  violet: "kpi kpi--violet",
+  mint: "kpi kpi--mint",
+  sky: "kpi kpi--sky",
+} as const;
+
 /** A small uppercase sticker for labels, auth verdicts and counts. */
 export function Chip({
   tone = "plain",
@@ -39,7 +58,7 @@ export function Chip({
   title?: string;
 }) {
   return (
-    <span className={`chip chip--${tone} ${className}`.trim()} title={title}>
+    <span className={`chip ${CHIP_CLS[tone]} ${className}`.trim()} title={title}>
       {children}
     </span>
   );
@@ -88,7 +107,7 @@ export function Kpi({
   tone?: "plain" | "lemon" | "violet" | "mint" | "sky";
 }) {
   return (
-    <div className={`kpi kpi--${tone}`}>
+    <div className={KPI_CLS[tone]}>
       <div className="kpi-label">{label}</div>
       <div className="kpi-value">{value}</div>
       {foot ? <div className="kpi-foot">{foot}</div> : null}

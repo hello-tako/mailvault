@@ -586,9 +586,6 @@
   padding-top: 4px;
 }
 
-.pt-6 {
-  padding-top: 6px;
-}
 
 .pt-8 {
   padding-top: 8px;
@@ -618,13 +615,7 @@
   border-bottom: 1.5px dashed var(--rule-dash);
 }
 
-.rule-left {
-  border-left: 1.5px dashed var(--rule-dash);
-}
 
-.rule-right {
-  border-right: 1.5px dashed var(--rule-dash);
-}
 
 .rule-top {
   border-top: 1.5px dashed var(--rule-dash);
@@ -670,29 +661,11 @@
   text-align: center;
 }
 
-.text-left {
-  text-align: left;
-}
 
-.w-18 {
-  width: 18px;
-}
 
-.w-24 {
-  width: 24px;
-}
 
-.w-52 {
-  width: 52px;
-}
 
-.w-54 {
-  width: 54px;
-}
 
-.w-58 {
-  width: 58px;
-}
 
 .w-110 {
   width: 110px;
