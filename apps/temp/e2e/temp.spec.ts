@@ -23,6 +23,11 @@ test("static pages: VI default, EN/JA locales, hreflang + no worker needed", asy
   await page.goto("/ja/");
   await expect(page.locator('link[rel="alternate"][hreflang="vi"]')).toHaveCount(1);
   expect((await page.request.get("/sitemap.xml")).status()).toBe(200);
+  // static OG cards (scripts/og.mjs), one per locale
+  await expect(page.locator('meta[property="og:image"]')).toHaveAttribute("content", /\/og\/og-ja\.png$/);
+  const og = await page.request.get("/og/og-ja.png");
+  expect(og.status()).toBe(200);
+  expect(og.headers()["content-type"]).toContain("image/png");
 });
 
 test("open page → address → mail arrives live → tap OTP → read sanitised message", async ({ page, context }) => {
