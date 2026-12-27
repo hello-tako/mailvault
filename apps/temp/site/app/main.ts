@@ -507,7 +507,7 @@ ${m.spoof ? `<div class="banner" style="margin-top:14px"><div class="t">⚠ ${es
 }
 
 function codeBox(code: string, id: number): string {
-  return `<div class="card codebox"><div style="flex:1;min-width:0"><div class="label" style="color:var(--ink)">${esc(t("reader", "code"))}</div><div style="font-size:12.5px;font-weight:600">${esc(t("reader", "codeAuto"))}</div></div><span class="code" data-testid="reader-otp">${esc(code)}</span><button class="btn lg pri" data-act="copy-otp" data-id="${id}" data-code="${esc(code)}">${IC.copy} ${esc(t("reader", "copyCode"))}</button></div>`;
+  return `<div class="card codebox"><div><div class="label" style="color:var(--ink)">${esc(t("reader", "code"))}</div><div style="font-size:12.5px;font-weight:600">${esc(t("reader", "codeAuto"))}</div></div><span class="code" data-testid="reader-otp">${esc(code)}</span><button class="btn lg pri" data-act="copy-otp" data-id="${id}" data-code="${esc(code)}">${IC.copy} ${esc(t("reader", "copyCode"))}</button></div>`;
 }
 
 function linkBox(m: Summary, link: { host: string; url: string }): string {

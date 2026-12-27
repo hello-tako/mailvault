@@ -184,6 +184,7 @@ table.cmp{width:100%;border-collapse:separate;border-spacing:0;margin-top:22px;b
 .read .pane{padding:24px 32px 40px;min-width:0;max-width:900px}
 .read .pane h1{font-size:28px;margin:10px 0}
 .codebox{display:flex;align-items:center;gap:16px;padding:14px 16px;background:var(--lemon-t);border-color:#EEDC7A;margin:16px 0}
+.codebox>div:first-child{flex:1;min-width:0}
 .codebox .code{font:800 38px var(--mono);letter-spacing:.1em;background:#fff;border:1px solid var(--ink);border-radius:var(--r-s);padding:2px 14px}
 .linkbox{display:flex;align-items:center;gap:12px;padding:10px 12px;margin-bottom:14px}
 .linkbox .lt{flex:1;min-width:0}
