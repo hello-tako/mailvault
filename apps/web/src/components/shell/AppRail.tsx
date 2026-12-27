@@ -73,12 +73,11 @@ export function AppRail({
         </button>
       ) : null}
 
-      <div className="app-rail-group" role="list">
+      <div className="app-rail-group">
         {folders.map(({ id, to, label, Icon, count, unreadStyle, active }) => (
           <Link
             key={id}
             to={to}
-            role="listitem"
             title={label}
             aria-label={unreadStyle && count > 0 ? `${label} (${count})` : label}
             aria-current={active ? "page" : undefined}
