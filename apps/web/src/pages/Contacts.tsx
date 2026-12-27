@@ -262,69 +262,64 @@ export function Contacts() {
       {err ? <ErrorBanner message={err} /> : null}
 
       {tab === "contacts" ? (
-        <div className="stack" style={{ gap: 16 }}>
-          <form className="card stack" style={{ gap: 10 }} onSubmit={(e) => void submitContact(e)}>
+        <div className="stack g-16">
+          <form className="card stack g-10" onSubmit={(e) => void submitContact(e)}>
             <b>{editingContactId ? t("hub.editContact") : t("hub.addContact")}</b>
-            <div className="row wrap" style={{ gap: 8 }}>
+            <div className="row wrap g-8">
               <label htmlFor={`${fieldId}-c-addr`} className="sr-only">
                 {t("hub.contactEmail")}
               </label>
               <input
                 id={`${fieldId}-c-addr`}
-                className="search"
+                className="search fill-220"
                 type="email"
                 required
                 disabled={Boolean(editingContactId)}
                 placeholder={t("hub.contactEmail")}
                 value={cAddr}
                 onChange={(e) => setCAddr(e.target.value)}
-                style={{ flex: "1 1 220px" }}
               />
               <label htmlFor={`${fieldId}-c-name`} className="sr-only">
                 {t("hub.contactName")}
               </label>
               <input
                 id={`${fieldId}-c-name`}
-                className="search"
+                className="search fill-180"
                 placeholder={t("hub.contactName")}
                 value={cName}
                 onChange={(e) => setCName(e.target.value)}
-                style={{ flex: "1 1 180px" }}
               />
               <label htmlFor={`${fieldId}-c-org`} className="sr-only">
                 {t("hub.contactOrg")}
               </label>
               <input
                 id={`${fieldId}-c-org`}
-                className="search"
+                className="search fill-160"
                 placeholder={t("hub.contactOrg")}
                 value={cOrg}
                 onChange={(e) => setCOrg(e.target.value)}
-                style={{ flex: "1 1 160px" }}
               />
               <label htmlFor={`${fieldId}-c-phone`} className="sr-only">
                 {t("hub.contactPhone")}
               </label>
               <input
                 id={`${fieldId}-c-phone`}
-                className="search"
+                className="search fill-140"
                 placeholder={t("hub.contactPhone")}
                 value={cPhone}
                 onChange={(e) => setCPhone(e.target.value)}
-                style={{ flex: "1 1 140px" }}
               />
             </div>
-            <div className="row spread wrap" style={{ gap: 8 }}>
+            <div className="row spread wrap g-8">
               <label htmlFor={`${fieldId}-c-note`} className="sr-only">
                 {t("hub.contactNote")}
               </label>
               <input
                 id={`${fieldId}-c-note`}
-                className="search"
+                className="search fill-280"
                 placeholder={t("hub.contactNote")}
                 value={cNote}
                 onChange={(e) => setCNote(e.target.value)}
-                style={{ flex: "1 1 280px" }}
               />
               <label htmlFor={`${fieldId}-c-vip`} className="check small">
                 <input
@@ -335,7 +330,7 @@ export function Contacts() {
                 />
                 ★ {t("hub.contactVip")}
               </label>
-              <div className="row" style={{ gap: 6 }}>
+              <div className="row g-6">
                 {editingContactId ? (
                   <button type="button" className="ghost small" disabled={savingContact} onClick={resetContactForm}>
                     {t("common.cancel")}
@@ -348,21 +343,20 @@ export function Contacts() {
             </div>
           </form>
 
-          <div className="row spread wrap" style={{ gap: 8 }}>
+          <div className="row spread wrap g-8">
             <label htmlFor={`${fieldId}-c-search`} className="sr-only">
               {t("common.search")}
             </label>
             <input
               id={`${fieldId}-c-search`}
-              className="search"
+              className="search maxw-320"
               type="search"
               aria-label={t("common.search")}
               placeholder={t("common.search")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              style={{ maxWidth: 320 }}
             />
-            <div className="row" style={{ gap: 6 }}>
+            <div className="row g-6">
               <button
                 type="button"
                 className={`small ${!vipOnly ? "primary" : "ghost"}`}
@@ -385,26 +379,26 @@ export function Contacts() {
           {contacts.data && contacts.data.items.length === 0 ? (
             <EmptyState art="alias" title={t("hub.noContacts")} />
           ) : (
-            <div className="stack" style={{ gap: 8 }}>
+            <div className="stack g-8">
               {(contacts.data?.items ?? []).map((ct) => (
-                <div key={ct.id} className="card row spread wrap" style={{ gap: 10 }}>
+                <div key={ct.id} className="card row spread wrap g-10">
                   <div>
-                    <div className="row" style={{ gap: 6, alignItems: "center" }}>
+                    <div className="row g-6 items-center">
                       {ct.isVip ? <span className="pill accent">★ VIP</span> : null}
                       <b>{ct.name || ct.address}</b>
                       {ct.org ? <span className="faint">({ct.org})</span> : null}
                     </div>
-                    <div className="addr muted" style={{ fontSize: 13 }}>
+                    <div className="addr muted t-sm">
                       {ct.address}
                       {ct.phone ? ` | ${ct.phone}` : ""}
                     </div>
                     {ct.note ? (
-                      <div className="faint" style={{ fontSize: 12, marginTop: 2 }}>
+                      <div className="faint t-xs mt-2">
                         {ct.note}
                       </div>
                     ) : null}
                   </div>
-                  <div className="row wrap" style={{ gap: 6 }}>
+                  <div className="row wrap g-6">
                     <button
                       type="button"
                       className="small primary"
@@ -448,32 +442,30 @@ export function Contacts() {
       ) : null}
 
       {tab === "templates" ? (
-        <div className="stack" style={{ gap: 16 }}>
-          <form className="card stack" style={{ gap: 10 }} onSubmit={(e) => void submitTemplate(e)}>
+        <div className="stack g-16">
+          <form className="card stack g-10" onSubmit={(e) => void submitTemplate(e)}>
             <b>{editingTemplateId ? t("hub.editTemplate") : t("hub.addTemplate")}</b>
-            <div className="row wrap" style={{ gap: 8 }}>
+            <div className="row wrap g-8">
               <label htmlFor={`${fieldId}-t-name`} className="sr-only">
                 {t("hub.templateName")}
               </label>
               <input
                 id={`${fieldId}-t-name`}
-                className="search"
+                className="search fill-200"
                 required
                 placeholder={t("hub.templateName")}
                 value={tName}
                 onChange={(e) => setTName(e.target.value)}
-                style={{ flex: "1 1 200px" }}
               />
               <label htmlFor={`${fieldId}-t-subject`} className="sr-only">
                 {t("hub.templateSubject")}
               </label>
               <input
                 id={`${fieldId}-t-subject`}
-                className="search"
+                className="search fill2-260"
                 placeholder={t("hub.templateSubject")}
                 value={tSubject}
                 onChange={(e) => setTSubject(e.target.value)}
-                style={{ flex: "2 1 260px" }}
               />
             </div>
             <label htmlFor={`${fieldId}-t-body`} className="sr-only">
@@ -481,12 +473,11 @@ export function Contacts() {
             </label>
             <textarea
               id={`${fieldId}-t-body`}
-              className="search"
+              className="search w-full"
               rows={4}
               placeholder={t("hub.templateBody")}
               value={tBody}
               onChange={(e) => setTBody(e.target.value)}
-              style={{ width: "100%" }}
             />
             <div className="row-end">
               {editingTemplateId ? (
@@ -505,19 +496,19 @@ export function Contacts() {
           {templates.data && templates.data.items.length === 0 ? (
             <EmptyState art="mailbox" title={t("hub.noTemplates")} />
           ) : (
-            <div className="stack" style={{ gap: 8 }}>
+            <div className="stack g-8">
               {(templates.data?.items ?? []).map((tpl) => (
-                <div key={tpl.id} className="card stack" style={{ gap: 6 }}>
+                <div key={tpl.id} className="card stack g-6">
                   <div className="row spread wrap">
                     <div>
                       <b>{tpl.name}</b>
                       {tpl.subject ? (
-                        <span className="muted" style={{ marginLeft: 8, fontSize: 13 }}>
+                        <span className="muted ml-8 t-sm">
                           {tpl.subject}
                         </span>
                       ) : null}
                     </div>
-                    <div className="row wrap" style={{ gap: 6 }}>
+                    <div className="row wrap g-6">
                       <button
                         type="button"
                         className="small primary"
@@ -551,7 +542,7 @@ export function Contacts() {
                       </button>
                     </div>
                   </div>
-                  <div className="muted" style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>
+                  <div className="muted pre-wrap t-sm">
                     {tpl.bodyText.slice(0, 300)}
                   </div>
                 </div>
@@ -562,16 +553,16 @@ export function Contacts() {
       ) : null}
 
       {tab === "calendar" ? (
-        <div className="stack" style={{ gap: 10 }}>
+        <div className="stack g-10">
           {events.error ? <ErrorBanner message={events.error} /> : null}
           {(events.loading || !events.data) && !events.error ? <Loading /> : null}
           {events.data && events.data.items.length === 0 ? (
             <EmptyState art="mailbox" title={t("hub.noEvents")} />
           ) : (
             (events.data?.items ?? []).map((ev) => (
-              <div key={ev.id} className="card row spread wrap" style={{ gap: 10 }}>
-                <div className="stack" style={{ gap: 4 }}>
-                  <div className="row" style={{ gap: 8, alignItems: "center" }}>
+              <div key={ev.id} className="card row spread wrap g-10">
+                <div className="stack g-4">
+                  <div className="row g-8 items-center">
                     <span
                       className={`pill ${
                         ev.status === "ACCEPTED"
@@ -586,18 +577,18 @@ export function Contacts() {
                     <b>{ev.summary || ev.eventUid}</b>
                   </div>
                   {ev.startsAt ? (
-                    <div className="muted" style={{ fontSize: 13 }}>
+                    <div className="muted t-sm">
                       🕒 {fullTime(ev.startsAt)}
                       {ev.endsAt ? ` → ${fullTime(ev.endsAt)}` : ""}
                     </div>
                   ) : null}
                   {ev.location ? (
-                    <div className="faint" style={{ fontSize: 12 }}>
+                    <div className="faint t-xs">
                       📍 {ev.location}
                     </div>
                   ) : null}
                   {ev.organizer ? (
-                    <div className="faint addr" style={{ fontSize: 12 }}>
+                    <div className="faint addr t-xs">
                       {t("msg.rsvpOrganizer", { email: ev.organizer })} | {fullTime(ev.respondedAt)}
                     </div>
                   ) : null}
@@ -625,7 +616,7 @@ export function Contacts() {
                 {t("common.delete")} <strong>{deleteTarget.label}</strong>?
               </div>
               {deleteError ? (
-                <div style={{ marginTop: 10 }}>
+                <div className="mt-10">
                   <ErrorBanner message={deleteError} />
                 </div>
               ) : null}

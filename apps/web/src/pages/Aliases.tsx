@@ -72,7 +72,7 @@ function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreat
         <ErrorBanner message={domainsError} />
       ) : ready.length === 0 ? (
         <>
-          <div className="muted" style={{ marginBottom: 14 }}>
+          <div className="muted mb-14">
             {t("aliases.noReadyDomain")}
           </div>
           <button type="button" className="primary" onClick={() => (onClose(), navigate("/domains"))}>
@@ -140,7 +140,7 @@ function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreat
               {domain && <Preview local={normalizeLocalPartInput(localPart) || "…"} domain={domain.name} />}
             </div>
           )}
-          <div className="row-end" style={{ marginTop: 8 }}>
+          <div className="row-end mt-8">
             <button type="button" onClick={onClose}>
               {t("common.cancel")}
             </button>
@@ -156,7 +156,7 @@ function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreat
 
 function Preview({ local, domain }: { local: string; domain: string }) {
   return (
-    <div className="muted" style={{ marginTop: 6, fontSize: 13 }}>
+    <div className="muted mt-6 t-sm">
       {t("aliases.willCreate")} <span className="addr">{local}@{domain}</span>
     </div>
   );
@@ -403,26 +403,25 @@ export function Aliases({ openNew }: { openNew: boolean }) {
           confirmLabel={t(purge ? "aliases.deleteConfirmPurge" : "aliases.deleteConfirm")}
           description={
             <>
-              <div style={{ marginBottom: 10 }}>
+              <div className="mb-10">
                 {t("aliases.deleteBody", { address: deleting.address })}
               </div>
-              <label htmlFor={purgeId} className="row" style={{ cursor: "pointer" }}>
-                <input
+              <label htmlFor={purgeId} className="row cursor-pointer">
+                <input className="w-auto"
                   id={purgeId}
                   type="checkbox"
-                  style={{ width: "auto" }}
                   checked={purge}
                   onChange={(e) => setPurge(e.target.checked)}
                 />
                 {t("aliases.purgeChoice")}
               </label>
               {purge && (
-                <div className="banner error" style={{ marginTop: 10, marginBottom: 0 }}>
+                <div className="banner error mt-10 mb-0">
                   {t("aliases.purgeWarning", { n: deleting.messageCount ?? 0 })}
                 </div>
               )}
               {deleteError && (
-                <div style={{ marginTop: 10 }}>
+                <div className="mt-10">
                   <ErrorBanner message={deleteError} />
                 </div>
               )}

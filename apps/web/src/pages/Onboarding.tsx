@@ -1307,21 +1307,20 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
           {/* Resumable deployment banner after F5/reload */}
           {resumableBanner && !deploying && step !== 4 ? (
             <div
-              className="banner warn"
+              className="banner warn justify-between flex-wrap g-12"
               role="status"
-              style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}
             >
-              <div className="stack" style={{ gap: 2 }}>
+              <div className="stack g-2">
                 <b>
                   {t("onboard.resumeBannerTitle", {
                     domain: resumableBanner.domain ?? "Cloudflare BYOC",
                   })}
                 </b>
-                <span style={{ fontSize: 13 }}>
+                <span className="t-sm">
                   {t("onboard.resumeBannerDesc", { status: resumableBanner.status })}
                 </span>
               </div>
-              <div className="row wrap" style={{ gap: 8 }}>
+              <div className="row wrap g-8">
                 <button
                   type="button"
                   className="primary small"
@@ -1368,10 +1367,9 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
 
             {showStoredBanner && activeSummary ? (
               <div
-                className={`banner ${missingRequiredNames.length > 0 || switchingManagedToEphemeral ? "warn" : "ok"}`}
-                style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}
+                className={`banner ${missingRequiredNames.length > 0 || switchingManagedToEphemeral ? "warn" : "ok"} justify-between flex-wrap g-12`}
               >
-                <div className="row" style={{ gap: 10 }}>
+                <div className="row g-10">
                   {missingRequiredNames.length > 0 || switchingManagedToEphemeral ? (
                     <IconShieldAlert size={18} />
                   ) : (
@@ -1383,7 +1381,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                         name: activeSummary.cfAccountName ?? activeSummary.cfAccountId ?? "Cloudflare",
                       })}
                     </b>
-                    <div style={{ fontSize: 12.5, opacity: 0.9 }}>
+                    <div className="t-xs">
                       {tr(
                         `${activeSummary.zones.length} zone(s) (${activeSummary.tokenHint ?? "Managed AES-256"})`,
                         `${activeSummary.zones.length} tên miền (${activeSummary.tokenHint ?? "Managed AES-256"})`,
@@ -1406,7 +1404,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             ) : null}
 
             {isSummaryBroken ? (
-              <div className="banner error" role="alert" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
+              <div className="banner error col items-stretch g-6" role="alert">
                 <b>
                   {activeSummary?.saved === false
                     ? tr(
@@ -1419,7 +1417,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                       )}
                 </b>
                 {missingRequiredNames.length > 0 ? (
-                  <span style={{ fontSize: 13 }}>
+                  <span className="t-sm">
                     {t("onboard.missingReqPerm", { perms: missingRequiredNames.join(", ") })}
                   </span>
                 ) : null}
@@ -1427,13 +1425,13 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             ) : null}
 
             {oauthEnabled ? (
-              <div className="card-subtle stack" style={{ gap: 10 }}>
-                <div className="row spread wrap" style={{ gap: 12 }}>
-                  <div className="stack" style={{ gap: 2 }}>
-                    <b style={{ fontSize: 14 }}>
+              <div className="card-subtle stack g-10">
+                <div className="row spread wrap g-12">
+                  <div className="stack g-2">
+                    <b className="t-base">
                       {tr("Fastest: authorize directly with Cloudflare", "Nhanh nhất: ủy quyền trực tiếp với Cloudflare")}
                     </b>
-                    <span className="muted" style={{ fontSize: 12.5 }}>
+                    <span className="muted t-xs">
                       {tr(
                         "Sign in once via OAuth without copying an API token manually.",
                         "Đăng nhập 1 lần qua OAuth mà không cần sao chép API token thủ công.",
@@ -1449,11 +1447,11 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             ) : null}
 
             {/* Pre-filled API Token Template section (expanded by default) */}
-            <div className="wizard-token-bar" style={{ flexDirection: "column", alignItems: "stretch", gap: 12 }}>
-              <div className="row spread wrap" style={{ gap: 10 }}>
-                <div className="row" style={{ gap: 10 }}>
-                  <IconKey size={18} style={{ color: "var(--accent)", flexShrink: 0 }} />
-                  <span style={{ fontSize: 13.5, fontWeight: 650 }}>{t("onboard.openTokenPage")}</span>
+            <div className="wizard-token-bar col items-stretch g-12">
+              <div className="row spread wrap g-10">
+                <div className="row g-10">
+                  <IconKey className="c-accent shrink-0" size={18} />
+                  <span className="t-sm fw-6">{t("onboard.openTokenPage")}</span>
                 </div>
                 <button
                   type="button"
@@ -1465,8 +1463,8 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                 </button>
               </div>
 
-              <div className="row wrap" style={{ gap: 10, justifyContent: "space-between" }}>
-                <div className="row wrap" style={{ gap: 8 }}>
+              <div className="row wrap g-10 justify-between">
+                <div className="row wrap g-8">
                   <div
                     className="seg"
                     role="group"
@@ -1528,7 +1526,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               </div>
 
               {guide.error && !guide.data ? (
-                <div className="row spread wrap" style={{ gap: 8 }}>
+                <div className="row spread wrap g-8">
                   <ErrorBanner message={guide.error} />
                   <button type="button" className="small ghost" onClick={() => guide.reload()}>
                     {t("common.retry")}
@@ -1537,25 +1535,25 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               ) : null}
 
               {guide.data && showGuidePerms ? (
-                <div className="card-subtle stack" style={{ gap: 10, fontSize: 13 }}>
+                <div className="card-subtle stack g-10 t-sm">
                   <div>
-                    <b style={{ display: "block", marginBottom: 4 }}>{t("byoc.accountPerms")}:</b>
-                    <ul style={{ margin: 0, paddingLeft: 18, color: "var(--muted)", lineHeight: 1.65 }}>
+                    <b className="d-block mb-4">{t("byoc.accountPerms")}:</b>
+                    <ul className="m-0 pl-18 c-muted lh-relaxed">
                       {guide.data.accountPermissions.map((p) => (
                         <li key={p}>{p}</li>
                       ))}
                     </ul>
                   </div>
                   <div>
-                    <b style={{ display: "block", marginBottom: 4 }}>{t("byoc.zonePerms")}:</b>
-                    <ul style={{ margin: 0, paddingLeft: 18, color: "var(--muted)", lineHeight: 1.65 }}>
+                    <b className="d-block mb-4">{t("byoc.zonePerms")}:</b>
+                    <ul className="m-0 pl-18 c-muted lh-relaxed">
                       {guide.data.zonePermissions.map((p) => (
                         <li key={p}>{p}</li>
                       ))}
                     </ul>
                   </div>
                   {guide.data.notes?.length ? (
-                    <ul style={{ margin: 0, paddingLeft: 18, color: "var(--faint)", lineHeight: 1.55, fontSize: 12.5 }}>
+                    <ul className="m-0 pl-18 c-faint lh-body t-xs">
                       {guide.data.notes.map((n) => (
                         <li key={n}>{n}</li>
                       ))}
@@ -1565,16 +1563,15 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               ) : null}
             </div>
 
-            <form onSubmit={(e) => void handleVerifyToken(e)} className="stack" style={{ gap: 20 }}>
+            <form onSubmit={(e) => void handleVerifyToken(e)} className="stack g-20">
               <div className="field">
-                <label htmlFor="wizard-cf-token" style={{ fontWeight: 650, fontSize: 14 }}>
+                <label className="fw-6 t-base" htmlFor="wizard-cf-token">
                   {t("byoc.tokenLabel")}
                 </label>
                 <div className="pw-wrap">
                   <input
                     id="wizard-cf-token"
-                    className="wizard-input-lg"
-                    style={{ paddingRight: 48 }}
+                    className="wizard-input-lg pr-48"
                     type={showToken ? "text" : "password"}
                     autoComplete="off"
                     placeholder={t("onboard.tokenPlaceholder")}
@@ -1595,8 +1592,8 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               </div>
 
               {/* 2 Selectable Security Mode Cards */}
-              <div className="stack" style={{ gap: 8 }}>
-                <span style={{ fontWeight: 650, fontSize: 14 }}>{t("onboard.tokenSecurity")}</span>
+              <div className="stack g-8">
+                <span className="fw-6 t-base">{t("onboard.tokenSecurity")}</span>
                 <div className="choice-grid">
                   <button
                     type="button"
@@ -1608,12 +1605,12 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                     }}
                   >
                     <div className="choice-card-top">
-                      <span className="row" style={{ gap: 7 }}>
-                        <IconShieldCheck size={16} style={{ color: "var(--accent)" }} />
+                      <span className="row g-7">
+                        <IconShieldCheck className="c-accent" size={16} />
                         <span>{t("onboard.modeManagedTitle")}</span>
                       </span>
                       {storageMode === "MANAGED" ? (
-                        <IconCheckCircle size={17} style={{ color: "var(--accent)", flexShrink: 0 }} />
+                        <IconCheckCircle className="c-accent shrink-0" size={17} />
                       ) : null}
                     </div>
                     <p>{t("onboard.modeManagedDesc")}</p>
@@ -1629,19 +1626,19 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                     }}
                   >
                     <div className="choice-card-top">
-                      <span className="row" style={{ gap: 7 }}>
-                        <IconLock size={16} style={{ color: "var(--muted)" }} />
+                      <span className="row g-7">
+                        <IconLock className="c-muted" size={16} />
                         <span>{t("onboard.modeEphemeralTitle")}</span>
                       </span>
                       {storageMode === "EPHEMERAL" ? (
-                        <IconCheckCircle size={17} style={{ color: "var(--accent)", flexShrink: 0 }} />
+                        <IconCheckCircle className="c-accent shrink-0" size={17} />
                       ) : null}
                     </div>
                     <p>{t("onboard.modeEphemeralDesc")}</p>
                   </button>
                 </div>
                 {switchingManagedToEphemeral ? (
-                  <div className="banner warn" role="status" style={{ fontSize: 13 }}>
+                  <div className="banner warn t-sm" role="status">
                     {tr(
                       "You currently have a stored Managed token. Paste your API token once above and verify to switch to Zero-Retention mode.",
                       "Bạn hiện đang có token Managed được lưu. Hãy dán lại API token một lần ở trên và xác minh để chuyển sang chế độ Không lưu trữ.",
@@ -1652,7 +1649,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
 
               {accounts.length > 1 ? (
                 <div className="field">
-                  <label htmlFor="wizard-cf-account" style={{ fontWeight: 650, fontSize: 14 }}>
+                  <label className="fw-6 t-base" htmlFor="wizard-cf-account">
                     {tr("Cloudflare account", "Tài khoản Cloudflare")}
                   </label>
                   <select
@@ -1672,8 +1669,8 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
 
               {/* Capability Check Diagnostics */}
               {activeSummary && activeSummary.capabilities.length > 0 ? (
-                <div className="card-subtle stack" style={{ gap: 10 }}>
-                  <b style={{ fontSize: 13.5 }}>{t("onboard.capSummary")}</b>
+                <div className="card-subtle stack g-10">
+                  <b className="t-sm">{t("onboard.capSummary")}</b>
                   <div className="cap-grid">
                     {activeSummary.capabilities.map((cap) => {
                       const req = cap.required ?? REQUIRED_CAPS.has(cap.capability);
@@ -1723,9 +1720,9 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               <p>{t("onboard.step2Sub")}</p>
             </div>
 
-            <div className="row spread wrap" style={{ gap: 8 }}>
-              <b style={{ fontSize: 14 }}>{t("onboard.domainsLabel")}</b>
-              <div className="row wrap" style={{ gap: 8 }}>
+            <div className="row spread wrap g-8">
+              <b className="t-base">{t("onboard.domainsLabel")}</b>
+              <div className="row wrap g-8">
                 <button
                   type="button"
                   className="ghost small"
@@ -1763,17 +1760,17 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                       className={`zone-card${selected ? " is-selected" : ""}`}
                       onClick={() => setSelectedZoneId(z.id)}
                     >
-                      <div className="row spread" style={{ width: "100%" }}>
-                        <b style={{ fontSize: 15 }}>{z.name}</b>
+                      <div className="row spread w-full">
+                        <b className="t-md">{z.name}</b>
                         {selected ? (
-                          <IconCheckCircle size={18} style={{ color: "var(--accent)", flexShrink: 0 }} />
+                          <IconCheckCircle className="c-accent shrink-0" size={18} />
                         ) : null}
                       </div>
-                      <div className="row" style={{ gap: 6 }}>
+                      <div className="row g-6">
                         <span className={`pill ${z.status === "active" ? "ready" : "conflict"}`}>
                           {z.status}
                         </span>
-                        <span className="faint" style={{ fontSize: 12 }}>
+                        <span className="faint t-xs">
                           {z.type}
                         </span>
                       </div>
@@ -1784,21 +1781,20 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             )}
 
             {zones.length === 0 || showAddDomain ? (
-              <div className="card-subtle stack" style={{ gap: 12 }}>
-                <b style={{ fontSize: 14 }}>
+              <div className="card-subtle stack g-12">
+                <b className="t-base">
                   {tr("Add a domain to Cloudflare", "Thêm tên miền vào Cloudflare")}
                 </b>
-                <form onSubmit={(e) => void handleCreateZone(e)} className="row wrap" style={{ gap: 8 }}>
+                <form onSubmit={(e) => void handleCreateZone(e)} className="row wrap g-8">
                   <label htmlFor="wizard-new-domain" className="sr-only">
                     {tr("Domain name", "Tên miền")}
                   </label>
-                  <input
+                  <input className="fill-220"
                     id="wizard-new-domain"
                     type="text"
                     placeholder="example.com"
                     value={newDomainName}
                     onChange={(e) => setNewDomainName(e.target.value)}
-                    style={{ flex: "1 1 220px" }}
                   />
                   <button
                     type="submit"
@@ -1810,15 +1806,15 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                 </form>
 
                 {createdZone ? (
-                  <div className="stack" style={{ gap: 8 }}>
-                    <div className="row spread wrap" style={{ gap: 8 }}>
-                      <span style={{ fontSize: 13 }}>
+                  <div className="stack g-8">
+                    <div className="row spread wrap g-8">
+                      <span className="t-sm">
                         <b>{createdZone.name}</b>{" "}
                         <span className={`pill ${createdZone.status === "active" ? "ready" : "conflict"}`}>
                           {createdZone.status}
                         </span>
                       </span>
-                      <div className="row wrap" style={{ gap: 6 }}>
+                      <div className="row wrap g-6">
                         <button
                           type="button"
                           className="small"
@@ -1840,16 +1836,16 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                       </div>
                     </div>
                     {createdZone.nameServers.length > 0 ? (
-                      <div className="stack" style={{ gap: 6 }}>
-                        <span className="muted" style={{ fontSize: 12.5 }}>
+                      <div className="stack g-6">
+                        <span className="muted t-xs">
                           {tr(
                             "Replace your registrar's nameservers with:",
                             "Thay thế nameserver tại nhà đăng ký bằng:",
                           )}
                         </span>
-                        <ul className="record-list" style={{ margin: 0 }}>
+                        <ul className="record-list m-0">
                           {createdZone.nameServers.map((ns) => (
-                            <li key={ns} className="row spread wrap" style={{ gap: 8 }}>
+                            <li key={ns} className="row spread wrap g-8">
                               <code className="addr">{ns}</code>
                               <CopyButton text={ns} small />
                             </li>
@@ -1865,17 +1861,16 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             {zoneActionErrObj ? <EntitlementErrorBanner error={zoneActionErrObj} /> : null}
             {zoneActionMsg ? (
               <div
-                className={`banner ${zoneActionMsg.tone}`}
+                className={`banner ${zoneActionMsg.tone} t-sm`}
                 role={zoneActionMsg.tone === "error" ? "alert" : "status"}
-                style={{ fontSize: 13 }}
               >
                 {zoneActionMsg.text}
               </div>
             ) : null}
 
             {selectedZone && zoneIneligible ? (
-              <div className="banner warn" role="alert" style={{ gap: 10 }}>
-                <span style={{ fontSize: 13 }}>
+              <div className="banner warn g-10" role="alert">
+                <span className="t-sm">
                   {selectedZone.type !== "full"
                     ? tr(
                         `${selectedZone.name} uses "${selectedZone.type}" DNS setup. Cloudflare Email Routing requires a full DNS zone with active nameservers.`,
@@ -1903,9 +1898,9 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
 
             {/* Preflight DNS & Sending diff */}
             {selectedZone ? (
-              <div className="card-subtle stack" style={{ gap: 12 }}>
-                <div className="row spread wrap" style={{ gap: 8 }}>
-                  <b style={{ fontSize: 14 }}>
+              <div className="card-subtle stack g-12">
+                <div className="row spread wrap g-8">
+                  <b className="t-base">
                     {tr("DNS & Sending Preflight", "Kiểm tra trước DNS & Gửi mail")}
                   </b>
                   {preflight ? (
@@ -1918,7 +1913,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                 {preflightLoading ? (
                   <Loading label={tr("Inspecting existing DNS records...", "Đang kiểm tra bản ghi DNS hiện có...")} />
                 ) : preflightError ? (
-                  <div className="stack" style={{ gap: 8 }}>
+                  <div className="stack g-8">
                     <EntitlementErrorBanner error={preflightError} />
                     <div>
                       <button
@@ -1931,14 +1926,14 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                     </div>
                   </div>
                 ) : preflight ? (
-                  <div className="stack" style={{ gap: 10, fontSize: 13 }}>
+                  <div className="stack g-10 t-sm">
                     {!preflight.eligible && preflight.eligibilityReason ? (
                       <div className="banner warn" role="alert">
                         {preflight.eligibilityReason}
                       </div>
                     ) : null}
 
-                    <div className="row wrap" style={{ gap: 8 }}>
+                    <div className="row wrap g-8">
                       <span className={`pill ${preflight.spfRecords.length > 0 ? "ready" : "neutral"}`}>
                         SPF: {preflight.spfRecords.length > 0
                           ? tr("present", "đã có")
@@ -1957,9 +1952,9 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                     </div>
 
                     {preflight.sendingDmarcIssues.length > 0 ? (
-                      <div className="banner warn" style={{ flexDirection: "column", alignItems: "stretch", gap: 4 }}>
+                      <div className="banner warn col items-stretch g-4">
                         <b>{tr("DMARC / Sending notes", "Lưu ý DMARC / Gửi mail")}</b>
-                        <ul style={{ margin: 0, paddingLeft: 18 }}>
+                        <ul className="m-0 pl-18">
                           {preflight.sendingDmarcIssues.map((issue) => (
                             <li key={issue}>{issue}</li>
                           ))}
@@ -1968,12 +1963,12 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                     ) : null}
 
                     {preflight.foreignMx.length > 0 || preflight.foreignCatchAll ? (
-                      <div className="stack" style={{ gap: 8 }}>
-                        <span style={{ fontWeight: 650 }}>
+                      <div className="stack g-8">
+                        <span className="fw-6">
                           {tr("Existing mail records detected", "Phát hiện bản ghi mail hiện có")}
                         </span>
                         {preflight.foreignMx.length > 0 ? (
-                          <ul className="record-list" style={{ margin: 0 }}>
+                          <ul className="record-list m-0">
                             {preflight.foreignMx.map((mx, idx) => (
                               <li key={mx.id ?? `${mx.name}-${mx.content}-${idx}`}>
                                 <code className="addr">
@@ -1985,23 +1980,22 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                           </ul>
                         ) : null}
                         {preflight.foreignCatchAll && preflight.catchAllSummary ? (
-                          <div className="muted" style={{ fontSize: 12.5 }}>
+                          <div className="muted t-xs">
                             {tr("Existing catch-all:", "Catch-all hiện tại:")} {preflight.catchAllSummary}
                           </div>
                         ) : null}
                         <label
-                          className="banner warn row"
-                          style={{ gap: 10, alignItems: "flex-start", justifyContent: "flex-start", cursor: "pointer" }}
+                          className="banner warn row g-10 items-start justify-start cursor-pointer"
                         >
                           <input
                             type="checkbox"
                             checked={allowTakeover}
                             onChange={(e) => setAllowTakeover(e.target.checked)}
-                            style={{ width: 18, height: 18, marginTop: 2, flexShrink: 0 }}
+                            className="mt-2"
                           />
-                          <span className="stack" style={{ gap: 2 }}>
+                          <span className="stack g-2">
                             <b>{t("onboard.takeoverLabel")}</b>
-                            <span style={{ fontSize: 12.5, fontWeight: 400 }}>
+                            <span className="t-xs fw-5">
                               {tr(
                                 "Existing MX records will be backed up in your provisioning events before being replaced.",
                                 "Các bản ghi MX hiện tại sẽ được sao lưu trong lịch sử cấp phát trước khi thay thế.",
@@ -2011,7 +2005,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                         </label>
                       </div>
                     ) : (
-                      <div className="muted" style={{ fontSize: 12.5 }}>
+                      <div className="muted t-xs">
                         {tr(
                           "No conflicting foreign MX records found.",
                           "Không phát hiện bản ghi MX bên thứ ba xung đột.",
@@ -2020,14 +2014,14 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                     )}
 
                     {preflight.customDomainConflicts.length > 0 ? (
-                      <div className="stack" style={{ gap: 8 }}>
-                        <span style={{ fontWeight: 650 }}>
+                      <div className="stack g-8">
+                        <span className="fw-6">
                           {tr(
                             `DNS records already exist at ${preflight.customHostname}`,
                             `Đã có bản ghi DNS tại ${preflight.customHostname}`,
                           )}
                         </span>
-                        <ul className="record-list" style={{ margin: 0 }}>
+                        <ul className="record-list m-0">
                           {preflight.customDomainConflicts.map((rec) => (
                             <li key={rec.id}>
                               <code className="addr">
@@ -2037,23 +2031,22 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                           ))}
                         </ul>
                         <label
-                          className="banner warn row"
-                          style={{ gap: 10, alignItems: "flex-start", justifyContent: "flex-start", cursor: "pointer" }}
+                          className="banner warn row g-10 items-start justify-start cursor-pointer"
                         >
                           <input
                             type="checkbox"
                             checked={allowCustomDomainTakeover}
                             onChange={(e) => setAllowCustomDomainTakeover(e.target.checked)}
-                            style={{ width: 18, height: 18, marginTop: 2, flexShrink: 0 }}
+                            className="mt-2"
                           />
-                          <span className="stack" style={{ gap: 2 }}>
+                          <span className="stack g-2">
                             <b>
                               {tr(
                                 `Replace existing DNS records for ${preflight.customHostname}`,
                                 `Thay thế bản ghi DNS hiện có cho ${preflight.customHostname}`,
                               )}
                             </b>
-                            <span style={{ fontSize: 12.5, fontWeight: 400 }}>
+                            <span className="t-xs fw-5">
                               {tr(
                                 "Leave unchecked to keep existing records and use the workers.dev fallback URL instead.",
                                 "Bỏ chọn để giữ nguyên bản ghi hiện có và dùng URL dự phòng workers.dev.",
@@ -2065,15 +2058,15 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                     ) : null}
 
                     {preflight.recipientMode === "verified_only" ? (
-                      <div className="stack" style={{ gap: 8, paddingTop: 4 }}>
-                        <div className="banner" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
-                          <b style={{ fontSize: 13 }}>
+                      <div className="stack g-8 pt-4">
+                        <div className="banner col items-stretch g-6">
+                          <b className="t-sm">
                             {tr(
                               "Free-tier sending: verified recipients only",
                               "Gói miễn phí: chỉ gửi tới người nhận đã xác minh",
                             )}
                           </b>
-                          <span className="muted" style={{ fontSize: 12.5 }}>
+                          <span className="muted t-xs">
                             {tr(
                               "Your Cloudflare account currently allows Email Routing sends only to verified destination addresses. You can optionally add one now.",
                               "Tài khoản Cloudflare của bạn hiện chỉ cho phép gửi qua Email Routing tới các địa chỉ đích đã xác minh. Bạn có thể thêm ngay một địa chỉ bên dưới.",
@@ -2081,19 +2074,17 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                           </span>
                           <form
                             onSubmit={(e) => void handleAddRoutingAddress(e)}
-                            className="row wrap"
-                            style={{ gap: 8, marginTop: 4 }}
+                            className="row wrap g-8 mt-4"
                           >
                             <label htmlFor="wizard-routing-email" className="sr-only">
                               {tr("Verified destination email", "Email đích cần xác minh")}
                             </label>
-                            <input
+                            <input className="fill-200"
                               id="wizard-routing-email"
                               type="email"
                               placeholder="you@gmail.com"
                               value={routingEmail}
                               onChange={(e) => setRoutingEmail(e.target.value)}
-                              style={{ flex: "1 1 200px" }}
                             />
                             <button
                               type="submit"
@@ -2107,15 +2098,13 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                           </form>
                           {routingMsg ? (
                             <span
-                              style={{
-                                fontSize: 12.5,
-                                color:
-                                  routingMsg.tone === "error"
-                                    ? "var(--danger)"
-                                    : routingMsg.tone === "warn"
-                                      ? "var(--warn)"
-                                      : "var(--ok)",
-                              }}
+                              className={`t-xs fw-6 ${
+                                routingMsg.tone === "error"
+                                  ? "c-danger"
+                                  : routingMsg.tone === "warn"
+                                    ? "c-warn"
+                                    : "c-ok"
+                              }`}
                             >
                               {routingMsg.text}
                             </span>
@@ -2129,7 +2118,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             ) : null}
 
             <div className="field">
-              <label htmlFor="wizard-local-part" style={{ fontWeight: 650, fontSize: 14 }}>
+              <label className="fw-6 t-base" htmlFor="wizard-local-part">
                 {t("byoc.aliasLocalLabel")}
               </label>
               <div className="prefix-input-group">
@@ -2148,10 +2137,10 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
 
             {/* Custom Hostname Selector */}
             <div className="field">
-              <label htmlFor="wizard-custom-sub" style={{ fontWeight: 650, fontSize: 14 }}>
+              <label className="fw-6 t-base" htmlFor="wizard-custom-sub">
                 {t("onboard.customHostLabel")}
               </label>
-              <div className="row wrap" style={{ gap: 8, marginBottom: 6 }}>
+              <div className="row wrap g-8 mb-6">
                 <div className="seg" role="group" aria-label={t("onboard.customHostLabel")}>
                   <button
                     type="button"
@@ -2205,16 +2194,16 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             </div>
 
             {/* Live Preview Summary Card */}
-            <div className="card-subtle stack" style={{ gap: 8 }}>
-              <div className="row spread wrap" style={{ gap: 8 }}>
-                <span className="muted" style={{ fontSize: 13 }}>{t("onboard.primaryAddressPreview")}</span>
-                <code className="mono" style={{ fontWeight: 700, color: "var(--accent)" }}>
+            <div className="card-subtle stack g-8">
+              <div className="row spread wrap g-8">
+                <span className="muted t-sm">{t("onboard.primaryAddressPreview")}</span>
+                <code className="mono fw-7 c-accent">
                   {previewAddress}
                 </code>
               </div>
-              <div className="row spread wrap" style={{ gap: 8 }}>
-                <span className="muted" style={{ fontSize: 13 }}>{t("onboard.nodeUrlPreview")}</span>
-                <code className="mono" style={{ fontSize: 13 }}>{previewNodeUrl}</code>
+              <div className="row spread wrap g-8">
+                <span className="muted t-sm">{t("onboard.nodeUrlPreview")}</span>
+                <code className="mono t-sm">{previewNodeUrl}</code>
               </div>
             </div>
 
@@ -2266,24 +2255,23 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                   return (
                     <li
                       key={st.id}
-                      className={`pipeline-item${done ? " is-done" : running ? " is-running" : ""}`}
-                      style={{ flexDirection: "column", alignItems: "stretch" }}
+                      className={`pipeline-item${done ? " is-done" : running ? " is-running" : ""} col items-stretch`}
                     >
-                      <div className="row spread wrap" style={{ gap: 12 }}>
-                        <div className="row" style={{ gap: 10, minWidth: 0, alignItems: "flex-start", flex: 1 }}>
-                          <span className="wizard-rail-num" style={{ width: 24, height: 24, marginTop: 1 }}>
+                      <div className="row spread wrap g-12">
+                        <div className="row g-10 minw-0 items-start grow">
+                          <span className="wizard-rail-num wizard-rail-num--sm">
                             {done ? "✓" : bad ? "!" : idx + 1}
                           </span>
-                          <div className="stack" style={{ gap: 2, minWidth: 0 }}>
-                            <b style={{ fontSize: 13.5 }}>{st.label}</b>
+                          <div className="stack g-2 minw-0">
+                            <b className="t-sm">{st.label}</b>
                             {st.detail ? (
-                              <span className="muted" style={{ fontSize: 12.5, wordBreak: "break-word" }}>
+                              <span className="muted t-xs break-word">
                                 {st.detail}
                               </span>
                             ) : null}
                           </div>
                         </div>
-                        <div className="row wrap" style={{ gap: 6, flexShrink: 0 }}>
+                        <div className="row wrap g-6 shrink-0">
                           <span className={`pill ${stepPillClass(st.status)}`}>{st.status}</span>
                           {!deploying && bad && deploymentId ? (
                             <button
@@ -2338,15 +2326,14 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                       ) : null}
 
                       {!deploying && inlineTokenStepId === st.id ? (
-                        <div className="row wrap" style={{ gap: 8, marginTop: 8 }}>
-                          <input
+                        <div className="row wrap g-8 mt-8">
+                          <input className="fill-240"
                             type="password"
                             autoComplete="off"
                             aria-label={t("byoc.tokenLabel")}
                             placeholder={t("onboard.tokenPlaceholder")}
                             value={inlineTokenInput}
                             onChange={(e) => setInlineTokenInput(e.target.value)}
-                            style={{ flex: "1 1 240px" }}
                           />
                           <button
                             type="button"
@@ -2365,13 +2352,13 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             )}
 
             {effectiveAccessKey && !deploying ? (
-              <div className="card-subtle stack" style={{ gap: 8 }}>
-                <div className="row" style={{ gap: 8 }}>
+              <div className="card-subtle stack g-8">
+                <div className="row g-8">
                   <IconKey size={16} />
-                  <b style={{ fontSize: 13.5 }}>{t("byoc.accessKeyTitle")}</b>
+                  <b className="t-sm">{t("byoc.accessKeyTitle")}</b>
                 </div>
-                <div className="row wrap" style={{ gap: 8 }}>
-                  <div className="pw-wrap" style={{ flex: "1 1 240px" }}>
+                <div className="row wrap g-8">
+                  <div className="pw-wrap fill-240">
                     <input
                       type={showAccessKey ? "text" : "password"}
                       readOnly
@@ -2399,7 +2386,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                 <button type="button" className="ghost" onClick={() => setStep(2)}>
                   ← {t("onboard.adjustConfig")}
                 </button>
-                <div className="row wrap" style={{ gap: 8 }}>
+                <div className="row wrap g-8">
                   {result && result.status !== "FAILED" ? (
                     <button type="button" className="tonal" onClick={() => setStep(4)}>
                       {tr("View summary", "Xem tóm tắt")} →
@@ -2423,26 +2410,25 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
           <div className="wizard-card">
             {isPartial ? (
               <div
-                className="banner warn"
+                className="banner warn col items-stretch g-10"
                 role="alert"
-                style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}
               >
-                <div className="row" style={{ gap: 10 }}>
+                <div className="row g-10">
                   <IconShieldAlert size={22} />
-                  <h1 style={{ fontSize: 20, margin: 0 }}>
+                  <h1 className="t-h3 m-0">
                     {tr("Deployment finished with partial issues", "Triển khai hoàn tất một phần")}
                   </h1>
                 </div>
-                <p style={{ margin: 0, fontSize: 13.5, fontWeight: 400 }}>
+                <p className="m-0 t-sm fw-5">
                   {tr(
                     "Some provisioning steps were blocked or failed. Review and retry them below before relying on every feature.",
                     "Một số bước cấp phát bị chặn hoặc lỗi. Hãy kiểm tra và thử lại bên dưới.",
                   )}
                 </p>
                 {failedOrBlockedSteps.length > 0 ? (
-                  <ul className="record-list" style={{ margin: 0 }}>
+                  <ul className="record-list m-0">
                     {failedOrBlockedSteps.map((st) => (
-                      <li key={st.id} className="row spread wrap" style={{ gap: 8 }}>
+                      <li key={st.id} className="row spread wrap g-8">
                         <span>
                           <b>{st.label}</b>: {st.detail}
                         </span>
@@ -2451,7 +2437,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                     ))}
                   </ul>
                 ) : null}
-                <div className="row wrap" style={{ gap: 8, marginTop: 4 }}>
+                <div className="row wrap g-8 mt-4">
                   {deploymentId && failedOrBlockedSteps.length > 0 ? (
                     <button
                       type="button"
@@ -2469,11 +2455,11 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               </div>
             ) : (
               <div className="celebrate-banner">
-                <div className="row" style={{ gap: 10, color: "var(--ok)" }}>
+                <div className="row g-10 c-ok">
                   <IconCheckCircle size={24} />
-                  <h1 style={{ fontSize: 22, margin: 0 }}>{t("onboard.step4Heading")}</h1>
+                  <h1 className="t-h3 m-0">{t("onboard.step4Heading")}</h1>
                 </div>
-                <p className="muted" style={{ margin: 0, fontSize: 14.5 }}>
+                <p className="muted m-0 t-base">
                   {t("onboard.step4Sub", {
                     sec: Math.max(1, Math.round(result.durationMs / 1000)),
                   })}
@@ -2483,8 +2469,8 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
 
             {result.primaryAlias ? (
               <div className="copy-address-box">
-                <div className="stack" style={{ gap: 2 }}>
-                  <span className="faint" style={{ fontSize: 12 }}>{t("onboard.primaryAddressPreview")}</span>
+                <div className="stack g-2">
+                  <span className="faint t-xs">{t("onboard.primaryAddressPreview")}</span>
                   <code>{result.primaryAlias}</code>
                 </div>
                 <CopyButton text={result.primaryAlias} label={t("onboard.copyAddress")} />
@@ -2493,10 +2479,10 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
 
             {/* Custom domain & workers.dev fallback URLs + live TLS badge */}
             {result.mailboxUrl || result.workersDevUrl ? (
-              <div className="card-subtle stack" style={{ gap: 10 }}>
-                <div className="row spread wrap" style={{ gap: 8 }}>
-                  <span className="row wrap" style={{ gap: 8 }}>
-                    <span className="faint" style={{ fontSize: 12.5 }}>
+              <div className="card-subtle stack g-10">
+                <div className="row spread wrap g-8">
+                  <span className="row wrap g-8">
+                    <span className="faint t-xs">
                       {t("onboard.tlsStatusLabel")}:
                     </span>
                     <span className={`pill ${tlsBadge.cls}`}>{t(tlsBadge.key)}</span>
@@ -2514,14 +2500,14 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                   ) : null}
                 </div>
                 {result.mailboxUrl ? (
-                  <div className="row spread wrap" style={{ gap: 8 }}>
-                    <div className="stack" style={{ gap: 2, minWidth: 0 }}>
-                      <span className="faint" style={{ fontSize: 12 }}>
+                  <div className="row spread wrap g-8">
+                    <div className="stack g-2 minw-0">
+                      <span className="faint t-xs">
                         {tr("Mailbox URL (custom domain)", "URL hộp thư (tên miền riêng)")}
                       </span>
                       <code className="addr">{result.mailboxUrl}</code>
                     </div>
-                    <div className="row wrap" style={{ gap: 6 }}>
+                    <div className="row wrap g-6">
                       <CopyButton text={result.mailboxUrl} small />
                       {isSafeHttpUrl(result.mailboxUrl) ? (
                         <a
@@ -2537,9 +2523,9 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                   </div>
                 ) : null}
                 {result.workersDevUrl ? (
-                  <div className="row spread wrap" style={{ gap: 8 }}>
-                    <div className="stack" style={{ gap: 2, minWidth: 0 }}>
-                      <span className="faint" style={{ fontSize: 12 }}>
+                  <div className="row spread wrap g-8">
+                    <div className="stack g-2 minw-0">
+                      <span className="faint t-xs">
                         {tr(
                           "Fallback URL (workers.dev while TLS provisions)",
                           "URL dự phòng (workers.dev trong khi cấp TLS)",
@@ -2547,7 +2533,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                       </span>
                       <code className="addr">{result.workersDevUrl}</code>
                     </div>
-                    <div className="row wrap" style={{ gap: 6 }}>
+                    <div className="row wrap g-6">
                       <CopyButton text={result.workersDevUrl} small />
                       {isSafeHttpUrl(result.workersDevUrl) ? (
                         <a
@@ -2568,16 +2554,15 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             {/* One-Time Owner Access Key */}
             {effectiveAccessKey ? (
               <div
-                className={effectiveStorageMode === "EPHEMERAL" ? "banner warn" : "card-subtle stack"}
-                style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}
+                className={`${effectiveStorageMode === "EPHEMERAL" ? "banner warn" : "card-subtle stack"} col items-stretch g-10`}
               >
-                <div className="row" style={{ gap: 8 }}>
+                <div className="row g-8">
                   <IconKey size={17} />
-                  <b style={{ fontSize: 14 }}>
+                  <b className="t-base">
                     {tr("Owner Access Key (shown once)", "Khóa truy cập chủ sở hữu (chỉ hiện 1 lần)")}
                   </b>
                 </div>
-                <p style={{ margin: 0, fontSize: 13, fontWeight: 400 }}>
+                <p className="m-0 t-sm fw-5">
                   {effectiveStorageMode === "EPHEMERAL"
                     ? tr(
                         "Warning: In Zero-Retention mode, MailVault does not store this key. Leaving this page hides it permanently. Save it now.",
@@ -2588,8 +2573,8 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                         "Hãy lưu khóa này để đăng nhập trực tiếp vào nút mail độc lập của bạn. Khóa sẽ không hiển thị lại trừ khi bạn xoay khóa.",
                       )}
                 </p>
-                <div className="row wrap" style={{ gap: 8 }}>
-                  <div className="pw-wrap" style={{ flex: "1 1 240px" }}>
+                <div className="row wrap g-8">
+                  <div className="pw-wrap fill-240">
                     <input
                       type={showAccessKey ? "text" : "password"}
                       readOnly
@@ -2620,7 +2605,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             ) : null}
 
             {/* Primary & Secondary Launch Actions */}
-            <div className="row wrap" style={{ gap: 12 }}>
+            <div className="row wrap g-12">
               {effectiveStorageMode === "MANAGED" && (result.d1DatabaseId || activeSummary?.d1DatabaseId) ? (
                 <button
                   type="button"
@@ -2637,8 +2622,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                   href={(result.mailboxUrl ?? result.workersDevUrl)!}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={`btn ${effectiveStorageMode === "EPHEMERAL" ? "primary wizard-cta" : ""}`}
-                  style={{ minHeight: 48, padding: "0 22px" }}
+                  className={`btn ${effectiveStorageMode === "EPHEMERAL" ? "primary wizard-cta" : ""} minh-48 pt-0 pb-0 pl-22 pr-22`}
                 >
                   {t("onboard.openStandaloneNode")} ↗
                 </a>
@@ -2650,13 +2634,13 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
 
             {/* Live bidirectional test email probe (hidden in EPHEMERAL mode) */}
             {effectiveStorageMode !== "EPHEMERAL" && result.primaryAlias ? (
-              <div className="card-subtle stack" style={{ gap: 10 }}>
-                <div className="row spread wrap" style={{ gap: 8 }}>
-                  <div className="stack" style={{ gap: 2 }}>
-                    <b style={{ fontSize: 13.5 }}>
+              <div className="card-subtle stack g-10">
+                <div className="row spread wrap g-8">
+                  <div className="stack g-2">
+                    <b className="t-sm">
                       {tr("Verify live delivery", "Xác minh nhận email trực tiếp")}
                     </b>
-                    <span className="muted" style={{ fontSize: 12.5 }}>
+                    <span className="muted t-xs">
                       {t("onboard.probeBidirectionalDesc", { address: result.primaryAlias })}
                     </span>
                   </div>
@@ -2677,12 +2661,11 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                   </button>
                 </div>
 
-                <label className="row" style={{ gap: 8, fontSize: 12.5, cursor: "pointer" }}>
-                  <input
+                <label className="row g-8 t-xs cursor-pointer">
+                  <input className="w-auto minh-0"
                     type="checkbox"
                     checked={probeAutoCleanup}
                     onChange={(e) => setProbeAutoCleanup(e.target.checked)}
-                    style={{ width: "auto", minHeight: 0 }}
                   />
                   <span className="muted">{t("onboard.probeAutoCleanup")}</span>
                 </label>
@@ -2696,8 +2679,8 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                   />
                 ) : null}
                 {probe?.arrived ? (
-                  <div className="banner ok stack" role="status" style={{ alignItems: "stretch", gap: 8 }}>
-                    <div className="row spread wrap" style={{ gap: 8 }}>
+                  <div className="banner ok stack items-stretch g-8" role="status">
+                    <div className="row spread wrap g-8">
                       <b>
                         {probe.latencyMs != null
                           ? t("onboard.probeVerifiedLatency", { ms: probe.latencyMs, to: probe.to })
@@ -2713,7 +2696,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                       ) : null}
                     </div>
                     {probe.authResults ? (
-                      <div className="row wrap" style={{ gap: 6 }}>
+                      <div className="row wrap g-6">
                         <span className={`pill ${authPillTone(probe.authResults.spf)}`}>
                           SPF: {probe.authResults.spf}
                         </span>
@@ -2726,7 +2709,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                       </div>
                     ) : null}
                     {probe.cleanedUp ? (
-                      <span className="muted" style={{ fontSize: 12 }}>
+                      <span className="muted t-xs">
                         {t("onboard.probeCleanedUp")}
                       </span>
                     ) : null}
@@ -2744,21 +2727,21 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
             ) : null}
 
             {/* Provisioning Receipt */}
-            <div className="stack" style={{ gap: 10 }}>
-              <b style={{ fontSize: 13.5 }}>{t("onboard.receiptTitle")}</b>
+            <div className="stack g-10">
+              <b className="t-sm">{t("onboard.receiptTitle")}</b>
               <ul className="pipeline-list">
                 {result.steps.map((st) => (
                   <li
                     key={st.id}
                     className={`pipeline-item${isStepDone(st.status) ? " is-done" : ""}`}
                   >
-                    <div className="stack" style={{ gap: 2, minWidth: 0 }}>
-                      <b style={{ fontSize: 13.5 }}>{st.label}</b>
-                      <span className="muted" style={{ fontSize: 12.5, wordBreak: "break-word" }}>
+                    <div className="stack g-2 minw-0">
+                      <b className="t-sm">{st.label}</b>
+                      <span className="muted t-xs break-word">
                         {st.detail}
                       </span>
                     </div>
-                    <div className="row wrap" style={{ gap: 6, flexShrink: 0 }}>
+                    <div className="row wrap g-6 shrink-0">
                       <span className={`pill ${stepPillClass(st.status)}`}>{st.status}</span>
                       {isStepBad(st.status) && deploymentId ? (
                         <button

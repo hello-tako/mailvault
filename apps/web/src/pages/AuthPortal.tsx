@@ -500,7 +500,7 @@ export function AuthPortal({
           <VaultMark size={24} />
           <span>MailVault</span>
         </Link>
-        <div className="row" style={{ gap: 6 }}>
+        <div className="row g-6">
           <button
             type="button"
             className="ghost small mkt-util-btn"
@@ -522,22 +522,24 @@ export function AuthPortal({
         </div>
       </div>
 
-      <div className="auth-split fade-in">
+      <div className="auth-split">
         <aside className="auth-showcase" aria-hidden="true">
+          <Link to="/" className="mkt-brand auth-showcase-brand" tabIndex={-1}>
+            <VaultMark size={34} className="brand-mark" />
+            <span>MailVault</span>
+          </Link>
+          <span className="auth-blob auth-blob--coral" />
+          <span className="auth-blob auth-blob--mint" />
+          <span className="auth-blob auth-blob--violet" />
           <div className="auth-showcase-top">
             <span className="auth-showcase-kicker">
               {isVi ? "KIẾN TRÚC CHỦ QUYỀN BYOC" : "SOVEREIGN BYOC ARCHITECTURE"}
             </span>
             <h2>
-              {isVi
-                ? "Hộp thư tốc độ cao trên hạ tầng Cloudflare của riêng bạn."
-                : "High-velocity email running inside your own Cloudflare account."}
+              {t(mode === "register" ? "auth.splitHello" : "auth.splitWelcome")}{" "}
+              <span className="auth-wave">👋</span>
             </h2>
-            <p className="auth-showcase-desc">
-              {isVi
-                ? "Dữ liệu thư, tệp đính kèm và khóa mã hóa nằm hoàn toàn trong kho D1 & R2 độc lập — không lưu trữ trên máy chủ dùng chung."
-                : "Messages, attachments, and keys live strictly in your isolated D1 & R2 vault with zero shared host storage."}
-            </p>
+            <p className="auth-showcase-desc">{t("auth.splitTagline")}</p>
           </div>
           <ul className="auth-showcase-list">
             <li>
@@ -556,22 +558,11 @@ export function AuthPortal({
                   : "Multi-domain Catch-All routing & instant aliases in one studio"}
               </span>
             </li>
-            <li>
-              <IconCheckCircle size={16} />
-              <span>
-                {isVi
-                  ? "Mã hóa phong bì AES-256-GCM và trình đọc HTML cô lập XSS"
-                  : "AES-256-GCM envelope encryption & XSS-sandboxed message reader"}
-              </span>
-            </li>
           </ul>
         </aside>
 
         <main className="auth-box">
           <div className="auth-head">
-            <div className="auth-mark-wrap">
-              <VaultMark size={28} />
-            </div>
             <h1>{t(titleKey)}</h1>
           {mode === "login" || mode === "register" ? (
             <p>{t(mode === "register" ? "auth.subRegister" : "auth.subLogin")}</p>
@@ -583,7 +574,7 @@ export function AuthPortal({
             <p>{t("auth.resetIntro")}</p>
           ) : null}
           {planIntent && (mode === "login" || mode === "register" || mode === "verify") ? (
-            <span className="pill accent" style={{ marginTop: 4 }}>
+            <span className="pill accent mt-4">
               {t("auth.selectedPlan", { plan: planIntent })}
             </span>
           ) : null}
@@ -605,12 +596,12 @@ export function AuthPortal({
               <div className="auth-invite-card" aria-busy="true" aria-label={copy.inviteLoading}>
                 <div className="auth-invite-skel-row">
                   <div className="skeleton auth-invite-skel-badge" />
-                  <div className="stack" style={{ flex: 1, gap: 6 }}>
+                  <div className="stack grow g-6">
                     <div className="skeleton auth-invite-skel-line" />
                     <div className="skeleton auth-invite-skel-line is-short" />
                   </div>
                 </div>
-                <div className="faint" style={{ fontSize: 13 }}>
+                <div className="faint t-sm">
                   {copy.inviteLoading}
                 </div>
               </div>
@@ -687,7 +678,7 @@ export function AuthPortal({
                 ) : canOneClickAccept ? (
                   <>
                     <div className="banner ok" role="status">
-                      <span className="row" style={{ gap: 8 }}>
+                      <span className="row g-8">
                         <IconCheckCircle size={17} />
                         <span>
                           {copy.inviteSignedInMatch(
@@ -933,7 +924,7 @@ export function AuthPortal({
           <div className="stack">
             {emailSent ? (
               <div className="banner ok">
-                <span className="row" style={{ gap: 8 }}>
+                <span className="row g-8">
                   <IconCheckCircle size={18} />
                   <span>{t("auth.registerSuccessBody", { email: registeredEmail })}</span>
                 </span>
@@ -1015,7 +1006,7 @@ export function AuthPortal({
             </form>
           )
         ) : (
-          <div className="stack" style={{ gap: 14 }}>
+          <div className="stack g-14">
             {googleEnabled ? (
               <>
                 <a

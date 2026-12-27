@@ -43,7 +43,7 @@ export function PublicNav({ authenticated = false }: { authenticated?: boolean }
     <header className="mkt-nav" ref={headerRef}>
       <div className="mkt-nav-inner">
         <Link to="/" className="mkt-brand" onClick={() => setMenuOpen(false)}>
-          <VaultMark size={24} />
+          <VaultMark size={32} className="brand-mark" />
           <span>MailVault</span>
         </Link>
 
@@ -103,7 +103,7 @@ export function PublicNav({ authenticated = false }: { authenticated?: boolean }
       </div>
 
       {menuOpen ? (
-        <nav className="mkt-mobile-drawer fade-in" aria-label={t("mkt.mobileMenu")}>
+        <nav className="mkt-mobile-drawer" aria-label={t("mkt.mobileMenu")}>
           <Link
             to="/"
             className={path === "/" ? "active" : ""}
@@ -153,7 +153,7 @@ export function PublicFooter({ authenticated = false }: { authenticated?: boolea
     <footer className="mkt-footer">
       <div className="mkt-footer-inner">
         <div className="mkt-footer-brand">
-          <VaultMark size={20} />
+          <VaultMark size={32} className="brand-mark" />
           <b>MailVault</b>
           <span className="mkt-footer-tag">{t("mkt.byocLabel")}</span>
         </div>

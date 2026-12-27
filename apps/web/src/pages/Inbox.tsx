@@ -315,16 +315,9 @@ export function Inbox({
       const top = openUp
         ? Math.max(pad, rect.top - renderedHeight - 6)
         : Math.max(pad, Math.min(rect.bottom + 6, vh - renderedHeight - pad));
-      setLabelPopStyle({
-        position: "fixed",
-        top,
-        left,
-        right: "auto",
-        bottom: "auto",
-        zIndex: 1200,
-        maxHeight,
-        overflowY: "auto",
-      });
+      setLabelPopStyle(
+        cssVars({ "--pop-top": `${top}px`, "--pop-left": `${left}px`, "--pop-max-h": `${maxHeight}px` }),
+      );
     };
     place();
     const close = () => {
@@ -734,20 +727,10 @@ export function Inbox({
         ? createPortal(
             <div
               ref={labelPopPanelRef}
-              className="label-pop"
+              className={`label-pop${labelPopStyle ? "" : " is-measuring"}`}
               role="dialog"
               aria-label={t("labels.title")}
-              style={{
-                ...(labelPopStyle ?? {
-                  position: "fixed",
-                  top: 0,
-                  left: 0,
-                  right: "auto",
-                  bottom: "auto",
-                  zIndex: 1200,
-                }),
-                visibility: labelPopStyle ? "visible" : "hidden",
-              }}
+              style={labelPopStyle ?? undefined}
             >
               <button
                 type="button"
@@ -763,7 +746,7 @@ export function Inbox({
 
               {(labelsData?.items ?? []).map((lbl) =>
                 editingLabelId === lbl.id ? (
-                  <div key={lbl.id} className="stack" style={{ gap: 6, padding: "4px 2px" }}>
+                  <div key={lbl.id} className="stack g-6 pt-4 pb-4 pl-2 pr-2">
                     <input
                       type="text"
                       className="label-inline-input"
@@ -772,19 +755,19 @@ export function Inbox({
                       placeholder={t("labels.namePlaceholder")}
                       maxLength={48}
                     />
-                    <div className="row" style={{ gap: 4 }}>
+                    <div className="row g-4">
                       {LABEL_COLORS.map((c) => (
                         <button
                           key={c}
                           type="button"
                           aria-label={c}
                           className={`color-swatch${editLabelColor === c ? " active" : ""}`}
-                          style={{ background: c }}
+                          style={cssVars({ "--label": c })}
                           onClick={() => setEditLabelColor(c)}
                         />
                       ))}
                     </div>
-                    <div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
+                    <div className="row g-6 justify-end">
                       <button
                         type="button"
                         className="ghost small"
@@ -820,7 +803,7 @@ export function Inbox({
                     </div>
                   </div>
                 ) : (
-                  <div key={lbl.id} className="row" style={{ gap: 2 }}>
+                  <div key={lbl.id} className="row g-2">
                     <button
                       type="button"
                       className={`label-pop-item${labelId === lbl.id ? " active is-tinted" : ""}`}
@@ -834,15 +817,14 @@ export function Inbox({
                       <span className="label-dot" aria-hidden="true" style={cssVars({ "--label": lbl.color })} />
                       <span className="label-pop-name">{lbl.name}</span>
                       {(lbl.messageCount ?? 0) > 0 ? (
-                        <span className="faint" style={{ fontSize: 11, marginLeft: "auto" }}>
+                        <span className="faint t-2xs ml-auto">
                           {lbl.messageCount}
                         </span>
                       ) : null}
                     </button>
                     <button
                       type="button"
-                      className="ghost small"
-                      style={{ padding: "0 6px", minHeight: 30, flexShrink: 0 }}
+                      className="ghost small pt-0 pb-0 pl-6 pr-6 minh-30 shrink-0"
                       aria-label={`${t("labels.manage")}: ${lbl.name}`}
                       title={lbl.name}
                       disabled={labelBusy}
@@ -857,8 +839,7 @@ export function Inbox({
                     </button>
                     <button
                       type="button"
-                      className="ghost small"
-                      style={{ padding: "0 6px", minHeight: 30, flexShrink: 0 }}
+                      className="ghost small pt-0 pb-0 pl-6 pr-6 minh-30 shrink-0"
                       aria-label={`${t("common.delete")}: ${lbl.name}`}
                       title={t("common.delete")}
                       disabled={labelBusy}
@@ -877,7 +858,7 @@ export function Inbox({
 
               <div className="label-pop-foot">
                 {addingLabel ? (
-                  <div className="stack" style={{ gap: 6 }}>
+                  <div className="stack g-6">
                     <input
                       type="text"
                       className="label-inline-input"
@@ -886,15 +867,15 @@ export function Inbox({
                       placeholder={t("labels.namePlaceholder")}
                       maxLength={48}
                     />
-                    <div className="row spread" style={{ gap: 6 }}>
-                      <div className="row" style={{ gap: 4 }}>
+                    <div className="row spread g-6">
+                      <div className="row g-4">
                         {LABEL_COLORS.map((c) => (
                           <button
                             key={c}
                             type="button"
                             aria-label={c}
                             className={`color-swatch${newLabelColor === c ? " active" : ""}`}
-                            style={{ background: c }}
+                            style={cssVars({ "--label": c })}
                             onClick={() => setNewLabelColor(c)}
                           />
                         ))}
@@ -1054,7 +1035,7 @@ export function Inbox({
             </ul>
           </div>
           <div className="pager">
-            <span className="faint" style={{ fontSize: 13 }}>
+            <span className="faint t-sm">
               {t("inbox.showing", {
                 from: cursorMode ? page.shown + 1 : offset + 1,
                 to: cursorMode ? page.shown + items.length : Math.min(offset + PAGE, total),
@@ -1158,9 +1139,9 @@ export function Inbox({
         labelsMenu={labelsControl}
         mobileLabelsContent={
           (labelsData?.items?.length ?? 0) > 0 ? (
-            <div className="stack" style={{ gap: 6 }}>
+            <div className="stack g-6">
               <div className="mbx-switch-heading">{t("labels.manage")}</div>
-              <div className="row wrap" style={{ gap: 6 }}>
+              <div className="row wrap g-6">
                 <button
                   type="button"
                   className={`small${labelId === null ? " primary" : " ghost"}`}
@@ -1276,7 +1257,7 @@ export function Inbox({
       ) : null}
 
       {view === "trash" ? (
-        <div className="banner row spread wrap" style={{ margin: "8px 10px 0", gap: 8 }}>
+        <div className="banner row spread wrap mt-8 mb-0 ml-10 mr-10 g-8">
           <span className="muted">{t("trash.retentionHint")}</span>
           {(counters?.trash?.total ?? 0) > 0 ? (
             <button
@@ -1321,9 +1302,9 @@ export function Inbox({
       {bulkError && <ErrorBanner message={bulkError} />}
 
       {undoTrashIds && undoTrashIds.length > 0 ? (
-        <div className="banner ok row spread wrap" style={{ margin: "8px 12px 0", gap: 8 }}>
+        <div className="banner ok row spread wrap mt-8 mb-0 ml-12 mr-12 g-8">
           <span>{t("trash.movedToast", { n: undoTrashIds.length })}</span>
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row g-6">
             <button
               type="button"
               className="small primary"
@@ -1356,7 +1337,7 @@ export function Inbox({
       ) : null}
 
       {undoToastNotice ? (
-        <div className="banner ok row spread" style={{ margin: "8px 12px 0" }}>
+        <div className="banner ok row spread mt-8 mb-0 ml-12 mr-12">
           <span>{undoToastNotice}</span>
           <button type="button" className="ghost small" onClick={() => setUndoToastNotice(null)}>
             ✕
@@ -1394,7 +1375,7 @@ export function Inbox({
               </Suspense>
             ) : (
               <div className="reader-empty-pane">
-                <IconInbox size={32} style={{ color: "var(--faint)" }} />
+                <IconInbox className="c-faint" size={32} />
                 <h2 className="reader-empty-title">
                   {lang() === "vi" ? "Chọn một thư để đọc" : "Select a message to read"}
                 </h2>
@@ -1517,9 +1498,9 @@ function ScheduledStrip({
 
   if (!data || data.items.length === 0) return null;
   return (
-    <div className="banner" style={{ marginTop: 10 }}>
+    <div className="banner mt-10">
       {t("inbox.scheduledStrip", { n: data.items.length })}
-      <span className="row wrap" style={{ gap: 8, marginLeft: 8 }}>
+      <span className="row wrap g-8 ml-8">
         {data.items.map((item) => (
           <button
             key={item.id}

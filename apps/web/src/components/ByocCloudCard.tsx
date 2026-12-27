@@ -303,10 +303,10 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
 
   return (
     <div className="card mt">
-      <div className="row spread wrap" style={{ gap: 8 }}>
-        <div className="row" style={{ gap: 8 }}>
-          <IconCloud size={20} style={{ color: "var(--accent)" }} />
-          <h2 style={{ margin: 0 }}>{t("byoc.expressTitle")}</h2>
+      <div className="row spread wrap g-8">
+        <div className="row g-8">
+          <IconCloud className="c-accent" size={20} />
+          <h2 className="m-0">{t("byoc.expressTitle")}</h2>
         </div>
         {sessionLoading && !session ? (
           <span className="pill neutral">{t("common.loading")}</span>
@@ -325,19 +325,19 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         )}
       </div>
 
-      <p className="muted" style={{ marginTop: 6 }}>
+      <p className="muted mt-6">
         {t("byoc.expressIntro")}
       </p>
 
       {sessionLoading && !session ? <Loading /> : null}
       {sessionError ? (
-        <div style={{ marginBottom: 12 }}>
+        <div className="mb-12">
           <ErrorBanner message={sessionError} />
         </div>
       ) : null}
 
       {isConnectionBroken && (!banner || banner.tone !== "error") ? (
-        <div className="banner error" role="alert" style={{ marginBottom: 12 }}>
+        <div className="banner error mb-12" role="alert">
           {missingRequired.length > 0
             ? t("onboard.missingReqPerm", { perms: missingRequired.join(", ") })
             : tr(
@@ -348,20 +348,20 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
       ) : null}
 
       {expressResult?.mailboxUrl || expressResult?.workersDevUrl ? (
-        <div className={`banner ${expressResult.status === "PARTIAL" ? "warn" : "ok"}`} style={{ marginBottom: 14 }}>
-          <div className="row spread wrap" style={{ gap: 10, width: "100%" }}>
-            <div className="stack" style={{ gap: 2 }}>
-              <b className="row" style={{ gap: 6 }}>
+        <div className={`banner ${expressResult.status === "PARTIAL" ? "warn" : "ok"} mb-14`}>
+          <div className="row spread wrap g-10 w-full">
+            <div className="stack g-2">
+              <b className="row g-6">
                 <IconCheckCircle size={16} />
                 <span>
                   {expressResult.primaryAlias ?? expressResult.domain ?? "Sovereign Mailbox Ready"}
                 </span>
               </b>
-              <span className="faint" style={{ fontSize: 13 }}>
+              <span className="faint t-sm">
                 Worker + D1 + R2 + MX/DKIM live in {Math.max(1, Math.round(expressResult.durationMs / 1000))}s
               </span>
               {expressResult.workersDevUrl ? (
-                <span className="row wrap" style={{ gap: 6, fontSize: 12.5 }}>
+                <span className="row wrap g-6 t-xs">
                   <span className="muted">{tr("Fallback:", "Dự phòng:")}</span>
                   <code className="addr">{expressResult.workersDevUrl}</code>
                   <CopyButton text={expressResult.workersDevUrl} small />
@@ -384,16 +384,15 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
 
       {oneTimeAccessKey ? (
         <div
-          className="banner stack"
+          className="banner stack g-8 mb-14 col items-stretch"
           role="status"
-          style={{ gap: 8, marginBottom: 14, flexDirection: "column", alignItems: "stretch" }}
         >
-          <div className="row spread wrap" style={{ gap: 8 }}>
-            <b className="row" style={{ gap: 6 }}>
+          <div className="row spread wrap g-8">
+            <b className="row g-6">
               <IconKey size={15} />
               <span>{t("byoc.accessKeyTitle")}</span>
             </b>
-            <div className="row wrap" style={{ gap: 6 }}>
+            <div className="row wrap g-6">
               <button
                 type="button"
                 className="ghost small"
@@ -404,20 +403,20 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
               <CopyButton text={oneTimeAccessKey} small />
             </div>
           </div>
-          <code className="mono-box" style={{ wordBreak: "break-all" }}>
+          <code className="mono-box break-all">
             {showAccessKey ? oneTimeAccessKey : "•".repeat(Math.min(32, oneTimeAccessKey.length))}
           </code>
-          <span className="faint" style={{ fontSize: 12.5 }}>
+          <span className="faint t-xs">
             {t("byoc.accessKeyHint")}
           </span>
         </div>
       ) : null}
 
       {byoc?.connected && (byoc.customDomain || byoc.workersDevUrl) ? (
-        <div className="card-subtle stack" style={{ gap: 6, marginBottom: 12, fontSize: 13 }}>
+        <div className="card-subtle stack g-6 mb-12 t-sm">
           {normalizeCustomDomainUrl(byoc.customDomain) ? (
-            <div className="row spread wrap" style={{ gap: 8 }}>
-              <span className="row wrap" style={{ gap: 6 }}>
+            <div className="row spread wrap g-8">
+              <span className="row wrap g-6">
                 <span className="muted">{tr("Custom domain:", "Tên miền riêng:")}</span>
                 <a
                   href={normalizeCustomDomainUrl(byoc.customDomain)!}
@@ -432,8 +431,8 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
             </div>
           ) : null}
           {isSafeHttpUrl(byoc.workersDevUrl) ? (
-            <div className="row spread wrap" style={{ gap: 8 }}>
-              <span className="row wrap" style={{ gap: 6 }}>
+            <div className="row spread wrap g-8">
+              <span className="row wrap g-6">
                 <span className="muted">{tr("Fallback (workers.dev):", "Dự phòng (workers.dev):")}</span>
                 <a
                   href={byoc.workersDevUrl}
@@ -450,8 +449,8 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         </div>
       ) : null}
 
-      <div className="stack" style={{ gap: 8, marginBottom: 12 }}>
-        <div className="row wrap" style={{ gap: 8 }}>
+      <div className="stack g-8 mb-12">
+        <div className="row wrap g-8">
           {oauthEnabled ? (
             <a href={api.cloudflareOAuthStartUrl("/console/byoc")} className="btn primary small">
               <IconCloud size={15} />
@@ -478,7 +477,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
           </button>
         </div>
         {guide ? (
-          <div className="row wrap" style={{ gap: 8 }}>
+          <div className="row wrap g-8">
             <div className="seg" role="group" aria-label={tr("Token scope", "Phạm vi token")}>
               <button
                 type="button"
@@ -523,27 +522,26 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         ) : null}
         {showGuide ? (
           guideLoading && !guide ? (
-            <div style={{ marginTop: 4 }}>
+            <div className="mt-4">
               <Loading />
             </div>
           ) : guideError ? (
-            <div style={{ marginTop: 4 }}>
+            <div className="mt-4">
               <ErrorBanner message={guideError} />
             </div>
           ) : guide ? (
             <div
-              className="banner"
-              style={{ marginTop: 4, flexDirection: "column", alignItems: "stretch", gap: 6 }}
+              className="banner mt-4 col items-stretch g-6"
             >
               <div>
                 <a href={templateUrl ?? guide.dashboardUrl} target="_blank" rel="noopener noreferrer">
                   {t("byoc.openCfDash")} ↗
                 </a>
               </div>
-              <div style={{ fontSize: 13 }}>
+              <div className="t-sm">
                 <b>{t("byoc.accountPerms")}:</b> {guide.accountPermissions.join(" / ")}
               </div>
-              <div style={{ fontSize: 13 }}>
+              <div className="t-sm">
                 <b>{t("byoc.zonePerms")}:</b> {guide.zonePermissions.join(" / ")}
               </div>
             </div>
@@ -551,9 +549,9 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         ) : null}
       </div>
 
-      <div className="stack" style={{ gap: 10 }}>
-        <div className="row wrap" style={{ gap: 8 }}>
-          <div className="pw-wrap" style={{ minWidth: 260, flex: "1 1 280px" }}>
+      <div className="stack g-10">
+        <div className="row wrap g-8">
+          <div className="pw-wrap minw-260 fill-280">
             <input
               type={showToken ? "text" : "password"}
               autoComplete="off"
@@ -576,11 +574,10 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
             </button>
           </div>
           {byoc?.zones?.length ? (
-            <select
+            <select className="w-auto minw-180"
               aria-label={t("byoc.zoneLabel")}
               value={zoneId}
               onChange={(e) => setZoneId(e.target.value)}
-              style={{ width: "auto", minWidth: 180 }}
             >
               {byoc.zones.map((z) => (
                 <option key={z.id} value={z.id}>
@@ -589,13 +586,12 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
               ))}
             </select>
           ) : null}
-          <input
+          <input className="w-120"
             type="text"
             aria-label={t("byoc.aliasLocalLabel")}
             placeholder="hello"
             value={primaryLocal}
             onChange={(e) => setPrimaryLocal(e.target.value)}
-            style={{ width: 120 }}
           />
           <button
             type="button"
@@ -608,7 +604,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
           </button>
         </div>
 
-        <div className="row spread wrap" style={{ gap: 8 }}>
+        <div className="row spread wrap g-8">
           <div className="seg" role="group" aria-label={t("byoc.tokenLabel")}>
             <button
               type="button"
@@ -644,7 +640,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
       </div>
 
       {byoc?.capabilities?.length ? (
-        <div className="row wrap" style={{ gap: 6, marginTop: 12 }}>
+        <div className="row wrap g-6 mt-12">
           {byoc.capabilities.map((cap) => (
             <span
               key={cap.capability}
@@ -658,7 +654,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
       ) : null}
 
       {steps && steps.length > 0 ? (
-        <ul className="device-list" style={{ marginTop: 14 }}>
+        <ul className="device-list mt-14">
           {steps.map((st) => (
             <li key={st.id}>
               <span
@@ -679,17 +675,16 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
         </ul>
       ) : null}
 
-      <details className="fold" style={{ marginTop: 14 }}>
+      <details className="fold mt-14">
         <summary>{t("byoc.advancedManual")}</summary>
-        <div className="fold-body stack" style={{ gap: 10 }}>
-          <div className="row wrap" style={{ gap: 8 }}>
-            <input
+        <div className="fold-body stack g-10">
+          <div className="row wrap g-8">
+            <input className="minw-200"
               type="text"
               aria-label={t("byoc.accountIdLabel")}
               placeholder={byoc?.cfAccountId ?? t("byoc.accountIdLabel")}
               value={accountId}
               onChange={(e) => setAccountId(e.target.value)}
-              style={{ minWidth: 200 }}
             />
             <button
               type="button"
@@ -702,9 +697,9 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
           </div>
 
           {byoc?.connected ? (
-            <div className="stack" style={{ gap: 8 }}>
-              <div className="row wrap" style={{ gap: 14 }}>
-                <label className="row" style={{ gap: 6 }}>
+            <div className="stack g-8">
+              <div className="row wrap g-14">
+                <label className="row g-6">
                   <input
                     type="checkbox"
                     checked={provisionInfra}
@@ -712,7 +707,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
                   />
                   <span>{t("byoc.provisionInfra")}</span>
                 </label>
-                <label className="row" style={{ gap: 6 }}>
+                <label className="row g-6">
                   <input
                     type="checkbox"
                     checked={provisionDomain}
@@ -740,16 +735,15 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
       </details>
 
       {actionError ? (
-        <div style={{ marginTop: 12 }}>
+        <div className="mt-12">
           <EntitlementErrorBanner error={actionError} />
         </div>
       ) : null}
 
       {banner ? (
         <div
-          className={`banner ${banner.tone}`}
+          className={`banner ${banner.tone} mt-12`}
           role={banner.tone === "ok" ? "status" : "alert"}
-          style={{ marginTop: 12 }}
         >
           {banner.text}
         </div>
@@ -763,7 +757,7 @@ export function ByocCloudCard({ onChanged }: { onChanged?: () => void } = {}) {
             <>
               <div>{t("byoc.disconnectBody")}</div>
               {disconnectError ? (
-                <div style={{ marginTop: 10 }}>
+                <div className="mt-10">
                   <ErrorBanner message={disconnectError} />
                 </div>
               ) : null}

@@ -1075,10 +1075,10 @@ export function App() {
   if (sessionError || !session) {
     return (
       <div className="auth-page">
-        <main className="auth-box stack" style={{ textAlign: "center", gap: 14 }}>
+        <main className="auth-box stack text-center g-14">
           <VaultMark size={40} />
           <h1>MailVault</h1>
-          <p className="muted" style={{ margin: 0 }}>
+          <p className="muted m-0">
             {t("console.sessionError")}
           </p>
           <button

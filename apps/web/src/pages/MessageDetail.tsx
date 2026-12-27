@@ -1163,9 +1163,9 @@ export function MessageDetail({
         </div>
       ) : null}
       {trashedUndoId ? (
-        <div className="banner ok row spread wrap" role="status" style={{ gap: 8 }}>
+        <div className="banner ok row spread wrap g-8" role="status">
           <span>{t("trash.movedToast", { n: 1 })}</span>
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row g-6">
             <button type="button" className="small primary" onClick={() => void undoTrash()}>
               {t("trash.undo")}
             </button>
@@ -1266,7 +1266,7 @@ export function MessageDetail({
           {data.parseDegraded && <div className="banner error mt">{t("msg.degraded")}</div>}
 
           {data.trashedAt ? (
-            <div className="banner mt row spread wrap" style={{ gap: 8 }}>
+            <div className="banner mt row spread wrap g-8">
               <span>{t("msg.trashBanner")}</span>
               <button type="button" className="small primary" onClick={() => void restoreFromTrash()}>
                 {t("msg.restoreFromTrash")}
@@ -1275,7 +1275,7 @@ export function MessageDetail({
           ) : null}
 
           {data.isSpam ? (
-            <div className="banner error mt row spread wrap" style={{ gap: 8 }}>
+            <div className="banner error mt row spread wrap g-8">
               <span>{t("msg.spamBanner")}</span>
               <button type="button" className="small" onClick={() => void toggleSpam(false)}>
                 {t("msg.notSpam")}
@@ -1284,7 +1284,7 @@ export function MessageDetail({
           ) : null}
 
           {data.snoozedUntil ? (
-            <div className="banner mt row spread wrap" style={{ gap: 8 }}>
+            <div className="banner mt row spread wrap g-8">
               <span>{t("snooze.banner", { at: fullTime(data.snoozedUntil) })}</span>
               <button type="button" className="small" onClick={() => void cancelSnooze()}>
                 {t("snooze.cancel")}
@@ -1293,19 +1293,19 @@ export function MessageDetail({
           ) : null}
 
           {labelPanelOpen ? (
-            <div className="card mt" style={{ padding: 12 }}>
-              <div className="row spread" style={{ marginBottom: 8 }}>
+            <div className="card mt p-12">
+              <div className="row spread mb-8">
                 <b>{t("labels.manage")}</b>
                 <button type="button" className="ghost small" onClick={() => setLabelPanelOpen(false)}>
                   ✕
                 </button>
               </div>
               {availableLabels.length === 0 ? (
-                <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                <p className="muted m-0 t-sm">
                   {t("labels.empty")}
                 </p>
               ) : (
-                <div className="row wrap" style={{ gap: 6 }}>
+                <div className="row wrap g-6">
                   {availableLabels.map((lbl) => {
                     const active = Boolean(data.labels?.some((x) => x.id === lbl.id));
                     return (
@@ -1329,7 +1329,7 @@ export function MessageDetail({
           ) : null}
 
           {teamOpen ? (
-            <div className="card mt stack" style={{ padding: 12, gap: 10 }}>
+            <div className="card mt stack p-12 g-10">
               <div className="row spread">
                 <b>{t("team.title")}</b>
                 <button type="button" className="ghost small" onClick={() => setTeamOpen(false)}>
@@ -1337,7 +1337,7 @@ export function MessageDetail({
                 </button>
               </div>
               {activeViewers.length > 0 ? (
-                <div className="row wrap" style={{ gap: 6, fontSize: 12 }}>
+                <div className="row wrap g-6 t-xs">
                   <span className="pill neutral">
                     {lang() === "vi" ? "Đang hoạt động:" : "Active now:"}{" "}
                     {activeViewers
@@ -1356,14 +1356,13 @@ export function MessageDetail({
                   </span>
                 </div>
               ) : null}
-              <div className="row wrap" style={{ gap: 6 }}>
+              <div className="row wrap g-6">
                 <input
-                  className="search"
+                  className="search fill-200"
                   type="email"
                   placeholder={t("team.assignee")}
                   value={assigneeInput}
                   onChange={(e) => setAssigneeInput(e.target.value)}
-                  style={{ flex: "1 1 200px" }}
                 />
                 <select
                   aria-label="Ticket status"
@@ -1387,8 +1386,8 @@ export function MessageDetail({
                   {t("team.saveAssign")}
                 </button>
               </div>
-              <div className="row wrap" style={{ gap: 6, alignItems: "center" }}>
-                <span className="faint" style={{ fontSize: 12 }}>
+              <div className="row wrap g-6 items-center">
+                <span className="faint t-xs">
                   {lang() === "vi" ? "Hạn SLA:" : "SLA target:"}
                 </span>
                 {[1, 4, 24].map((hrs) => (
@@ -1428,8 +1427,7 @@ export function MessageDetail({
                       : `SLA: ${remainMin}m`;
                   return (
                     <span
-                      className={`pill ${overdue ? "bad" : urgent ? "warn" : "neutral"}`}
-                      style={{ fontSize: 11 }}
+                      className={`pill ${overdue ? "bad" : urgent ? "warn" : "neutral"} t-2xs`}
                     >
                       {label}
                     </span>
@@ -1437,22 +1435,22 @@ export function MessageDetail({
                 })() : null}
               </div>
               {assignment ? (
-                <div className="faint" style={{ fontSize: 12 }}>
+                <div className="faint t-xs">
                   Status: {assignment.status} · Priority: {assignment.priority ?? "NORMAL"} · Assignee:{" "}
                   {assignment.assigneeEmail ?? "Unassigned"}
                 </div>
               ) : null}
-              <div className="stack" style={{ gap: 6 }}>
+              <div className="stack g-6">
                 {internalNotes.length === 0 ? (
-                  <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+                  <p className="muted m-0 t-xs">
                     {t("team.noNotes")}
                   </p>
                 ) : (
                   internalNotes.map((n) => (
-                    <div key={n.id} className="banner row spread" style={{ gap: 8 }}>
+                    <div key={n.id} className="banner row spread g-8">
                       <div>
-                        <b style={{ fontSize: 12 }}>{n.authorEmail}</b>
-                        <div style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{n.body}</div>
+                        <b className="t-xs">{n.authorEmail}</b>
+                        <div className="pre-wrap t-sm">{n.body}</div>
                       </div>
                       <button
                         type="button"
@@ -1477,13 +1475,12 @@ export function MessageDetail({
                     </div>
                   ))
                 )}
-                <div className="row wrap" style={{ gap: 6 }}>
+                <div className="row wrap g-6">
                   <input
-                    className="search"
+                    className="search fill-220"
                     placeholder={t("team.notePlaceholder")}
                     value={noteDraft}
                     onChange={(e) => setNoteDraft(e.target.value)}
-                    style={{ flex: "1 1 220px" }}
                   />
                   <button
                     type="button"
@@ -1499,14 +1496,14 @@ export function MessageDetail({
           ) : null}
 
           {snoozeOpen ? (
-            <div className="card mt" style={{ padding: 12 }}>
-              <div className="row spread" style={{ marginBottom: 8 }}>
+            <div className="card mt p-12">
+              <div className="row spread mb-8">
                 <b>{t("snooze.title")}</b>
                 <button type="button" className="ghost small" onClick={() => setSnoozeOpen(false)}>
                   ✕
                 </button>
               </div>
-              <div className="row wrap" style={{ gap: 6 }}>
+              <div className="row wrap g-6">
                 <button
                   type="button"
                   className="small"
@@ -1583,7 +1580,7 @@ export function MessageDetail({
             const highRisk = dec.phishingProb >= 0.45;
             return (
               <div className={`banner ${highRisk ? "error" : ""} mt`}>
-                <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
+                <div className="row wrap g-8 items-center">
                   <b>{t("ai.jevStripTitle")}:</b>
                   <span className="pill accent">{dec.category.toUpperCase()}</span>
                   <span className={`pill ${dec.urgencyLabel === "critical" || dec.urgencyLabel === "high" ? "conflict" : "neutral"}`}>
@@ -1597,7 +1594,7 @@ export function MessageDetail({
                       ? t("ai.needsReplyYes", { pct: Math.round(dec.needsReplyProb * 100) })
                       : t("ai.needsReplyNo")}
                   </span>
-                  <span className="faint addr" style={{ fontSize: 12 }}>
+                  <span className="faint addr t-xs">
                     ({dec.engine === "typesafe-jev" ? `TypeSafe ${dec.model}` : "Calibrated Fallback"})
                   </span>
                 </div>
@@ -1640,10 +1637,10 @@ export function MessageDetail({
                 title={`${t("ai.smartRepliesTitle")} (${smartReplies.provider} - ${smartReplies.latencyMs}ms)`}
                 open
               >
-                <div className="stack" style={{ gap: 8 }}>
+                <div className="stack g-8">
                   {smartReplies.data.replies.map((opt, idx) => (
-                    <div key={`${opt.tone}-${idx}`} className="card" style={{ padding: 10 }}>
-                      <div className="row spread wrap" style={{ marginBottom: 6 }}>
+                    <div key={`${opt.tone}-${idx}`} className="card p-10">
+                      <div className="row spread wrap mb-6">
                         <div>
                           <span className="pill accent">{opt.tone}</span>{" "}
                           <b>{opt.label}</b>
@@ -1660,7 +1657,7 @@ export function MessageDetail({
                           {t("ai.useDraft")}
                         </button>
                       </div>
-                      <div style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{opt.body}</div>
+                      <div className="pre-wrap t-sm">{opt.body}</div>
                     </div>
                   ))}
                 </div>
@@ -1690,8 +1687,7 @@ export function MessageDetail({
               </div>
               <button
                 type="button"
-                className="small danger"
-                style={{ marginTop: 8 }}
+                className="small danger mt-8"
                 onClick={() => setRevealedUnverifiedId(id)}
               >
                 {t("msg.showAnyway", { n: codes.length + links.length })}
@@ -1700,7 +1696,7 @@ export function MessageDetail({
           ) : null}
 
           {!hidingSecrets && hasArmoredPgpMessage(data.textBody) ? (
-            <div className="banner mt stack" style={{ gap: 8 }}>
+            <div className="banner mt stack g-8">
               <b>
                 🔒{" "}
                 {lang() === "vi"
@@ -1709,23 +1705,22 @@ export function MessageDetail({
               </b>
               {pgpDecrypted !== null ? (
                 <div>
-                  <div className="faint" style={{ fontSize: 12, marginBottom: 4 }}>
+                  <div className="faint t-xs mb-4">
                     {lang() === "vi"
                       ? "Nội dung MailVault E2E đã giải mã (chỉ trong RAM trình duyệt)"
                       : "Decrypted MailVault E2E content (local RAM only)"}
                   </div>
-                  <div style={{ whiteSpace: "pre-wrap" }}>{pgpDecrypted}</div>
+                  <div className="pre-wrap">{pgpDecrypted}</div>
                 </div>
               ) : (
-                <div className="row wrap" style={{ gap: 6 }}>
+                <div className="row wrap g-6">
                   <input
-                    className="search"
+                    className="search maxw-240"
                     type="password"
                     placeholder={t("eco.pgpPassHint")}
                     value={pgpPass}
                     disabled={pgpDecrypting}
                     onChange={(e) => setPgpPass(e.target.value)}
-                    style={{ maxWidth: 240 }}
                   />
                   <button
                     type="button"
@@ -1882,8 +1877,8 @@ export function MessageDetail({
           {translated ? (
             <div className="mt">
               <Fold title={`${t("msg.translated")} (${translated.to.toUpperCase()})`} open>
-                <div className="row spread wrap" style={{ marginBottom: 8, gap: 6 }}>
-                  <div className="row wrap" style={{ gap: 4 }}>
+                <div className="row spread wrap mb-8 g-6">
+                  <div className="row wrap g-4">
                     {TRANSLATE_LANGS.map((tl) => (
                       <button
                         key={tl.code}
@@ -1905,7 +1900,7 @@ export function MessageDetail({
                     ✕
                   </button>
                 </div>
-                <div className="text-body" style={{ whiteSpace: "pre-wrap" }}>{translated.text}</div>
+                <div className="text-body pre-wrap">{translated.text}</div>
               </Fold>
             </div>
           ) : null}
@@ -1915,7 +1910,7 @@ export function MessageDetail({
           {headers ? (
             <div className="mt">
               <Fold title={t("msg.fullHeaders")} open>
-                <pre className="text-plain" style={{ maxHeight: 320, overflow: "auto" }}>{headers}</pre>
+                <pre className="text-plain maxh-320 ov-auto">{headers}</pre>
               </Fold>
             </div>
           ) : null}
@@ -1924,13 +1919,13 @@ export function MessageDetail({
           {data.calendar ? (
             <div className="mt">
               <Fold title={t("msg.inviteTitle")} open>
-                <div className="stack" style={{ gap: 8 }}>
+                <div className="stack g-8">
                   {data.calendar.summary ? <div><b>{data.calendar.summary}</b></div> : null}
                   {data.calendar.startsAt ? <div>🕒 {fullTime(data.calendar.startsAt)}</div> : null}
                   {data.calendar.endsAt ? <div>→ {fullTime(data.calendar.endsAt)}</div> : null}
                   {data.calendar.location ? <div>📍 {data.calendar.location}</div> : null}
                   {data.calendar.organizer ? (
-                    <div className="faint addr" style={{ fontSize: 12 }}>
+                    <div className="faint addr t-xs">
                       {t("msg.rsvpOrganizer", { email: data.calendar.organizer })}
                     </div>
                   ) : null}
@@ -1943,7 +1938,7 @@ export function MessageDetail({
                       </span>
                     </div>
                   ) : null}
-                  <div className="row wrap" style={{ gap: 6 }}>
+                  <div className="row wrap g-6">
                     <button
                       type="button"
                       className="small primary"
@@ -2050,7 +2045,7 @@ export function MessageDetail({
                 <strong>{t("msg.resendNotice")}</strong>
                 {t("msg.resendBody")}
               </div>
-              <button type="button" className="small" style={{ marginTop: 8 }} onClick={() => setConfirmResend(true)}>
+              <button type="button" className="small mt-8" onClick={() => setConfirmResend(true)}>
                 {t("msg.resendAction")}
               </button>
             </div>
@@ -2081,8 +2076,8 @@ export function MessageDetail({
       */}
       {data && thread && thread.items.length > 1 ? (
         <section className="thread mt">
-          <div className="row spread wrap" style={{ marginBottom: 8 }}>
-            <h2 className="thread-title" style={{ margin: 0 }}>
+          <div className="row spread wrap mb-8">
+            <h2 className="thread-title m-0">
               {t("msg.threadTitle")} <span className="faint">{thread.items.length}</span>
             </h2>
             <button type="button" className="ghost small" onClick={() => void toggleStackedThread()}>
@@ -2090,7 +2085,7 @@ export function MessageDetail({
             </button>
           </div>
           {stackedThread ? (
-            <div className="stack" style={{ gap: 10 }}>
+            <div className="stack g-10">
               {thread.items.map((m) => {
                 const outgoing = m.direction === MessageDirection.Out;
                 const full = m.id === data.id ? data : stackedDetails[m.id];
@@ -2127,12 +2122,12 @@ export function MessageDetail({
                             : senderName(m.headerFrom, m.envelopeFrom)}
                         </b>
                         {m.subject ? (
-                          <span className="muted" style={{ marginLeft: 8, fontSize: 13 }}>
+                          <span className="muted ml-8 t-sm">
                             {m.subject}
                           </span>
                         ) : null}
                       </span>
-                      <span className="faint" style={{ fontSize: 12 }}>
+                      <span className="faint t-xs">
                         {fullTime(m.receivedAt)} {isOpen ? "▾" : "▸"}
                       </span>
                     </button>
@@ -2186,7 +2181,7 @@ export function MessageDetail({
                                 </button>
                               </div>
                             ) : null}
-                            <div className="row wrap" style={{ gap: 6 }}>
+                            <div className="row wrap g-6">
                               {!itemRemoteImages ? (
                                 <button
                                   type="button"

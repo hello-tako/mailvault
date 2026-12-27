@@ -136,7 +136,7 @@ export function InboxToolbar({
                     setFilterOpen(false);
                   }}
                 >
-                  <span className="row" style={{ gap: 8 }}>
+                  <span className="row g-8">
                     <IconMailCheck size={15} />
                     {t("inbox.markAllRead")}
                   </span>

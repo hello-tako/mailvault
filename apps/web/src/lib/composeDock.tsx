@@ -170,9 +170,8 @@ function ComposeDockCore({
         <div className="compose-dock" aria-label={t("composer.title")}>
           {capNotice ? (
             <div
-              className="banner"
+              className="banner self-end mb-12 maxw-320 g-8"
               role="status"
-              style={{ alignSelf: "flex-end", marginBottom: 12, maxWidth: 320, gap: 8 }}
             >
               <span>{capNotice}</span>
               <button
@@ -200,30 +199,17 @@ function ComposeDockCore({
                 aria-label={t("composer.title")}
                 className={`compose-win${win.minimized ? " is-min" : ""}${win.maximized ? " is-expanded" : ""}`}
               >
-                <div className="compose-win-head" style={{ cursor: "default" }}>
+                <div className="compose-win-head cursor-default">
                   <button
                     type="button"
                     className="ghost compose-win-title"
                     aria-expanded={!win.minimized}
                     title={title}
-                    style={{
-                      display: "block",
-                      flex: 1,
-                      minWidth: 0,
-                      textAlign: "left",
-                      justifyContent: "flex-start",
-                      border: "none",
-                      background: "transparent",
-                      padding: 0,
-                      minHeight: 0,
-                      color: "var(--text)",
-                      fontWeight: 700,
-                    }}
                     onClick={() => toggleMinimize(win.id)}
                   >
                     {title}
                   </button>
-                  <div className="row" style={{ gap: 4 }}>
+                  <div className="row g-4">
                     <button
                       type="button"
                       className="ghost small"

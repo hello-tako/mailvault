@@ -1,3 +1,4 @@
+import { cssVars } from "./ui";
 import { useMemo } from "react";
 import { t } from "../lib/i18n";
 
@@ -98,7 +99,7 @@ blockquote{margin:10px 0;padding-left:12px;border-left:3px solid #d0d7de;color:#
       sandbox="allow-popups allow-popups-to-escape-sandbox"
       referrerPolicy="no-referrer"
       srcDoc={srcDoc}
-      style={{ height: `${estimatedHeight}px` }}
+      style={cssVars({ "--frame-h": `${estimatedHeight}px` })}
       title={t("msg.frameTitle")}
     />
   );

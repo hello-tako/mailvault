@@ -75,16 +75,15 @@ export function AttachmentPreviewModal({
 
   return (
     <Modal title={t("msg.previewTitle", { name: attachment.filename })} onClose={onClose}>
-      <div className="stack" style={{ gap: 12 }}>
+      <div className="stack g-12">
         {loading ? <Loading /> : null}
         {error ? <div className="banner error">{error}</div> : null}
 
         {isImage ? (
-          <div style={{ textAlign: "center", overflow: "auto", maxHeight: "70dvh" }}>
-            <img
+          <div className="text-center ov-auto maxh-70vh">
+            <img className="maxw-full h-auto rounded"
               src={`${downloadUrl}?inline=1`}
               alt={attachment.filename}
-              style={{ maxWidth: "100%", height: "auto", borderRadius: 8 }}
             />
           </div>
         ) : isPdf && pdfUrl ? (
@@ -98,8 +97,7 @@ export function AttachmentPreviewModal({
           </object>
         ) : isText && textContent !== null ? (
           <pre
-            className="text-plain"
-            style={{ maxHeight: "65dvh", overflow: "auto", margin: 0, whiteSpace: "pre-wrap" }}
+            className="text-plain maxh-65vh ov-auto m-0 pre-wrap"
           >
             {textContent}
           </pre>

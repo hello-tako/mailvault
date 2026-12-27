@@ -7,6 +7,7 @@ import { t } from "../lib/i18n";
 import { clearDraft, draftIsBlank, readDraft, saveDraft } from "../lib/drafts";
 import type { SendableAlias } from "../lib/useOutbox";
 import { Modal, EntitlementErrorBanner } from "./ui";
+import { IconSent } from "./Icons";
 import { isEntitlementError } from "../lib/entitlementError";
 
 /** A reason to refuse the send button, phrased in the interface language. */
@@ -1440,15 +1441,14 @@ export function Composer({
         )}
 
         <div className="field">
-          <div className="row spread wrap" style={{ marginBottom: 4, gap: 6 }}>
-            <label htmlFor={bodyId} style={{ margin: 0 }}>{t("composer.body")}</label>
-            <div className="row wrap" style={{ gap: 4 }}>
+          <div className="row spread wrap mb-4 g-6">
+            <label className="m-0" htmlFor={bodyId}>{t("composer.body")}</label>
+            <div className="row wrap g-4">
               {!isByoc && templates.length > 0 ? (
-                <select
+                <select className="w-auto pt-2 pb-2 pl-6 pr-6"
                   id={templateId}
                   aria-label={t("composer.templates")}
                   defaultValue=""
-                  style={{ width: "auto", padding: "2px 6px" }}
                   onChange={(e) => {
                     const tpl = templates.find((x) => x.id === e.target.value);
                     if (tpl) applyTemplate(tpl);
@@ -1484,8 +1484,8 @@ export function Composer({
             </div>
           </div>
           {saveTplOpen ? (
-            <div className="row wrap" style={{ gap: 6, marginBottom: 6 }}>
-              <input
+            <div className="row wrap g-6 mb-6">
+              <input className="fill-180 pt-4 pb-4 pl-8 pr-8"
                 ref={saveTplInputRef}
                 id={templateNameId}
                 type="text"
@@ -1504,7 +1504,6 @@ export function Composer({
                 }}
                 placeholder={t("composer.templateNamePrompt")}
                 aria-label={t("composer.templateNamePrompt")}
-                style={{ flex: "1 1 180px", padding: "4px 8px" }}
               />
               <button
                 type="button"
@@ -1527,7 +1526,7 @@ export function Composer({
             </div>
           ) : null}
           {templateError ? (
-            <div className="banner error" role="alert" style={{ marginBottom: 6, fontSize: 12 }}>
+            <div className="banner error mb-6 t-xs" role="alert">
               <span>{templateError}</span>
               <button
                 type="button"
@@ -1540,7 +1539,7 @@ export function Composer({
             </div>
           ) : null}
           {templateNotice ? (
-            <div className="banner ok" role="status" style={{ marginBottom: 6, fontSize: 12 }}>
+            <div className="banner ok mb-6 t-xs" role="status">
               <span>{templateNotice}</span>
               <button
                 type="button"
@@ -1635,19 +1634,9 @@ export function Composer({
                 </button>
               </div>
               {linkOpen ? (
-                <div
-                  className="stack"
-                  style={{
-                    gap: 4,
-                    padding: "6px 8px",
-                    borderLeft: "var(--border-w) solid var(--border)",
-                    borderRight: "var(--border-w) solid var(--border)",
-                    borderTop: "1px solid var(--border-soft)",
-                    background: "var(--surface-2)",
-                  }}
-                >
-                  <div className="row wrap" style={{ gap: 6 }}>
-                    <input
+                <div className="stack wysiwyg-link-pop">
+                  <div className="row wrap g-6">
+                    <input className="fill-180 pt-4 pb-4 pl-8 pr-8"
                       ref={linkInputRef}
                       id={linkUrlId}
                       type="text"
@@ -1670,7 +1659,6 @@ export function Composer({
                       placeholder={t("composer.linkPrompt")}
                       aria-label={t("composer.linkPrompt")}
                       aria-invalid={Boolean(linkError)}
-                      style={{ flex: "1 1 180px", padding: "4px 8px" }}
                     />
                     <button
                       type="button"
@@ -1745,7 +1733,7 @@ export function Composer({
             />
           )}
           {activeAliasSignature ? (
-            <label className="check small" style={{ marginTop: 6 }}>
+            <label className="check small mt-6">
               <input
                 type="checkbox"
                 checked={includeSignature}
@@ -1780,7 +1768,7 @@ export function Composer({
             </div>
           ) : null}
           {uploadError ? (
-            <div className="banner error" role="alert" style={{ fontSize: 13 }}>
+            <div className="banner error t-sm" role="alert">
               <span>{uploadError}</span>
               <button
                 type="button"
@@ -1895,7 +1883,7 @@ export function Composer({
 
         <div className="row spread wrap composer-foot">
           {!isByoc ? (
-            <span className="faint" style={{ fontSize: 13 }}>
+            <span className="faint t-sm">
               {t("composer.remaining", { n: remaining })}
             </span>
           ) : (
@@ -1907,19 +1895,19 @@ export function Composer({
             </button>
             <button
               type="submit"
-              className="primary"
+              className="send"
               disabled={!canSend || busy || sendableAliases.length === 0}
               aria-busy={busy}
             >
               {t(busy ? "composer.sending" : "composer.send")}
+              <IconSent size={15} />
             </button>
             {!isByoc ? (
               <>
-                <select
+                <select className="w-auto"
                   id={delayId}
                   aria-label={t("composer.sendDelay")}
                   value={delaySec}
-                  style={{ width: "auto" }}
                   onChange={(e) => setDelaySec(Number(e.target.value))}
                 >
                   <option value={0}>{t("composer.delayNow")}</option>
@@ -1930,13 +1918,12 @@ export function Composer({
                   <option value={-1}>{t("composer.delayCustom")}</option>
                 </select>
                 {delaySec === -1 ? (
-                  <input
+                  <input className="pt-4 pb-4 pl-6 pr-6"
                     id={scheduleId}
                     type="datetime-local"
                     aria-label={t("composer.scheduleAtLabel")}
                     value={customSendAt}
                     onChange={(e) => setCustomSendAt(e.target.value)}
-                    style={{ padding: "4px 6px" }}
                   />
                 ) : null}
               </>

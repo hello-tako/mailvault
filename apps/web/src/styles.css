@@ -1,15 +1,16 @@
 /*
- * MailVault UI — Design System v5.
- * Loaded in strict cascade order (8 modules):
+ * MailVault UI — Design System v8 "Neo-pop".
+ * Loaded in strict cascade order:
  *
- *   1. tokens      colour, contrast inks, typography, radii, elevation, z-index scale
- *   2. base        subsetted @font-face, document defaults, layout primitives, motion
- *   3. components  buttons, inputs, tabs, cards, badges, banners, tables, folds, menus, modals, toast, palette
- *   4. layout      authenticated workspace shell, topbar, rail/drawer, bottom nav, mobile FAB
- *   5. mail        inbox toolbar, labels popover, bulk bar, rows, reader, insights, threads, composer, BYOC
- *   6. marketing   public landing, pricing, footer, and centered auth portal
- *   7. console     onboarding wizard, admin console shell, billing/usage, sub-page layouts
- *   8. print       clean full-width reader print stylesheet
+ *   1. tokens      paper/ink palette, six job-bound accents, type, radii, hard shadows, z-index
+ *   2. base        self-hosted variable fonts (vi/latin-ext/latin), document defaults, primitives
+ *   3. components  buttons, fields, pills, cards, banners, tables, folds, menus, modals, toast, palette
+ *   4. layout      workspace shell: rail, topbar, drawer, floating tab bar, FAB
+ *   5. mail        inbox list, rows, toolbar, reader, AI card, attachments, composer dock, BYOC mail
+ *   6. marketing   landing, pricing, public nav/footer, split auth
+ *   7. console     admin console, onboarding wizard, domains, aliases, contacts, settings, billing
+ *   8. utilities   single-purpose helpers (last, so they win ties)
+ *   9. print       clean reader print stylesheet
  */
 @import "./styles/tokens.css";
 @import "./styles/base.css";
@@ -18,4 +19,5 @@
 @import "./styles/mail.css";
 @import "./styles/marketing.css";
 @import "./styles/console.css";
+@import "./styles/utilities.css";
 @import "./styles/print.css";

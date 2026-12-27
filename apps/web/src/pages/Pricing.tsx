@@ -348,7 +348,7 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
               <h2>{t("mkt.bottomCtaTitle")}</h2>
               <p>{t("mkt.bottomCtaDesc")}</p>
               <div className="mkt-hero-cta centered">
-                <Link to={startTo} className="btn btn-cta-light">
+                <Link to={startTo} className="btn primary lg">
                   {t("mkt.heroPrimaryCta")} →
                 </Link>
               </div>

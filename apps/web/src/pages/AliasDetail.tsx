@@ -9,11 +9,11 @@ import { PortalLinks } from "../components/PortalLinks";
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="card" style={{ padding: "10px 12px" }}>
-      <div className="faint" style={{ fontSize: 12 }}>
+    <div className="card pt-10 pb-10 pl-12 pr-12">
+      <div className="faint t-xs">
         {label}
       </div>
-      <div style={{ fontWeight: 600, marginTop: 2 }}>{value}</div>
+      <div className="fw-6 mt-2">{value}</div>
     </div>
   );
 }
@@ -91,7 +91,7 @@ export function AliasDetail({ id }: { id: string }) {
 
   return (
     <div className="page">
-      <div style={{ marginBottom: 14 }}>
+      <div className="mb-14">
         <Link to="/aliases">{t("alias.back")}</Link>
       </div>
 
@@ -108,19 +108,19 @@ export function AliasDetail({ id }: { id: string }) {
       {a && stats && (
         <>
           <div className="card">
-            <div className="row spread wrap" style={{ gap: 12 }}>
-              <div style={{ minWidth: 0 }}>
-                <h1 style={{ marginBottom: 4, wordBreak: "break-all" }}>
+            <div className="row spread wrap g-12">
+              <div className="minw-0">
+                <h1 className="mb-4 break-all">
                   {a.pinned ? "📌 " : null}
                   {a.label || t("aliases.noLabel")}
                 </h1>
                 <div className="addr muted">{a.address}</div>
-                <div className="faint" style={{ fontSize: 12, marginTop: 6 }}>
+                <div className="faint t-xs mt-6">
                   {t(a.status === "ACTIVE" ? "alias.receiving" : "alias.notReceiving")} / {a.domainName} /{" "}
                   {t("common.created", { at: relativeTime(a.createdAt) })}
                 </div>
               </div>
-              <div className="row wrap" style={{ justifyContent: "flex-end" }}>
+              <div className="row wrap justify-end">
                 <CopyButton text={a.address} label={t("common.copyAddress")} />
                 <button type="button" className="small" onClick={() => patch({ pinned: !a.pinned })}>
                   {t(a.pinned ? "aliases.unpin" : "aliases.pin")}
@@ -143,7 +143,7 @@ export function AliasDetail({ id }: { id: string }) {
             </div>
           </div>
 
-          <div className="grid mt" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+          <div className="grid mt grid-auto-150">
             <Stat label={t("alias.statMessages")} value={String(stats.messages)} />
             <Stat label={t("alias.statUnread")} value={String(stats.unread)} />
             <Stat label={t("alias.statFirst")} value={stats.firstReceivedAt ? fullTime(stats.firstReceivedAt) : t("common.dash")} />
@@ -158,9 +158,8 @@ export function AliasDetail({ id }: { id: string }) {
             </h2>
             <textarea
               id={`${fieldId}-notes`}
-              className="search"
+              className="search w-full resize-v"
               rows={3}
-              style={{ width: "100%", resize: "vertical" }}
               placeholder={t("alias.notesPlaceholder")}
               value={notes}
               maxLength={1000}
@@ -194,9 +193,8 @@ export function AliasDetail({ id }: { id: string }) {
             </h2>
             <textarea
               id={`${fieldId}-signature`}
-              className="search mono"
+              className="search mono w-full resize-v"
               rows={4}
-              style={{ width: "100%", resize: "vertical" }}
               placeholder={t("alias.signaturePlaceholder")}
               value={signatureHtml}
               maxLength={4000}
@@ -221,11 +219,11 @@ export function AliasDetail({ id }: { id: string }) {
             ) : (
               <div className="stack">
                 {stats.senders.map((s) => (
-                  <div key={s.name} className="row spread" style={{ borderBottom: "1px solid var(--border)", paddingBottom: 6 }}>
-                    <span className="mono" style={{ fontSize: 13, wordBreak: "break-all" }}>
+                  <div key={s.name} className="row spread rule-bottom pb-6">
+                    <span className="mono t-sm break-all">
                       {s.name}
                     </span>
-                    <span className="faint" style={{ fontSize: 12 }}>
+                    <span className="faint t-xs">
                       {s.count}
                     </span>
                   </div>

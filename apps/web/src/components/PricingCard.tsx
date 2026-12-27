@@ -81,8 +81,8 @@ export function PricingCard({
   return (
     <article className={className}>
       {isConsole ? (
-        <div className="row spread wrap" style={{ gap: 6 }}>
-          <h3 style={{ fontSize: 16, margin: 0 }}>{plan.name}</h3>
+        <div className="row spread wrap g-6">
+          <h3 className="t-lg m-0">{plan.name}</h3>
           {resolvedBadge}
         </div>
       ) : (

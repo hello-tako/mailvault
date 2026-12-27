@@ -46,10 +46,10 @@ export function UnsubscribeCard({
 
   return (
     <div className="card unsubscribe mt">
-      <div className="row spread wrap" style={{ gap: 10 }}>
-        <div style={{ minWidth: 0 }}>
+      <div className="row spread wrap g-10">
+        <div className="minw-0">
           <strong>{t("msg.unsubscribe")}</strong>
-          <div className="faint" style={{ fontSize: 13 }}>
+          <div className="faint t-sm">
             {doneAt
               ? t("msg.unsubscribeDone")
               : oneClick
@@ -57,12 +57,12 @@ export function UnsubscribeCard({
                 : t("msg.unsubscribeLink")}
           </div>
           {error ? (
-            <div className="faint" style={{ color: "var(--danger)", fontSize: 12, marginTop: 4 }}>
+            <div className="faint c-danger t-xs mt-4">
               {error}
             </div>
           ) : null}
         </div>
-        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <div className="row g-8 flex-wrap">
           {oneClick && url && messageId && !doneAt ? (
             <button
               type="button"

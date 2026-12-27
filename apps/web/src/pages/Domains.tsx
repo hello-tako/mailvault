@@ -49,17 +49,10 @@ function RoutingHint({ d }: { d: Domain }) {
   if (!href) return null;
   return (
     <a
-      className="btn small"
+      className="btn small no-underline rule-all rounded pt-4 pb-4 pl-8 pr-8 nowrap"
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      style={{
-        textDecoration: "none",
-        border: "1px solid var(--border)",
-        borderRadius: 8,
-        padding: "4px 8px",
-        whiteSpace: "nowrap",
-      }}
     >
       {t("dom.enableRouting")}
     </a>
@@ -70,13 +63,13 @@ function ConflictDetail({ result }: { result: PreflightResult }) {
   const cf = result.conflict;
   if (!cf) return null;
   return (
-    <div className="banner error" style={{ marginBottom: 0 }}>
+    <div className="banner error mb-0">
       {/* `cf.message` is written by the Cloudflare API or the Worker's own preflight, and is
           shown as it arrived: rewording it here would mean guessing at a state we did not
           phrase. Everything around it is translated. */}
-      <div style={{ fontWeight: 600 }}>{cf.message}</div>
+      <div className="fw-6">{cf.message}</div>
       {cf.type === ConflictType.Mx && cf.mxRecords && cf.mxRecords.length > 0 && (
-        <ul className="mono" style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 12 }}>
+        <ul className="mono mt-4 mb-0 ml-0 mr-0 pl-18 t-xs">
           {cf.mxRecords.map((r, i) => (
             <li key={i}>
               {r.priority} {r.exchange}
@@ -85,7 +78,7 @@ function ConflictDetail({ result }: { result: PreflightResult }) {
         </ul>
       )}
       {cf.type === ConflictType.CatchAll && (
-        <div className="mono" style={{ fontSize: 12 }}>
+        <div className="mono t-xs">
           {t("dom.routedTo", { type: cf.catchAll?.actionType ?? t("dom.unknown") })}
           {cf.catchAll?.destination ? ` → ${cf.catchAll.destination}` : ""}
         </div>
@@ -96,20 +89,20 @@ function ConflictDetail({ result }: { result: PreflightResult }) {
 
 function Receipt({ o, d }: { o: ProvisionOutcome; d: Domain }) {
   return (
-    <div className={`banner ${o.ok ? "ok" : "error"}`} style={{ marginBottom: 0 }}>
-      <div style={{ fontWeight: 600 }}>
+    <div className={`banner ${o.ok ? "ok" : "error"} mb-0`}>
+      <div className="fw-6">
         {t(o.ok ? "dom.mailEnabled" : "dom.provisionFailed")}
         {o.error ? ` — ${o.error}` : ""}
       </div>
       {isRoutingNotEnabledReceipt(o) ? (
-        <div className="row" style={{ marginTop: 8 }}>
+        <div className="row mt-8">
           <RoutingHint d={d} />
-          <span className="faint" style={{ fontSize: 12 }}>
+          <span className="faint t-xs">
             {t("dom.routingHint")}
           </span>
         </div>
       ) : null}
-      <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 12 }}>
+      <ul className="mt-4 mb-0 ml-0 mr-0 pl-18 t-xs">
         {o.steps.length === 0 ? <li className="faint">{t("dom.noSteps")}</li> : null}
         {o.steps.map((s, i) => (
           <li key={i}>
@@ -134,12 +127,12 @@ function DeliverabilityDetail({
   const scoreClass =
     deliv.score >= 85 ? "is-ok" : deliv.score >= 60 ? "is-warn" : "is-danger";
   return (
-    <div className="card-subtle stack" style={{ gap: 10 }}>
-      <div className="row spread wrap" style={{ gap: 10 }}>
+    <div className="card-subtle stack g-10">
+      <div className="row spread wrap g-10">
         <div className="deliv-head">
           <div className={`deliv-score ${scoreClass}`}>{deliv.score}</div>
-          <div className="stack" style={{ gap: 4 }}>
-            <div className="row wrap" style={{ gap: 6 }}>
+          <div className="stack g-4">
+            <div className="row wrap g-6">
               <b>{t("deliverability.title")}</b>
               <span className="pill accent">
                 {t("deliverability.gradeLabel", { grade: deliv.grade })}
@@ -148,7 +141,7 @@ function DeliverabilityDetail({
                 {t("deliverability.checkSpfLookups", { n: deliv.spfLookups })}
               </span>
             </div>
-            <span className="faint" style={{ fontSize: 12.5 }}>
+            <span className="faint t-xs">
               {deliv.sendingIdentity}
             </span>
           </div>
@@ -179,7 +172,7 @@ function DeliverabilityDetail({
             >
               {chk.label}
             </span>
-            <span className="faint" style={{ fontSize: 12.5 }}>
+            <span className="faint t-xs">
               {chk.summary}
             </span>
           </div>
@@ -187,11 +180,11 @@ function DeliverabilityDetail({
       </div>
 
       {deliv.recommendations.length > 0 ? (
-        <div className="stack" style={{ gap: 3 }}>
-          <span className="faint" style={{ fontSize: 12, fontWeight: 600 }}>
+        <div className="stack g-3">
+          <span className="faint t-xs fw-6">
             {t("deliverability.recommendations")}
           </span>
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }} className="muted">
+          <ul className="muted m-0 pl-18 t-xs">
             {deliv.recommendations.map((rec, idx) => (
               <li key={idx}>{rec}</li>
             ))}
@@ -610,10 +603,9 @@ export function Domains() {
           ) : (
             <div className="card card--flush">
               <div className="list-head">
-                <label className="row" style={{ gap: 10, cursor: "pointer", margin: 0 }}>
-                  <input
+                <label className="row g-10 cursor-pointer m-0">
+                  <input className="w-auto minh-0"
                     type="checkbox"
-                    style={{ width: "auto", minHeight: 0 }}
                     checked={
                       visible.length > 0 && visible.every((d) => selected.has(d.cloudflareZoneId))
                     }
@@ -633,7 +625,7 @@ export function Domains() {
                   />
                   {/* The count itself lives in the bulk bar below, where it stays on screen
                       while the owner works through the list. */}
-                  <span className="faint" style={{ fontSize: 13 }}>
+                  <span className="faint t-sm">
                     {t("dom.selectAllVisible")}
                   </span>
                 </label>
@@ -661,10 +653,9 @@ export function Domains() {
                     summary={
                       <>
                         <div className="entity-title">
-                          <div className="row" style={{ gap: 10, minWidth: 0 }}>
-                            <input
+                          <div className="row g-10 minw-0">
+                            <input className="w-auto minh-0"
                               type="checkbox"
-                              style={{ width: "auto", minHeight: 0 }}
                               checked={selected.has(zoneId)}
                               onChange={() => toggle(zoneId)}
                               aria-label={t("dom.selectN", { name: d.name })}
@@ -864,45 +855,37 @@ export function Domains() {
             setProvisionError(null);
           }}
         >
-          <p className="muted" style={{ marginTop: 0 }}>
+          <p className="muted mt-0">
             {t("dom.enableBody", { n: selectedZones.length })}
           </p>
           <ul
-            className="mono"
-            style={{
-              paddingLeft: 18,
-              fontSize: 12,
-              marginBottom: 12,
-              maxHeight: 160,
-              overflow: "auto",
-            }}
+            className="mono pl-18 t-xs mb-12 maxh-160 ov-auto"
           >
             {selectedZones.map((z) => (
               <li key={z}>{nameOf(z)}</li>
             ))}
           </ul>
 
-          <div className="banner" style={{ marginBottom: 12 }}>
+          <div className="banner mb-12">
             <strong>{t("dom.enableAssure")}</strong>
             {t("dom.enableAssureRest")}
           </div>
 
           {mxTargets.length > 0 && (
             <>
-              <label className="row" style={{ cursor: "pointer", marginBottom: 12 }}>
-                <input
+              <label className="row cursor-pointer mb-12">
+                <input className="w-auto"
                   type="checkbox"
-                  style={{ width: "auto" }}
                   checked={mxTakeover}
                   onChange={(e) => setMxTakeover(e.target.checked)}
                 />
                 {t("dom.mxTakeover", { n: mxTargets.length })}
               </label>
               {mxTakeover && (
-                <div className="banner error" style={{ marginBottom: 12 }}>
-                  <div className="mono" style={{ fontSize: 12, maxHeight: 180, overflow: "auto" }}>
+                <div className="banner error mb-12">
+                  <div className="mono t-xs maxh-180 ov-auto">
                     {mxTargets.map((t2) => (
-                      <div key={t2.zoneId} style={{ marginBottom: 4 }}>
+                      <div className="mb-4" key={t2.zoneId}>
                         <strong>{t2.name}</strong>:{" "}
                         {(t2.pf?.conflict?.mxRecords ?? [])
                           .map((m) => `${m.priority} ${m.exchange}`)
@@ -910,7 +893,7 @@ export function Domains() {
                       </div>
                     ))}
                   </div>
-                  <div className="faint" style={{ fontSize: 12, marginTop: 6 }}>
+                  <div className="faint t-xs mt-6">
                     {t("dom.mxNote")}
                   </div>
                 </div>
@@ -920,17 +903,16 @@ export function Domains() {
 
           {needsTakeover && (
             <>
-              <label className="row" style={{ cursor: "pointer", marginBottom: 12 }}>
-                <input
+              <label className="row cursor-pointer mb-12">
+                <input className="w-auto"
                   type="checkbox"
-                  style={{ width: "auto" }}
                   checked={takeover}
                   onChange={(e) => setTakeover(e.target.checked)}
                 />
                 {t("dom.caTakeover")}
               </label>
               {takeover && (
-                <div className="banner error" style={{ marginBottom: 12 }}>
+                <div className="banner error mb-12">
                   {t("dom.caWarn")}
                 </div>
               )}
@@ -938,7 +920,7 @@ export function Domains() {
           )}
 
           {provisionError && (
-            <div style={{ marginBottom: 12 }}>
+            <div className="mb-12">
               <ErrorBanner message={provisionError} />
             </div>
           )}
@@ -975,14 +957,14 @@ export function Domains() {
             setRetryError(null);
           }}
         >
-          <p className="muted" style={{ marginTop: 0 }}>
+          <p className="muted mt-0">
             <span className="addr">{retryTakeover.name}</span> {t("dom.retryBodyA")}
           </p>
-          <div className="banner error" style={{ marginBottom: 12 }}>
+          <div className="banner error mb-12">
             {t("dom.retryWarn")}
           </div>
           {retryError && (
-            <div style={{ marginBottom: 12 }}>
+            <div className="mb-12">
               <ErrorBanner message={retryError} />
             </div>
           )}
@@ -1041,11 +1023,11 @@ export function Domains() {
           confirmLabel={t("dom.removeConfirm")}
           description={
             <>
-              <div style={{ marginBottom: 8 }}>
+              <div className="mb-8">
                 {t("dom.removeBodyA")} <span className="addr">{removing.name}</span>{" "}
                 {t("dom.removeBodyB")}
               </div>
-              <div className="banner" style={{ marginBottom: 0 }}>
+              <div className="banner mb-0">
                 {t("dom.removeNoteA")} <strong>{t("dom.removeNot")}</strong> {t("dom.removeNoteB")}
               </div>
             </>
@@ -1197,7 +1179,7 @@ function SendingDialog({
             </>
           )}
           {actionError && (
-            <div style={{ marginTop: 12 }}>
+            <div className="mt-12">
               <ErrorBanner message={actionError} />
             </div>
           )}

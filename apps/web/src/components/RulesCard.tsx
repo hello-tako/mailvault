@@ -129,8 +129,8 @@ export function RulesCard() {
 
   return (
     <div className="card mt">
-      <h2 style={{ marginTop: 0 }}>{t("rule.title")}</h2>
-      <p className="muted" style={{ marginTop: 0 }}>
+      <h2 className="mt-0">{t("rule.title")}</h2>
+      <p className="muted mt-0">
         {t("rule.intro")}
       </p>
 
@@ -139,7 +139,7 @@ export function RulesCard() {
       {problem && <ErrorBanner message={problem} />}
 
       {rules.length > 0 && (
-        <ul className="msglist" style={{ marginBottom: 12 }}>
+        <ul className="msglist mb-12">
           {rules.map((r) => (
             <li key={r.id} className="entity">
               <div className="entity-summary">
@@ -161,7 +161,7 @@ export function RulesCard() {
                     {!r.enabled ? <span className="pill neutral">{t("rule.paused")}</span> : null}
                   </div>
                 </div>
-                <div className="row" style={{ gap: 6 }}>
+                <div className="row g-6">
                   <button type="button" className="ghost small" disabled={busy} onClick={() => void toggleEnabled(r)}>
                     {t(r.enabled ? "rule.pause" : "rule.resume")}
                   </button>
@@ -193,8 +193,7 @@ export function RulesCard() {
         <div className="fold-body">
           <form onSubmit={add}>
             <div
-              className="grid"
-              style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(200px, 100%), 1fr))" }}
+              className="grid grid-auto-200"
             >
               <div className="field">
                 <label htmlFor="rule-sender">{t("rule.sender")}</label>
@@ -261,16 +260,15 @@ export function RulesCard() {
                 />
               </div>
             </div>
-            <label className="row" style={{ cursor: "pointer", marginTop: 8 }}>
-              <input
+            <label className="row cursor-pointer mt-8">
+              <input className="w-auto"
                 type="checkbox"
-                style={{ width: "auto" }}
                 checked={archive}
                 onChange={(e) => setArchive(e.target.checked)}
               />
               {t("rule.file")}
             </label>
-            <div className="row wrap" style={{ marginTop: 10, gap: 8, justifyContent: "space-between" }}>
+            <div className="row wrap mt-10 g-8 justify-between">
               <button
                 type="button"
                 className="ghost small"
@@ -285,7 +283,7 @@ export function RulesCard() {
                     ? "Thử trích xuất JSON"
                     : "Test JSON extraction"}
               </button>
-              <div className="row-end" style={{ gap: 8 }}>
+              <div className="row-end g-8">
                 {nothingToMatch && <span className="field-problem">{t("rule.needsMatch")}</span>}
                 {nothingToDo && <span className="field-problem">{t("rule.needsAction")}</span>}
                 <button
@@ -298,18 +296,7 @@ export function RulesCard() {
               </div>
             </div>
             {extractPreview ? (
-              <pre
-                className="mono"
-                style={{
-                  marginTop: 10,
-                  padding: 10,
-                  borderRadius: 8,
-                  background: "var(--surface-2, var(--bg))",
-                  border: "1px solid var(--border)",
-                  fontSize: 12,
-                  overflowX: "auto",
-                }}
-              >
+              <pre className="mono code-well mt-10">
                 {extractPreview}
               </pre>
             ) : null}
@@ -325,7 +312,7 @@ export function RulesCard() {
             <>
               <div>{ruleSummary(deletingRule)}</div>
               {deleteError ? (
-                <div style={{ marginTop: 10 }}>
+                <div className="mt-10">
                   <ErrorBanner message={deleteError} />
                 </div>
               ) : null}
@@ -353,7 +340,7 @@ export function AddressReuseCard() {
   if (loading && !data) {
     return (
       <div className="card mt">
-        <h2 style={{ marginTop: 0 }}>{t("reuse.title")}</h2>
+        <h2 className="mt-0">{t("reuse.title")}</h2>
         <Loading />
       </div>
     );
@@ -361,7 +348,7 @@ export function AddressReuseCard() {
   if (error) {
     return (
       <div className="card mt">
-        <h2 style={{ marginTop: 0 }}>{t("reuse.title")}</h2>
+        <h2 className="mt-0">{t("reuse.title")}</h2>
         <ErrorBanner message={error} />
       </div>
     );
@@ -369,8 +356,8 @@ export function AddressReuseCard() {
   if (items.length === 0) {
     return (
       <div className="card mt">
-        <h2 style={{ marginTop: 0 }}>{t("reuse.title")}</h2>
-        <p className="muted" style={{ marginBottom: 0 }}>
+        <h2 className="mt-0">{t("reuse.title")}</h2>
+        <p className="muted mb-0">
           {t("reuse.none")}
         </p>
       </div>
@@ -379,8 +366,8 @@ export function AddressReuseCard() {
 
   return (
     <div className="card mt">
-      <h2 style={{ marginTop: 0 }}>{t("reuse.title")}</h2>
-      <p className="muted" style={{ marginTop: 0 }}>
+      <h2 className="mt-0">{t("reuse.title")}</h2>
+      <p className="muted mt-0">
         {t("reuse.intro")}
       </p>
       <div className="table-wrap">

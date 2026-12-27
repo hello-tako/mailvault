@@ -116,18 +116,17 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
 
   return (
     <div className="card mt">
-      <h2 style={{ marginTop: 0 }}>{t("ai.cardTitle")}</h2>
-      <p className="muted" style={{ marginTop: 0 }}>
+      <h2 className="mt-0">{t("ai.cardTitle")}</h2>
+      <p className="muted mt-0">
         {t("ai.cardIntro")}
       </p>
 
       {isByocScope ? (
         <div
-          className="banner stack"
+          className="banner stack g-6 mb-12 col items-stretch"
           role="status"
-          style={{ gap: 6, marginBottom: 12, flexDirection: "column", alignItems: "stretch" }}
         >
-          <div className="row spread wrap" style={{ gap: 8 }}>
+          <div className="row spread wrap g-8">
             <b>{t("ai.byocScopeTitle")}</b>
             {session?.byoc?.connected ? (
               fleetHealth.loading && !fleetHealth.data ? (
@@ -143,14 +142,14 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
               )
             ) : null}
           </div>
-          <span style={{ fontSize: 13 }}>{t("ai.byocScopeDesc")}</span>
+          <span className="t-sm">{t("ai.byocScopeDesc")}</span>
         </div>
       ) : null}
 
       {loading && !data ? (
         <Loading />
       ) : error && !data ? (
-        <div className="stack" style={{ gap: 10 }}>
+        <div className="stack g-10">
           <ErrorBanner message={error} />
           <div>
             <button type="button" className="small" onClick={reload}>
@@ -161,12 +160,12 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
       ) : (
         <>
           {error ? (
-            <div style={{ marginBottom: 12 }}>
+            <div className="mb-12">
               <ErrorBanner message={error} />
             </div>
           ) : null}
 
-      <div className="row wrap" style={{ gap: 8, marginBottom: 12 }}>
+      <div className="row wrap g-8 mb-12">
         <span className={`pill ${data?.workersAiAvailable ? "ready" : "neutral"}`}>
           Workers AI: {data?.workersAiAvailable ? t("ai.statusOk") : t("ai.statusOff")}
         </span>
@@ -178,8 +177,8 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
         </span>
       </div>
 
-      <div className="stack" style={{ gap: 10 }}>
-        <label className="stack" style={{ gap: 4 }}>
+      <div className="stack g-10">
+        <label className="stack g-4">
           <b>{t("ai.modeLabel")}</b>
           <select
             value={generationMode}
@@ -193,23 +192,21 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
           </select>
         </label>
 
-        <div className="row wrap" style={{ gap: 8 }}>
-          <input
+        <div className="row wrap g-8">
+          <input className="grow minw-220"
             type="url"
             aria-label={t("ai.fptUrlLabel")}
             placeholder={t("ai.fptUrlLabel")}
             value={fptBaseUrl}
             onChange={(e) => setFptBaseUrl(e.target.value)}
-            style={{ flex: 1, minWidth: 220 }}
           />
-          <input
+          <input className="grow minw-190"
             type="text"
             list="fpt-model-presets"
             aria-label={t("ai.fptModelLabel")}
             placeholder={t("ai.fptModelLabel")}
             value={fptModel}
             onChange={(e) => setFptModel(e.target.value)}
-            style={{ flex: 1, minWidth: 190 }}
           />
           <datalist id="fpt-model-presets">
             <option value="DeepSeek-V4.1-Flash-1214">DeepSeek V4.1 Flash 1214 (50% OFF - 552B MoE, ~940ms)</option>
@@ -219,8 +216,8 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
             <option value="gemma-4-26B-A4B-it">Gemma 4 26B A4B (Fast Vietnam VLM)</option>
             <option value="Qwen3.8-27B">Qwen 3.8 27B (Vietnam 262K Context)</option>
           </datalist>
-          <div className="row" style={{ flex: 1, minWidth: 220, gap: 6 }}>
-            <div className="pw-wrap" style={{ flex: 1 }}>
+          <div className="row grow minw-220 g-6">
+            <div className="pw-wrap grow">
               <input
                 type={showFptKey ? "text" : "password"}
                 autoComplete="off"
@@ -256,10 +253,10 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
           </div>
         </div>
 
-        <div style={{ marginTop: 8, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+        <div className="mt-8 pt-10 rule-top">
           <b>{t("ai.jevTitle")}</b>
-          <div className="row wrap" style={{ gap: 14, marginTop: 8, marginBottom: 8 }}>
-            <label className="row" style={{ gap: 6 }}>
+          <div className="row wrap g-14 mt-8 mb-8">
+            <label className="row g-6">
               <input
                 type="checkbox"
                 checked={decisionEnabled}
@@ -267,7 +264,7 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
               />
               <span>{t("ai.jevEnable")}</span>
             </label>
-            <label className="row" style={{ gap: 6 }}>
+            <label className="row g-6">
               <input
                 type="checkbox"
                 checked={autoTriageInbound}
@@ -277,25 +274,23 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
             </label>
           </div>
 
-          <div className="row wrap" style={{ gap: 8 }}>
-            <input
+          <div className="row wrap g-8">
+            <input className="grow minw-220"
               type="url"
               aria-label={t("ai.jevUrlLabel")}
               placeholder={t("ai.jevUrlLabel")}
               value={typesafeBaseUrl}
               onChange={(e) => setTypesafeBaseUrl(e.target.value)}
-              style={{ flex: 1, minWidth: 220 }}
             />
-            <input
+            <input className="minw-140"
               type="text"
               aria-label={t("ai.jevModelLabel")}
               placeholder={t("ai.jevModelLabel")}
               value={typesafeModel}
               onChange={(e) => setTypesafeModel(e.target.value)}
-              style={{ minWidth: 140 }}
             />
-            <div className="row" style={{ flex: 1, minWidth: 220, gap: 6 }}>
-              <div className="pw-wrap" style={{ flex: 1 }}>
+            <div className="row grow minw-220 g-6">
+              <div className="pw-wrap grow">
                 <input
                   type={showTypesafeKey ? "text" : "password"}
                   autoComplete="off"
@@ -334,7 +329,7 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
       </div>
 
       {probe ? (
-        <ul className="device-list" style={{ marginTop: 12 }}>
+        <ul className="device-list mt-12">
           {(
             [
               ["Cloudflare Workers AI", probe.workersAi],
@@ -357,15 +352,14 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
 
       {banner ? (
         <div
-          className={`banner ${banner.tone === "ok" ? "ok" : "error"}`}
+          className={`banner ${banner.tone === "ok" ? "ok" : "error"} mt-12`}
           role={banner.tone === "error" ? "alert" : "status"}
-          style={{ marginTop: 12 }}
         >
           {banner.text}
         </div>
       ) : null}
 
-      <div className="row wrap" style={{ gap: 8, marginTop: 12 }}>
+      <div className="row wrap g-8 mt-12">
         <button type="button" className="primary" disabled={busy} onClick={() => void save()}>
           {t("ai.saveBtn")}
         </button>

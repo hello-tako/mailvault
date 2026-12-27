@@ -147,7 +147,7 @@ function ConsoleOverview({
   const opsData = ops.data;
 
   return (
-    <div className="page stack" style={{ gap: 20 }}>
+    <div className="page stack g-20">
       <div className="page-head">
         <div>
           <h1>{t("console.overviewTitle")}</h1>
@@ -167,13 +167,13 @@ function ConsoleOverview({
       ) : (
       <div className="kpi-grid">
         <div className="kpi-card">
-          <span className="faint" style={{ fontSize: 12.5 }}>{t("console.kpiPlan")}</span>
+          <span className="faint t-xs">{t("console.kpiPlan")}</span>
           {billing.loading && !billing.data ? (
             <Loading />
           ) : billing.error && !billing.data ? (
             <>
               <span className="kpi-value">{t("common.dash")}</span>
-              <span className="pill error" style={{ width: "fit-content" }}>
+              <span className="pill error w-fit">
                 {t("status.error")}
               </span>
             </>
@@ -183,7 +183,7 @@ function ConsoleOverview({
                 {billing.data?.effectivePlan ?? billing.data?.plan ?? t("common.dash")}
               </span>
               {billing.data ? (
-                <span className="pill ready" style={{ width: "fit-content" }}>
+                <span className="pill ready w-fit">
                   {billing.data.isSelfHostedExempt
                     ? t("billing.selfHostedBadge")
                     : billing.data.status}
@@ -193,15 +193,15 @@ function ConsoleOverview({
           )}
         </div>
         <div className="kpi-card">
-          <span className="faint" style={{ fontSize: 12.5 }}>{t("console.kpiByoc")}</span>
+          <span className="faint t-xs">{t("console.kpiByoc")}</span>
           {!session ? (
-            <span className="kpi-value" style={{ fontSize: 20 }}>{t("common.dash")}</span>
+            <span className="kpi-value t-h3">{t("common.dash")}</span>
           ) : (
             <>
-              <span className="kpi-value" style={{ fontSize: 20 }}>
+              <span className="kpi-value t-h3">
                 {byoc?.connected ? t("console.connected") : t("console.notReady")}
               </span>
-              <span className="faint" style={{ fontSize: 12.5 }}>
+              <span className="faint t-xs">
                 {byoc?.zones?.length
                   ? t(byoc.zones.length === 1 ? "console.zonesCount" : "console.zonesCountPlural", {
                       n: byoc.zones.length,
@@ -212,40 +212,40 @@ function ConsoleOverview({
           )}
         </div>
         <div className="kpi-card">
-          <span className="faint" style={{ fontSize: 12.5 }}>{t("console.kpiNode")}</span>
+          <span className="faint t-xs">{t("console.kpiNode")}</span>
           {fleet.loading && !fleet.data ? (
             <Loading />
           ) : fleet.error && !fleet.data ? (
             <>
-              <span className="kpi-value" style={{ fontSize: 20 }}>{t("common.dash")}</span>
-              <span className="faint" style={{ fontSize: 12.5 }}>{t("status.error")}</span>
+              <span className="kpi-value t-h3">{t("common.dash")}</span>
+              <span className="faint t-xs">{t("status.error")}</span>
             </>
           ) : (
             <>
-              <span className="kpi-value" style={{ fontSize: 20 }}>
+              <span className="kpi-value t-h3">
                 {fleet.data?.node?.currentVersion ? `v${fleet.data.node.currentVersion}` : t("common.dash")}
               </span>
-              <span className="faint" style={{ fontSize: 12.5 }}>
+              <span className="faint t-xs">
                 {fleet.data?.node?.customDomain ?? t("console.noNodeYet")}
               </span>
             </>
           )}
         </div>
         <div className="kpi-card">
-          <span className="faint" style={{ fontSize: 12.5 }}>{t("console.kpiQuota")}</span>
+          <span className="faint t-xs">{t("console.kpiQuota")}</span>
           {billing.loading && !billing.data ? (
             <Loading />
           ) : billing.error && !billing.data ? (
             <>
-              <span className="kpi-value" style={{ fontSize: 20 }}>{t("common.dash")}</span>
-              <span className="faint" style={{ fontSize: 12.5 }}>{t("status.error")}</span>
+              <span className="kpi-value t-h3">{t("common.dash")}</span>
+              <span className="faint t-xs">{t("status.error")}</span>
             </>
           ) : billing.data ? (
             <>
-              <span className="kpi-value" style={{ fontSize: 20 }}>
+              <span className="kpi-value t-h3">
                 {t("console.perDay", { n: billing.data.entitlements.sendsPerDayLimit })}
               </span>
-              <span className="faint" style={{ fontSize: 12.5 }}>
+              <span className="faint t-xs">
                 {t(
                   billing.data.entitlements.domainsLimit === 1
                     ? "console.domainsCount"
@@ -255,18 +255,18 @@ function ConsoleOverview({
               </span>
             </>
           ) : (
-            <span className="kpi-value" style={{ fontSize: 20 }}>{t("common.dash")}</span>
+            <span className="kpi-value t-h3">{t("common.dash")}</span>
           )}
         </div>
       </div>
       )}
 
       <div className="console-bento-grid">
-        <div className="console-bento-main stack" style={{ gap: 16 }}>
+        <div className="console-bento-main stack g-16">
           {overviewMetrics.length > 0 ? (
-            <div className="card stack" style={{ gap: 12 }}>
-              <div className="row spread wrap" style={{ gap: 8 }}>
-                <h2 style={{ fontSize: 16, margin: 0 }}>{t("console.usagePanelTitle")}</h2>
+            <div className="card stack g-12">
+              <div className="row spread wrap g-8">
+                <h2 className="t-lg m-0">{t("console.usagePanelTitle")}</h2>
                 <Link to="/console/billing" className={`btn small ${nearQuotaLimit ? "primary" : "tonal"}`}>
                   {t("billing.upgradeQuotaCta")}
                 </Link>
@@ -285,11 +285,11 @@ function ConsoleOverview({
           ) : null}
 
           {canAccessOwnerOps ? (
-        <div className="card stack" style={{ gap: 14 }}>
-          <div className="row spread wrap" style={{ gap: 8 }}>
-            <div className="row" style={{ gap: 8 }}>
-              <IconHeartPulse size={18} style={{ color: "var(--accent)" }} />
-              <h2 style={{ fontSize: 16, margin: 0 }}>{t("ops.title")}</h2>
+        <div className="card stack g-14">
+          <div className="row spread wrap g-8">
+            <div className="row g-8">
+              <IconHeartPulse className="c-accent" size={18} />
+              <h2 className="t-lg m-0">{t("ops.title")}</h2>
               {opsData ? (
                 <span className={`pill ${opsData.ok ? "ready" : "error"}`}>
                   v{opsData.version}
@@ -315,40 +315,40 @@ function ConsoleOverview({
             <>
               <div className="ops-grid">
                 <div className="ops-stat">
-                  <span className="faint" style={{ fontSize: 12 }}>{t("ops.d1Status")}</span>
-                  <div className="row spread" style={{ marginTop: 4 }}>
+                  <span className="faint t-xs">{t("ops.d1Status")}</span>
+                  <div className="row spread mt-4">
                     <span className={`pill ${opsData.checks.d1.status === "ok" ? "ready" : "error"}`}>
                       {opsData.checks.d1.status.toUpperCase()}
                     </span>
-                    <b className="mono" style={{ fontSize: 13 }}>{opsData.checks.d1.latencyMs}ms</b>
+                    <b className="mono t-sm">{opsData.checks.d1.latencyMs}ms</b>
                   </div>
                 </div>
                 <div className="ops-stat">
-                  <span className="faint" style={{ fontSize: 12 }}>{t("ops.r2Status")}</span>
-                  <div className="row spread" style={{ marginTop: 4 }}>
+                  <span className="faint t-xs">{t("ops.r2Status")}</span>
+                  <div className="row spread mt-4">
                     <span className={`pill ${opsData.checks.r2.status === "ok" ? "ready" : "error"}`}>
                       {opsData.checks.r2.status.toUpperCase()}
                     </span>
-                    <b className="mono" style={{ fontSize: 13 }}>{opsData.checks.r2.latencyMs}ms</b>
+                    <b className="mono t-sm">{opsData.checks.r2.latencyMs}ms</b>
                   </div>
                 </div>
                 {opsData.delivery ? (
                   <>
                     <div className="ops-stat">
-                      <span className="faint" style={{ fontSize: 12 }}>{t("ops.delivery24h")}</span>
-                      <b style={{ fontSize: 18 }}>
+                      <span className="faint t-xs">{t("ops.delivery24h")}</span>
+                      <b className="t-h3">
                         {opsData.delivery.last24h.deliveryRatePct}%
                       </b>
-                      <span className="faint" style={{ fontSize: 12 }}>
+                      <span className="faint t-xs">
                         {t("ops.bounceRate", { pct: opsData.delivery.last24h.bounceRatePct })} ({opsData.delivery.last24h.total})
                       </span>
                     </div>
                     <div className="ops-stat">
-                      <span className="faint" style={{ fontSize: 12 }}>{t("ops.delivery7d")}</span>
-                      <b style={{ fontSize: 18 }}>
+                      <span className="faint t-xs">{t("ops.delivery7d")}</span>
+                      <b className="t-h3">
                         {opsData.delivery.last7d.deliveryRatePct}%
                       </b>
-                      <span className="faint" style={{ fontSize: 12 }}>
+                      <span className="faint t-xs">
                         {t("ops.bounceRate", { pct: opsData.delivery.last7d.bounceRatePct })} ({opsData.delivery.last7d.total})
                       </span>
                     </div>
@@ -357,8 +357,8 @@ function ConsoleOverview({
               </div>
 
               {opsData.backlog ? (
-                <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
-                  <span className="faint" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                <div className="row wrap g-8 items-center">
+                  <span className="faint t-xs fw-6">
                     {t("ops.backlogTitle")}:
                   </span>
                   <span className={`pill ${opsData.backlog.overdueScheduled > 0 ? "conflict" : "neutral"}`}>
@@ -388,9 +388,9 @@ function ConsoleOverview({
               ) : null}
 
               {opsData.costGuardrails ? (
-                <div className="stack" style={{ gap: 10 }}>
-                  <div className="row spread wrap" style={{ gap: 8 }}>
-                    <b style={{ fontSize: 13.5 }}>{t("ops.guardrailsTitle")}</b>
+                <div className="stack g-10">
+                  <div className="row spread wrap g-8">
+                    <b className="t-sm">{t("ops.guardrailsTitle")}</b>
                     <span
                       className={`pill ${
                         opsData.costGuardrails.status === "critical"
@@ -440,28 +440,28 @@ function ConsoleOverview({
             <span className="console-tile-icon"><IconCloud size={18} /></span>
             <div>
               <b>{t("console.navByoc")}</b>
-              <p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{t("console.tileByocDesc")}</p>
+              <p className="muted mt-3 mb-0 ml-0 mr-0 t-xs">{t("console.tileByocDesc")}</p>
             </div>
           </Link>
           <Link to="/console/billing" className="console-tile">
             <span className="console-tile-icon"><IconCreditCard size={18} /></span>
             <div>
               <b>{t("console.navBilling")}</b>
-              <p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{t("console.tileBillingDesc")}</p>
+              <p className="muted mt-3 mb-0 ml-0 mr-0 t-xs">{t("console.tileBillingDesc")}</p>
             </div>
           </Link>
           <Link to="/console/team" className="console-tile">
             <span className="console-tile-icon"><IconUsers size={18} /></span>
             <div>
               <b>{t("console.navTeam")}</b>
-              <p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{t("console.tileTeamDesc")}</p>
+              <p className="muted mt-3 mb-0 ml-0 mr-0 t-xs">{t("console.tileTeamDesc")}</p>
             </div>
           </Link>
           <Link to="/console/ai" className="console-tile">
             <span className="console-tile-icon"><IconSparkles size={18} /></span>
             <div>
               <b>{t("console.navAi")}</b>
-              <p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{t("console.tileAiDesc")}</p>
+              <p className="muted mt-3 mb-0 ml-0 mr-0 t-xs">{t("console.tileAiDesc")}</p>
             </div>
           </Link>
           {!controlPlaneOnly ? (
@@ -470,14 +470,14 @@ function ConsoleOverview({
                 <span className="console-tile-icon"><IconGlobe size={18} /></span>
                 <div>
                   <b>{t("nav.domains")}</b>
-                  <p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{t("console.tileDomainsDesc")}</p>
+                  <p className="muted mt-3 mb-0 ml-0 mr-0 t-xs">{t("console.tileDomainsDesc")}</p>
                 </div>
               </Link>
               <Link to="/console/aliases" className="console-tile">
                 <span className="console-tile-icon"><IconAlias size={18} /></span>
                 <div>
                   <b>{t("nav.aliases")}</b>
-                  <p className="muted" style={{ margin: "3px 0 0", fontSize: 12.5 }}>{t("console.tileAliasesDesc")}</p>
+                  <p className="muted mt-3 mb-0 ml-0 mr-0 t-xs">{t("console.tileAliasesDesc")}</p>
                 </div>
               </Link>
             </>
@@ -874,7 +874,7 @@ function ConsoleByoc({
   const health = fleetHealth.data;
 
   return (
-    <div className="page stack" style={{ gap: 16 }}>
+    <div className="page stack g-16">
       <div className="page-head">
         <div>
           <h1>{t("console.navByoc")}</h1>
@@ -898,9 +898,9 @@ function ConsoleByoc({
       />
 
       {byocConnected || domains.loading || domains.error || (domains.data?.items?.length ?? 0) > 0 ? (
-        <div className="card stack" style={{ gap: 12 }}>
-          <div className="row spread wrap" style={{ gap: 8 }}>
-            <h2 style={{ fontSize: 17, margin: 0 }}>{t("console.connectedDomains")}</h2>
+        <div className="card stack g-12">
+          <div className="row spread wrap g-8">
+            <h2 className="t-lg m-0">{t("console.connectedDomains")}</h2>
             {byocConnected ? (
               <Link to="/onboarding?step=2&addDomain=1" className="btn primary small">
                 {t("console.addDomainBtn")}
@@ -911,14 +911,14 @@ function ConsoleByoc({
           {domains.loading && !domains.data ? (
             <Loading />
           ) : domains.error ? (
-            <div className="row spread wrap" style={{ gap: 8 }}>
+            <div className="row spread wrap g-8">
               <ErrorBanner message={domains.error} />
               <button type="button" className="small ghost" onClick={() => domains.reload()}>
                 {t("common.retry")}
               </button>
             </div>
           ) : (domains.data?.items?.length ?? 0) === 0 ? (
-            <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+            <p className="muted m-0 t-sm">
               {t("console.noByocDomains")}
             </p>
           ) : (
@@ -935,8 +935,8 @@ function ConsoleByoc({
 
                 return (
                   <div key={dom.id} className="console-domain-item">
-                    <div className="row spread wrap" style={{ gap: 10 }}>
-                      <div className="row wrap" style={{ gap: 6, alignItems: "center" }}>
+                    <div className="row spread wrap g-10">
+                      <div className="row wrap g-6 items-center">
                         <DomainBadge name={dom.name} accentColor={dom.accentColor} size="sm" />
                         <b>{dom.name}</b>
                         {isPrimary ? (
@@ -965,7 +965,7 @@ function ConsoleByoc({
                         ) : null}
                       </div>
 
-                      <div className="row wrap" style={{ gap: 6 }}>
+                      <div className="row wrap g-6">
                         <button
                           type="button"
                           className="small"
@@ -1027,7 +1027,7 @@ function ConsoleByoc({
                       </div>
                     </div>
 
-                    <div className="row wrap faint" style={{ gap: 12, fontSize: 12.5 }}>
+                    <div className="row wrap faint g-12 t-xs">
                       <span>
                         {t("console.colPrimaryAlias")}:{" "}
                         <code className="addr">{dom.primaryAlias ?? "—"}</code>
@@ -1055,13 +1055,13 @@ function ConsoleByoc({
                     </div>
 
                     {deliv ? (
-                      <div className="stack" style={{ gap: 10, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+                      <div className="stack g-10 pt-8 rule-top">
                         <div className="deliv-head">
                           <div className={`deliv-score ${deliverabilityScoreClass(deliv.score)}`}>
                             {deliv.score}
                           </div>
-                          <div className="stack" style={{ gap: 4 }}>
-                            <div className="row wrap" style={{ gap: 6 }}>
+                          <div className="stack g-4">
+                            <div className="row wrap g-6">
                               <b>{t("deliverability.title")}</b>
                               <span className="pill accent">
                                 {t("deliverability.gradeLabel", { grade: deliv.grade })}
@@ -1072,7 +1072,7 @@ function ConsoleByoc({
                                 </span>
                               ) : null}
                             </div>
-                            <span className="faint" style={{ fontSize: 12.5 }}>
+                            <span className="faint t-xs">
                               {deliv.sendingIdentity ?? deliv.domain}
                             </span>
                           </div>
@@ -1082,7 +1082,7 @@ function ConsoleByoc({
                           {deliv.checks.map((chk) => (
                             <div key={chk.id} className="deliv-check">
                               <span className={`pill ${checkTone(chk.status)}`}>{chk.label}</span>
-                              <span className="faint" style={{ fontSize: 12.5 }}>
+                              <span className="faint t-xs">
                                 {chk.summary}
                               </span>
                             </div>
@@ -1090,10 +1090,10 @@ function ConsoleByoc({
                         </div>
 
                         {deliv.driftItems.length > 0 ? (
-                          <div className="banner warn stack" style={{ gap: 4, flexDirection: "column", alignItems: "stretch" }}>
+                          <div className="banner warn stack g-4 col items-stretch">
                             <b>{t("console.driftDetected")}</b>
                             {deliv.driftItems.map((dr) => (
-                              <div key={dr.id} style={{ fontSize: 12.5 }}>
+                              <div className="t-xs" key={dr.id}>
                                 {dr.summary}
                                 {dr.recommendation ? ` — ${dr.recommendation}` : ""}
                               </div>
@@ -1111,14 +1111,13 @@ function ConsoleByoc({
                             : probeState.result?.arrived
                               ? "ok"
                               : ""
-                        }`}
+                        } g-8 flex-wrap`}
                         role="status"
-                        style={{ gap: 8, flexWrap: "wrap" }}
                       >
                         {probeState.error ? (
                           <span>{probeState.error}</span>
                         ) : probeState.result?.arrived ? (
-                          <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
+                          <div className="row wrap g-8 items-center">
                             <b>
                               {typeof probeState.result.latencyMs === "number"
                                 ? t("onboard.probeVerifiedLatency", {
@@ -1143,7 +1142,7 @@ function ConsoleByoc({
                               </>
                             ) : null}
                             {probeState.result.cleanedUp ? (
-                              <span className="faint" style={{ fontSize: 12 }}>
+                              <span className="faint t-xs">
                                 ({t("onboard.probeCleanedUp")})
                               </span>
                             ) : null}
@@ -1161,10 +1160,10 @@ function ConsoleByoc({
         </div>
       ) : null}
 
-      <div className="card stack" style={{ gap: 12 }}>
-        <div className="row spread wrap" style={{ gap: 8 }}>
-          <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
-            <h2 style={{ fontSize: 17, margin: 0 }}>{t("billing.fleetTitle")}</h2>
+      <div className="card stack g-12">
+        <div className="row spread wrap g-8">
+          <div className="row wrap g-8 items-center">
+            <h2 className="t-lg m-0">{t("billing.fleetTitle")}</h2>
             {fleet.data?.node ? (
               <span className="pill ready">
                 {fleet.data.node.workerName} v{fleet.data.node.currentVersion ?? "—"}
@@ -1188,7 +1187,7 @@ function ConsoleByoc({
               </span>
             ) : null}
           </div>
-          <div className="row wrap" style={{ gap: 6 }}>
+          <div className="row wrap g-6">
             <button
               type="button"
               className="ghost small"
@@ -1213,8 +1212,8 @@ function ConsoleByoc({
         </div>
 
         {health ? (
-          <div className="row wrap" style={{ gap: 6, alignItems: "center" }}>
-            <span className="faint" style={{ fontSize: 12.5 }}>{t("fleet.bindingsLabel")}:</span>
+          <div className="row wrap g-6 items-center">
+            <span className="faint t-xs">{t("fleet.bindingsLabel")}:</span>
             <span className={`pill ${health.bindings.d1 ? "ready" : "error"}`}>
               D1: {health.bindings.d1 ? "OK" : "OFF"}
             </span>
@@ -1235,11 +1234,10 @@ function ConsoleByoc({
 
         {health?.updateAvailable ? (
           <div
-            className="banner warn stack"
+            className="banner warn stack g-8 col items-stretch"
             role="status"
-            style={{ gap: 8, flexDirection: "column", alignItems: "stretch" }}
           >
-            <div className="row spread wrap" style={{ gap: 8 }}>
+            <div className="row spread wrap g-8">
               <b>
                 {t("fleet.updateBanner", {
                   current: health.version ?? fleet.data?.node?.currentVersion ?? "—",
@@ -1256,7 +1254,7 @@ function ConsoleByoc({
               </button>
             </div>
             {health.changelog ? (
-              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+              <p className="muted m-0 t-sm">
                 {health.changelog}
               </p>
             ) : null}
@@ -1265,16 +1263,15 @@ function ConsoleByoc({
 
         {rotatedKey ? (
           <div
-            className="banner ok stack"
+            className="banner ok stack g-8 col items-stretch"
             role="status"
-            style={{ gap: 8, flexDirection: "column", alignItems: "stretch" }}
           >
-            <div className="row spread wrap" style={{ gap: 8 }}>
-              <b className="row" style={{ gap: 6 }}>
+            <div className="row spread wrap g-8">
+              <b className="row g-6">
                 <IconKey size={15} />
                 <span>{t("byoc.accessKeyTitle")}</span>
               </b>
-              <div className="row wrap" style={{ gap: 6 }}>
+              <div className="row wrap g-6">
                 <button
                   type="button"
                   className="ghost small"
@@ -1285,15 +1282,15 @@ function ConsoleByoc({
                 <CopyButton text={rotatedKey} small />
               </div>
             </div>
-            <code className="mono-box" style={{ wordBreak: "break-all" }}>
+            <code className="mono-box break-all">
               {showRotatedKey ? rotatedKey : "•".repeat(Math.min(32, rotatedKey.length))}
             </code>
-            <span className="faint" style={{ fontSize: 12.5 }}>{t("byoc.accessKeyHint")}</span>
+            <span className="faint t-xs">{t("byoc.accessKeyHint")}</span>
           </div>
         ) : null}
 
-        <div className="row wrap" style={{ gap: 8 }}>
-          <input
+        <div className="row wrap g-8">
+          <input className="fill-160 maxw-220"
             aria-label={t("console.workerNameLabel")}
             value={workerName}
             onChange={(e) => {
@@ -1301,9 +1298,8 @@ function ConsoleByoc({
               setWorkerName(e.target.value);
             }}
             placeholder="mail-vault"
-            style={{ flex: "1 1 160px", maxWidth: 220 }}
           />
-          <input
+          <input className="fill-220 maxw-300"
             aria-label={t("console.customDomainLabel")}
             value={customDomain}
             onChange={(e) => {
@@ -1311,7 +1307,6 @@ function ConsoleByoc({
               setCustomDomain(e.target.value);
             }}
             placeholder="mail.yourdomain.com"
-            style={{ flex: "1 1 220px", maxWidth: 300 }}
           />
           <button type="button" className="primary small" disabled={busy} onClick={() => void deployBundle()}>
             {busy ? t("fleet.upgrading") : t("billing.fleetBtn")}
@@ -1321,7 +1316,7 @@ function ConsoleByoc({
 
       {(deployments.data?.items?.length ?? 0) > 0 ? (
         <div className="card">
-          <h2 style={{ fontSize: 17, marginBottom: 12 }}>{t("cloud.deploymentsTitle")}</h2>
+          <h2 className="t-lg mb-12">{t("cloud.deploymentsTitle")}</h2>
           <div className="table-wrap">
             <table>
               <thead>
@@ -1364,9 +1359,9 @@ function ConsoleByoc({
           <span>{t("console.provisioningEvents")}</span>
           {eventsLoaded ? <span className="fold-n">{events.length}</span> : null}
         </summary>
-        <div className="fold-body stack" style={{ gap: 10 }}>
-          <div className="row spread wrap" style={{ gap: 8 }}>
-            <span className="muted" style={{ fontSize: 12.5 }}>
+        <div className="fold-body stack g-10">
+          <div className="row spread wrap g-8">
+            <span className="muted t-xs">
               {t("console.provisioningEventsDesc")}
             </span>
             <button
@@ -1383,39 +1378,30 @@ function ConsoleByoc({
           ) : eventsError ? (
             <ErrorBanner message={eventsError} />
           ) : events.length === 0 ? (
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+            <p className="muted m-0 t-sm">
               {t("console.noProvisioningEvents")}
             </p>
           ) : (
-            <ul className="record-list" style={{ margin: 0 }}>
+            <ul className="record-list m-0">
               {events.map((ev) => {
                 const detailText = JSON.stringify(ev.detail ?? {}, null, 2);
                 const hasDetail = detailText !== "{}";
                 return (
-                  <li key={ev.id} className="stack" style={{ gap: 6 }}>
-                    <div className="row spread wrap" style={{ gap: 8 }}>
-                      <div className="row wrap" style={{ gap: 6 }}>
+                  <li key={ev.id} className="stack g-6">
+                    <div className="row spread wrap g-8">
+                      <div className="row wrap g-6">
                         <span className="pill neutral">{ev.eventType}</span>
                         {ev.domainName ? <b>{ev.domainName}</b> : null}
                       </div>
-                      <div className="row wrap" style={{ gap: 6 }}>
-                        <span className="faint" style={{ fontSize: 12 }}>
+                      <div className="row wrap g-6">
+                        <span className="faint t-xs">
                           {relativeTime(ev.createdAt)}
                         </span>
                         {hasDetail ? <CopyButton text={detailText} small /> : null}
                       </div>
                     </div>
                     {hasDetail ? (
-                      <pre
-                        style={{
-                          margin: 0,
-                          fontSize: 11.5,
-                          whiteSpace: "pre-wrap",
-                          wordBreak: "break-word",
-                          color: "var(--muted)",
-                          maxHeight: 180,
-                          overflow: "auto",
-                        }}
+                      <pre className="m-0 t-2xs pre-wrap break-word c-muted maxh-180 ov-auto"
                       >
                         {detailText}
                       </pre>
@@ -1432,28 +1418,25 @@ function ConsoleByoc({
         <details className="fold">
           <summary>{t("cloud.operatorTitle")}</summary>
           <div className="fold-body">
-            <form className="stack" style={{ gap: 10 }} onSubmit={(e) => void publishRelease(e)}>
-              <div className="row wrap" style={{ gap: 8 }}>
-                <input
+            <form className="stack g-10" onSubmit={(e) => void publishRelease(e)}>
+              <div className="row wrap g-8">
+                <input className="maxw-160"
                   aria-label={t("cloud.releaseVer")}
                   value={releaseVer}
                   onChange={(e) => setReleaseVer(e.target.value)}
                   placeholder={t("cloud.releaseVer")}
-                  style={{ maxWidth: 160 }}
                 />
-                <input
+                <input className="fill-220"
                   aria-label={t("cloud.releaseNotes")}
                   value={releaseNotes}
                   onChange={(e) => setReleaseNotes(e.target.value)}
                   placeholder={t("cloud.releaseNotes")}
-                  style={{ flex: "1 1 220px" }}
                 />
-                <label className="btn small" style={{ cursor: "pointer" }}>
+                <label className="btn small cursor-pointer">
                   <span>{releaseFileName || t("cloud.releaseFileLabel")}</span>
-                  <input
+                  <input className="d-none"
                     type="file"
                     accept=".mjs,.js,text/javascript,application/javascript"
-                    style={{ display: "none" }}
                     onChange={(e) => void handleReleaseFile(e)}
                   />
                 </label>
@@ -1465,17 +1448,16 @@ function ConsoleByoc({
                   {t("cloud.publishBtn")}
                 </button>
               </div>
-              <p className="faint" style={{ margin: 0, fontSize: 12 }}>
+              <p className="faint m-0 t-xs">
                 {t("cloud.releaseFileRequired")}
               </p>
             </form>
             {(fleet.data?.releases?.length ?? 0) > 0 ? (
-              <div className="row wrap" style={{ gap: 8 }}>
-                <select
+              <div className="row wrap g-8">
+                <select className="w-auto minw-160"
                   aria-label={t("cloud.releaseVer")}
                   value={rolloutVer || fleet.data!.releases[0]!.version}
                   onChange={(e) => setRolloutVer(e.target.value)}
-                  style={{ width: "auto", minWidth: 160 }}
                 >
                   {fleet.data!.releases.map((r) => (
                     <option key={r.version} value={r.version}>
@@ -1747,13 +1729,13 @@ function ConsoleBilling({
     !providersConfigured.sepay;
 
   return (
-    <div className="page stack" style={{ gap: 20 }}>
+    <div className="page stack g-20">
       <div className="page-head">
         <div>
           <h1>{t("console.navBilling")}</h1>
           <p>{t("console.tileBillingDesc")}</p>
         </div>
-        <div className="row wrap" style={{ gap: 8 }}>
+        <div className="row wrap g-8">
           {b ? (
             <span className={`pill ${b.status === "PAST_DUE" ? "conflict" : b.isSelfHostedExempt ? "accent" : "ready"}`}>
               {b.isSelfHostedExempt ? t("billing.selfHostedBadge") : `${currentTier} (${b.status})`}
@@ -1803,14 +1785,14 @@ function ConsoleBilling({
       {err ? <ErrorBanner message={err} /> : null}
 
       {activeDodoPending ? (
-        <div className="card row spread wrap" style={{ gap: 12 }}>
+        <div className="card row spread wrap g-12">
           <div>
             <b>{t("billing.pendingTitle", { plan: activeDodoPending.plan })}</b>
-            <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
+            <p className="muted mt-4 mb-0 ml-0 mr-0 t-sm">
               {t("billing.pendingDesc")}
             </p>
           </div>
-          <div className="row wrap" style={{ gap: 8 }}>
+          <div className="row wrap g-8">
             <a
               href={activeDodoPending.checkoutUrl!}
               rel="noopener noreferrer"
@@ -1831,8 +1813,8 @@ function ConsoleBilling({
       ) : null}
 
       {usageRows.length > 0 && !b?.isSelfHostedExempt ? (
-        <div className="card stack" style={{ gap: 12 }}>
-          <h2 style={{ fontSize: 16, margin: 0 }}>{t("billing.usageTitle")}</h2>
+        <div className="card stack g-12">
+          <h2 className="t-lg m-0">{t("billing.usageTitle")}</h2>
           <div className="usage-grid">
             {usageRows.map((u) => (
               <ProgressBar key={u.label} label={u.label} value={u.used} limit={u.limit} />
@@ -1843,12 +1825,11 @@ function ConsoleBilling({
 
       {noCheckoutProviders ? (
         <div
-          className="banner warn stack"
+          className="banner warn stack g-4 col items-stretch"
           role="status"
-          style={{ gap: 4, flexDirection: "column", alignItems: "stretch" }}
         >
           <b>{t("billing.noProvidersTitle")}</b>
-          <span style={{ fontSize: 13 }}>{t("billing.noProvidersDesc")}</span>
+          <span className="t-sm">{t("billing.noProvidersDesc")}</span>
         </div>
       ) : null}
 
@@ -1858,12 +1839,11 @@ function ConsoleBilling({
           const isSelected = selectedPlan === p.tier && !isCurrent;
           const isPopular = p.tier === "PRO";
           return (
-            <div
+            <div className="d-flex col"
               key={p.tier}
               ref={(el) => {
                 planRefs.current[p.tier] = el;
               }}
-              style={{ display: "flex", flexDirection: "column" }}
             >
               <PricingCard
                 plan={p}
@@ -1873,7 +1853,7 @@ function ConsoleBilling({
                 isSelected={isSelected}
               >
                 {p.tier !== "FREE" ? (
-                  <div className="billing-cta-group" style={{ marginTop: "auto" }}>
+                  <div className="billing-cta-group mt-auto">
                     <button
                       type="button"
                       className="small primary block"
@@ -1908,10 +1888,10 @@ function ConsoleBilling({
             alt={`VietQR ${activeQrInvoice.paymentCode ?? ""}`}
             className="qr-img"
           />
-          <div className="stack" style={{ flex: 1, minWidth: 220 }}>
+          <div className="stack grow minw-220">
             <b>VietQR: {activeQrInvoice.plan} ({formatVnd(activeQrInvoice.amountCents)})</b>
             {b?.sepayBank ? (
-              <div className="faint" style={{ fontSize: 13 }}>
+              <div className="faint t-sm">
                 <div>
                   {t("billing.sepayBankInfo", {
                     bank: b.sepayBank.bankCode,
@@ -1923,11 +1903,11 @@ function ConsoleBilling({
                 ) : null}
               </div>
             ) : null}
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+            <p className="muted m-0 t-sm">
               {t("billing.qrHint", { code: activeQrInvoice.paymentCode ?? "" })}
             </p>
             {activeQrInvoice.expiresAt ? (
-              <span className="faint" style={{ fontSize: 12 }}>
+              <span className="faint t-xs">
                 {t("billing.expiresAt", { at: relativeTime(activeQrInvoice.expiresAt) })}
               </span>
             ) : null}
@@ -1948,9 +1928,9 @@ function ConsoleBilling({
       ) : null}
 
       <div className="card">
-        <h2 style={{ fontSize: 17, marginBottom: 12 }}>{t("cloud.invoicesTitle")}</h2>
+        <h2 className="t-lg mb-12">{t("cloud.invoicesTitle")}</h2>
         {(b?.invoices?.length ?? 0) === 0 ? (
-          <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>{t("cloud.noInvoices")}</p>
+          <p className="muted m-0 t-sm">{t("cloud.noInvoices")}</p>
         ) : (
           <div className="table-wrap">
             <table>
@@ -1994,7 +1974,7 @@ function ConsoleBilling({
                       </td>
                       <td className="faint">{relativeTime(inv.createdAt)}</td>
                       <td>
-                        <div className="row" style={{ gap: 6 }}>
+                        <div className="row g-6">
                           {canPay ? (
                             <a
                               href={inv.checkoutUrl!}
@@ -2169,7 +2149,7 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
   }
 
   return (
-    <div className="page stack" style={{ gap: 16 }}>
+    <div className="page stack g-16">
       <div className="page-head">
         <div>
           <h1>{t("cloud.teamTitle")}</h1>
@@ -2187,13 +2167,12 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
 
       {seatsFull && seats ? (
         <div
-          className="banner warn row spread wrap"
+          className="banner warn row spread wrap g-10"
           role="status"
-          style={{ gap: 10 }}
         >
-          <div className="stack" style={{ gap: 2 }}>
+          <div className="stack g-2">
             <b>{t("team.seatsFullTitle", { used: seats.used, limit: seats.limit })}</b>
-            <span style={{ fontSize: 13 }}>{t("team.seatsFullDesc")}</span>
+            <span className="t-sm">{t("team.seatsFullDesc")}</span>
           </div>
           <Link to="/console/billing?plan=TEAM" className="btn primary small">
             {t("billing.upgradeQuotaCta")}
@@ -2203,18 +2182,17 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
 
       {freshInvite ? (
         <div
-          className="banner ok stack"
+          className="banner ok stack g-8 col items-stretch"
           role="status"
-          style={{ gap: 8, flexDirection: "column", alignItems: "stretch" }}
         >
-          <div className="row spread wrap" style={{ gap: 8 }}>
+          <div className="row spread wrap g-8">
             <b>{t("team.inviteLinkCalloutTitle", { email: freshInvite.email })}</b>
             <CopyButton text={freshInvite.inviteUrl} label={t("team.copyInvite")} small />
           </div>
-          <code className="mono-box" style={{ wordBreak: "break-all" }}>
+          <code className="mono-box break-all">
             {freshInvite.inviteUrl}
           </code>
-          <span className="faint" style={{ fontSize: 12.5 }}>
+          <span className="faint t-xs">
             {t("team.inviteLinkCalloutDesc")}
           </span>
         </div>
@@ -2222,29 +2200,26 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
 
       <div className="card stack">
         {canManage ? (
-          <form className="row wrap" style={{ gap: 8 }} onSubmit={(e) => void handleInvite(e)}>
-            <input
+          <form className="row wrap g-8" onSubmit={(e) => void handleInvite(e)}>
+            <input className="fill-220"
               type="email"
               required
               aria-label={t("cloud.inviteEmail")}
               placeholder={t("cloud.inviteEmail")}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              style={{ flex: "1 1 220px" }}
             />
-            <input
+            <input className="fill-160"
               type="text"
               aria-label={t("cloud.inviteName")}
               placeholder={t("cloud.inviteName")}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              style={{ flex: "1 1 160px" }}
             />
-            <select
+            <select className="w-auto minw-120"
               aria-label={t("cloud.inviteRole")}
               value={role}
               onChange={(e) => setRole(e.target.value as "admin" | "member")}
-              style={{ width: "auto", minWidth: 120 }}
             >
               <option value="member">member</option>
               <option value="admin">admin</option>
@@ -2261,7 +2236,7 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
         ) : members.error && !members.data ? (
           <ErrorBanner message={members.error} />
         ) : (members.data?.items?.length ?? 0) === 0 ? (
-          <p className="muted" style={{ margin: 0 }}>{t("cloud.noMembers")}</p>
+          <p className="muted m-0">{t("cloud.noMembers")}</p>
         ) : (
           <div className="table-wrap">
             <table>
@@ -2285,11 +2260,10 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
                       <td>{m.displayName ?? "-"}</td>
                       <td>
                         {canEditRow ? (
-                          <select
+                          <select className="w-auto minw-100"
                             aria-label={`${m.email} role`}
                             value={m.role}
                             disabled={busy}
-                            style={{ width: "auto", minWidth: 100 }}
                             onChange={(e) =>
                               void handleRoleChange(m.userId, m.email, e.target.value as WorkspaceRole)
                             }
@@ -2330,7 +2304,7 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
 
       {canManage && invitations.length > 0 ? (
         <div className="card stack">
-          <h2 style={{ fontSize: 16, margin: 0 }}>{t("console.pendingInvitesTitle")}</h2>
+          <h2 className="t-lg m-0">{t("console.pendingInvitesTitle")}</h2>
           <div className="table-wrap">
             <table>
               <thead>
@@ -2348,7 +2322,7 @@ function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
                     <td><span className="pill neutral">{inv.role}</span></td>
                     <td className="faint">{t("billing.expiresAt", { at: relativeTime(inv.expiresAt) })}</td>
                     <td>
-                      <div className="row wrap" style={{ gap: 6 }}>
+                      <div className="row wrap g-6">
                         <button
                           type="button"
                           className="small"
@@ -2437,8 +2411,8 @@ function PasskeysCard() {
   return (
     <div className="card stack">
       <div>
-        <h2 style={{ fontSize: 17 }}>{t("set.passTitle")}</h2>
-        <p className="muted" style={{ margin: "4px 0 0", fontSize: 13.5 }}>{t("set.passIntro")}</p>
+        <h2 className="t-lg">{t("set.passTitle")}</h2>
+        <p className="muted mt-4 mb-0 ml-0 mr-0 t-sm">{t("set.passIntro")}</p>
       </div>
 
       {loading && !data ? (
@@ -2497,9 +2471,9 @@ function PasskeysCard() {
             </button>
           </div>
 
-          {!supported ? <p className="faint" style={{ fontSize: 12, margin: 0 }}>{t("set.passUnsupported")}</p> : null}
+          {!supported ? <p className="faint t-xs m-0">{t("set.passUnsupported")}</p> : null}
           {data?.rpId ? (
-            <p className="faint" style={{ fontSize: 12, margin: 0 }}>
+            <p className="faint t-xs m-0">
               {t("set.passBoundA")}
               <span className="addr">{data.rpId}</span>
               {t("set.passBoundB")}
@@ -2519,7 +2493,7 @@ function PasskeysCard() {
                 able to use this passkey to authorize sensitive actions.
               </div>
               {removeError ? (
-                <div style={{ marginTop: 10 }}>
+                <div className="mt-10">
                   <ErrorBanner message={removeError} />
                 </div>
               ) : null}
@@ -2607,7 +2581,7 @@ function ConsoleSecurity({
   }
 
   return (
-    <div className="page stack" style={{ gap: 16 }}>
+    <div className="page stack g-16">
       <div className="page-head">
         <div>
           <h1>{t("console.navSecurity")}</h1>
@@ -2620,14 +2594,14 @@ function ConsoleSecurity({
 
       {isSaasSession ? (
         <div className="card stack">
-          <h2 style={{ fontSize: 17 }}>{t("console.changePwTitle")}</h2>
+          <h2 className="t-lg">{t("console.changePwTitle")}</h2>
           {!hasPassword ? (
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+            <p className="muted m-0 t-sm">
               {t("console.setPwNoCurrentHint")}
             </p>
           ) : null}
-          <form className="row wrap" style={{ gap: 10, alignItems: "flex-end" }} onSubmit={(e) => void handleChangePw(e)}>
-            <div className="field" style={{ flex: "1 1 200px" }}>
+          <form className="row wrap g-10 items-end" onSubmit={(e) => void handleChangePw(e)}>
+            <div className="field fill-200">
               <label htmlFor="sec-cur-pw">{t("console.currentPw")}</label>
               <div className="pw-wrap">
                 <input
@@ -2649,7 +2623,7 @@ function ConsoleSecurity({
                 </button>
               </div>
             </div>
-            <div className="field" style={{ flex: "1 1 200px" }}>
+            <div className="field fill-200">
               <label htmlFor="sec-new-pw">{t("auth.newPassword")}</label>
               <div className="pw-wrap">
                 <input
@@ -2672,7 +2646,7 @@ function ConsoleSecurity({
                 </button>
               </div>
             </div>
-            <div className="field" style={{ flex: "1 1 200px" }}>
+            <div className="field fill-200">
               <label htmlFor="sec-confirm-pw">{t("auth.confirmPassword")}</label>
               <div className="pw-wrap">
                 <input
@@ -2706,10 +2680,9 @@ function ConsoleSecurity({
             </button>
             {pwMismatch ? (
               <div
-                className="field-problem"
+                className="field-problem basis-full mt-0"
                 id="sec-confirm-pw-err"
                 role="alert"
-                style={{ flexBasis: "100%", marginTop: 0 }}
               >
                 {t("auth.passwordMismatch")}
               </div>
@@ -2721,11 +2694,11 @@ function ConsoleSecurity({
       {isSaasSession ? (
         <div className="card stack">
           <div>
-            <h2 style={{ fontSize: 17, margin: 0 }}>{t("console.sessionsTitle")}</h2>
-            <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>{t("console.sessionsIntro")}</p>
+            <h2 className="t-lg m-0">{t("console.sessionsTitle")}</h2>
+            <p className="muted mt-4 mb-0 ml-0 mr-0 t-sm">{t("console.sessionsIntro")}</p>
           </div>
           {(sessionsReq.data?.items?.length ?? 0) === 0 ? (
-            <p className="faint" style={{ margin: 0, fontSize: 13 }}>{t("console.noSessions")}</p>
+            <p className="faint m-0 t-sm">{t("console.noSessions")}</p>
           ) : (
             <div className="table-wrap">
               <table>
@@ -2741,7 +2714,7 @@ function ConsoleSecurity({
                   {sessionsReq.data!.items.map((s) => (
                     <tr key={s.id}>
                       <td>
-                        <div className="row wrap" style={{ gap: 6 }}>
+                        <div className="row wrap g-6">
                           <span>{(s.userAgent || "Browser").slice(0, 64)}</span>
                           {s.current ? (
                             <span className="pill ready">{t("console.sessionCurrent")}</span>
@@ -2860,7 +2833,7 @@ export function Console({
               onSessionRefresh={onSessionRefresh}
             />
           ) : controlPlaneOnly ? (
-            <div className="page stack" style={{ gap: 16 }}>
+            <div className="page stack g-16">
               <ErrorBanner message={t("console.accessRestricted")} />
               <ConsoleOverview session={session} controlPlaneOnly={controlPlaneOnly} />
             </div>

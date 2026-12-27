@@ -32,7 +32,7 @@ export function CodeCard({ code }: { code: ExtractedCode }) {
     <div className="code-card">
       <div>
         <div className="code">{code.value}</div>
-        <div className="faint" style={{ fontSize: 12, marginTop: 4 }}>
+        <div className="faint t-xs mt-4">
           {t(code.kind === "numeric" ? "msg.numericCode" : "msg.code")} ·{" "}
           {t("msg.codeLength", { n: code.length })}
         </div>
@@ -69,7 +69,7 @@ export function LinkCard({ link }: { link: VerificationLink }) {
       {/* The whole address, readable and selectable: a 400-char magic link behind an "Open"
           button tells the owner nothing about where their token is going. */}
       <div className="link-url">{target}</div>
-      <div className="row wrap" style={{ gap: 8 }}>
+      <div className="row wrap g-8">
         <CopyButton text={target} label={t("msg.copyLink")} />
         {/* Explicit user action only: never auto-followed, never prefetched. */}
         <a
@@ -156,24 +156,24 @@ export function AuthDetail({ verdict, auth }: { verdict: AuthVerdict; auth: Mess
     <div className="stack">
       <p className="mono-note">{outcomeLabel(auth)}</p>
       {auth?.arc && auth.arc.status !== "none" ? (
-        <p className="muted" style={{ margin: 0 }}>
+        <p className="muted m-0">
           {auth.arc.status === "pass"
             ? t("msg.arcTrusted", { sealer: auth.arc.sealerDomain ?? "ARC" })
             : t("msg.arcFailed")}
         </p>
       ) : null}
       {auth?.homograph?.suspicious ? (
-        <p className="muted" style={{ margin: 0 }}>
+        <p className="muted m-0">
           {t("msg.homographWarn", { reasons: auth.homograph.reasons.join("; ") })}
         </p>
       ) : null}
       {verdict === AuthVerdict.Unverified ? (
-        <p className="muted" style={{ margin: 0 }}>
+        <p className="muted m-0">
           {t("msg.authUnverifiedMeans")}
         </p>
       ) : null}
       {verdict === AuthVerdict.Spoofed && auth?.reasons.length ? (
-        <p className="muted" style={{ margin: 0 }}>
+        <p className="muted m-0">
           {t("msg.authWhy", { reasons: auth.reasons.join("; ") })}
         </p>
       ) : null}

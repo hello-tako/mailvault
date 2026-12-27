@@ -12,10 +12,8 @@ import {
   IconInbox,
   IconKey,
   IconLock,
-  IconSent,
   IconShieldCheck,
   IconSparkles,
-  IconStar,
 } from "../components/Icons";
 
 type DemoDomainId = "all" | "tung.codes" | "omnipos.tech" | "acme.io";
@@ -148,8 +146,6 @@ function HeroWorkspaceShowcase({ isVi }: { isVi: boolean }) {
     return () => clearTimeout(timer);
   }, [otpCopied]);
 
-  const unreadCount = visibleMessages.filter((m) => m.unread).length;
-
   function handleSelectDomain(domain: DemoDomainId) {
     setActiveDomain(domain);
     const nextList =
@@ -216,38 +212,6 @@ function HeroWorkspaceShowcase({ isVi }: { isVi: boolean }) {
 
         {/* Workspace body: mini sidebar + filtered inbox + live preview card */}
         <div className="mkt-stage-body">
-          <aside className="mkt-stage-rail" aria-hidden="true">
-            <div className="mkt-rail-item is-active">
-              <IconInbox size={14} />
-              <span>{isVi ? "Hộp thư" : "Inbox"}</span>
-              <strong>{visibleMessages.length}</strong>
-            </div>
-            <div className="mkt-rail-item">
-              <span className="mkt-unread-pip" />
-              <span>{isVi ? "Chưa đọc" : "Unread"}</span>
-              <strong>{unreadCount}</strong>
-            </div>
-            <div className="mkt-rail-item">
-              <IconStar size={14} />
-              <span>{isVi ? "Gắn sao" : "Starred"}</span>
-              <strong>2</strong>
-            </div>
-            <div className="mkt-rail-item">
-              <IconSent size={14} />
-              <span>{isVi ? "Đã gửi" : "Sent"}</span>
-              <strong>18</strong>
-            </div>
-            <div className="mkt-rail-vault">
-              <span className="mkt-rail-vault-label">
-                {isVi ? "Kho D1 của bạn" : "Your D1 Vault"}
-              </span>
-              <div className="mkt-rail-meter">
-                <div className="mkt-rail-meter-fill" />
-              </div>
-              <span className="mkt-rail-vault-meta">0 B host</span>
-            </div>
-          </aside>
-
           <div className="mkt-stage-main">
             {/* Filtered mock inbox rows */}
             <div className="mkt-stage-list" role="listbox" aria-label={t("byocmail.messagesLabel")}>
@@ -699,23 +663,29 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
       <PublicNav authenticated={authenticated} />
 
       <main>
-        {/* Flagship 2-Column Hero with Live Interactive MailVault Workspace */}
+        {/* Hero: big display headline with a lemon highlight, live workspace window on the right. */}
         <section className="mkt-hero">
           <div className="mkt-container">
             <div className="mkt-hero-grid">
               <div className="mkt-hero-copy">
                 <span className="mkt-eyebrow">
+                  <span className="mkt-eyebrow-dot" aria-hidden="true" />
                   <span>{t("mkt.eyebrow")}</span>
                 </span>
 
-                <h1>{t("mkt.heroTitle")}</h1>
+                <h1 aria-label={t("mkt.heroTitle")}>
+                  <span aria-hidden="true">{t("mkt.heroTitleA")}</span>{" "}
+                  <span className="mkt-hl" aria-hidden="true">
+                    {t("mkt.heroTitleB")}
+                  </span>
+                </h1>
                 <p>{t("mkt.heroSubtitle")}</p>
 
                 <div className="mkt-hero-cta">
-                  <Link to={startTo} className="btn primary">
+                  <Link to={startTo} className="btn cta lg">
                     {t("mkt.heroPrimaryCta")} →
                   </Link>
-                  <Link to="/pricing" className="btn">
+                  <Link to="/pricing" className="btn lg">
                     {t("mkt.heroSecondaryCta")}
                   </Link>
                 </div>
@@ -736,7 +706,63 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
                 </div>
               </div>
 
-              <HeroWorkspaceShowcase isVi={isVi} />
+              <div className="mkt-hero-stack">
+                <HeroWorkspaceShowcase isVi={isVi} />
+                <span className="mkt-sticker mkt-sticker--address" aria-hidden="true">
+                  + hello@tung.codes
+                </span>
+                <div className="mkt-float-ai" aria-hidden="true">
+                  <b>
+                    <IconSparkles size={16} /> {t("mkt.heroAiFloatTitle")}
+                  </b>
+                  <small>{t("mkt.heroAiFloatBody")}</small>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Ink marquee band. */}
+        <div className="mkt-marquee" aria-label={t("mkt.highlights")}>
+          <div className="mkt-marquee-track">
+            {[0, 1].map((loop) => (
+              <span key={loop} className="mkt-marquee-run" aria-hidden={loop === 1 ? "true" : undefined}>
+                {(["mkt.marquee1", "mkt.marquee2", "mkt.marquee3", "mkt.marquee4", "mkt.marquee5", "mkt.marquee6"] as const).map(
+                  (k) => (
+                    <span key={k} className="mkt-marquee-item">
+                      <span>{t(k)}</span>
+                      <em aria-hidden="true">✸</em>
+                    </span>
+                  ),
+                )}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* Four feature cards, each with its accent tile. */}
+        <section className="mkt-section">
+          <div className="mkt-container">
+            <div className="mkt-section-head">
+              <h2>{t("mkt.featTitle")}</h2>
+            </div>
+            <div className="mkt-feat-grid">
+              {(
+                [
+                  ["mkt.feat1Title", "mkt.feat1Desc", IconGlobe, "lemon"],
+                  ["mkt.feat2Title", "mkt.feat2Desc", IconInbox, "mint"],
+                  ["mkt.feat3Title", "mkt.feat3Desc", IconSparkles, "violet"],
+                  ["mkt.feat4Title", "mkt.feat4Desc", IconCloud, "sky"],
+                ] as const
+              ).map(([title, desc, Ico, tone]) => (
+                <article key={title} className="mkt-feat-card">
+                  <span className={`mkt-feat-ico mkt-feat-ico--${tone}`} aria-hidden="true">
+                    <Ico size={24} />
+                  </span>
+                  <h3>{t(title)}</h3>
+                  <p>{t(desc)}</p>
+                </article>
+              ))}
             </div>
           </div>
         </section>
@@ -902,10 +928,10 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
               <h2>{t("mkt.bottomCtaTitle")}</h2>
               <p>{t("mkt.bottomCtaDesc")}</p>
               <div className="mkt-hero-cta centered">
-                <Link to={startTo} className="btn btn-cta-light">
+                <Link to={startTo} className="btn primary lg">
                   {t("mkt.heroPrimaryCta")} →
                 </Link>
-                <Link to="/pricing" className="btn btn-cta-glass">
+                <Link to="/pricing" className="btn lg">
                   {t("mkt.heroSecondaryCta")}
                 </Link>
               </div>
