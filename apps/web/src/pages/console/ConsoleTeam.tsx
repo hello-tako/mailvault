@@ -1,14 +1,15 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { SaasSessionView, WorkspaceRole } from "@mailvault/shared";
 import { api } from "../../lib/api";
 import { relativeTime } from "../../lib/format";
 import { lang, t } from "../../lib/i18n";
 import { Link } from "../../lib/router";
 import { useAsync } from "../../lib/useAsync";
-import { ConfirmDialog, CopyButton, EntitlementErrorBanner, ErrorBanner, Loading } from "../../components/ui";
+import { Chip, ConfirmDialog, CopyButton, EmptyState, EntitlementErrorBanner, ErrorBanner, Loading, PageHeader, SectionCard } from "../../components/ui";
 
 export function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
   const members = useAsync(() => api.workspaceMembers(), []);
+  const formId = useId();
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState<"admin" | "member">("member");
@@ -138,17 +139,17 @@ export function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
 
   return (
     <div className="page stack g-16">
-      <div className="page-head">
-        <div>
-          <h1>{t("cloud.teamTitle")}</h1>
-          <p>{t("cloud.teamIntro")}</p>
-        </div>
-        {seats ? (
-          <span className={`pill ${seatsFull ? "conflict" : "ready"}`}>
-            {t("console.seatsCounter", { used: seats.used, limit: seats.limit })}
-          </span>
-        ) : null}
-      </div>
+      <PageHeader
+        title={t("cloud.teamTitle")}
+        lede={t("cloud.teamIntro")}
+        actions={
+          seats ? (
+            <Chip tone={seatsFull ? "coral" : "mint"}>
+              {t("console.seatsCounter", { used: seats.used, limit: seats.limit })}
+            </Chip>
+          ) : null
+        }
+      />
 
       {notice ? <div className="banner ok" role="status">{notice}</div> : null}
       {errObj ? <EntitlementErrorBanner error={errObj} /> : null}
@@ -186,37 +187,47 @@ export function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
         </div>
       ) : null}
 
-      <div className="card stack">
-        {canManage ? (
-          <form className="row wrap g-8" onSubmit={(e) => void handleInvite(e)}>
-            <input className="fill-220"
-              type="email"
-              required
-              aria-label={t("cloud.inviteEmail")}
-              placeholder={t("cloud.inviteEmail")}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-            <input className="fill-160"
-              type="text"
-              aria-label={t("cloud.inviteName")}
-              placeholder={t("cloud.inviteName")}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-            <select className="w-auto minw-120"
-              aria-label={t("cloud.inviteRole")}
-              value={role}
-              onChange={(e) => setRole(e.target.value as "admin" | "member")}
-            >
-              <option value="member">member</option>
-              <option value="admin">admin</option>
-            </select>
-            <button type="submit" className="primary small" disabled={busy || !email.trim()}>
+      {canManage ? (
+        <SectionCard title={t("cloud.inviteBtn")}>
+          <form className="invite-form" onSubmit={(e) => void handleInvite(e)}>
+            <div className="field">
+              <label htmlFor={`${formId}-email`}>{t("cloud.inviteEmail")}</label>
+              <input
+                id={`${formId}-email`}
+                type="email"
+                required
+                placeholder="teammate@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor={`${formId}-name`}>{t("cloud.inviteName")}</label>
+              <input
+                id={`${formId}-name`}
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor={`${formId}-role`}>{t("cloud.inviteRole")}</label>
+              <select
+                id={`${formId}-role`}
+                value={role}
+                onChange={(e) => setRole(e.target.value as "admin" | "member")}
+              >
+                <option value="member">member</option>
+                <option value="admin">admin</option>
+              </select>
+            </div>
+            <button type="submit" className="primary" disabled={busy || !email.trim()}>
               {t("cloud.inviteBtn")}
             </button>
           </form>
-        ) : null}
+        </SectionCard>
+      ) : null}
+
 
         {members.error && members.data ? <ErrorBanner message={members.error} /> : null}
         {members.loading && !members.data ? (
@@ -224,7 +235,7 @@ export function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
         ) : members.error && !members.data ? (
           <ErrorBanner message={members.error} />
         ) : (members.data?.items?.length ?? 0) === 0 ? (
-          <p className="muted m-0">{t("cloud.noMembers")}</p>
+          <EmptyState art="alias" title={t("cloud.noMembers")} />
         ) : (
           <div className="table-wrap">
             <table>
@@ -288,12 +299,10 @@ export function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
             </table>
           </div>
         )}
-      </div>
 
       {canManage && invitations.length > 0 ? (
-        <div className="card stack">
-          <h2 className="t-lg m-0">{t("console.pendingInvitesTitle")}</h2>
-          <div className="table-wrap">
+        <SectionCard title={t("console.pendingInvitesTitle")} flush>
+          <div className="table-wrap table-wrap--bare">
             <table>
               <thead>
                 <tr>
@@ -334,7 +343,7 @@ export function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
               </tbody>
             </table>
           </div>
-        </div>
+        </SectionCard>
       ) : null}
 
       {removeTarget ? (

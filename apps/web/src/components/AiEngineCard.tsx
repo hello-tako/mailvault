@@ -4,7 +4,7 @@ import { api, ApiClientError } from "../lib/api";
 import { t } from "../lib/i18n";
 import { useAsync } from "../lib/useAsync";
 import { IconEye, IconEyeOff } from "./Icons";
-import { ErrorBanner, Loading } from "./ui";
+import { ErrorBanner, Loading, SectionCard } from "./ui";
 
 type Banner = { tone: "ok" | "error"; text: string } | null;
 
@@ -115,11 +115,7 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
   }
 
   return (
-    <div className="card mt">
-      <h2 className="mt-0">{t("ai.cardTitle")}</h2>
-      <p className="muted mt-0">
-        {t("ai.cardIntro")}
-      </p>
+    <SectionCard title={t("ai.cardTitle")} description={t("ai.cardIntro")}>
 
       {isByocScope ? (
         <div
@@ -177,7 +173,8 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
         </span>
       </div>
 
-      <div className="stack g-10">
+      <div className="ai-engines">
+        <div className="ai-engine">
         <label className="stack g-4">
           <b>{t("ai.modeLabel")}</b>
           <select
@@ -192,15 +189,15 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
           </select>
         </label>
 
-        <div className="row wrap g-8">
-          <input className="grow minw-220"
+        <div className="ai-fields">
+          <input
             type="url"
             aria-label={t("ai.fptUrlLabel")}
             placeholder={t("ai.fptUrlLabel")}
             value={fptBaseUrl}
             onChange={(e) => setFptBaseUrl(e.target.value)}
           />
-          <input className="grow minw-190"
+          <input
             type="text"
             list="fpt-model-presets"
             aria-label={t("ai.fptModelLabel")}
@@ -216,7 +213,7 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
             <option value="gemma-4-26B-A4B-it">Gemma 4 26B A4B (Fast Vietnam VLM)</option>
             <option value="Qwen3.8-27B">Qwen 3.8 27B (Vietnam 262K Context)</option>
           </datalist>
-          <div className="row grow minw-220 g-6">
+          <div className="row g-6">
             <div className="pw-wrap grow">
               <input
                 type={showFptKey ? "text" : "password"}
@@ -253,9 +250,11 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
           </div>
         </div>
 
-        <div className="mt-8 pt-10 rule-top">
+        </div>
+
+        <div className="ai-engine">
           <b>{t("ai.jevTitle")}</b>
-          <div className="row wrap g-14 mt-8 mb-8">
+          <div className="stack g-8">
             <label className="row g-6">
               <input
                 type="checkbox"
@@ -274,22 +273,22 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
             </label>
           </div>
 
-          <div className="row wrap g-8">
-            <input className="grow minw-220"
+          <div className="ai-fields">
+            <input
               type="url"
               aria-label={t("ai.jevUrlLabel")}
               placeholder={t("ai.jevUrlLabel")}
               value={typesafeBaseUrl}
               onChange={(e) => setTypesafeBaseUrl(e.target.value)}
             />
-            <input className="minw-140"
+            <input
               type="text"
               aria-label={t("ai.jevModelLabel")}
               placeholder={t("ai.jevModelLabel")}
               value={typesafeModel}
               onChange={(e) => setTypesafeModel(e.target.value)}
             />
-            <div className="row grow minw-220 g-6">
+            <div className="row g-6">
               <div className="pw-wrap grow">
                 <input
                   type={showTypesafeKey ? "text" : "password"}
@@ -359,16 +358,16 @@ export function AiEngineCard({ session }: { session?: SaasSessionView | null } =
         </div>
       ) : null}
 
-      <div className="row wrap g-8 mt-12">
-        <button type="button" className="primary" disabled={busy} onClick={() => void save()}>
-          {t("ai.saveBtn")}
-        </button>
+      <div className="card-foot">
         <button type="button" className="small" disabled={busy} onClick={() => void testEngines()}>
           {t("ai.testBtn")}
+        </button>
+        <button type="button" className="primary" disabled={busy} onClick={() => void save()}>
+          {t("ai.saveBtn")}
         </button>
       </div>
         </>
       )}
-    </div>
+    </SectionCard>
   );
 }

@@ -7,7 +7,7 @@ import { THEME_CHOICES, setTheme, themeName, useTheme, type ThemeChoice } from "
 import { insightsOpen, setInsightsOpen } from "../lib/insights";
 import { Link } from "../lib/router";
 import { IconAuto, IconMoon, IconSun } from "../components/Icons";
-import { ErrorBanner } from "../components/ui";
+import { ErrorBanner, PageHeader, SectionCard } from "../components/ui";
 
 type Status = { tone: "ok" | "error"; text: string } | null;
 
@@ -29,8 +29,7 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
   const [insights, setInsights] = useState(() => insightsOpen());
 
   return (
-    <div className="card">
-      <h2 className="t-lg mb-4">{t("set.appearanceTitle")}</h2>
+    <SectionCard title={t("set.appearanceTitle")}>
 
       <div className="setting-row">
         <span className="label">
@@ -136,7 +135,7 @@ function AppearanceCard({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
           </div>
         </>
       ) : null}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -203,15 +202,11 @@ function NotificationsCard() {
                 : null;
 
   return (
-    <div className="card">
-      <div className="row spread wrap g-10">
-        <div>
-          <h2 className="t-lg">{t("set.notifTitle")}</h2>
-          <p className="muted mt-4 mb-0 ml-0 mr-0 t-sm">
-            {t("set.notifIntro")}
-          </p>
-        </div>
-        <div className="row wrap g-8">
+    <SectionCard
+      title={t("set.notifTitle")}
+      description={t("set.notifIntro")}
+      actions={
+        <>
           {!subscribed ? (
             <button
               type="button"
@@ -249,11 +244,11 @@ function NotificationsCard() {
               </button>
             </>
           )}
-        </div>
-      </div>
-
+        </>
+      }
+    >
       {!subscribed && disabledReason && !loadError ? (
-        <p className="field-hint mt-10 mb-0 ml-0 mr-0">
+        <p className="field-hint m-0">
           {disabledReason}
         </p>
       ) : null}
@@ -272,7 +267,7 @@ function NotificationsCard() {
           {status.text}
         </div>
       ) : null}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -286,16 +281,16 @@ export function Settings() {
 
   return (
     <div className="console-content">
-      <div className="page stack g-16">
-        <div className="page-head">
-          <div>
-            <h1>{t("set.title")}</h1>
-            <p>{t("console.settingsSubtitle")}</p>
-          </div>
-          <Link to="/console" className="btn small">
-            {t("mkt.openConsole")}
-          </Link>
-        </div>
+      <div className="page page--narrow stack g-16">
+        <PageHeader
+          title={t("set.title")}
+          lede={t("console.settingsSubtitle")}
+          actions={
+            <Link to="/console" className="btn small">
+              {t("mkt.openConsole")}
+            </Link>
+          }
+        />
 
         {sessionError ? <ErrorBanner message={sessionError} /> : null}
         <AppearanceCard controlPlaneOnly={controlPlaneOnly} />

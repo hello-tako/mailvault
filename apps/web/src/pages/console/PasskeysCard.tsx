@@ -4,7 +4,7 @@ import { relativeTime } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { registerPasskey, removePasskey } from "../../lib/passkeys";
 import { useAsync } from "../../lib/useAsync";
-import { ConfirmDialog, ErrorBanner, Loading } from "../../components/ui";
+import { ConfirmDialog, ErrorBanner, Loading, SectionCard } from "../../components/ui";
 
 export function PasskeysCard() {
   const { data, error, loading, reload } = useAsync(() => api.securityStatus(), []);
@@ -52,11 +52,16 @@ export function PasskeysCard() {
   }
 
   return (
-    <div className="card stack">
-      <div>
-        <h2 className="t-lg">{t("set.passTitle")}</h2>
-        <p className="muted mt-4 mb-0 ml-0 mr-0 t-sm">{t("set.passIntro")}</p>
-      </div>
+    <SectionCard
+      title={t("set.passTitle")}
+      description={t("set.passIntro")}
+      actions={
+        <button type="button" className="primary small" disabled={busy || !supported} onClick={() => void add()}>
+          {t(data?.passkeys.length ? "set.passAddAnother" : "set.passRegister")}
+        </button>
+      }
+    >
+      <div className="stack">
 
       {loading && !data ? (
         <Loading />
@@ -64,7 +69,7 @@ export function PasskeysCard() {
         <>
           {error ? <ErrorBanner message={error} /> : null}
           {data && data.passkeys.length > 0 ? (
-            <ul className="msg-list">
+            <ul className="card card--flush passkey-list">
               {data.passkeys.map((p) => (
                 <li key={p.id} className="entity">
                   <div className="entity-summary">
@@ -108,12 +113,6 @@ export function PasskeysCard() {
             </div>
           ) : null}
 
-          <div className="row wrap">
-            <button type="button" className="primary small" disabled={busy || !supported} onClick={() => void add()}>
-              {t(data?.passkeys.length ? "set.passAddAnother" : "set.passRegister")}
-            </button>
-          </div>
-
           {!supported ? <p className="faint t-xs m-0">{t("set.passUnsupported")}</p> : null}
           {data?.rpId ? (
             <p className="faint t-xs m-0">
@@ -124,6 +123,7 @@ export function PasskeysCard() {
           ) : null}
         </>
       )}
+      </div>
 
       {removingKey ? (
         <ConfirmDialog
@@ -149,6 +149,6 @@ export function PasskeysCard() {
           }}
         />
       ) : null}
-    </div>
+    </SectionCard>
   );
 }

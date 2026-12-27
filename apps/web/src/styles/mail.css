@@ -64,7 +64,12 @@
   min-width: 0;
 }
 
+.inbox-bar-left {
+  flex: 1 1 0;
+}
+
 .inbox-bar-right {
+  flex: none;
   margin-left: auto;
 }
 
@@ -284,7 +289,8 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   gap: 6px;
   border: 2px solid transparent;
   border-radius: var(--radius-pill);
-  background: transparent;
+  --btn-bg: transparent;
+  background: var(--btn-bg);
   box-shadow: none;
   font-size: var(--text-sm);
 }

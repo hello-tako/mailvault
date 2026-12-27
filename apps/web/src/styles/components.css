@@ -1695,3 +1695,7 @@ body:has(.modal) .toast {
   z-index: calc(var(--z-backdrop) - 1);
   pointer-events: none;
 }
+
+.card-head:last-child {
+  margin-bottom: 0;
+}

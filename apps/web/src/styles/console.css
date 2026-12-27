@@ -1383,3 +1383,86 @@ td.num {
     padding-left: 50px;
   }
 }
+
+.page.page--narrow {
+  max-width: 920px;
+  margin-inline: auto;
+}
+
+/* ── Team invite form: three fields and the button on one line ── */
+.invite-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(120px, 0.5fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+@media (max-width: 819px) {
+  .invite-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.card-pad {
+  padding: 16px 18px;
+}
+
+/* Password change: three fields and the submit on one line, the problem below. */
+.pw-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+.pw-form > .field-problem {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1023px) {
+  .pw-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.passkey-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  box-shadow: var(--sh-s);
+}
+
+/* ── AI engines: two side-by-side panels, fields stacked inside ── */
+.ai-engines {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.ai-engine {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+}
+
+.ai-engine > b,
+.ai-engine > label > b {
+  font: 800 var(--text-md) / 1.2 var(--font-display);
+}
+
+.ai-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (max-width: 1023px) {
+  .ai-engines {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

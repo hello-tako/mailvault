@@ -6,7 +6,7 @@ import { t } from "../../lib/i18n";
 import { useAsync } from "../../lib/useAsync";
 import { EcosystemSuiteCard } from "../../components/EcosystemSuiteCard";
 import { IconEye, IconEyeOff } from "../../components/Icons";
-import { ErrorBanner } from "../../components/ui";
+import { ErrorBanner, PageHeader, SectionCard } from "../../components/ui";
 import { PasskeysCard } from "./PasskeysCard";
 
 export function ConsoleSecurity({
@@ -81,26 +81,18 @@ export function ConsoleSecurity({
 
   return (
     <div className="page stack g-16">
-      <div className="page-head">
-        <div>
-          <h1>{t("console.navSecurity")}</h1>
-          <p>{t("console.securityDesc")}</p>
-        </div>
-      </div>
+      <PageHeader title={t("console.navSecurity")} lede={t("console.securityDesc")} />
 
       {notice ? <div className="banner ok">{notice}</div> : null}
       {err ? <ErrorBanner message={err} /> : null}
 
       {isSaasSession ? (
-        <div className="card stack">
-          <h2 className="t-lg">{t("console.changePwTitle")}</h2>
-          {!hasPassword ? (
-            <p className="muted m-0 t-sm">
-              {t("console.setPwNoCurrentHint")}
-            </p>
-          ) : null}
-          <form className="row wrap g-10 items-end" onSubmit={(e) => void handleChangePw(e)}>
-            <div className="field fill-200">
+        <SectionCard
+          title={t("console.changePwTitle")}
+          description={!hasPassword ? t("console.setPwNoCurrentHint") : undefined}
+        >
+          <form className="pw-form" onSubmit={(e) => void handleChangePw(e)}>
+            <div className="field">
               <label htmlFor="sec-cur-pw">{t("console.currentPw")}</label>
               <div className="pw-wrap">
                 <input
@@ -122,7 +114,7 @@ export function ConsoleSecurity({
                 </button>
               </div>
             </div>
-            <div className="field fill-200">
+            <div className="field">
               <label htmlFor="sec-new-pw">{t("auth.newPassword")}</label>
               <div className="pw-wrap">
                 <input
@@ -145,7 +137,7 @@ export function ConsoleSecurity({
                 </button>
               </div>
             </div>
-            <div className="field fill-200">
+            <div className="field">
               <label htmlFor="sec-confirm-pw">{t("auth.confirmPassword")}</label>
               <div className="pw-wrap">
                 <input
@@ -172,7 +164,7 @@ export function ConsoleSecurity({
             </div>
             <button
               type="submit"
-              className="primary small"
+              className="primary"
               disabled={busy || newPw.length < 8 || !confirmPw || pwMismatch}
             >
               {busy ? t("common.working") : t("console.updatePwBtn")}
@@ -187,19 +179,15 @@ export function ConsoleSecurity({
               </div>
             ) : null}
           </form>
-        </div>
+        </SectionCard>
       ) : null}
 
       {isSaasSession ? (
-        <div className="card stack">
-          <div>
-            <h2 className="t-lg m-0">{t("console.sessionsTitle")}</h2>
-            <p className="muted mt-4 mb-0 ml-0 mr-0 t-sm">{t("console.sessionsIntro")}</p>
-          </div>
+        <SectionCard title={t("console.sessionsTitle")} description={t("console.sessionsIntro")} flush>
           {(sessionsReq.data?.items?.length ?? 0) === 0 ? (
-            <p className="faint m-0 t-sm">{t("console.noSessions")}</p>
+            <p className="faint m-0 t-sm card-pad">{t("console.noSessions")}</p>
           ) : (
-            <div className="table-wrap">
+            <div className="table-wrap table-wrap--bare">
               <table>
                 <thead>
                   <tr>
@@ -240,7 +228,7 @@ export function ConsoleSecurity({
               </table>
             </div>
           )}
-        </div>
+        </SectionCard>
       ) : null}
 
       {!controlPlaneOnly ? <PasskeysCard /> : null}
