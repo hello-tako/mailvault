@@ -864,7 +864,7 @@
   gap: 10px;
 }
 
-input:not([type="checkbox"]):not([type="radio"]).wizard-input-lg {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).wizard-input-lg {
   min-height: 52px;
   font: 600 var(--text-md) var(--mono);
 }
@@ -1122,6 +1122,13 @@ input:not([type="checkbox"]):not([type="radio"]).wizard-input-lg {
 
   .toolbar > .search {
     max-width: none;
+  }
+
+  /* Filter pills wrap onto a second line instead of hiding off the right edge (long VI labels). */
+  .toolbar .tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    border-radius: 18px;
   }
 }
 

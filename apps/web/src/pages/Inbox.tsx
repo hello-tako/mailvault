@@ -146,23 +146,19 @@ export function Inbox({
   const wide = useMediaQuery(MQ_SPLIT_PANE);
   const belowDesktop = useMediaQuery(MQ_BELOW_DESKTOP);
   const routeOpenId = wide ? route.get("open") : null;
-  const [closedPane, setClosedPane] = useState(false);
 
   // Keep local folder view, category, label & top-bar search synchronized with URL parameters.
   useEffect(() => {
     setView(routeView);
     setCategory(routeCategory);
-    setClosedPane(false);
   }, [routeView, routeCategory]);
 
   useEffect(() => {
     setLabelId(routeLabel);
-    setClosedPane(false);
   }, [routeLabel]);
 
   useEffect(() => {
     setSearch(routeQuery);
-    setClosedPane(false);
   }, [routeQuery]);
 
   // Local-First <50ms hydration from IndexedDB + incremental background delta sync.
@@ -386,9 +382,8 @@ export function Inbox({
     () => (splitStream === "all" ? baseItems : baseItems.filter((m) => matchesSplitStream(m, splitStream))),
     [baseItems, splitStream],
   );
-  const openId = wide
-    ? (routeOpenId ?? (!closedPane && view !== "trash" && items[0] ? items[0].id : null))
-    : null;
+  // The pane opens on demand only: auto-opening the first row would mark it read unasked.
+  const openId = wide ? routeOpenId : null;
   const orderedIds = useMemo(() => items.map((m) => m.id), [items]);
   const splitRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -415,7 +410,6 @@ export function Inbox({
 
   const openMessage = useCallback(
     (id: string | null) => {
-      setClosedPane(id === null);
       navigate(buildOpenPath(id));
     },
     [buildOpenPath],
@@ -1173,7 +1167,7 @@ export function Inbox({
       {/* Unified Single-Row Stream Filter (replaces 2 stacked Gmail bars!) */}
       {view === "all" && !search ? (
         <div
-          className="split-stream-bar"
+          className="split-stream-bar cat-tabs"
           role="tablist"
           aria-label={lang() === "vi" ? "Bộ lọc luồng hộp thư" : "Inbox stream filters"}
         >
@@ -1351,7 +1345,7 @@ export function Inbox({
             {streamHeader}
             <div className="inbox-scroll">{list}</div>
           </div>
-          <div className="inbox-pane-reader" key={openId ?? "empty"}>
+          <div className={openId ? "inbox-pane-reader" : "inbox-pane-reader-idle"} key={openId ?? "empty"}>
             {openId ? (
               <Suspense fallback={<Loading />}>
                 <MessageDetail

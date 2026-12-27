@@ -156,7 +156,7 @@ export function MsgItem({
           </button>
 
           {onSelect ? (
-            <label className="msg-check">
+            <label className="msg-check" onClick={(e) => e.stopPropagation()}>
               <input
                 type="checkbox"
                 checked={!!selected}

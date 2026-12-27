@@ -175,6 +175,7 @@ function GmailWorkspaceShell({
   const consoleSection = resolveConsoleSection(path, query);
   const isOnboarding = path === "/onboarding";
   const isSettings = path === "/settings";
+  const isReading = path.startsWith("/messages/");
   const isOwnerMailSurface = !isControlPlaneOnly && !consoleSection && !isOnboarding && !isSettings;
   const isByocMailSurface =
     isControlPlaneOnly &&
@@ -483,7 +484,7 @@ function GmailWorkspaceShell({
 
   return (
     <div
-      className={`gmail-shell${inMailSurface ? " is-mail-surface" : ""}${railCollapsed && inMailSurface ? " is-rail-collapsed" : ""}`}
+      className={`gmail-shell${inMailSurface ? " is-mail-surface" : ""}${isReading ? " is-reading" : ""}${railCollapsed && inMailSurface ? " is-rail-collapsed" : ""}`}
     >
       {inMailSurface ? (
         <>

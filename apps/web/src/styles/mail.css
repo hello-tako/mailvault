@@ -25,7 +25,8 @@
 }
 
 .inbox-pane-list,
-.inbox-pane-reader {
+.inbox-pane-reader,
+.inbox-pane-reader-idle {
   min-width: 0;
   min-height: 0;
 }
@@ -82,6 +83,10 @@
 .stream-pill-btn.active {
   --btn-bg: var(--ink);
   --btn-fg: var(--paper);
+}
+
+.stream-desktop-only {
+  display: inline-flex;
 }
 
 .stream-desktop-labels {
@@ -231,7 +236,7 @@
   border-top: 1.5px dashed var(--rule-dash);
 }
 
-input:not([type="checkbox"]):not([type="radio"]).label-inline-input {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).label-inline-input {
   min-height: 34px;
   padding: 5px 9px;
   font-size: var(--text-sm);
@@ -398,7 +403,7 @@ input:not([type="checkbox"]):not([type="radio"]).label-inline-input {
   padding: 10px;
 }
 
-input:not([type="checkbox"]):not([type="radio"]).mbx-switch-search {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).mbx-switch-search {
   min-height: 36px;
   font-size: var(--text-sm);
 }
@@ -693,10 +698,21 @@ input:not([type="checkbox"]):not([type="radio"]).mbx-switch-search {
   background: var(--surface);
 }
 
+/*
+ * Desktop: the tick is always in the tree and reachable (keyboard, automation), but sits
+ * transparent over the avatar until the row is hovered, focused or selected.
+ */
 @media (hover: hover) and (pointer: fine) {
-  .msg:hover .msg-check,
-  .msg.is-selected .msg-check {
+  .msg-check {
     display: grid;
+    opacity: 0;
+    transition: opacity var(--dur-1, 120ms) ease;
+  }
+
+  .msg:hover .msg-check,
+  .msg.is-selected .msg-check,
+  .msg-check:focus-within {
+    opacity: 1;
   }
 }
 
@@ -1672,6 +1688,15 @@ input:not([type="checkbox"]):not([type="radio"]).mbx-switch-search {
   font-size: var(--text-md);
 }
 
+/* It floats over the message, so a disabled dock button stays opaque (see-through text is unreadable). */
+.reader-mobile-dock-btn:disabled {
+  opacity: 1;
+  --btn-bg: var(--surface-3);
+  --btn-fg: var(--faint);
+  background: var(--surface-3);
+  color: var(--faint);
+}
+
 .reader-content.has-mobile-dock {
   padding-bottom: calc(var(--mobile-nav-h) + 110px);
 }
@@ -2265,7 +2290,7 @@ input:not([type="checkbox"]):not([type="radio"]).mbx-switch-search {
   box-shadow: 3px 3px 0 var(--lemon), 3px 3px 0 2px var(--shadow-c);
 }
 
-.prefix-input-group input:not([type="checkbox"]):not([type="radio"]) {
+.prefix-input-group input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
   flex: 1;
   min-width: 0;
   border: 0;
@@ -2273,7 +2298,7 @@ input:not([type="checkbox"]):not([type="radio"]).mbx-switch-search {
   box-shadow: none;
 }
 
-.prefix-input-group input:not([type="checkbox"]):not([type="radio"]):focus {
+.prefix-input-group input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus {
   box-shadow: none;
 }
 
@@ -2319,7 +2344,9 @@ select.prefix-input-select {
     background: var(--paper);
   }
 
-  .inbox-split .inbox-pane-reader {
+  /* Idle = nothing open: the same column shows the placeholder, but is not "the reader". */
+  .inbox-split .inbox-pane-reader,
+  .inbox-split .inbox-pane-reader-idle {
     height: 100%;
     overflow-y: auto;
     scrollbar-width: thin;
@@ -2397,7 +2424,8 @@ select.prefix-input-select {
 }
 
 @media (max-width: 819px) {
-  .stream-desktop-labels {
+  .stream-desktop-labels,
+  .stream-desktop-only {
     display: none;
   }
 
@@ -2466,12 +2494,65 @@ select.prefix-input-select {
     width: 100%;
   }
 
+  /* iOS zooms any focused control under 16px; the compose sheet keeps every field at 16. */
+  .composer input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  .composer textarea,
+  .composer select {
+    font-size: 16px;
+  }
+
   .label-pop {
     width: calc(100vw - 24px);
   }
 
   .reader-subject {
-    font-size: 26px;
+    font-size: 24px;
+  }
+
+  .reader-header {
+    gap: 8px;
+  }
+
+  /* Phone sender block: avatar | name + address on one line, then when — no mid-word wraps. */
+  .reader-from {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 12px;
+    row-gap: 2px;
+    align-items: center;
+  }
+
+  .reader-from > .mono-avatar,
+  .reader-from > .reader-bimi {
+    grid-row: span 2;
+  }
+
+  .reader-from-line .addr {
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .reader-time {
+    grid-column: 2;
+  }
+
+  /* Phone rhythm: tighter bar and section spacing so the message body starts above the fold. */
+  .reader-bar {
+    padding-block: 6px;
+  }
+
+  .reader-content {
+    padding-top: 12px;
+  }
+
+  .reader-content > .mt {
+    margin-top: 12px;
+  }
+
+  .code-card {
+    padding: 8px 14px;
   }
 
   .reader-time {

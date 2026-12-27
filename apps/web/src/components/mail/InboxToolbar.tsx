@@ -62,6 +62,15 @@ export function InboxToolbar({
           </button>
         ) : null}
 
+        <button
+          type="button"
+          className={`stream-pill-btn stream-desktop-only${threaded ? " active" : ""}`}
+          aria-pressed={threaded}
+          onClick={onToggleThreaded}
+        >
+          {t("inbox.threaded")}
+        </button>
+
         <span className="stream-desktop-labels">{labelsMenu}</span>
 
         <button

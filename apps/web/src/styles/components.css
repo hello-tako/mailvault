@@ -311,7 +311,7 @@ input[type="radio"]:focus-visible {
   align-items: center;
 }
 
-.pw-wrap input:not([type="checkbox"]):not([type="radio"]) {
+.pw-wrap input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
   padding-right: 52px;
 }
 
@@ -398,7 +398,7 @@ input[type="radio"]:focus-visible {
   background: var(--surface);
 }
 
-.search-pill input:not([type="checkbox"]):not([type="radio"]) {
+.search-pill input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
   flex: 1;
   min-width: 0;
   min-height: 40px;
@@ -408,7 +408,7 @@ input[type="radio"]:focus-visible {
   box-shadow: none;
 }
 
-.search-pill input:not([type="checkbox"]):not([type="radio"]):focus {
+.search-pill input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus {
   box-shadow: none;
 }
 
@@ -1388,7 +1388,7 @@ tbody tr:hover {
   color: var(--on-fill);
 }
 
-.palette-input input:not([type="checkbox"]):not([type="radio"]) {
+.palette-input input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
   border: 0;
   background: transparent;
   min-height: 40px;
@@ -1397,11 +1397,11 @@ tbody tr:hover {
   color: var(--on-fill);
 }
 
-.palette-input input:not([type="checkbox"]):not([type="radio"])::placeholder {
+.palette-input input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])::placeholder {
   color: #4a4a4a;
 }
 
-.palette-input input:not([type="checkbox"]):not([type="radio"]):focus {
+.palette-input input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus {
   box-shadow: none;
 }
 
@@ -1508,8 +1508,20 @@ tbody tr:hover {
     font-size: 16px;
   }
 
-  .search-pill input:not([type="checkbox"]):not([type="radio"]),
-  .palette-input input:not([type="checkbox"]):not([type="radio"]) {
+  input[type="file"] {
+    font-size: 16px;
+  }
+
+  /* Compact scoped inputs still go to 16px on touch layouts (iOS focus zoom). */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).mbx-filter-input.mbx-filter-input,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).label-inline-input.label-inline-input,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).mbx-switch-search.mbx-switch-search,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).wizard-input-lg.wizard-input-lg {
+    font-size: 16px;
+  }
+
+  .search-pill input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  .palette-input input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
     font-size: 16px;
     min-height: 44px;
   }
@@ -1572,4 +1584,10 @@ tbody tr:hover {
   .card {
     padding: 16px;
   }
+}
+
+/* A dialog owns the screen: toasts drop under its backdrop so they never cover its actions. */
+body:has(.modal) .toast {
+  z-index: calc(var(--z-backdrop) - 1);
+  pointer-events: none;
 }

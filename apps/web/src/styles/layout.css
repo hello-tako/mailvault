@@ -543,7 +543,7 @@
   padding: 2px 2px 6px;
 }
 
-input:not([type="checkbox"]):not([type="radio"]).mbx-filter-input {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).mbx-filter-input {
   min-height: 34px;
   padding: 5px 10px;
   border-width: 1.5px;
@@ -987,6 +987,11 @@ button.rail-util-btn:hover:not(:disabled) {
     max-width: none;
   }
 
+  /* Reading one message on a phone: the search row gives way so the mail starts higher. */
+  .gmail-shell.is-reading .gmail-topbar-center {
+    display: none;
+  }
+
   .studio-context-title {
     display: none;
   }
@@ -1032,16 +1037,30 @@ button.rail-util-btn:hover:not(:disabled) {
     padding-bottom: calc(var(--mobile-nav-h) + 24px + env(safe-area-inset-bottom));
   }
 
+  /*
+   * The bar is anchored to the screen edge (so nothing scrolls under it and it never floats
+   * over the home indicator) while the visible pill floats 12px in, as in the mockup: the
+   * pill is the ::before layer, the nav box itself runs to the bottom of the viewport.
+   */
   .mobile-bottom-nav {
     position: fixed;
-    left: 12px;
-    right: 12px;
-    bottom: max(12px, env(safe-area-inset-bottom));
+    left: 0;
+    right: 0;
+    bottom: 0;
     z-index: var(--z-bottom-nav);
+    isolation: isolate;
     display: flex;
     justify-content: space-around;
     gap: 4px;
-    padding: 8px;
+    padding: 8px 20px calc(max(12px, env(safe-area-inset-bottom)) + 8px);
+    background: linear-gradient(to bottom, transparent, var(--bg) 40%);
+  }
+
+  .mobile-bottom-nav::before {
+    content: "";
+    position: absolute;
+    inset: 0 12px max(12px, env(safe-area-inset-bottom)) 12px;
+    z-index: -1;
     border: var(--line);
     border-radius: 18px;
     background: var(--surface);
