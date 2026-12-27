@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiClientError } from "../lib/api";
 import { disablePush, enablePush, pushState, type PushState } from "../lib/push";
-import { useAsync } from "../lib/useAsync";
 import { LANGS, lang, languageName, setLang, t, type Lang } from "../lib/i18n";
 import { THEME_CHOICES, setTheme, themeName, useTheme, type ThemeChoice } from "../lib/theme";
 import { insightsOpen, setInsightsOpen } from "../lib/insights";
-import { Link } from "../lib/router";
 import { IconAuto, IconMoon, IconSun } from "../components/Icons";
 import { ErrorBanner, PageHeader, SectionCard } from "../components/ui";
 
@@ -271,31 +269,22 @@ function NotificationsCard() {
   );
 }
 
-/**
- * Clean Personal Settings screen — strictly preferences & personal alerts ONLY.
- * All workspace admin (BYOC, Billing, AI, Team, Security, Domains, Aliases) lives in `/console`.
- */
-export function Settings() {
-  const { data: session, error: sessionError } = useAsync(() => api.saasSession(), []);
-  const controlPlaneOnly = Boolean(session?.controlPlaneOnly);
-
+/** Settings › Personal › Appearance. */
+export function AppearanceSettings({ controlPlaneOnly }: { controlPlaneOnly: boolean }) {
   return (
-    <div className="console-content">
-      <div className="page page--narrow stack g-16">
-        <PageHeader
-          title={t("set.title")}
-          lede={t("console.settingsSubtitle")}
-          actions={
-            <Link to="/console" className="btn small">
-              {t("mkt.openConsole")}
-            </Link>
-          }
-        />
+    <div className="page page--narrow stack g-16">
+      <PageHeader title={t("stg.appearance")} lede={t("stg.appearanceDesc")} />
+      <AppearanceCard controlPlaneOnly={controlPlaneOnly} />
+    </div>
+  );
+}
 
-        {sessionError ? <ErrorBanner message={sessionError} /> : null}
-        <AppearanceCard controlPlaneOnly={controlPlaneOnly} />
-        {session && !controlPlaneOnly ? <NotificationsCard /> : null}
-      </div>
+/** Settings › Personal › Notifications. */
+export function NotificationSettings() {
+  return (
+    <div className="page page--narrow stack g-16">
+      <PageHeader title={t("stg.notifications")} lede={t("stg.notificationsDesc")} />
+      <NotificationsCard />
     </div>
   );
 }

@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
 
 test("domains table shows the seeded Ready domain without mutating anything", async ({ page }) => {
+  // The old address redirects into Settings › Domains.
   await page.goto("/#/domains");
-  await expect(page.getByRole("heading", { name: "Domains" })).toBeVisible();
-  await expect(page.getByText("demo.example")).toBeVisible();
+  await expect(page).toHaveURL(/#\/settings\/domains$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Domains", exact: true })).toBeVisible();
+  await expect(page.locator(".entity").getByText("demo.example")).toBeVisible();
   await expect(page.getByText("Ready").first()).toBeVisible();
   /*
    * Mutating bulk actions do not exist until the owner selects rows (section 9: no domain
@@ -33,9 +35,15 @@ test("domains table shows the seeded Ready domain without mutating anything", as
 
 test("inbox renders its filter controls", async ({ page }) => {
   await page.goto("/#/inbox");
-  const bar = page.locator(".inbox-bar");
-  await expect(bar).toBeVisible();
-  await expect(bar.getByRole("button", { name: /^Unread/ })).toBeVisible();
-  await expect(bar.getByRole("button", { name: "Threads" })).toBeVisible();
-  await expect(page.locator(".cat-tabs").getByRole("tab", { name: "All" })).toBeVisible();
+  const head = page.locator(".list-head");
+  await expect(head).toBeVisible();
+  // Layout A: Important · Other · OTP above the list; unread/threads live under "List options".
+  const tabs = page.getByRole("tablist", { name: "Inbox tabs" });
+  for (const name of ["Important", "Other", "OTP"]) {
+    await expect(tabs.getByRole("tab", { name: new RegExp(`^${name}`) })).toBeVisible();
+  }
+  await expect(tabs.getByRole("tab", { name: /^Important/ })).toHaveAttribute("aria-selected", "true");
+  await head.getByRole("button", { name: "List options" }).click();
+  await expect(page.getByRole("button", { name: /^Unread/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Threads" })).toBeVisible();
 });

@@ -204,7 +204,7 @@ export function Menu({
       if (!pop || !trigger) return;
       const rect = trigger.getBoundingClientRect();
       const popWidth = Math.max(pop.offsetWidth || 196, 196);
-      const bars = Array.from(document.querySelectorAll<HTMLElement>(".mobile-bottom-nav"));
+      const bars = Array.from(document.querySelectorAll<HTMLElement>(".phone-cmdbar, .reader-mobile-dock"));
       const bar = bars
         .map((el) => el.getBoundingClientRect())
         .find((r) => r.height > 0 && r.top > window.innerHeight / 2 && r.bottom >= window.innerHeight - 1);

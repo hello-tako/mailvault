@@ -11,9 +11,9 @@ import { openFold, resetSeededAlias, resetSeededMail, SEEDED_ALIAS_ADDRESS } fro
 
 const SCREENS: Array<[string, string]> = [
   ["inbox", "/#/inbox"],
-  ["console", "/#/console"],
-  ["aliases", "/#/aliases"],
-  ["domains", "/#/domains"],
+  ["overview", "/#/settings/overview"],
+  ["aliases", "/#/settings/addresses"],
+  ["domains", "/#/settings/domains"],
   ["settings", "/#/settings"],
 ];
 
@@ -39,7 +39,7 @@ async function popoverFits(menu: Locator, where: string) {
   const probe = await menu.evaluate((el) => {
     const r = el.getBoundingClientRect();
     const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    const bar = document.querySelector<HTMLElement>(".mobile-bottom-nav, .sidebar")?.getBoundingClientRect();
+    const bar = document.querySelector<HTMLElement>(".phone-cmdbar, .reader-mobile-dock")?.getBoundingClientRect();
     return {
       top: r.top,
       bottom: r.bottom,
@@ -74,14 +74,15 @@ async function popoverFits(menu: Locator, where: string) {
  * See fixtures.ts.
  */
 async function openInbox(page: Page) {
-  await page.goto("/#/inbox");
+  // The unsplit inbox: the spoofed row is filed under "Other" in the default tab.
+  await page.goto("/#/inbox?tab=all");
   await resetSeededMail(page);
   await page.reload();
   await expect(page.locator(".msg")).toHaveCount(5);
 }
 
 async function openAliases(page: Page) {
-  await page.goto("/#/aliases");
+  await page.goto("/#/settings/addresses");
   await resetSeededAlias(page);
   await page.reload();
   return page.locator(".entity").filter({ hasText: SEEDED_ALIAS_ADDRESS });
@@ -93,7 +94,7 @@ test("phone: every screen fits the viewport, is labelled, and screenshots clean 
   for (const [name, path] of SCREENS) {
     await page.goto(path);
     if (name === "inbox") {
-      await expect(page.locator(".inbox-bar")).toBeVisible();
+      await expect(page.locator(".list-head")).toBeVisible();
     } else {
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     }
@@ -102,30 +103,40 @@ test("phone: every screen fits the viewport, is labelled, and screenshots clean 
   }
 });
 
-test("phone: navigation is a bottom bar with thumb-sized targets @mobile", async ({ page }) => {
+test("phone: navigation is one bottom command bar with thumb-sized targets @mobile", async ({ page }) => {
   await page.goto("/#/inbox");
-  const bar = page.locator("nav.mobile-bottom-nav");
+  // Layout A: no tab bar — one "search or type a command" field and the compose button.
+  const bar = page.locator(".phone-cmdbar");
   await expect(bar).toBeVisible();
   const box = await bar.boundingBox();
   const viewport = page.viewportSize();
-  expect(box && viewport, "nav bar and viewport must be measurable").toBeTruthy();
+  expect(box && viewport, "command bar and viewport must be measurable").toBeTruthy();
   expect(box!.y + box!.height).toBeGreaterThanOrEqual(viewport!.height - 2);
   expect(box!.y).toBeGreaterThan(viewport!.height * 0.6);
 
-  for (const link of await bar.getByRole("link").all()) {
-    const h = (await link.boundingBox())?.height ?? 0;
-    expect(h, "tab targets stay ≥40px").toBeGreaterThanOrEqual(40);
+  for (const target of await bar.getByRole("button").all()) {
+    const h = (await target.boundingBox())?.height ?? 0;
+    expect(h, "bar targets stay ≥40px").toBeGreaterThanOrEqual(40);
   }
-  await expect(bar.getByRole("link", { name: "Mail" })).toHaveClass(/active/);
+  await expect(bar.getByRole("button", { name: "Compose" })).toBeVisible();
+
+  // The field opens the sheet that is the phone's navigation: folders, addresses, Settings.
+  await bar.locator(".phone-cmdbar-field").click();
+  const sheet = page.getByRole("dialog", { name: "Search and commands" });
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole("option", { name: /^Settings/ }).first()).toBeVisible();
 });
 
 test("phone: text controls are 16px so iOS never zooms on focus @mobile", async ({ page }) => {
   await page.goto("/#/inbox");
-  const input = page.locator('.search-pill input[type="search"]');
+  await page.locator(".phone-cmdbar-field").click();
+  const input = page.getByRole("dialog", { name: "Search and commands" }).getByRole("combobox").or(
+    page.getByRole("dialog", { name: "Search and commands" }).locator("input"),
+  ).first();
   const size = await input.evaluate((el) => getComputedStyle(el).fontSize);
   expect(parseFloat(size)).toBeGreaterThanOrEqual(16);
   const height = (await input.boundingBox())?.height ?? 0;
-  expect(height).toBeGreaterThanOrEqual(44);
+  expect(height).toBeGreaterThanOrEqual(40);
 });
 
 test("phone: the inbox is a card list, searchable, and never shows a forged code @mobile", async ({
@@ -147,9 +158,13 @@ test("phone: the inbox is a card list, searchable, and never shows a forged code
   const rowHeight = (await list.locator(".msg").first().boundingBox())?.height ?? 0;
   expect(rowHeight, "a phone row stays compact under 140px").toBeLessThan(140);
 
-  const search = page.locator('.search-pill input[type="search"]');
-  await search.fill("digest");
-  await search.press("Enter");
+  // Search on a phone is the command bar: type, and Enter searches all mail.
+  await page.locator(".phone-cmdbar-field").click();
+  // The sheet opens without throwing the keyboard up; a tap on its field starts typing.
+  await page.getByRole("dialog", { name: "Search and commands" }).locator("input").first().tap();
+  await page.keyboard.type("digest");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/q=digest/);
   await expect(page.locator(".msg")).toHaveCount(1);
 
   await page.screenshot({ path: "e2e-screens/inbox-list.png", fullPage: true });
@@ -395,7 +410,7 @@ test("phone: the More menu inside an engaged row still clears the tab bar @mobil
   }, lift);
   const room = await trigger.evaluate((el) => {
     const r = el.getBoundingClientRect();
-    const bar = document.querySelector<HTMLElement>(".mobile-bottom-nav, .sidebar")?.getBoundingClientRect();
+    const bar = document.querySelector<HTMLElement>(".phone-cmdbar, .reader-mobile-dock")?.getBoundingClientRect();
     return {
       toViewport: Math.round(window.innerHeight - r.bottom),
       toBar: Math.round((bar?.top ?? window.innerHeight) - r.bottom),

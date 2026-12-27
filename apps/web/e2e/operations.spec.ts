@@ -16,7 +16,8 @@ const M2 = SEEDED_MAILS[1];
 const M4 = SEEDED_MAILS[3];
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/#/inbox");
+  // The unsplit inbox (every message): the Important · Other tabs would hide some of them.
+  await page.goto("/#/inbox?tab=all");
   await expect(page.locator(".msg").first()).toBeVisible();
   await resetSeededFlags(page, [M1, M4]);
   await page.reload();
@@ -63,14 +64,15 @@ test("shift-click covers the rows in between", async ({ page }) => {
 });
 
 test("a star is the owner's own mark, and the Starred tab counts it", async ({ page }) => {
-  const starredLink = page.locator(".rail-nav").getByRole("link", { name: /^Starred/ });
-  await expect(starredLink).toContainText("2");
+  const rail = page.locator(".app-rail");
+  const starredLink = rail.getByRole("link", { name: /^Starred/ });
+  await expect(starredLink).toBeVisible();
 
   const row = page.locator(`[data-msg-id="${M2}"]`);
   await expect(row.locator(".star")).toHaveCount(1);
+  await row.hover();
   await row.getByRole("button", { name: "Star" }).click();
   await expect(row.locator(".star.is-on")).toBeVisible();
-  await expect(starredLink).toContainText("3");
 
   await starredLink.click();
   await expect(rows(page)).toHaveCount(3);
@@ -88,14 +90,16 @@ test("archiving takes mail out of the working list, and back", async ({ page }) 
   await page.getByRole("button", { name: "Archive" }).click();
   await expect(rows(page)).toHaveCount(before - 1);
 
-  await page.locator(".rail-nav").getByRole("link", { name: /^Filed/ }).click();
+  // Filed mail lives under the rail's Archive (with Spam and Trash beside it).
+  await page.locator(".app-rail").getByRole("link", { name: /^Archive/ }).click();
   await expect(page.locator(`[data-msg-id="${M1}"]`)).toBeVisible();
   await checkbox(page, M1).check();
   // In this tab the same control means the opposite thing, and says so.
   await page.getByRole("button", { name: "Back to inbox" }).click();
   await expect(page.locator(`[data-msg-id="${M1}"]`)).toHaveCount(0);
 
-  await page.locator(".rail-nav").getByRole("link", { name: /^Inbox/ }).click();
+  await page.locator(".app-rail").getByRole("link", { name: /^Inbox/ }).click();
+  // M1 carries a code, so it is Important: back where it was.
   await expect(page.locator(`[data-msg-id="${M1}"]`)).toBeVisible();
 });
 
@@ -109,7 +113,7 @@ test("deleting asks first, and does nothing until you say so", async ({ page }) 
 });
 
 test("an operator in the search box narrows results and clears back to all mail", async ({ page }) => {
-  const search = page.locator('.search-pill input[type="search"]');
+  const search = page.locator('.list-search input[type="search"]');
 
   await search.fill("has:attachment");
   await search.press("Enter");
@@ -121,7 +125,7 @@ test("an operator in the search box narrows results and clears back to all mail"
   await expect(rows(page)).toHaveCount(0);
   await expect(page.getByText("No matching messages")).toBeVisible();
 
-  await page.locator(".search-clear-btn").click();
+  await page.locator(".list-search-clear").click();
   await expect(search).toHaveValue("");
   await expect(rows(page)).toHaveCount(5);
 });

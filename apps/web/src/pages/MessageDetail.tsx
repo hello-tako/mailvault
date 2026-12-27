@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { withStepUp } from "../lib/passkeys";
 import { api, ApiClientError, attachmentHref, bimiLogoHref, rawMessageHref } from "../lib/api";
 import { MQ_MOBILE } from "../lib/breakpoints";
@@ -16,10 +16,10 @@ import { t, lang } from "../lib/i18n";
 import { MessageHtml } from "../components/MessageHtml";
 import { TextBody } from "../components/TextBody";
 import { AiButton, BottomSheet, ConfirmDialog, EntitlementErrorBanner, ErrorBanner, Loading, Menu, Monogram, cssVars, type MenuItem } from "../components/ui";
-import { IconArchive, IconMoon, IconMoreHorizontal, IconReply, IconShieldCheck, IconSparkles, IconStar, IconSun, IconTrash } from "../components/Icons";
+import { IconArchive, IconArrowLeft, IconChevronDown, IconChevronUp, IconClock, IconMoon, IconMoreHorizontal, IconCheck, IconReply, IconSparkles, IconStar, IconSun, IconTag, IconTrash } from "../components/Icons";
 import { AuthBanner, AuthDetail, CodeCard, LinkCard, sortCodes, sortLinks } from "../components/mail/MailInsights";
 import { Fold } from "../components/mail/Fold";
-import { AiCard, AuthChips, FileIcon, attachmentSizeLabel } from "../components/mail/ReaderParts";
+import { AiCard, FileIcon, attachmentSizeLabel } from "../components/mail/ReaderParts";
 import { AttachmentPreviewModal } from "../components/mail/AttachmentPreviewModal";
 import { DeliveryReport } from "../components/mail/DeliveryReport";
 import { UnsubscribeCard, parseUnsubscribe } from "../components/mail/UnsubscribeCard";
@@ -83,6 +83,11 @@ export function MessageDetail({
   onOpenMessage,
   onDeleted,
   onTrashed,
+  onDone,
+  onPrev,
+  onNext,
+  position,
+  markReadOnOpen = true,
 }: {
   id: string;
   /** Rendered inside the inbox's reading pane rather than as its own screen. */
@@ -98,6 +103,17 @@ export function MessageDetail({
   onDeleted?: () => void;
   /** Moving to 30-day Trash lets the parent show an instant Undo toast. */
   onTrashed?: (id: string) => void;
+  /** In the pane: the message left this list (done, snoozed, trashed) — show the next one. */
+  onDone?: (id: string) => void;
+  onPrev?: () => void;
+  onNext?: () => void;
+  /** "2 / 24": where the open message sits in the list beside it. */
+  position?: { index: number; total: number } | null;
+  /**
+   * False when the pane opened this message by itself (the first row on arrival): looking
+   * is not reading, so it stays unread until the owner actually picks it or acts on it.
+   */
+  markReadOnOpen?: boolean;
 }) {
   const isMobile = useMediaQuery(MQ_MOBILE);
   const [remoteImages, setRemoteImages] = useState(false);
@@ -251,7 +267,7 @@ export function MessageDetail({
     setPgpDecrypting(false);
   }, [id]);
   useEffect(() => {
-    if (!data || data.isRead || markedRef.current === data.id) return;
+    if (!markReadOnOpen || !data || data.isRead || markedRef.current === data.id) return;
     let active = true;
     const targetId = data.id;
     markedRef.current = targetId;
@@ -270,7 +286,7 @@ export function MessageDetail({
     return () => {
       active = false;
     };
-  }, [data, onMarkedRead]);
+  }, [data, onMarkedRead, markReadOnOpen]);
 
   const codes = useMemo(() => sortCodes(data?.extractedCodes ?? []), [data]);
   const links = useMemo(() => sortLinks(data?.verificationLinks ?? []), [data]);
@@ -302,16 +318,31 @@ export function MessageDetail({
   const canForward = outbox.aliases.length > 0;
 
   /*
-   * `r` answers the message on screen. The shortcut lives here rather than in the list
-   * because a reply needs this message's identity, and the pane is the only thing that knows
-   * which one is open — Escape and the read marks are handled by the list around it.
+   * The keys of the message on screen: R reply, A reply all, F forward, E done, H snooze,
+   * L label, # trash. They live here rather than in the list because each needs this
+   * message's identity, and the reader is the only thing that knows which one is open —
+   * Escape, J/K and the read marks are handled by the list around it.
    */
+  const keyActions = useRef<Record<string, () => void>>({});
+  keyActions.current = {
+    r: () => canReply && setReplying(true),
+    a: () => {
+      if (!canReply) return;
+      setReplyAllCcValue(replyAllCc);
+      setReplying(true);
+    },
+    f: () => canForward && setForwarding(true),
+    e: () => void (data?.trashedAt ? restoreFromTrash() : toggleArchive()),
+    h: () => setSnoozeOpen((v) => !v),
+    l: () => void openLabelPanel(),
+    "#": () => !data?.trashedAt && void moveToTrash(),
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const key = e.key.toLowerCase();
+      const key = e.key === "#" ? "#" : e.key.toLowerCase();
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
-      if (key !== "r" && key !== "f") return;
-      if (!data) return;
+      const run = keyActions.current[key];
+      if (!run || !data) return;
       const el = document.activeElement;
       if (
         el instanceof HTMLInputElement ||
@@ -321,19 +352,12 @@ export function MessageDetail({
       )
         return;
       if (document.querySelector(".palette, .modal")) return;
-      if (key === "f") {
-        if (!canForward) return;
-        e.preventDefault();
-        setForwarding(true);
-      } else {
-        if (!canReply) return;
-        e.preventDefault();
-        setReplying(true);
-      }
+      e.preventDefault();
+      run();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [data, canReply, canForward]);
+  }, [data]);
   // Mail stored before authentication existed has nothing to report; saying "not verified"
   // every time would train the owner to ignore the real warning.
   const showAuth = !!data && (!!data.auth || data.authVerdict === AuthVerdict.Spoofed);
@@ -369,6 +393,21 @@ export function MessageDetail({
     setNotice({ tone: "error", text: e instanceof Error ? e.message : t(fallbackKey) });
   }
 
+  /** A panel opened from the action bar or dock may be below the fold: bring it into view. */
+  const revealPanel = useCallback((el: HTMLDivElement | null) => {
+    el?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  }, []);
+
+  /** The message left the list: the pane moves on, a phone screen goes back to the list. */
+  function leave() {
+    if (pane) {
+      if (onDone && data) onDone(data.id);
+      else onClose?.();
+    } else {
+      navigate("/inbox");
+    }
+  }
+
   async function toggleArchive() {
     if (!data) return;
     setNotice(null);
@@ -379,9 +418,9 @@ export function MessageDetail({
         nextArchive ? BulkMessageAction.Archive : BulkMessageAction.Unarchive,
       );
       window.dispatchEvent(new CustomEvent("mailvault:counters-changed"));
-      if (nextArchive && pane && onClose) onClose();
-      reload();
       onDeleted?.();
+      if (nextArchive) leave();
+      else reload();
     } catch (e) {
       reportActionError(e, "bulk.failed");
     }
@@ -428,9 +467,8 @@ export function MessageDetail({
       await api.trashMessage(data.id);
       window.dispatchEvent(new CustomEvent("mailvault:counters-changed"));
       if (onTrashed) {
-        if (pane && onClose) onClose();
         onTrashed(data.id);
-        if (!pane) navigate("/inbox");
+        leave();
         return;
       }
       onDeleted?.();
@@ -485,9 +523,9 @@ export function MessageDetail({
     try {
       await api.markSpam(data.id, nextSpam);
       window.dispatchEvent(new CustomEvent("mailvault:counters-changed"));
-      if (nextSpam && pane && onClose) onClose();
-      reload();
       onDeleted?.();
+      if (nextSpam && pane) leave();
+      else reload();
     } catch (e) {
       setNotice({ tone: "error", text: e instanceof Error ? e.message : t("common.updateFail") });
     }
@@ -502,9 +540,9 @@ export function MessageDetail({
       setCustomSnoozeAt("");
       setNotice({ tone: "ok", text: t("snooze.done", { at: fullTime(res.snoozedUntil) }) });
       window.dispatchEvent(new CustomEvent("mailvault:counters-changed"));
-      if (pane && onClose) onClose();
-      reload();
       onDeleted?.();
+      if (pane) leave();
+      else reload();
     } catch (e) {
       setNotice({ tone: "error", text: e instanceof Error ? e.message : t("common.updateFail") });
     }
@@ -788,6 +826,21 @@ export function MessageDetail({
   const moreMenuItems: MenuItem[] = data
     ? (
         [
+          !sent
+            ? {
+                id: "ai-summary",
+                label: summarizing ? t("common.working") : t("ai.summarizeBtn"),
+                disabled: summarizing,
+                onSelect: runSummarize,
+              }
+            : null,
+          !isMobile
+            ? {
+                id: "star",
+                label: t(data.starred ? "msg.unstar" : "msg.star"),
+                onSelect: () => void toggleStar(),
+              }
+            : null,
           replyAllCc
             ? {
                 id: "reply-all",
@@ -842,8 +895,6 @@ export function MessageDetail({
                 },
               }
             : null,
-          { id: "labels", label: t("labels.manage"), onSelect: () => void openLabelPanel() },
-          { id: "snooze", label: t("snooze.btn"), onSelect: () => setSnoozeOpen((s) => !s) },
           { id: "team", label: t("team.btn"), onSelect: () => void toggleTeamPanel() },
           {
             id: "spam",
@@ -984,16 +1035,41 @@ export function MessageDetail({
     : [];
 
   return (
-    <div className="reader-shell">
+    <div className={`reader-shell${pane ? " is-pane" : ""}`}>
       <div className="reader-bar">
         <div className="reader-bar-left">
           {pane ? (
-            <button type="button" className="ghost small" aria-label={t("common.close")} onClick={onClose}>
-              ✕ {t("common.close")}
-            </button>
+            <>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={t("reader.prev")}
+                title={t("reader.prev")}
+                disabled={!onPrev}
+                onClick={onPrev}
+              >
+                <IconChevronUp size={18} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={t("reader.next")}
+                title={t("reader.next")}
+                disabled={!onNext}
+                onClick={onNext}
+              >
+                <IconChevronDown size={18} />
+              </button>
+              {position ? (
+                <span className="reader-pos">
+                  {position.index} / {position.total}
+                </span>
+              ) : null}
+            </>
           ) : (
-            <Link className="btn ghost small" to="/inbox">
-              {t("msg.back")}
+            <Link className="btn ghost small reader-back" to="/inbox">
+              <IconArrowLeft size={15} />
+              <span>{t("nav.inbox")}</span>
             </Link>
           )}
         </div>
@@ -1001,81 +1077,88 @@ export function MessageDetail({
         {data ? (
           <div className="reader-bar-actions mail-actions">
             {!isMobile ? (
-              <button
-                type="button"
-                className="small primary"
-                onClick={() => setReplying(true)}
-                disabled={!canReply}
-                title={canReply ? undefined : t("composer.noAliases")}
-              >
-                <IconReply size={14} />
-                <span>{t("msg.reply")}</span>
-              </button>
-            ) : null}
-
-            {!data.trashedAt ? (
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={t(data.archived ? "bulk.unarchive" : "bulk.archive")}
-                title={t(data.archived ? "bulk.unarchive" : "bulk.archive")}
-                onClick={() => void toggleArchive()}
-              >
-                <IconArchive size={17} />
-              </button>
-            ) : null}
-
-            {data.trashedAt ? (
-              <button type="button" className="small" onClick={() => void restoreFromTrash()}>
-                {t("msg.restoreFromTrash")}
-              </button>
+              <>
+                {data.trashedAt ? (
+                  <button type="button" className="small" onClick={() => void restoreFromTrash()}>
+                    {t("msg.restoreFromTrash")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="reader-act"
+                    aria-keyshortcuts="e"
+                    title={t(data.archived ? "reader.undone" : "reader.done")}
+                    onClick={() => void toggleArchive()}
+                  >
+                    <IconArchive size={16} />
+                    <span>{t(data.archived ? "reader.undone" : "reader.done")}</span>
+                    <kbd>E</kbd>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`reader-act${snoozeOpen ? " is-on" : ""}`}
+                  aria-keyshortcuts="h"
+                  aria-expanded={snoozeOpen}
+                  onClick={() => setSnoozeOpen((v) => !v)}
+                >
+                  <IconClock size={16} />
+                  <span>{t("reader.snooze")}</span>
+                  <kbd>H</kbd>
+                </button>
+                <button
+                  type="button"
+                  className={`reader-act${labelPanelOpen ? " is-on" : ""}`}
+                  aria-keyshortcuts="l"
+                  aria-expanded={labelPanelOpen}
+                  onClick={() => void openLabelPanel()}
+                >
+                  <IconTag size={16} />
+                  <span>{t("reader.label")}</span>
+                  <kbd>L</kbd>
+                </button>
+                {!data.trashedAt ? (
+                  <button
+                    type="button"
+                    className="reader-act"
+                    aria-label={t("bulk.trash")}
+                    title={t("bulk.trash")}
+                    aria-keyshortcuts="#"
+                    onClick={() => void moveToTrash()}
+                  >
+                    <IconTrash size={16} />
+                    <kbd>#</kbd>
+                  </button>
+                ) : null}
+                <Menu
+                  ariaLabel={t("common.more")}
+                  triggerClassName="icon-btn"
+                  label={<IconMoreHorizontal size={18} />}
+                  items={moreMenuItems}
+                />
+              </>
             ) : (
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={t("bulk.trash")}
-                title={t("bulk.trash")}
-                onClick={() => void moveToTrash()}
-              >
-                <IconTrash size={17} />
-              </button>
-            )}
-
-            <button
-              type="button"
-              className={`icon-btn${data.starred ? " is-starred" : ""}`}
-              aria-label={t(data.starred ? "msg.unstar" : "msg.star")}
-              aria-pressed={data.starred}
-              title={t(data.starred ? "msg.unstar" : "msg.star")}
-              onClick={() => void toggleStar()}
-            >
-              <IconStar size={17} fill={data.starred ? "currentColor" : "none"} />
-            </button>
-
-            {!isMobile ? (
-              <AiButton
-                className="small"
-                disabled={summarizing}
-                onClick={runSummarize}
-              >
-                <IconSparkles size={14} />
-                <span>{summarizing ? t("common.working") : t("ai.summarizeBtn")}</span>
-              </AiButton>
-            ) : null}
-
-            {isMobile ? (
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={t("common.more")}
-                aria-haspopup="menu"
-                aria-expanded={mobileMoreOpen}
-                onClick={() => setMobileMoreOpen(true)}
-              >
-                <IconMoreHorizontal size={18} />
-              </button>
-            ) : (
-              <Menu small label={`${t("common.more")} ⋯`} items={moreMenuItems} />
+              <>
+                <button
+                  type="button"
+                  className={`icon-btn${data.starred ? " is-starred" : ""}`}
+                  aria-label={t(data.starred ? "msg.unstar" : "msg.star")}
+                  aria-pressed={data.starred}
+                  onClick={() => void toggleStar()}
+                >
+                  <IconStar size={18} fill={data.starred ? "currentColor" : "none"} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={t("common.more")}
+                  aria-haspopup="menu"
+                  aria-expanded={mobileMoreOpen}
+                  onClick={() => setMobileMoreOpen(true)}
+                >
+                  <IconMoreHorizontal size={18} />
+                </button>
+              </>
             )}
           </div>
         ) : null}
@@ -1128,6 +1211,7 @@ export function MessageDetail({
       {data && (
         <>
           <header className="reader-header">
+            {data.labels && data.labels.length > 0 ? (
             <div className="reader-header-top">
               {data.labels && data.labels.length > 0 ? (
                 <div className="reader-labels">
@@ -1139,8 +1223,8 @@ export function MessageDetail({
                   ))}
                 </div>
               ) : null}
-              {!sent ? <AuthChips auth={data.auth} /> : null}
             </div>
+            ) : null}
             <h1 className="reader-subject">{data.subject || t("inbox.noSubject")}</h1>
             <div className="reader-from">
               {!sent &&
@@ -1172,7 +1256,7 @@ export function MessageDetail({
                       title={t("reader.verifiedTitle")}
                       onClick={() => setAuthExpanded((v) => !v)}
                     >
-                      <IconShieldCheck size={13} />
+                      <IconCheck size={11} />
                       <span>{t("reader.verifiedShort")}</span>
                     </button>
                   ) : null}
@@ -1193,6 +1277,12 @@ export function MessageDetail({
               </div>
               <time className="reader-time">{fullTime(data.receivedAt)}</time>
             </div>
+            {!sent && !isMobile && !aiSummary ? (
+              <AiButton className="small reader-summary-btn" disabled={summarizing} onClick={runSummarize}>
+                <IconSparkles size={13} />
+                <span>{summarizing ? t("common.working") : t("reader.summary")}</span>
+              </AiButton>
+            ) : null}
             {isCleanTrusted && authExpanded ? (
               <div className="card auth-inline-detail">
                 <AuthDetail verdict={data.authVerdict} auth={data.auth ?? null} />
@@ -1230,7 +1320,7 @@ export function MessageDetail({
           ) : null}
 
           {labelPanelOpen ? (
-            <div className="card mt p-12">
+            <div className="card mt p-12" ref={revealPanel}>
               <div className="row spread mb-8">
                 <b>{t("labels.manage")}</b>
                 <button type="button" className="ghost small" onClick={() => setLabelPanelOpen(false)}>
@@ -1433,7 +1523,7 @@ export function MessageDetail({
           ) : null}
 
           {snoozeOpen ? (
-            <div className="card mt p-12">
+            <div className="card mt p-12" ref={revealPanel}>
               <div className="row spread mb-8">
                 <b>{t("snooze.title")}</b>
                 <button type="button" className="ghost small" onClick={() => setSnoozeOpen(false)}>
@@ -1607,7 +1697,7 @@ export function MessageDetail({
           {data.appliedRuleNote && (
             <div className="banner mt">
               <span className="muted">{t("msg.filedAuto", { note: data.appliedRuleNote })}</span>{" "}
-              <Link to="/aliases">{t("msg.reviewRules")}</Link>
+              <Link to="/settings/rules">{t("msg.reviewRules")}</Link>
             </div>
           )}
 
@@ -2328,11 +2418,75 @@ export function MessageDetail({
       ) : null}
       </div>
 
-      {isMobile && data && !replying && !forwarding ? (
-        <div className="reader-mobile-dock" role="toolbar" aria-label={t("msg.reply")}>
+      {!isMobile && data && !replying && !forwarding && (canReply || canForward) ? (
+        <div className="reader-replybox" role="group" aria-label={t("msg.reply")}>
           <button
             type="button"
-            className="primary reader-mobile-dock-btn"
+            className="reader-replybox-main"
+            disabled={!canReply}
+            title={canReply ? undefined : t("composer.noAliases")}
+            aria-keyshortcuts="r"
+            onClick={() => setReplying(true)}
+          >
+            <IconReply size={16} />
+            <span className="reader-replybox-hint">
+              {t("reader.replyTo", {
+                name: sent ? data.headerTo || data.aliasAddress : senderName(data.headerFrom, data.envelopeFrom),
+              })}
+            </span>
+            <kbd>R</kbd>
+          </button>
+          {replyAllCc ? (
+            <button
+              type="button"
+              className="reader-replybox-alt"
+              disabled={!canReply}
+              aria-keyshortcuts="a"
+              onClick={() => {
+                setReplyAllCcValue(replyAllCc);
+                setReplying(true);
+              }}
+            >
+              {t("msg.replyAll")} <kbd>A</kbd>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="reader-replybox-alt"
+            disabled={!canForward}
+            aria-keyshortcuts="f"
+            onClick={() => setForwarding(true)}
+          >
+            {t("msg.forward")} <kbd>F</kbd>
+          </button>
+        </div>
+      ) : null}
+
+      {isMobile && data && !replying && !forwarding ? (
+        <div className="reader-mobile-dock" role="toolbar" aria-label={t("common.showActions")}>
+          {data.trashedAt ? (
+            <button type="button" className="reader-dock-btn" onClick={() => void restoreFromTrash()}>
+              <IconArchive size={19} />
+              <span>{t("msg.restoreFromTrash")}</span>
+            </button>
+          ) : (
+            <button type="button" className="reader-dock-btn" onClick={() => void toggleArchive()}>
+              <IconArchive size={19} />
+              <span>{t(data.archived ? "reader.undone" : "reader.done")}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={`reader-dock-btn${snoozeOpen ? " is-on" : ""}`}
+            aria-expanded={snoozeOpen}
+            onClick={() => setSnoozeOpen((v) => !v)}
+          >
+            <IconClock size={19} />
+            <span>{t("reader.snooze")}</span>
+          </button>
+          <button
+            type="button"
+            className="primary reader-dock-reply"
             disabled={!canReply}
             title={canReply ? undefined : t("composer.noAliases")}
             onClick={() => setReplying(true)}
@@ -2340,14 +2494,24 @@ export function MessageDetail({
             <IconReply size={16} />
             <span>{t("msg.reply")}</span>
           </button>
-          <AiButton
-            className="reader-mobile-dock-btn"
-            disabled={summarizing}
-            onClick={runSummarize}
+          <button
+            type="button"
+            className={`reader-dock-btn${labelPanelOpen ? " is-on" : ""}`}
+            aria-expanded={labelPanelOpen}
+            onClick={() => void openLabelPanel()}
           >
-            <IconSparkles size={16} />
-            <span>{summarizing ? t("common.working") : t("ai.summarizeBtn")}</span>
-          </AiButton>
+            <IconTag size={19} />
+            <span>{t("reader.label")}</span>
+          </button>
+          <button
+            type="button"
+            className="reader-dock-btn"
+            disabled={Boolean(data.trashedAt)}
+            onClick={() => void moveToTrash()}
+          >
+            <IconTrash size={19} />
+            <span>{t("reader.delete")}</span>
+          </button>
         </div>
       ) : null}
     </div>

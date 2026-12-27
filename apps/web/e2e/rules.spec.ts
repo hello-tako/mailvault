@@ -7,7 +7,7 @@ import { openFold } from "./fixtures";
  * The form that writes one is folded away until asked for, so both tests open it first.
  */
 test("a rule needs something to match on before it can be added", async ({ page }) => {
-  await page.goto("/#/aliases");
+  await page.goto("/#/settings/rules");
   await openFold(page, "New rule");
   const card = page.locator(".card").filter({ hasText: /^Rules/ });
   const add = card.getByRole("button", { name: "Add rule" });
@@ -24,7 +24,7 @@ test("a rule needs something to match on before it can be added", async ({ page 
 });
 
 test("creating, pausing and removing a rule, and nothing can delete mail", async ({ page }) => {
-  await page.goto("/#/aliases");
+  await page.goto("/#/settings/rules");
   // Clean up any leftover rule from an interrupted earlier run so the selector stays unique.
   await page.evaluate(async () => {
     const res = await fetch("/api/rules");
@@ -65,10 +65,11 @@ test("creating, pausing and removing a rule, and nothing can delete mail", async
 
 test("the inbox offers the filed view beside all and unread", async ({ page }) => {
   await page.goto("/#/inbox");
-  const filed = page.locator(".rail-nav").getByRole("link", { name: /^Filed/ });
+  // Filed mail is the rail's Archive.
+  const filed = page.locator(".app-rail").getByRole("link", { name: /^Archive/ });
   await expect(filed).toBeVisible();
   await filed.click();
-  await expect(filed).toHaveClass(/active/);
+  await expect(filed).toHaveClass(/is-active/);
   await expect(page).toHaveURL(/view=archived/);
   // Nothing is filed in the fixture, so the honest answer is an empty list, not a lie.
   await expect(page.locator(".msg")).toHaveCount(0);

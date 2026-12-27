@@ -29,11 +29,22 @@ export function navigate(to: string, replace = false): void {
   }
 }
 
+/** The path the address bar holds right now (not what a render last saw). */
+export function currentPath(): string {
+  return currentLocation().path;
+}
+
 export function useRoute(): { path: string; query: URLSearchParams } {
   const [loc, setLoc] = useState(currentLocation);
   useEffect(() => {
     const onChange = () => setLoc(currentLocation());
     window.addEventListener("hashchange", onChange);
+    // The hash can move between the first render and this subscription (a fast redirect,
+    // a test driving the URL); pick up whatever it is now rather than miss that change.
+    setLoc((prev) => {
+      const next = currentLocation();
+      return next.path === prev.path && next.query.toString() === prev.query.toString() ? prev : next;
+    });
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
   return loc;

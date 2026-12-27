@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import { bimiLogoHref } from "../lib/api";
 import { Link } from "../lib/router";
 import { domainHueClass } from "../lib/domainIdentity";
-import { relativeTime, senderName } from "../lib/format";
+import { listTime, senderName } from "../lib/format";
 import { copyText } from "../lib/clipboard";
 import { t } from "../lib/i18n";
 import { Monogram } from "./ui";
@@ -172,11 +172,19 @@ export function MsgItem({
           <div className="msg-card-top">
             <span className="msg-sender">
               {!m.isRead ? <span className="msg-unread-dot" aria-hidden="true" /> : null}
+              {/* Which address it arrived at, as a colour — the name is in the reader and the scope pill. */}
+              {!scoped && m.domainName ? (
+                <span
+                  className={`msg-id-dot ${domainHueClass(m.domainName)}`}
+                  title={m.aliasAddress || m.domainName}
+                  aria-hidden="true"
+                />
+              ) : null}
               <span className="msg-sender-name">{displaySender}</span>
             </span>
 
             <span className="msg-card-right">
-              <span className="msg-time">{relativeTime(m.receivedAt)}</span>
+              <span className="msg-time">{listTime(m.receivedAt)}</span>
               {onStar ? (
                 <button
                   type="button"
@@ -227,8 +235,7 @@ export function MsgItem({
               {m.preview && !spoofed ? <span className="msg-preview">{m.preview}</span> : null}
             </Link>
 
-            {(!scoped && m.domainName) ||
-            spoofed ||
+            {spoofed ||
             m.spoofSuspicious ||
             (!spoofed && !sent && m.primaryCode) ||
             (!spoofed && m.attachmentCount > 0) ? (
@@ -239,11 +246,6 @@ export function MsgItem({
                   <span className="msg-warn">{t("inbox.homograph")}</span>
                 ) : null}
                 {!spoofed && !sent && m.primaryCode ? <CodeChip code={m.primaryCode} /> : null}
-                {!scoped && m.domainName ? (
-                  <span className={`msg-domain-chip ${domainHueClass(m.domainName)}`}>
-                    {m.domainName}
-                  </span>
-                ) : null}
                 {!spoofed && m.attachmentCount > 0 ? (
                   <span
                     className="msg-file"

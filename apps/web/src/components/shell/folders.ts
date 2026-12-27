@@ -11,7 +11,7 @@ import {
   IconStar,
   IconTrash,
 } from "../Icons";
-import type { RailFolder } from "./WorkspaceRail";
+import type { RailFolder } from "./AppRail";
 
 /** Folders of the owner mailbox, each keeping the current domain/alias/search scope. */
 export function buildOwnerFolders({
@@ -31,7 +31,6 @@ export function buildOwnerFolders({
       to: buildFolderHref("owner", searchString, "all"),
       label: t("nav.inbox"),
       Icon: IconInbox,
-      folderTone: "inbox",
       count: counters?.inbox?.unread ?? 0,
       unreadStyle: true,
       active: (path === "/inbox" || path === "/") && (activeView === "all" || activeView === "unread"),
@@ -41,7 +40,6 @@ export function buildOwnerFolders({
       to: buildFolderHref("owner", searchString, "starred"),
       label: t("inbox.starredTab"),
       Icon: IconStar,
-      folderTone: "starred",
       count: counters?.starred?.total ?? 0,
       unreadStyle: false,
       active: path === "/inbox" && activeView === "starred",
@@ -51,7 +49,6 @@ export function buildOwnerFolders({
       to: buildFolderHref("owner", searchString, "snoozed"),
       label: t("inbox.snoozedTab"),
       Icon: IconClock,
-      folderTone: "snoozed",
       count: counters?.snoozed?.total ?? 0,
       unreadStyle: false,
       active: path === "/inbox" && activeView === "snoozed",
@@ -61,7 +58,6 @@ export function buildOwnerFolders({
       to: buildFolderHref("owner", searchString, "sent"),
       label: t("inbox.sentTab"),
       Icon: IconSent,
-      folderTone: "sent",
       count: 0,
       unreadStyle: false,
       active: path === "/inbox" && activeView === "sent",
@@ -69,9 +65,8 @@ export function buildOwnerFolders({
     {
       id: "archived",
       to: buildFolderHref("owner", searchString, "archived"),
-      label: t("inbox.filed"),
+      label: t("shell.archive"),
       Icon: IconArchive,
-      folderTone: "filed",
       count: counters?.filed?.total ?? 0,
       unreadStyle: false,
       active: path === "/inbox" && activeView === "archived",
@@ -81,7 +76,6 @@ export function buildOwnerFolders({
       to: buildFolderHref("owner", searchString, "spam"),
       label: t("inbox.spamTab"),
       Icon: IconShieldAlert,
-      folderTone: "spam",
       count: counters?.spam?.total ?? 0,
       unreadStyle: false,
       active: path === "/inbox" && activeView === "spam",
@@ -91,7 +85,6 @@ export function buildOwnerFolders({
       to: buildFolderHref("owner", searchString, "trash"),
       label: t("inbox.trashTab"),
       Icon: IconTrash,
-      folderTone: "trash",
       count: counters?.trash?.total ?? 0,
       unreadStyle: false,
       active: path === "/inbox" && activeView === "trash",
@@ -115,7 +108,6 @@ export function buildByocFolders({
       to: buildFolderHref("byoc", searchString, "inbox"),
       label: t("byocmail.navInbox"),
       Icon: IconInbox,
-      folderTone: "inbox",
       count: byocCounts.unread,
       unreadStyle: byocCounts.unread > 0,
       active: byocFolder === "inbox" || byocFolder === "unread",
@@ -125,7 +117,6 @@ export function buildByocFolders({
       to: buildFolderHref("byoc", searchString, "starred"),
       label: t("byocmail.navStarred"),
       Icon: IconStar,
-      folderTone: "starred",
       count: byocCounts.starred,
       unreadStyle: false,
       active: byocFolder === "starred",
@@ -135,7 +126,6 @@ export function buildByocFolders({
       to: buildFolderHref("byoc", searchString, "sent"),
       label: t("inbox.sentTab"),
       Icon: IconSent,
-      folderTone: "sent",
       count: byocCounts.sent,
       unreadStyle: false,
       active: byocFolder === "sent",
@@ -143,9 +133,8 @@ export function buildByocFolders({
     {
       id: "archived",
       to: buildFolderHref("byoc", searchString, "archived"),
-      label: t("byocmail.navArchived"),
+      label: t("shell.archive"),
       Icon: IconArchive,
-      folderTone: "filed",
       count: byocCounts.archived,
       unreadStyle: false,
       active: byocFolder === "archived",
@@ -155,7 +144,6 @@ export function buildByocFolders({
       to: buildFolderHref("byoc", searchString, "spam"),
       label: t("inbox.spamTab"),
       Icon: IconShieldAlert,
-      folderTone: "spam",
       count: byocCounts.spam,
       unreadStyle: false,
       active: byocFolder === "spam",
@@ -165,10 +153,26 @@ export function buildByocFolders({
       to: buildFolderHref("byoc", searchString, "trash"),
       label: t("byocmail.navTrash"),
       Icon: IconTrash,
-      folderTone: "trash",
       count: byocCounts.trash,
       unreadStyle: false,
       active: byocFolder === "trash",
     },
   ];
+}
+
+const ARCHIVE_FAMILY = new Set(["archived", "spam", "trash"]);
+
+/**
+ * The rail shows five folders. Spam and Trash are not first-level places: they sit with
+ * Archive (one icon, active for all three), and the list header switches between them.
+ */
+export function railFolders(all: RailFolder[]): RailFolder[] {
+  const archiveActive = all.some((f) => ARCHIVE_FAMILY.has(f.id) && f.active);
+  return all
+    .filter((f) => f.id !== "spam" && f.id !== "trash")
+    .map((f) => (f.id === "archived" ? { ...f, active: archiveActive } : f));
+}
+
+export function isArchiveFamily(id: string): boolean {
+  return ARCHIVE_FAMILY.has(id);
 }

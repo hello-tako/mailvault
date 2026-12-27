@@ -80,7 +80,7 @@ export function AliasDetail({ id }: { id: string }) {
 
   return (
     <div className="page">
-      <Link to="/aliases" className="back-link">
+      <Link to="/settings/addresses" className="back-link">
         {t("alias.back")}
       </Link>
 

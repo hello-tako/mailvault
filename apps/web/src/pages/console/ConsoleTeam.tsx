@@ -163,7 +163,7 @@ export function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
             <b>{t("team.seatsFullTitle", { used: seats.used, limit: seats.limit })}</b>
             <span className="t-sm">{t("team.seatsFullDesc")}</span>
           </div>
-          <Link to="/console/billing?plan=TEAM" className="btn primary small">
+          <Link to="/settings/billing?plan=TEAM" className="btn primary small">
             {t("billing.upgradeQuotaCta")}
           </Link>
         </div>

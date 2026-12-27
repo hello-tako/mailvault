@@ -3,48 +3,43 @@ import { resetSeededMail } from "./fixtures";
 
 /*
  * MailVault v6 ("Vault Atelier") verification tests:
- *  - Desktop rail collapse -> 68px mini-rail stays interactive + preserves filters across folder/domain switches.
+ *  - Desktop scope pill + 56px app rail preserve filters across folder/domain switches.
  *  - Mobile 1-tap Mailbox Switcher BottomSheet + above-the-fold mobile reader layout.
  *  - BYOC multi-domain switching, Command Palette (⌘K), and contextual 402 EntitlementErrorBanner.
  *  - Public Vault Atelier Landing showcases (zero opaque-white .webp, interactive domain filtering).
  */
 
-test("desktop: mailbox rail preserves domain scope across folder switches and collapses into 68px mini-rail", async ({
-  page,
-}) => {
+test("desktop: scope pill preserves domain scope across folder switches", async ({ page }) => {
   await page.goto("/#/inbox");
   await resetSeededMail(page);
   await page.reload();
 
-  const rail = page.locator(".rail-mailboxes");
-  const demoEntry = rail.getByRole("button", { name: /demo\.example/ });
-  await expect(demoEntry).toBeVisible();
-  await demoEntry.click();
-  await expect(page).toHaveURL(/#\/inbox\?domain=/);
+  // Layout A: the mailbox scope lives in the pill above the list, not in a rail section.
+  const pill = page.locator(".mbx-switch-pill");
+  await expect(pill).toBeVisible();
+  await pill.click();
+  const pop = page.locator(".mbx-switch-pop");
+  await expect(pop).toBeVisible();
+  await pop.getByRole("button", { name: /demo\.example/ }).click();
+  await expect(page).toHaveURL(/#\/inbox\?.*domain=/);
   const domainParam = new URLSearchParams(page.url().split("?")[1] ?? "").get("domain");
   expect(domainParam).toBeTruthy();
 
-  // Switching to Starred preserves the active domain parameter.
-  await page.locator(".gmail-rail").getByRole("link", { name: /^Starred/ }).click();
+  // Switching to Starred on the app rail preserves the active domain parameter.
+  await page.locator(".app-rail").getByRole("link", { name: /^Starred/ }).click();
   await expect(page).toHaveURL(new RegExp(`domain=${domainParam}`));
   await expect(page).toHaveURL(/view=starred/);
 
-  // Switching back to All Mailboxes preserves view=starred.
-  await rail.getByRole("button", { name: /^All mailboxes/ }).click();
+  // Switching back to All mailboxes preserves view=starred.
+  await pill.click();
+  await page.locator(".mbx-switch-pop").getByRole("button", { name: /^All mailboxes/ }).click();
   await expect(page).toHaveURL(/view=starred/);
   await expect(page).not.toHaveURL(/domain=/);
 
-  // Collapsing the desktop rail switches to the compact 68px mini-rail (still visible & clickable).
-  const collapseBtn = page.locator(".gmail-topbar-left .icon-btn").first();
-  await collapseBtn.click();
-  await expect(page.locator(".gmail-shell")).toHaveClass(/rail-collapsed/);
-  // The shell animates grid-template-columns, so read the rail once the collapse settles.
-  await expect
-    .poll(async () => (await page.locator(".gmail-rail").boundingBox())?.width ?? Infinity)
-    .toBeLessThanOrEqual(80);
-  const railBox = await page.locator(".gmail-rail").boundingBox();
-  expect(railBox, "collapsed mini-rail must remain visible").toBeTruthy();
-  expect(railBox!.width).toBeGreaterThanOrEqual(56);
+  // The app rail is a fixed 56px icon column — always visible, nothing to collapse.
+  const railBox = await page.locator(".app-rail").boundingBox();
+  expect(railBox, "app rail must be visible").toBeTruthy();
+  expect(railBox!.width).toBeGreaterThanOrEqual(48);
   expect(railBox!.width).toBeLessThanOrEqual(80);
 });
 
@@ -304,11 +299,13 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
   await expect(page.getByText("December invoice")).toBeVisible();
   await expect(page.getByText("Design handoff ready")).toBeVisible();
 
-  // Switch to studio.dev via the unified rail.
-  await page.locator(".rail-mailboxes").getByRole("button", { name: /studio\.dev/ }).click();
+  // Switch to studio.dev via the scope pill.
+  await page.locator(".mbx-switch-pill").click();
+  await page.locator(".mbx-switch-pop").getByRole("button", { name: /studio\.dev/ }).click();
   await expect(page).toHaveURL(/domain=studio\.dev/);
   await expect(page.getByText("Design handoff ready")).toBeVisible();
-  expect(requestedDomains).toContain("studio.dev");
+  // The list may paint from the all-mailboxes answer first; the scoped fetch follows.
+  await expect.poll(() => requestedDomains).toContain("studio.dev");
 
   // Command palette (⌘K / Ctrl+K) is enabled in BYOC mode too.
   await page.keyboard.press("Control+k");
@@ -317,12 +314,13 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
   await expect(page.locator(".palette")).toHaveCount(0);
 
   // Switch back to All mailboxes, open bm1, trigger Team/Shared Inbox, and verify contextual 402 upgrade banner links to TEAM checkout.
-  await page.locator(".rail-mailboxes").getByRole("button", { name: /^All mailboxes/ }).click();
+  await page.locator(".mbx-switch-pill").click();
+  await page.locator(".mbx-switch-pop").getByRole("button", { name: /^All mailboxes/ }).click();
   await page.getByText("December invoice").first().click();
   await expect(page.locator(".reader-subject")).toContainText("December invoice");
   await page.locator(".byoc-reader-bar").getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: /Team/i }).click();
-  const upgradeLink = page.locator('a[href*="/console/billing?plan=TEAM"]').first();
+  const upgradeLink = page.locator('a[href*="/settings/billing?plan=TEAM"]').first();
   await expect(upgradeLink).toBeVisible();
 });
 

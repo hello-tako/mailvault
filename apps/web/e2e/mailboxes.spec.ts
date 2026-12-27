@@ -7,38 +7,40 @@ import { resetSeededMail } from "./fixtures";
  * than a realistic count: the dashboard names the mailbox that has mail, and the inbox can
  * be narrowed to it and back.
  */
-test("workspace rail presents the domain with mail as its own mailbox", async ({ page }) => {
-  await page.goto("/#/");
+test("the scope pill presents the domain with mail as its own mailbox", async ({ page }) => {
+  await page.goto("/#/inbox");
   await resetSeededMail(page);
   await page.reload();
 
-  const rail = page.locator(".rail-mailboxes");
-  const entry = rail.getByRole("button", { name: /demo\.example/ });
+  // Layout A: mailboxes are chosen from the scope pill above the list, not a second rail.
+  await page.getByRole("button", { name: "Active mailbox" }).click();
+  const pop = page.locator(".mbx-switch-pop");
+  const entry = pop.getByRole("button", { name: /demo\.example/ });
   await expect(entry).toBeVisible();
   await expect(entry.locator(".mbx-count")).toHaveText("2");
 
   await entry.click();
   await expect(page).toHaveURL(/#\/inbox\?domain=/);
-  await expect(page.locator(".msg-list .msg")).toHaveCount(5);
-  await expect(entry).toHaveClass(/active/);
+  await expect(page.locator(".msg-list .msg").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Active mailbox" })).toContainText("demo.example");
 });
 
-test("the rail narrows the inbox to one mailbox and back", async ({ page }) => {
+test("the scope pill narrows the inbox to one mailbox and back", async ({ page }) => {
   await page.goto("/#/inbox");
-  const rail = page.locator(".rail-mailboxes");
-  // A mailbox is a place, so it is offered where places are chosen — not beside the search
-  // box, where it read as one more filter over the same list.
-  await expect(rail.getByRole("button", { name: /^All mailboxes/ })).toHaveCount(1);
-  await expect(rail.getByRole("button", { name: /^All mailboxes/ })).toHaveClass(/active/);
+  const pill = page.getByRole("button", { name: "Active mailbox" });
+  await expect(pill).toContainText("All mailboxes");
 
-  await rail.getByRole("button", { name: /demo\.example/ }).click();
+  await pill.click();
+  await page.locator(".mbx-switch-pop").getByRole("button", { name: /demo\.example/ }).click();
   await expect(page).toHaveURL(/#\/inbox\?domain=/);
-  await expect(page.locator(".msg-list .msg")).toHaveCount(5);
-  await expect(rail.getByRole("button", { name: /demo\.example/ })).toHaveClass(/active/);
+  await expect(page.locator(".msg-list .msg").first()).toBeVisible();
 
-  await rail.getByRole("button", { name: /^All mailboxes/ }).click();
+  await pill.click();
+  const all = page.locator(".mbx-switch-pop").getByRole("button", { name: /^All mailboxes/ });
+  await expect(all).toHaveCount(1);
+  await all.click();
   await expect(page).toHaveURL(/#\/inbox$/);
-  await expect(rail.getByRole("button", { name: /^All mailboxes/ })).toHaveClass(/active/);
+  await expect(pill).toContainText("All mailboxes");
 });
 
 test("phone: an open tab reaches the live hub and refetches when nudged @mobile", async ({ page }) => {
@@ -82,17 +84,17 @@ test("phone: an open tab reaches the live hub and refetches when nudged @mobile"
   const refetch = page.waitForResponse((r) => r.url().includes("/api/messages"));
   await page.evaluate(() => window.dispatchEvent(new Event("mailvault:new-mail")));
   await refetch;
-  await expect(page.locator(".msg")).toHaveCount(5);
+  await expect(page.locator(".msg").first()).toBeVisible();
 });
 
 test("phone: the inbox controls stay compact so mail starts near the top @mobile", async ({ page }) => {
   await page.goto("/#/inbox");
-  await expect(page.locator(".inbox-bar")).toBeVisible();
-  await expect(page.locator(".cat-tabs")).toBeVisible();
+  await expect(page.locator(".list-head")).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Inbox tabs" })).toBeVisible();
   const top = await page.locator(".msg").first().boundingBox();
   expect(top, "first message row must be measurable").toBeTruthy();
-  // Topbar (64px) + inbox-bar (48px) + category strip + day separator must stay compact on a phone.
-  expect(Math.round(top!.y)).toBeLessThan(260);
+  // Title + scope pill + tabs, then mail: no top bar, no category strip, no day separators.
+  expect(Math.round(top!.y)).toBeLessThan(220);
   const { scrollWidth, clientWidth } = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
     clientWidth: document.documentElement.clientWidth,

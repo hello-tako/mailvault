@@ -4,18 +4,19 @@ import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { useComposeDock, useSharedOutbox } from "../lib/composeDock";
 import { localMailCache } from "../lib/localCache";
-import { countSplitStreams, matchesSplitStream, type SplitStream } from "../lib/splitInbox";
+import { INBOX_TABS, countInboxTabs, matchesInboxTab, parseInboxTab, type InboxTab } from "../lib/splitInbox";
 import { navigate, useRoute } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
 import type { Outbox } from "../lib/useOutbox";
 import { useSelection } from "../lib/useSelection";
-import { VIEWS, queryFor, type View } from "../lib/mailviews";
+import { VIEWS, VIEW_LABEL, queryFor, type View } from "../lib/mailviews";
 import { useMediaQuery } from "../lib/useMediaQuery";
-import { MQ_BELOW_DESKTOP, MQ_SPLIT_PANE } from "../lib/breakpoints";
+import { MQ_SPLIT_PANE } from "../lib/breakpoints";
 import { NEW_MAIL_EVENT } from "../lib/live";
-import { t, lang } from "../lib/i18n";
+import { t } from "../lib/i18n";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading, SkeletonList, cssVars } from "../components/ui";
-import { IconBell, IconChevronDown, IconCompose, IconCreditCard, IconInbox, IconShieldAlert, IconSparkles, IconTag, IconTrash, IconUsers } from "../components/Icons";
+import { IconBell, IconCheck, IconChevronDown, IconCompose, IconCreditCard, IconSparkles, IconTag, IconTrash, IconUsers } from "../components/Icons";
+import type { IconInbox } from "../components/Icons";
 import { MsgItem } from "../components/MessageRow";
 import { BulkBar } from "../components/mail/BulkBar";
 import { InboxToolbar } from "../components/mail/InboxToolbar";
@@ -67,34 +68,13 @@ function readDensity(): "cozy" | "compact" {
   }
 }
 
-function daySeparator(prevIso: string | undefined, iso: string): React.ReactNode {
-  const label = (d: Date): string => {
-    const now = new Date();
-    const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-    const diffDays = Math.round((startOf(now) - startOf(d)) / 86_400_000);
-    if (diffDays <= 0) return t("inbox.today");
-    if (diffDays === 1) return t("inbox.yesterday");
-    return d.toLocaleDateString(lang() === "vi" ? "vi-VN" : "en-GB", {
-      day: "numeric",
-      month: "short",
-      year: d.getFullYear() === now.getFullYear() ? undefined : "numeric",
-    });
-  };
-  const current = label(new Date(iso));
-  if (prevIso && label(new Date(prevIso)) === current) return null;
-  return (
-    <li className="list-sep" role="presentation">
-      {current}
-    </li>
-  );
-}
-
 export function Inbox({
   aliasId,
   domainId,
   globalCounters,
   mailboxes = [],
   session,
+  forcedOpenId,
   onSwitchWorkspace,
 }: {
   aliasId?: string;
@@ -102,9 +82,12 @@ export function Inbox({
   globalCounters?: MessageCounters | null;
   mailboxes?: NormalizedMailboxItem[];
   session?: SaasSessionView | null;
+  /** `/messages/:id` on a wide screen: the reader opens in the pane beside the list. */
+  forcedOpenId?: string;
   onSwitchWorkspace?: (workspaceId: string) => Promise<void>;
 }) {
   const { query: route } = useRoute();
+  const tab = parseInboxTab(route.get("tab"));
   const routeView = parseViewParam(route.get("view"));
   const routeQuery = route.get("q") ?? "";
   const routeCategory = routeView === "all" ? parseCategoryParam(route.get("cat")) : null;
@@ -113,7 +96,6 @@ export function Inbox({
   const [search, setSearch] = useState(routeQuery);
   const [view, setView] = useState<View>(routeView);
   const [category, setCategory] = useState<InboxCategoryTab | null>(routeCategory);
-  const [splitStream, setSplitStream] = useState<SplitStream>("all");
   const [cachedSnapshot, setCachedSnapshot] = useState<MessageSummary[] | null>(null);
   const [labelId, setLabelId] = useState<string | null>(routeLabel);
   const [labelsOpen, setLabelsOpen] = useState(false);
@@ -134,6 +116,9 @@ export function Inbox({
   const [pages, setPages] = useState<{ cursor: string | null; shown: number }[]>([{ cursor: null, shown: 0 }]);
   const [offset, setOffset] = useState(0);
   const [composing, setComposing] = useState(false);
+  const [searchDraft, setSearchDraft] = useState(routeQuery);
+  // The list a reader was closed on with Escape: it stays list-wide until the list changes.
+  const [closedListKey, setClosedListKey] = useState<string | null>(null);
   const [scheduledNonce, setScheduledNonce] = useState(0);
   const [grouped, setGrouped] = useState(() => localStorage.getItem("mailvault-threaded") !== "0");
   const [busy, setBusy] = useState(false);
@@ -144,8 +129,7 @@ export function Inbox({
   const labelPopPanelRef = useRef<HTMLDivElement | null>(null);
 
   const wide = useMediaQuery(MQ_SPLIT_PANE);
-  const belowDesktop = useMediaQuery(MQ_BELOW_DESKTOP);
-  const routeOpenId = wide ? route.get("open") : null;
+  const routeOpenId = wide ? (forcedOpenId ?? route.get("open")) : null;
 
   // Keep local folder view, category, label & top-bar search synchronized with URL parameters.
   useEffect(() => {
@@ -159,6 +143,7 @@ export function Inbox({
 
   useEffect(() => {
     setSearch(routeQuery);
+    setSearchDraft(routeQuery);
   }, [routeQuery]);
 
   // Local-First <50ms hydration from IndexedDB + incremental background delta sync.
@@ -376,14 +361,26 @@ export function Inbox({
     return merged;
   }, [data, canUseLocalFallback, cachedSnapshot, flagOverrides, view]);
 
-  const splitCounts = useMemo(() => countSplitStreams(baseItems), [baseItems]);
-
+  const tabCounts = useMemo(() => countInboxTabs(baseItems), [baseItems]);
+  // Tabs split the inbox itself; a search, a category or a label filter shows everything it found.
+  // `?tab=all` is the unsplit inbox: every message, for links and checks that count them all.
+  const tabsApply = route.get("tab") !== "all" && view === "all" && !search && category === null && labelId === null;
   const items = useMemo(
-    () => (splitStream === "all" ? baseItems : baseItems.filter((m) => matchesSplitStream(m, splitStream))),
-    [baseItems, splitStream],
+    () => (tabsApply ? baseItems.filter((m) => matchesInboxTab(m, tab)) : baseItems),
+    [baseItems, tabsApply, tab],
   );
-  // The pane opens on demand only: auto-opening the first row would mark it read unasked.
-  const openId = wide ? routeOpenId : null;
+  // On a wide screen the reader beside the list is never an empty placeholder: with nothing
+  // chosen it shows the first row — without marking it read (see `markReadOnOpen`) — until
+  // Escape closes it for this list.
+  const listKey = useMemo(() => {
+    const sp = new URLSearchParams(route.toString());
+    sp.delete("open");
+    return sp.toString();
+  }, [route]);
+  const autoOpenId =
+    wide && !routeOpenId && closedListKey !== listKey && items.length > 0 ? items[0]!.id : null;
+  const openId = wide ? (routeOpenId ?? autoOpenId) : null;
+  const openIsAuto = Boolean(openId) && openId === autoOpenId;
   const orderedIds = useMemo(() => items.map((m) => m.id), [items]);
   const splitRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -410,9 +407,10 @@ export function Inbox({
 
   const openMessage = useCallback(
     (id: string | null) => {
+      if (id === null) setClosedListKey(listKey);
       navigate(buildOpenPath(id));
     },
-    [buildOpenPath],
+    [buildOpenPath, listKey],
   );
 
   const armed = useRef(false);
@@ -662,10 +660,10 @@ export function Inbox({
         }
         return;
       }
-      if ((key === "e" || key === "u") && openId) {
+      if (key === "u" && openId) {
         e.preventDefault();
         const current = items.find((m) => m.id === openId);
-        if (current) void markRead(openId, key === "e" ? true : !current.isRead, key === "e");
+        if (current) void markRead(openId, !current.isRead, false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -713,8 +711,8 @@ export function Inbox({
         ) : (
           <IconTag size={14} />
         )}
-        <span>{activeLabel ? activeLabel.name : t("inbox.labelsBtn")}</span>
-        <IconChevronDown size={13} />
+        <span className="label-trigger-text">{activeLabel ? activeLabel.name : t("inbox.labelsBtn")}</span>
+        {activeLabel ? <IconChevronDown size={13} /> : null}
       </button>
 
       {labelsOpen && typeof document !== "undefined"
@@ -920,24 +918,33 @@ export function Inbox({
     </div>
   );
 
+  const otherCount = tabCounts.other.total;
+
+  const selectTab = (next: InboxTab) => {
+    updateInboxParams((sp) => {
+      sp.delete("open");
+      if (next === "important") sp.delete("tab");
+      else sp.set("tab", next);
+    });
+  };
+
   const list = (
     <>
       {loading && !data && !canUseLocalFallback && <SkeletonList rows={6} />}
 
       {(data || canUseLocalFallback) && items.length === 0 && (
         <EmptyState
-          art={scope || splitStream !== "all" ? "search" : "mailbox"}
-          title={t(scope || splitStream !== "all" ? "inbox.noMatch" : "inbox.empty")}
-          hint={t(scope || splitStream !== "all" ? "inbox.filterHint" : "inbox.emptyHint")}
+          art={scope ? "search" : "mailbox"}
+          title={t(scope ? "inbox.noMatch" : "inbox.empty")}
+          hint={t(scope ? "inbox.filterHint" : "inbox.emptyHint")}
           action={
-            scope || splitStream !== "all" ? (
+            scope ? (
               <button
                 type="button"
                 className="small"
                 onClick={() => {
                   setSearch("");
                   setCategory(null);
-                  setSplitStream("all");
                   setLabelId(null);
                   navigate("/inbox");
                 }}
@@ -945,7 +952,7 @@ export function Inbox({
                 {t("inbox.clearFilters")}
               </button>
             ) : (
-              <button type="button" className="primary" onClick={() => navigate("/aliases?new=1")}>
+              <button type="button" className="primary" onClick={() => navigate("/settings/addresses?new=1")}>
                 {t("dash.newAlias")}
               </button>
             )
@@ -971,9 +978,8 @@ export function Inbox({
               />
             ) : null}
             <ul className={`msg-list${density === "compact" ? " compact" : ""}`}>
-              {items.map((m, i) => (
+              {items.map((m) => (
                 <Fragment key={m.id}>
-                  {daySeparator(items[i - 1]?.receivedAt, m.receivedAt)}
                   <MsgItem
                     key={m.id}
                     m={m}
@@ -1027,7 +1033,20 @@ export function Inbox({
                 </Fragment>
               ))}
             </ul>
+            {tabsApply && tab === "important" && !hasNext ? (
+              <div className="list-end">
+                <IconCheck size={14} />
+                <span>{t("inbox.doneImportant")}</span>
+                <span className="list-head-spacer" />
+                {otherCount > 0 ? (
+                  <button type="button" className="list-end-link" onClick={() => selectTab("other")}>
+                    {t("inbox.moreInOther", { n: otherCount })}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
+          {hasPrev || hasNext ? (
           <div className="pager">
             <span className="faint t-sm">
               {t("inbox.showing", {
@@ -1061,14 +1080,99 @@ export function Inbox({
               </button>
             </div>
           </div>
+          ) : null}
         </>
       )}
     </>
   );
 
+  const isArchiveFamily = view === "archived" || view === "spam" || view === "trash";
+  const listTitle = t(view === "all" ? "nav.inbox" : isArchiveFamily ? "shell.archive" : VIEW_LABEL[view]);
+
+  const submitSearch = (value: string) => {
+    const next = new URLSearchParams();
+    for (const key of ["view", "tab", "domain", "alias", "cat", "label"]) {
+      const val = route.get(key);
+      if (val) next.set(key, val);
+    }
+    if (value.trim()) next.set("q", value.trim());
+    const qs = next.toString();
+    navigate(qs ? `/inbox?${qs}` : "/inbox");
+  };
+
+  const activeCategory = category ? JEV_CATEGORIES.find((c) => c.key === category) : null;
+  const filterChips = (
+    <>
+      {activeCategory ? (
+        <button
+          type="button"
+          className="list-chip"
+          aria-label={`${t("inbox.clearFilter")}: ${t(activeCategory.label)}`}
+          onClick={() => selectCategory(null)}
+        >
+          {t("inbox.filterChip", { name: t(activeCategory.label) })} <span aria-hidden="true">✕</span>
+        </button>
+      ) : null}
+    </>
+  );
+
+  const tabRow = isArchiveFamily ? (
+    <div className="list-tabs" role="tablist" aria-label={t("shell.archiveGroup")}>
+      {(["archived", "spam", "trash"] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          role="tab"
+          aria-selected={view === v}
+          className={`list-tab${view === v ? " is-active" : ""}`}
+          onClick={() => selectView(v)}
+        >
+          <span>{t(v === "archived" ? "shell.archive" : VIEW_LABEL[v])}</span>
+          {v === "trash" && (counters?.trash?.total ?? 0) > 0 ? (
+            <span className="list-tab-count">{counters?.trash?.total}</span>
+          ) : v === "spam" && (counters?.spam?.total ?? 0) > 0 ? (
+            <span className="list-tab-count">{counters?.spam?.total}</span>
+          ) : null}
+        </button>
+      ))}
+    </div>
+  ) : view === "all" && !search ? (
+    <div className="list-tabs" role="tablist" aria-label={t("tabs.label")}>
+      {INBOX_TABS.map((key) => {
+        const active = tabsApply && tab === key;
+        const n = tabCounts[key].unread;
+        return (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            className={`list-tab${active ? " is-active" : ""}`}
+            onClick={() => {
+              if (category !== null) selectCategory(null);
+              if (labelId !== null) selectLabel(null);
+              selectTab(key);
+            }}
+          >
+            <span>{t(`tabs.${key}`)}</span>
+            {n > 0 ? <span className="list-tab-count">{n}</span> : null}
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
   const streamHeader = (
     <>
       <InboxToolbar
+        title={listTitle}
+        search={searchDraft}
+        onSearchChange={setSearchDraft}
+        onSearchSubmit={() => submitSearch(searchDraft)}
+        onSearchClear={() => {
+          setSearchDraft("");
+          submitSearch("");
+        }}
         switcher={
           <MailboxSwitcherBar
             mode="owner"
@@ -1077,8 +1181,8 @@ export function Inbox({
             currentDomainKey={domainId}
             currentAliasKey={aliasId}
             currentSearch={route.toString()}
-            addDomainHref="/console/domains"
-            manageDomainsHref="/console/domains"
+            addDomainHref="/settings/domains"
+            manageDomainsHref="/settings/domains"
             workspaces={session?.workspaces}
             activeWorkspaceId={session?.workspace?.id}
             onSwitchWorkspace={onSwitchWorkspace}
@@ -1088,7 +1192,6 @@ export function Inbox({
         view={view}
         total={total}
         unreadCount={counters?.inbox?.unread ?? 0}
-        loading={loading}
         threaded={grouped}
         hasActiveFilters={Boolean(search || category !== null || labelId !== null)}
         onToggleUnread={() => selectView(view === "unread" ? "all" : "unread")}
@@ -1097,16 +1200,11 @@ export function Inbox({
           setGrouped(next);
           localStorage.setItem("mailvault-threaded", next ? "1" : "0");
         }}
-        onRefresh={() => {
-          reload();
-          reloadLabels();
-          syncCounters();
-        }}
         onClearFilters={() => {
           setSearch("");
+          setSearchDraft("");
           setCategory(null);
           setLabelId(null);
-          setSplitStream("all");
           const sp = new URLSearchParams();
           if (domainId) sp.set("domain", domainId);
           if (aliasId) sp.set("alias", aliasId);
@@ -1131,6 +1229,8 @@ export function Inbox({
             });
         }}
         labelsMenu={labelsControl}
+        chips={filterChips}
+        tabs={tabRow}
         mobileLabelsContent={
           (labelsData?.items?.length ?? 0) > 0 ? (
             <div className="stack g-6">
@@ -1164,92 +1264,6 @@ export function Inbox({
         }
       />
 
-      {/* Unified Single-Row Stream Filter (replaces 2 stacked Gmail bars!) */}
-      {view === "all" && !search ? (
-        <div
-          className="split-stream-bar cat-tabs"
-          role="tablist"
-          aria-label={lang() === "vi" ? "Bộ lọc luồng hộp thư" : "Inbox stream filters"}
-        >
-          {(
-            [
-              {
-                key: "all" as SplitStream,
-                label: lang() === "vi" ? "Tất cả" : "All",
-                count: splitCounts.all,
-              },
-              {
-                key: "vip_action" as SplitStream,
-                label: lang() === "vi" ? "VIP" : "VIP",
-                count: splitCounts.vip_action,
-              },
-              {
-                key: "otp_tx" as SplitStream,
-                label: lang() === "vi" ? "OTP" : "OTP",
-                count: splitCounts.otp_tx,
-              },
-              {
-                key: "newsletters" as SplitStream,
-                label: lang() === "vi" ? "Bản tin" : "News",
-                count: splitCounts.newsletters,
-              },
-              {
-                key: "spoof_guard" as SplitStream,
-                label: lang() === "vi" ? "Giả mạo" : "Spoof",
-                count: splitCounts.spoof_guard,
-                danger: true,
-              },
-            ] as const
-          ).map((item) => {
-            const active = splitStream === item.key && category === null;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`split-stream-btn${active ? " active" : ""}${"danger" in item && item.danger ? " is-danger" : ""}`}
-                onClick={() => {
-                  if (category !== null) selectCategory(null);
-                  setSplitStream(item.key);
-                }}
-              >
-                {"danger" in item && item.danger ? <IconShieldAlert size={11} /> : null}
-                <span>{item.label}</span>
-                {item.count > 0 && item.key !== "all" ? (
-                  <span className="split-stream-count">{item.count}</span>
-                ) : null}
-              </button>
-            );
-          })}
-
-          <span className="stream-filter-sep" aria-hidden="true" />
-
-          {JEV_CATEGORIES.map((cat) => {
-            const cUnread = counters?.categories?.[cat.key]?.unread ?? 0;
-            const CatIcon = cat.Icon;
-            const active = category === cat.key;
-            return (
-              <button
-                key={cat.key}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`split-stream-btn${active ? " active" : ""}`}
-                onClick={() => {
-                  setSplitStream("all");
-                  selectCategory(active ? null : cat.key);
-                }}
-              >
-                <CatIcon size={12} />
-                <span>{t(cat.label)}</span>
-                {cUnread > 0 ? <span className="split-stream-count">{cUnread}</span> : null}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-
       {view === "trash" ? (
         <div className="banner row spread wrap mt-8 mb-0 ml-10 mr-10 g-8">
           <span className="muted">{t("trash.retentionHint")}</span>
@@ -1269,6 +1283,14 @@ export function Inbox({
       <ScheduledStrip refreshKey={scheduledNonce} onError={setBulkError} />
     </>
   );
+
+  const openIndex = openId ? items.findIndex((m) => m.id === openId) : -1;
+  const advanceFrom = (id: string) => {
+    const idx = items.findIndex((m) => m.id === id);
+    const next = idx >= 0 ? (items[idx + 1] ?? items[idx - 1]) : undefined;
+    if (next) navigate(buildOpenPath(next.id));
+    else navigate(buildOpenPath(null));
+  };
 
   return (
     <div className="inbox-workspace">
@@ -1345,13 +1367,22 @@ export function Inbox({
             {streamHeader}
             <div className="inbox-scroll">{list}</div>
           </div>
-          <div className={openId ? "inbox-pane-reader" : "inbox-pane-reader-idle"} key={openId ?? "empty"}>
-            {openId ? (
+          {openId ? (
+            <div className="inbox-pane-reader" key={openId}>
               <Suspense fallback={<Loading />}>
                 <MessageDetail
                   id={openId}
                   pane
+                  markReadOnOpen={!openIsAuto}
+                  position={openIndex >= 0 ? { index: openIndex + 1, total: Math.max(total, items.length) } : null}
+                  onPrev={openIndex > 0 ? () => openMessage(items[openIndex - 1]!.id) : undefined}
+                  onNext={
+                    openIndex >= 0 && openIndex < items.length - 1
+                      ? () => openMessage(items[openIndex + 1]!.id)
+                      : undefined
+                  }
                   onClose={() => openMessage(null)}
+                  onDone={advanceFrom}
                   onOpenMessage={openMessage}
                   onRead={(id) => void markRead(id, true, true)}
                   onMarkedRead={handleMarkedRead}
@@ -1367,31 +1398,8 @@ export function Inbox({
                   }}
                 />
               </Suspense>
-            ) : (
-              <div className="reader-empty-pane">
-                <IconInbox className="c-faint" size={32} />
-                <h2 className="reader-empty-title">
-                  {lang() === "vi" ? "Chọn một thư để đọc" : "Select a message to read"}
-                </h2>
-                <p className="reader-empty-sub">
-                  {lang() === "vi"
-                    ? "Thư bạn chọn sẽ mở ngay tại khung đọc bên phải mà không rời khỏi danh sách."
-                    : "Choose any conversation from the stream to read, reply, or inspect authentication details here."}
-                </p>
-                <div className="reader-empty-keys">
-                  <span>
-                    <kbd>j</kbd>/<kbd>k</kbd> {t("help.move")}
-                  </span>
-                  <span>
-                    <kbd>c</kbd> {t("help.compose")}
-                  </span>
-                  <span>
-                    <kbd>⌘K</kbd> {t("help.palette")}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
+            </div>
+          ) : null}
         </div>
       ) : (
         <>
@@ -1399,18 +1407,6 @@ export function Inbox({
           {list}
         </>
       )}
-
-      {belowDesktop && !composing ? (
-        <button
-          type="button"
-          className="mobile-compose-fab"
-          onClick={launchCompose}
-          title={outbox.aliases.length === 0 ? t("composer.noAliases") : t("inbox.compose")}
-        >
-          <IconCompose size={18} />
-          <span>{t("inbox.compose")}</span>
-        </button>
-      ) : null}
 
       {deletingLabel ? (
         <ConfirmDialog

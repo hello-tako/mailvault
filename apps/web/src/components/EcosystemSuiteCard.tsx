@@ -26,7 +26,11 @@ function downloadPublicKey(fingerprint: string, armored: string) {
  * Phase 6: Open Ecosystem Control Panel — JMAP App Passwords & Desktop Bridge,
  * Domain Reputation Suite (MTA-STS, TLS-RPT, DMARC Aggregate XML), and OpenPGP E2E Keyring.
  */
-export function EcosystemSuiteCard() {
+export function EcosystemSuiteCard({ part = "all" }: { part?: "all" | "protocols" | "domain" } = {}) {
+  // "protocols": JMAP tokens + E2E keys (Encryption & protocols). "domain": MTA-STS, TLS-RPT
+  // and DMARC reports (Domains), so a domain's whole policy is read in one place.
+  const showProtocols = part !== "domain";
+  const showDomain = part !== "protocols";
   const tokens = useAsync(() => api.listJmapTokens(), []);
   const domains = useAsync(() => api.listDomains(), []);
   const pgpKeys = useAsync(() => api.listPgpKeys(), []);
@@ -189,11 +193,12 @@ export function EcosystemSuiteCard() {
 
   return (
     <div className="card mt stack g-16">
-      <h2 className="m-0">{t("eco.cardTitle")}</h2>
+      <h2 className="m-0">{part === "domain" ? t("stg.domainProtocols") : t("eco.cardTitle")}</h2>
       {notice ? <div className="banner ok" role="status">{notice}</div> : null}
       {err ? <ErrorBanner message={err} /> : null}
 
       {/* JMAP & Desktop Bridge */}
+      {showProtocols ? (
       <div className="stack g-8">
         <b>{t("eco.jmapTitle")}</b>
         <div className="muted t-sm">
@@ -255,8 +260,11 @@ export function EcosystemSuiteCard() {
         ) : null}
       </div>
 
+      ) : null}
+
       {/* Domain Reputation Suite: MTA-STS, TLS-RPT, DMARC Aggregate XML */}
-      <div className="stack rule-top pt-12">
+      {showDomain ? (
+      <div className={`stack${showProtocols ? " rule-top pt-12" : ""}`}>
         <b>{t("eco.domainSuiteTitle")}</b>
         {domains.loading && !domains.data ? <Loading /> : null}
         {domains.error ? <ErrorBanner message={domains.error} /> : null}
@@ -351,7 +359,10 @@ export function EcosystemSuiteCard() {
         ) : null}
       </div>
 
+      ) : null}
+
       {/* MailVault E2E Keyring */}
+      {showProtocols ? (
       <div className="stack rule-top pt-12">
         <div className="row spread wrap g-8">
           <b>{t("eco.e2eHeading")}</b>
@@ -413,6 +424,8 @@ export function EcosystemSuiteCard() {
           </div>
         ))}
       </div>
+
+      ) : null}
 
       {removeTarget ? (
         <ConfirmDialog

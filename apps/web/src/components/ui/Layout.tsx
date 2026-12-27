@@ -1,8 +1,21 @@
+import { createContext, useContext } from "react";
+/**
+ * Inside Settings every page is titled by the settings map, not by the component it
+ * renders: the screen provides the name, lede and breadcrumb here and the page's own
+ * PageHeader shows them, keeping only its actions. One header per page, always the same
+ * words as the nav item that opened it.
+ */
+export const PageHeaderOverride = createContext<{
+  eyebrow: React.ReactNode;
+  title: React.ReactNode;
+  lede: React.ReactNode;
+} | null>(null);
+
 /** Page header: small eyebrow, big display title, optional lede and actions on the right. */
 export function PageHeader({
-  eyebrow,
-  title,
-  lede,
+  eyebrow: ownEyebrow,
+  title: ownTitle,
+  lede: ownLede,
   actions,
   className = "",
 }: {
@@ -12,6 +25,10 @@ export function PageHeader({
   actions?: React.ReactNode;
   className?: string;
 }) {
+  const override = useContext(PageHeaderOverride);
+  const eyebrow = override ? override.eyebrow : ownEyebrow;
+  const title = override ? override.title : ownTitle;
+  const lede = override ? override.lede : ownLede;
   return (
     <header className={`page-head ${className}`.trim()}>
       <div className="page-head-text">

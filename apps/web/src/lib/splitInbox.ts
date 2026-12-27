@@ -79,3 +79,51 @@ export function countSplitStreams(messages: readonly MessageSummary[]): SplitStr
   }
   return counts;
 }
+
+/**
+ * The three tabs above the list (Layout A): Important · Other · OTP.
+ *
+ * "Other" is what can wait — newsletters and promotions, social and update notices, and
+ * anything whose sender failed the spoof check (it keeps its red chip; it just never gets
+ * to sit among the mail that matters). Everything else is Important, one-time codes
+ * included, because a code is wanted now. OTP is the codes and transactions on their own.
+ */
+export type InboxTab = "important" | "other" | "otp";
+
+export const INBOX_TABS: InboxTab[] = ["important", "other", "otp"];
+
+export function parseInboxTab(raw: string | null | undefined): InboxTab {
+  return raw === "other" || raw === "otp" ? raw : "important";
+}
+
+export function isOtherMail(msg: MessageSummary): boolean {
+  if (matchesSplitStream(msg, "spoof_guard")) return true;
+  const hasOtp = Boolean(msg.primaryCode) || msg.codeCount > 0;
+  if (hasOtp) return false;
+  if (msg.starred === true || msg.aiNeedsReply === true) return false;
+  if (msg.aiCategory === "promotions" || msg.aiCategory === "social" || msg.aiCategory === "updates") {
+    return true;
+  }
+  return matchesSplitStream(msg, "newsletters");
+}
+
+export function matchesInboxTab(msg: MessageSummary, tab: InboxTab): boolean {
+  if (tab === "otp") return matchesSplitStream(msg, "otp_tx");
+  return tab === "other" ? isOtherMail(msg) : !isOtherMail(msg);
+}
+
+export function countInboxTabs(messages: readonly MessageSummary[]): Record<InboxTab, { total: number; unread: number }> {
+  const out: Record<InboxTab, { total: number; unread: number }> = {
+    important: { total: 0, unread: 0 },
+    other: { total: 0, unread: 0 },
+    otp: { total: 0, unread: 0 },
+  };
+  for (const m of messages) {
+    for (const tab of INBOX_TABS) {
+      if (!matchesInboxTab(m, tab)) continue;
+      out[tab].total += 1;
+      if (!m.isRead) out[tab].unread += 1;
+    }
+  }
+  return out;
+}

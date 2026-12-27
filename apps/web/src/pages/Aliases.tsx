@@ -8,7 +8,7 @@ import { useAsync } from "../lib/useAsync";
 import { relativeTime } from "../lib/format";
 import { localPartPhrases, t } from "../lib/i18n";
 import { ConfirmDialog, CopyButton, EmptyState, ErrorBanner, Loading, Menu, Modal, PageHeader, Row, SkeletonList, useOpenRow } from "../components/ui";
-import { AddressReuseCard, RulesCard } from "../components/RulesCard";
+import { AddressReuseCard } from "../components/RulesCard";
 
 function describeError(e: unknown): string {
   if (!(e instanceof ApiClientError)) return t("aliases.createFail");
@@ -75,7 +75,7 @@ function CreateAliasModal({ onClose, onCreated }: { onClose: () => void; onCreat
           <div className="muted mb-14">
             {t("aliases.noReadyDomain")}
           </div>
-          <button type="button" className="primary" onClick={() => (onClose(), navigate("/domains"))}>
+          <button type="button" className="primary" onClick={() => (onClose(), navigate("/settings/domains"))}>
             {t("aliases.goToDomains")}
           </button>
         </>
@@ -188,7 +188,7 @@ export function Aliases({ openNew }: { openNew: boolean }) {
   useEffect(() => {
     if (openNew) {
       setShowNew(true);
-      navigate("/aliases", true);
+      navigate("/settings/addresses", true);
     }
   }, [openNew]);
 
@@ -382,7 +382,7 @@ export function Aliases({ openNew }: { openNew: boolean }) {
                   <Menu
                     small
                     items={[
-                      { label: t("aliases.openDetails"), onSelect: () => navigate(`/aliases/${a.id}`) },
+                      { label: t("aliases.openDetails"), onSelect: () => navigate(`/settings/addresses/${a.id}`) },
                       { label: t(a.pinned ? "aliases.unpin" : "aliases.pin"), onSelect: () => void patch(a, { pinned: !a.pinned }) },
                       { label: t(a.archived ? "aliases.unarchive" : "aliases.archive"), onSelect: () => void patch(a, { archived: !a.archived }) },
                       { label: t("common.delete"), danger: true, onSelect: () => openDelete(a) },
@@ -395,7 +395,6 @@ export function Aliases({ openNew }: { openNew: boolean }) {
         </div>
       )}
 
-      <RulesCard />
       <AddressReuseCard />
 
       {showNew && <CreateAliasModal onClose={() => setShowNew(false)} onCreated={() => reload()} />}
