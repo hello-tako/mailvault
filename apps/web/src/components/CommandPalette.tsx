@@ -601,7 +601,12 @@ export function CommandPalette({
                   aria-selected={on}
                   data-active={on}
                   className="palette-opt"
-                  onMouseEnter={() => setActive(i)}
+                  // Only a pointer that actually moves picks a row: a list re-rendering under a
+                  // resting cursor (or the spot a tap opened the sheet from) must not steal the
+                  // highlight from the first row, which Enter runs.
+                  onPointerMove={(e) => {
+                    if (e.pointerType === "mouse" && active !== i) setActive(i);
+                  }}
                   onClick={() => choose(item)}
                 >
                   {item.icon ? <span className="palette-opt-icon">{item.icon}</span> : null}

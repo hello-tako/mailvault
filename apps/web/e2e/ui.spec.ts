@@ -160,6 +160,8 @@ test("phone: the inbox is a card list, searchable, and never shows a forged code
 
   // Search on a phone is the command bar: type, and Enter searches all mail.
   await page.locator(".phone-cmdbar-field").click();
+  // The sheet opens without throwing the keyboard up; a tap on its field starts typing.
+  await page.getByRole("dialog", { name: "Search and commands" }).locator("input").first().tap();
   await page.keyboard.type("digest");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/q=digest/);
