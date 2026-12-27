@@ -136,6 +136,7 @@ input,select{font:inherit;color:inherit}
 .big-otp{padding:16px}
 .big-otp .code{display:block;font:800 40px var(--mono);letter-spacing:.08em;text-align:center;background:var(--lemon-t);border:1px solid #EEDC7A;border-radius:var(--r-s);padding:10px 8px;margin:10px 0}
 .upsell{padding:16px}
+.busy .upsell{padding:20px}
 .upsell h3{font-size:18px;margin:8px 0 6px}
 .upsell p{color:var(--ink-2);font-size:13px}
 .upsell .btn{margin-top:12px}
@@ -207,6 +208,7 @@ table.cmp{width:100%;border-collapse:separate;border-spacing:0;margin-top:22px;b
 .or{display:flex;align-items:center;gap:10px;margin:14px 0 8px;font:600 11px var(--ui);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .or::before,.or::after{content:"";flex:1;border-top:1px solid var(--rule)}
 .form{display:flex;gap:8px;margin-top:12px}
+.form .btn{height:38px;margin-top:0;flex:none}
 .ex{display:grid;grid-template-columns:1.05fr .95fr;gap:40px;padding:48px 0 56px;align-items:center}
 .ex h1,.busy h1{font-size:46px;font-weight:800}
 .ghostcard{position:relative}
@@ -269,6 +271,8 @@ table.cmp{width:100%;border-collapse:separate;border-spacing:0;margin-top:22px;b
   .ex,.busy{grid-template-columns:1fr;padding:22px 0 30px;gap:22px}
   .ex h1,.busy h1{font-size:30px}
   .form{flex-direction:column}
+  .prog{flex-wrap:wrap;row-gap:6px}
+  .prog .bar{flex:1 1 100%}
   .banner{flex-wrap:wrap}
   .banner .t{flex:1 1 calc(100% - 40px)}
   .banner .btn{width:100%}
