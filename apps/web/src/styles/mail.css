@@ -2066,6 +2066,14 @@ input:not([type="checkbox"]):not([type="radio"]).mbx-switch-search {
   font: 800 14px var(--font-display);
 }
 
+/* Avatar hues: light pop fills, ink text (contrast.test.ts measures each vs ink). */
+.byoc-av.c0 { background: #ffe14d; }
+.byoc-av.c1 { background: #5be0a6; }
+.byoc-av.c2 { background: #b69cff; }
+.byoc-av.c3 { background: #7cc8ff; }
+.byoc-av.c4 { background: #ff9ec7; }
+.byoc-av.c5 { background: #ffb86b; }
+
 .byoc-msg-main {
   min-width: 0;
   display: flex;
