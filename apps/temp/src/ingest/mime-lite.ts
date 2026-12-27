@@ -107,10 +107,13 @@ function decodeQP(input: string, max: number): Uint8Array {
 }
 
 function decodeB64(input: string, max: number): Uint8Array {
-  const clean = input.replace(/[^A-Za-z0-9+/]/g, "");
-  const take = Math.min(clean.length - (clean.length % 4), Math.ceil((max * 4) / 3 / 4) * 4);
+  let clean = input.replace(/[^A-Za-z0-9+/]/g, "");
+  const limit = Math.ceil(max / 3) * 4;
+  if (clean.length > limit) clean = clean.slice(0, limit);
+  if (clean.length % 4 === 1) clean = clean.slice(0, -1);
+  while (clean.length % 4) clean += "=";
   try {
-    const bin = atob(clean.slice(0, take));
+    const bin = atob(clean);
     const out = new Uint8Array(Math.min(bin.length, max));
     for (let i = 0; i < out.length; i++) out[i] = bin.charCodeAt(i);
     return out;

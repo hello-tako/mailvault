@@ -125,6 +125,12 @@ async function connect(c: Ctx): Promise<Response> {
     const pool = await getDomains(c.env);
     return forwardWs(c, t.address, t.secret, control.mode, uniqueDomains(pool.active));
   }
+  if (c.url.searchParams.get("auto") === "1") {
+    // AMBER = "tap to create" (DESIGN.md §11): page-load auto-create is refused before
+    // Turnstile, with no Durable Object touched.
+    const control = await getControl(c.env);
+    if (control.mode === "AMBER") return wsError("click_to_create", 4428);
+  }
   try {
     const { created, mode } = await createInbox(c, c.url.searchParams.get("cf"), c.url.searchParams.get("ttl"), c.url.searchParams.get("domain"), c.url.searchParams.get("replace"));
     return forwardWs(c, created.address, created.secret, mode, created.domains, created.token);

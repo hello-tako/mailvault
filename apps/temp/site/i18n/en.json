@@ -1,0 +1,235 @@
+{
+  "meta": {
+    "htmlLang": "en",
+    "ogLocale": "en_US",
+    "title": "Free temporary email · get your OTP in seconds — MailVault Temp",
+    "description": "Free disposable email and 10 minute mail. Mail arrives in seconds, the verification code is pulled out so one tap copies it. No ads, no IP logs, real deletion."
+  },
+  "slugs": { "ten": "10-minute-mail", "hour": "1-hour-mail" },
+  "langhint": { "text": "View this page in English?", "go": "Switch" },
+  "nav": { "ten": "10 minute mail", "hour": "1 hour mail", "faq": "FAQ", "mailvault": "MailVault →", "skip": "Skip to inbox" },
+  "hero": {
+    "badge": "Private · no ads · self-destructs",
+    "h1a": "Temporary email,",
+    "h1b": "OTP right away.",
+    "lead": "A one-time address only you can open, with a private key. Mail arrives in seconds and the verification code is pulled out so one tap copies it. When time is up, everything is really deleted.",
+    "ticks": ["✓ No sign-up", "✓ No IP logs", "✓ Self-destructs in 10 min"]
+  },
+  "app": {
+    "yourAddress": "Your address",
+    "live": "Receiving live",
+    "left": "left",
+    "copy": "Copy",
+    "copied": "Copied",
+    "change": "New address",
+    "qr": "QR",
+    "qrHint": "Scan to open the same inbox on your phone",
+    "delete": "Delete now",
+    "deleteConfirm": "Delete this inbox and every message in it now?",
+    "ttl10": "10 min",
+    "ttl60": "1 hour",
+    "autoDeleteAt": "Deletes itself at {t} · +10 min when it's about to expire",
+    "inbox": "Inbox",
+    "nMsgs": "{n} messages",
+    "realtime": "Realtime connection",
+    "polling": "Checking periodically",
+    "reconnecting": "Reconnecting…",
+    "waiting": "Waiting for mail… it shows up here by itself, no need to reload.",
+    "newest": "Latest code",
+    "noCode": "No code yet. Verification codes show up here the moment mail arrives.",
+    "tapToCopy": "Tap to copy",
+    "tap": "tap",
+    "verified": "Verified",
+    "link": "Verification link",
+    "upsellChip": "MailVault",
+    "upsellH": "Need an address that never disappears?",
+    "upsellP": "A private mailbox on your own domain. Free for 1 domain and 5 aliases.",
+    "upsellBtn": "Keep an address forever →",
+    "hiddenSubj": "Content hidden",
+    "hiddenPv": "Bank and government mail isn't shown in a temporary inbox. Use your real email for important accounts.",
+    "spoof": "Sender could not be verified",
+    "creating": "Creating your address…",
+    "clickToCreate": "It's busy today, tap to create an inbox.",
+    "createBtn": "Create address",
+    "newMail": "New mail from {from}",
+    "codeCopied": "Copied code {code}",
+    "addrCopied": "Address copied",
+    "justNow": "just now"
+  },
+  "reader": {
+    "back": "Inbox",
+    "to": "to",
+    "code": "Your code",
+    "codeAuto": "Extracted automatically",
+    "copyCode": "Copy code",
+    "link": "Link in this message",
+    "linkMatch": "matches sender",
+    "linkOther": "different domain from sender",
+    "openLink": "Open link",
+    "cleaned": "Sanitised",
+    "imagesBlocked": "Remote images blocked ({n}) · scripts removed",
+    "showImages": "Show images",
+    "attachments": "Attachments can only be downloaded while the inbox is alive. Executables (.exe, .js, .iso…) are always blocked.",
+    "blocked": "Blocked",
+    "download": "Download",
+    "nudgeB": "Is this account important?",
+    "nudgeT": "Don't tie it to an address that disappears in {m} minutes.",
+    "loading": "Opening message…",
+    "unavailable": "Couldn't load this message.",
+    "spoofWarn": "The sender failed SPF/DKIM/DMARC checks. Don't enter passwords or codes from this message.",
+    "delete": "Delete inbox"
+  },
+  "expiring": {
+    "banner": "This inbox self-destructs in {t}",
+    "bannerSub": "Every message and code will be deleted for good. You can extend {n} more times (up to 2 hours).",
+    "bannerNoExt": "Every message and code will be deleted for good. No extensions left.",
+    "extend": "+10 min",
+    "willDelete": "Will be deleted",
+    "keepH": "Keep this address forever → MailVault",
+    "keepP": "A temporary address will disappear. If the account you just made is one you want to keep, move it to a mailbox of your own.",
+    "keepList": ["A mailbox on your own domain, never expires", "An alias per service, switch it off when spammed", "Free for 1 domain and 5 aliases"],
+    "keepBtn": "Create a MailVault mailbox →",
+    "or": "or remind me later",
+    "remindPh": "you@example.com",
+    "send": "Send",
+    "remindNote": "Just one email introducing MailVault. Unsubscribe any time."
+  },
+  "expired": {
+    "chip": "Expired at {t}",
+    "h1a": "This inbox self-destructed.",
+    "h1b": "Nothing left behind.",
+    "lead": "The address {a} and the {n} messages in it were deleted from our servers. Mail sent to it from now on is rejected.",
+    "leadNone": "Your previous inbox expired and was deleted from our servers.",
+    "newBtn": "New address",
+    "r1": "Messages deleted",
+    "r2": "Original .eml deleted",
+    "r3": "IP logs",
+    "r3v": "Not kept",
+    "stamp": "EXPIRED · DELETED",
+    "upsellH": "Next time, keep the address forever.",
+    "upsellP": "Important accounts belong on a mailbox that doesn't vanish: your own address on your own domain, with an alias per service.",
+    "upsellBtn": "Keep an address forever → MailVault"
+  },
+  "busy": {
+    "chip": "Full for today",
+    "h1a": "It's busy today,",
+    "h1b": "new inboxes are paused.",
+    "lead": "We run entirely free, so each day has a quota. New inboxes reopen at {reset} (07:00 Vietnam, 09:00 Japan).",
+    "reset": "00:00 UTC",
+    "h": "hours",
+    "m": "min",
+    "s": "sec",
+    "quota": "Today's quota",
+    "stillReceiving": "✓ Open inboxes still receive mail",
+    "pageFree": "This page doesn't use the quota",
+    "wlChip": "Waitlist",
+    "wlH": "Tell me when it reopens",
+    "wlP": "A single email when new inboxes reopen. No spam.",
+    "wlBtn": "Notify me",
+    "marketing": "Send me news about MailVault: a mailbox on my own domain (optional).",
+    "noteB": "In the middle of using an inbox?",
+    "noteT": "Go back to the old tab: an inbox that hasn't expired keeps receiving and showing codes as usual.",
+    "upsellH": "Need an address right now?",
+    "upsellP": "Create a MailVault mailbox on your own domain. No daily limit, no expiry.",
+    "upsellBtn": "Create a MailVault mailbox →",
+    "status": "Status code",
+    "thanks": "Got it. We'll email you once when it reopens.",
+    "savedOffline": "Saved on this device; we'll send it when the service reopens."
+  },
+  "errors": {
+    "turnstile_failed": "We couldn't verify you're human. Reload the page to retry.",
+    "rate_limited": "You're creating inboxes a bit fast. Wait a moment and try again.",
+    "forbidden": "Inbox creation isn't allowed from this network.",
+    "generic": "Something went wrong. Retrying…",
+    "bad_email": "That email address looks wrong."
+  },
+  "seo": {
+    "marquee": ["Temporary email", "10 minute mail", "One-tap OTP", "Realtime", "No ads", "Real deletion", "VI · EN · JA"],
+    "howChip": "How it works",
+    "howH": "Three steps, under a minute.",
+    "steps": [
+      { "h": "Copy the address", "p": "An address is ready the moment you open the page. Want another? Tap “New address” or pick another domain." },
+      { "h": "Paste it into the sign-up form", "p": "For free trials, café wifi, downloads, forums… anywhere you don't want spam afterwards." },
+      { "h": "Tap the code, done", "p": "Mail arrives in seconds. The OTP becomes a big button; verification links show their domain so you can check them." }
+    ],
+    "diffH": "How is this different from other temp mail sites?",
+    "diffSub": "Your inbox isn't public: only the browser holding the key can read it. No ads covering the screen, no tracking.",
+    "feats": [
+      { "h": "Private by key", "p": "Nobody can guess your address and read your mail." },
+      { "h": "Instant delivery", "p": "Pushed over a realtime connection, no reload button." },
+      { "h": "Real deletion", "p": "When time is up it's deleted from the server, original message included." },
+      { "h": "Safe by default", "p": "Tracking images blocked, HTML sanitised, lookalike links flagged." }
+    ],
+    "cmpHead": ["", "Temporary email", "Alias", "MailVault"],
+    "cmpRows": [
+      ["Lifetime", "10 min – 2 hours", "Until you switch it off", "Forever"],
+      ["Good for", "One-off sign-ups", "Long-lived accounts", "Main mailbox, your own domain"],
+      ["Sending mail", "No", "Depends", "Yes"],
+      ["Banks, documents", "✕ Don't", "Limited", "✓ Yes"]
+    ],
+    "faqChip": "FAQ",
+    "faq": [
+      { "q": "Is temporary email legal?", "a": "Yes. Using a temporary address to avoid spam is legal. It must not be used for fraud, impersonation or mass account creation; see the Acceptable Use Policy." },
+      { "q": "How long is mail kept?", "a": "10 minutes or 1 hour, your choice, extendable 10 minutes at a time up to 2 hours. Then the inbox and the original of every message are deleted from the server." },
+      { "q": "Can other people read my inbox?", "a": "No. The inbox only opens with a private key kept in your browser. Knowing the address isn't enough to read the mail." },
+      { "q": "Why is bank mail hidden?", "a": "Mail from banks, wallets, crypto exchanges and government agencies isn't stored in a temporary inbox. Use your real email for those accounts." },
+      { "q": "Can I send mail?", "a": "No. MailVault Temp only receives, it never sends mail." },
+      { "q": "How do I keep an address long term?", "a": "A temporary address will disappear. For a lasting address, create a MailVault mailbox on your own domain." }
+    ],
+    "ctaChip": "From the MailVault team",
+    "ctaH": "A real address, on your own domain. It never expires.",
+    "ctaBtn": "Create a MailVault mailbox →"
+  },
+  "footer": { "terms": "Terms", "aup": "Acceptable use", "privacy": "Privacy", "abuse": "Report abuse", "le": "Law enforcement" },
+  "pages": {
+    "ten": {
+      "title": "Free 10 minute mail with instant OTP — MailVault Temp",
+      "description": "10 minute mail: a disposable address that deletes itself after 10 minutes, with the OTP ready to copy. Free, no ads.",
+      "h1a": "10 minute mail,",
+      "h1b": "really deleted."
+    },
+    "hour": {
+      "title": "Free 1 hour temporary email — MailVault Temp",
+      "description": "Temporary email that lasts 1 hour, extendable to 2. Realtime delivery, one-tap OTP, no IP logs.",
+      "h1a": "1 hour temporary email,",
+      "h1b": "enough for every verification step."
+    },
+    "faq": { "title": "Temporary email FAQ — MailVault Temp", "description": "How temporary email works, how long mail is kept, and whether it's safe.", "h1": "Frequently asked questions" },
+    "notFound": { "title": "Page not found — MailVault Temp", "h1": "Page not found", "p": "This page doesn't exist. Your temporary inbox is still on the home page.", "home": "Go home" }
+  },
+  "legal": {
+    "updated": "Updated 28 Dec 2026 · draft, needs legal review before launch",
+    "terms": {
+      "title": "Terms of use",
+      "sections": [
+        { "h": "The service", "p": ["MailVault Temp provides receive-only, single-use email addresses that delete themselves after the time shown. The service is free, has a daily quota, and may pause new inboxes when busy."] },
+        { "h": "Your responsibility", "p": ["You are responsible for how you use an address. Don't use it for important accounts (banking, documents, work): the address will disappear.", "Follow the Acceptable Use Policy; violations may be blocked."] },
+        { "h": "No warranty", "p": ["The service is provided as is. Mail may not arrive, may arrive late, or may be rejected by safety filters."] }
+      ]
+    },
+    "privacy": {
+      "title": "Privacy",
+      "sections": [
+        { "h": "What we keep", "p": ["Message content and the temporary address exist only until the inbox expires (2 hours at most), then they are deleted from the server. During a rare quota incident data may live up to the expiry + 24 hours.", "We never store raw IP addresses. To fight abuse we use a hash of the IP with a key that rotates daily."] },
+        { "h": "Sensitive mail", "p": ["Content from banks, payment gateways, crypto exchanges and government agencies is not stored; only the sender's domain is shown."] },
+        { "h": "Analytics", "p": ["We use Cloudflare Web Analytics (no cookies) and anonymous event counters that are not linked to addresses or message content."] },
+        { "h": "Waitlist", "p": ["If you leave your email we only use it for the purpose you chose. Unconfirmed emails are deleted after 30 days."] }
+      ]
+    },
+    "aup": {
+      "title": "Acceptable use policy",
+      "sections": [
+        { "h": "Not allowed", "p": ["Fraud, scams, impersonation; mass account creation; evading bans or limits of other services; receiving illegal content; harassment."] },
+        { "h": "Enforcement", "p": ["We may block networks, senders or domains that violate this policy and cooperate with authorities as required by law."] },
+        { "h": "Reporting", "p": ["Send abuse reports to the abuse address on the Law enforcement page."] }
+      ]
+    },
+    "le": {
+      "title": "Law enforcement & abuse reports",
+      "sections": [
+        { "h": "Contact", "p": ["Abuse reports: abuse@ this site's domain. Requests from authorities go to the same address with their legal basis."] },
+        { "h": "What data exists", "p": ["Inboxes delete themselves after 2 hours at most and we don't store raw IPs, so there is usually no content left to provide after an inbox expires."] }
+      ]
+    }
+  }
+}

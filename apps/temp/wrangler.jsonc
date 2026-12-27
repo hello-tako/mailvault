@@ -1,7 +1,7 @@
 // mailvault-temp — PRODUCTION config for the SEPARATE free Cloudflare account (tempmail only).
 // Nothing here is deployed by the main CI. Fill every TODO from SETUP.md, then deploy by hand
 // (or with .github/workflows/temp-deploy.yml once the owner enables it).
-// NEVER put the owner's real domains (tung.codes, tungjp.store, omnipos.tech or subdomains)
+// NEVER put the owner's real domains (deny-list: FORBIDDEN_POOL_SUFFIXES in src/config.ts)
 // in this file: test/unit/config-guard.test.ts fails the build if you do.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",

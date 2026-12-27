@@ -1,0 +1,235 @@
+{
+  "meta": {
+    "htmlLang": "vi",
+    "ogLocale": "vi_VN",
+    "title": "Email tạm thời miễn phí · nhận mã OTP trong vài giây — MailVault Temp",
+    "description": "Tạo email tạm thời, mail ảo 10 phút miễn phí. Thư tới trong vài giây, mã OTP tách sẵn để chạm là copy. Không quảng cáo, không lưu IP, tự xoá thật."
+  },
+  "slugs": { "ten": "mail-ao-10-phut", "hour": "mail-ao-1-gio" },
+  "langhint": { "text": "Xem trang bằng tiếng Việt?", "go": "Chuyển" },
+  "nav": { "ten": "10 phút mail", "hour": "1 giờ mail", "faq": "Câu hỏi", "mailvault": "MailVault →", "skip": "Tới hộp thư" },
+  "hero": {
+    "badge": "Riêng tư · không quảng cáo · tự xoá",
+    "h1a": "Email tạm thời,",
+    "h1b": "OTP hiện ngay.",
+    "lead": "Một địa chỉ dùng một lần, chỉ bạn xem được bằng khoá riêng. Thư tới trong vài giây, mã xác minh được tách sẵn để chạm là copy. Hết giờ, mọi thứ bị xoá thật.",
+    "ticks": ["✓ Không cần đăng ký", "✓ Không lưu IP", "✓ Tự huỷ sau 10 phút"]
+  },
+  "app": {
+    "yourAddress": "Địa chỉ của bạn",
+    "live": "Đang nhận thư trực tiếp",
+    "left": "còn",
+    "copy": "Copy",
+    "copied": "Đã copy",
+    "change": "Đổi địa chỉ",
+    "qr": "QR",
+    "qrHint": "Quét để mở cùng hộp thư trên điện thoại",
+    "delete": "Xoá ngay",
+    "deleteConfirm": "Xoá hộp thư và mọi thư bên trong ngay bây giờ?",
+    "ttl10": "10 phút",
+    "ttl60": "1 giờ",
+    "autoDeleteAt": "Tự xoá lúc {t} · +10 phút khi sắp hết",
+    "inbox": "Hộp thư",
+    "nMsgs": "{n} thư",
+    "realtime": "Kết nối realtime",
+    "polling": "Đang kiểm tra định kỳ",
+    "reconnecting": "Đang kết nối lại…",
+    "waiting": "Đang chờ thư mới… thư sẽ tự hiện ở đây, không cần tải lại trang.",
+    "newest": "Mã mới nhất",
+    "noCode": "Chưa có mã nào. Mã xác minh sẽ hiện ở đây ngay khi thư tới.",
+    "tapToCopy": "Chạm để copy",
+    "tap": "chạm",
+    "verified": "Đã xác thực",
+    "link": "Link xác minh",
+    "upsellChip": "MailVault",
+    "upsellH": "Cần địa chỉ không bao giờ biến mất?",
+    "upsellP": "Hộp thư riêng trên tên miền của bạn. Miễn phí 1 tên miền, 5 bí danh.",
+    "upsellBtn": "Giữ địa chỉ mãi mãi →",
+    "hiddenSubj": "Nội dung đã ẩn",
+    "hiddenPv": "Thư ngân hàng/chính phủ không hiển thị trên hộp tạm. Dùng email thật cho tài khoản quan trọng.",
+    "spoof": "Không xác minh được người gửi",
+    "creating": "Đang tạo địa chỉ…",
+    "clickToCreate": "Hôm nay khá đông, bấm để tạo hộp thư.",
+    "createBtn": "Tạo địa chỉ",
+    "newMail": "Thư mới từ {from}",
+    "codeCopied": "Đã copy mã {code}",
+    "addrCopied": "Đã copy địa chỉ",
+    "justNow": "vừa xong"
+  },
+  "reader": {
+    "back": "Hộp thư",
+    "to": "tới",
+    "code": "Mã của bạn",
+    "codeAuto": "Tách tự động",
+    "copyCode": "Copy mã",
+    "link": "Link trong thư",
+    "linkMatch": "khớp người gửi",
+    "linkOther": "tên miền khác người gửi",
+    "openLink": "Mở link",
+    "cleaned": "Đã làm sạch",
+    "imagesBlocked": "Ảnh từ xa bị chặn ({n}) · script đã gỡ",
+    "showImages": "Hiện ảnh",
+    "attachments": "Tệp đính kèm chỉ tải được trong lúc hộp còn hạn. Tệp thực thi (.exe, .js, .iso…) luôn bị chặn.",
+    "blocked": "Bị chặn",
+    "download": "Tải",
+    "nudgeB": "Tài khoản này quan trọng?",
+    "nudgeT": "Đừng để nó gắn với địa chỉ sẽ biến mất sau {m} phút.",
+    "loading": "Đang mở thư…",
+    "unavailable": "Không tải được nội dung thư.",
+    "spoofWarn": "Người gửi không qua kiểm tra SPF/DKIM/DMARC. Đừng nhập mật khẩu hay mã từ thư này.",
+    "delete": "Xoá hộp thư"
+  },
+  "expiring": {
+    "banner": "Hộp thư sẽ tự huỷ sau {t}",
+    "bannerSub": "Mọi thư và mã trong hộp sẽ bị xoá vĩnh viễn. Bạn còn gia hạn được {n} lần (tối đa 2 giờ).",
+    "bannerNoExt": "Mọi thư và mã trong hộp sẽ bị xoá vĩnh viễn. Đã hết lượt gia hạn.",
+    "extend": "+10 phút",
+    "willDelete": "Sẽ bị xoá",
+    "keepH": "Giữ địa chỉ này mãi mãi → MailVault",
+    "keepP": "Địa chỉ tạm sẽ biến mất. Nếu tài khoản vừa tạo là thứ bạn muốn giữ, chuyển nó sang hộp thư riêng.",
+    "keepList": ["Hộp thư trên tên miền của bạn, không hết hạn", "Bí danh cho từng dịch vụ, tắt khi bị spam", "Miễn phí 1 tên miền, 5 bí danh"],
+    "keepBtn": "Tạo hộp thư MailVault →",
+    "or": "hoặc nhắc tôi sau",
+    "remindPh": "email@cua-ban.com",
+    "send": "Gửi",
+    "remindNote": "Chỉ gửi 1 thư giới thiệu MailVault. Huỷ bất kỳ lúc nào."
+  },
+  "expired": {
+    "chip": "Hết hạn lúc {t}",
+    "h1a": "Hộp thư đã tự huỷ.",
+    "h1b": "Không còn dấu vết.",
+    "lead": "Địa chỉ {a} và {n} thư bên trong đã bị xoá khỏi máy chủ. Thư gửi tới địa chỉ này từ giờ sẽ bị từ chối.",
+    "leadNone": "Hộp thư cũ của bạn đã hết hạn và bị xoá khỏi máy chủ.",
+    "newBtn": "Tạo địa chỉ mới",
+    "r1": "Thư đã xoá",
+    "r2": "Bản gốc .eml đã xoá",
+    "r3": "Nhật ký IP",
+    "r3v": "Không lưu",
+    "stamp": "ĐÃ HẾT HẠN · ĐÃ XOÁ",
+    "upsellH": "Lần sau, giữ địa chỉ này mãi mãi.",
+    "upsellP": "Tài khoản quan trọng nên gắn với hộp thư không biến mất: địa chỉ riêng trên tên miền của bạn, có bí danh cho từng dịch vụ.",
+    "upsellBtn": "Giữ địa chỉ mãi mãi → MailVault"
+  },
+  "busy": {
+    "chip": "Hết chỗ hôm nay",
+    "h1a": "Hôm nay đông quá,",
+    "h1b": "hộp mới tạm dừng.",
+    "lead": "Chúng tôi chạy hoàn toàn miễn phí nên mỗi ngày có hạn mức. Hộp mới mở lại lúc {reset} (09:00 Nhật, 00:00 UTC).",
+    "reset": "07:00 giờ Việt Nam",
+    "h": "giờ",
+    "m": "phút",
+    "s": "giây",
+    "quota": "Hạn mức hôm nay",
+    "stillReceiving": "✓ Hộp đang mở vẫn nhận thư",
+    "pageFree": "Trang này không tốn hạn mức",
+    "wlChip": "Danh sách chờ",
+    "wlH": "Báo tôi khi mở lại",
+    "wlP": "Một thư duy nhất khi hộp mới mở lại. Không spam.",
+    "wlBtn": "Báo tôi",
+    "marketing": "Gửi tôi tin về MailVault: hộp thư riêng trên tên miền của tôi (tuỳ chọn).",
+    "noteB": "Đang dùng dở một hộp?",
+    "noteT": "Mở lại tab cũ: hộp còn hạn vẫn nhận và hiện mã như bình thường.",
+    "upsellH": "Cần địa chỉ ngay bây giờ?",
+    "upsellP": "Tạo hộp thư MailVault trên tên miền của bạn. Không giới hạn theo ngày, không hết hạn.",
+    "upsellBtn": "Tạo hộp thư MailVault →",
+    "status": "Mã trạng thái",
+    "thanks": "Đã ghi nhận. Chúng tôi sẽ báo bạn một lần khi mở lại.",
+    "savedOffline": "Đã lưu trên máy này, sẽ gửi khi dịch vụ mở lại."
+  },
+  "errors": {
+    "turnstile_failed": "Không xác minh được bạn là người. Tải lại trang để thử lại.",
+    "rate_limited": "Bạn tạo hộp hơi nhanh. Đợi một chút rồi thử lại.",
+    "forbidden": "Không được phép tạo hộp từ mạng này.",
+    "generic": "Có lỗi xảy ra. Đang thử lại…",
+    "bad_email": "Email không hợp lệ."
+  },
+  "seo": {
+    "marquee": ["Email tạm thời", "Mail ảo 10 phút", "OTP 1 chạm", "Realtime", "Không quảng cáo", "Tự huỷ thật", "VI · EN · JA"],
+    "howChip": "Cách dùng",
+    "howH": "Ba bước, không quá một phút.",
+    "steps": [
+      { "h": "Copy địa chỉ", "p": "Địa chỉ được tạo sẵn khi bạn mở trang. Muốn tên khác, bấm “Đổi địa chỉ” hoặc chọn tên miền khác." },
+      { "h": "Dán vào form đăng ký", "p": "Dùng cho bản dùng thử, wifi quán cà phê, tải tài liệu, diễn đàn… những nơi bạn không muốn bị spam về sau." },
+      { "h": "Chạm mã, xong", "p": "Thư tới trong vài giây. Mã OTP được tách ra thành nút lớn; link xác minh hiện kèm tên miền để bạn kiểm tra." }
+    ],
+    "diffH": "Khác gì các trang mail ảo khác?",
+    "diffSub": "Hộp thư của bạn không công khai: chỉ trình duyệt giữ khoá mới đọc được. Không quảng cáo che màn hình, không theo dõi.",
+    "feats": [
+      { "h": "Riêng tư bằng khoá", "p": "Không ai đoán địa chỉ rồi đọc trộm thư của bạn." },
+      { "h": "Thư tới tức thì", "p": "Đẩy trực tiếp qua kết nối realtime, không phải bấm tải lại." },
+      { "h": "Xoá thật", "p": "Hết giờ là xoá khỏi máy chủ, kể cả bản gốc của thư." },
+      { "h": "Lọc an toàn", "p": "Ảnh theo dõi bị chặn, HTML được làm sạch, cảnh báo link giả." }
+    ],
+    "cmpHead": ["", "Email tạm thời", "Bí danh (alias)", "MailVault"],
+    "cmpRows": [
+      ["Thời gian sống", "10 phút – 2 giờ", "Đến khi bạn tắt", "Vĩnh viễn"],
+      ["Dùng cho", "Đăng ký một lần", "Tài khoản dùng lâu", "Hộp thư chính, tên miền riêng"],
+      ["Gửi thư đi", "Không", "Tuỳ dịch vụ", "Có"],
+      ["Ngân hàng, giấy tờ", "✕ Không nên", "Hạn chế", "✓ Phù hợp"]
+    ],
+    "faqChip": "Câu hỏi thường gặp",
+    "faq": [
+      { "q": "Email tạm thời có hợp pháp không?", "a": "Có. Dùng địa chỉ tạm để tránh spam là hợp pháp. Không được dùng để gian lận, mạo danh hay tạo tài khoản hàng loạt; xem Chính sách sử dụng." },
+      { "q": "Thư được giữ bao lâu?", "a": "10 phút hoặc 1 giờ tuỳ bạn chọn, gia hạn thêm từng 10 phút, tối đa 2 giờ. Hết giờ, hộp thư và bản gốc của mọi thư bị xoá khỏi máy chủ." },
+      { "q": "Người khác có đọc được hộp thư của tôi?", "a": "Không. Hộp thư chỉ mở được bằng khoá riêng lưu trong trình duyệt của bạn. Biết địa chỉ thôi thì không đọc được thư." },
+      { "q": "Vì sao thư từ ngân hàng bị ẩn?", "a": "Thư từ ngân hàng, ví điện tử, sàn tiền mã hoá và cơ quan nhà nước không được lưu trên hộp tạm. Hãy dùng email thật cho các tài khoản đó." },
+      { "q": "Tôi có gửi thư đi được không?", "a": "Không. MailVault Temp chỉ nhận thư, không bao giờ gửi thư đi." },
+      { "q": "Làm sao giữ địa chỉ lâu dài?", "a": "Địa chỉ tạm sẽ biến mất. Nếu cần một địa chỉ lâu dài, tạo hộp thư MailVault trên tên miền của bạn." }
+    ],
+    "ctaChip": "Từ đội MailVault",
+    "ctaH": "Địa chỉ thật, trên tên miền của bạn. Không bao giờ hết hạn.",
+    "ctaBtn": "Tạo hộp thư MailVault →"
+  },
+  "footer": { "terms": "Điều khoản", "aup": "Chính sách sử dụng", "privacy": "Quyền riêng tư", "abuse": "Báo cáo lạm dụng", "le": "Cơ quan chức năng" },
+  "pages": {
+    "ten": {
+      "title": "Mail ảo 10 phút miễn phí, nhận OTP ngay — MailVault Temp",
+      "description": "Mail ảo 10 phút: địa chỉ email dùng một lần, tự xoá sau 10 phút, mã OTP tách sẵn để copy. Miễn phí, không quảng cáo.",
+      "h1a": "Mail ảo 10 phút,",
+      "h1b": "tự xoá thật."
+    },
+    "hour": {
+      "title": "Email tạm thời 1 giờ miễn phí — MailVault Temp",
+      "description": "Email tạm thời giữ 1 giờ, gia hạn tới 2 giờ. Nhận thư realtime, OTP 1 chạm, không lưu IP.",
+      "h1a": "Email tạm thời 1 giờ,",
+      "h1b": "đủ cho mọi bước xác minh."
+    },
+    "faq": { "title": "Câu hỏi thường gặp về email tạm thời — MailVault Temp", "description": "Email tạm thời hoạt động thế nào, giữ thư bao lâu, có an toàn không.", "h1": "Câu hỏi thường gặp" },
+    "notFound": { "title": "Không tìm thấy trang — MailVault Temp", "h1": "Không tìm thấy trang", "p": "Trang này không tồn tại. Hộp thư tạm của bạn vẫn ở trang chủ.", "home": "Về trang chủ" }
+  },
+  "legal": {
+    "updated": "Cập nhật 28/12/2026 · bản nháp, cần rà soát pháp lý trước khi ra mắt",
+    "terms": {
+      "title": "Điều khoản sử dụng",
+      "sections": [
+        { "h": "Dịch vụ", "p": ["MailVault Temp cung cấp địa chỉ email dùng một lần, chỉ nhận thư, tự xoá sau thời hạn hiển thị. Dịch vụ miễn phí, có hạn mức theo ngày và có thể tạm dừng tạo hộp mới khi đông."] },
+        { "h": "Trách nhiệm của bạn", "p": ["Bạn tự chịu trách nhiệm cho việc sử dụng địa chỉ. Không dùng cho tài khoản quan trọng (ngân hàng, giấy tờ, công việc) vì địa chỉ sẽ biến mất.", "Tuân thủ Chính sách sử dụng; vi phạm có thể bị chặn."] },
+        { "h": "Không bảo đảm", "p": ["Dịch vụ cung cấp nguyên trạng. Thư có thể không tới, tới chậm, hoặc bị từ chối bởi bộ lọc an toàn."] }
+      ]
+    },
+    "privacy": {
+      "title": "Quyền riêng tư",
+      "sections": [
+        { "h": "Chúng tôi lưu gì", "p": ["Nội dung thư và địa chỉ tạm chỉ tồn tại tới khi hộp hết hạn (tối đa 2 giờ), sau đó bị xoá khỏi máy chủ. Trong sự cố hạn mức hiếm gặp, dữ liệu có thể tồn tại tối đa thời hạn + 24 giờ.", "Không lưu IP thô. Để chống lạm dụng chúng tôi dùng mã băm của IP với khoá đổi mỗi ngày."] },
+        { "h": "Thư nhạy cảm", "p": ["Thư từ ngân hàng, cổng thanh toán, sàn tiền mã hoá và cơ quan nhà nước không được lưu nội dung; chỉ hiển thị tên miền người gửi."] },
+        { "h": "Phân tích", "p": ["Chúng tôi dùng Cloudflare Web Analytics (không cookie) và bộ đếm sự kiện ẩn danh, không gắn với địa chỉ hay nội dung thư."] },
+        { "h": "Danh sách chờ", "p": ["Nếu bạn để lại email, chúng tôi chỉ dùng nó cho mục đích bạn chọn. Email chưa xác nhận bị xoá sau 30 ngày."] }
+      ]
+    },
+    "aup": {
+      "title": "Chính sách sử dụng",
+      "sections": [
+        { "h": "Không được phép", "p": ["Gian lận, lừa đảo, mạo danh; tạo tài khoản hàng loạt; lách lệnh cấm hoặc giới hạn của dịch vụ khác; nhận nội dung bất hợp pháp; quấy rối."] },
+        { "h": "Thực thi", "p": ["Chúng tôi có thể chặn mạng, người gửi hoặc tên miền vi phạm, và hợp tác với cơ quan chức năng theo quy định."] },
+        { "h": "Báo cáo", "p": ["Gửi báo cáo lạm dụng qua địa chỉ abuse trên trang Cơ quan chức năng."] }
+      ]
+    },
+    "le": {
+      "title": "Cơ quan chức năng & báo cáo lạm dụng",
+      "sections": [
+        { "h": "Liên hệ", "p": ["Báo cáo lạm dụng: abuse@ tên miền của trang này. Yêu cầu của cơ quan chức năng gửi cùng địa chỉ, kèm căn cứ pháp lý."] },
+        { "h": "Dữ liệu có thể cung cấp", "p": ["Vì hộp thư tự xoá sau tối đa 2 giờ và chúng tôi không lưu IP thô, thường không còn dữ liệu nội dung để cung cấp sau khi hộp hết hạn."] }
+      ]
+    }
+  }
+}
