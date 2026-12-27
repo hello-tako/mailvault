@@ -51,10 +51,13 @@ npx wrangler whoami     # must show the temp account id, NOT the MailVault one
 | `vars.SITE_ORIGIN` | `https://<brand domain>` |
 | `vars.MAILVAULT_URL` | MailVault main product origin used by the claim / CTA links |
 
-Then create the schema:
+Then create the schema (applies **both** migrations: `0001_init.sql` and
+`0002_budget_reserve.sql` — the purge reserve / D1-write / waitlist counters and the
+`purge_retry` table; the worker expects both, see `REVIEW.md` H2/M6):
 
 ```bash
 npx wrangler d1 migrations apply mailvault-temp-db --remote
+npx wrangler d1 migrations list mailvault-temp-db --remote   # must show 0001 and 0002 applied
 ```
 
 ## 5. Turnstile
@@ -74,10 +77,25 @@ Generate each with `openssl rand -base64 32` and set with `npx wrangler secret p
 |---|---|
 | `ADDR_KEY` | HMAC key for addresses (rotating it invalidates live addresses: do it at a quiet hour) |
 | `IP_SALT` | daily-salted IP hashing (raw IPs are never stored) |
-| `CLAIM_SECRET` | signs claim tickets to MailVault (`/register?src=temp&claim=…`); MailVault main needs the same value to verify them |
+| `CLAIM_SECRET` | signs claim tickets to MailVault (`/register?src=temp&claim=…`); set the **same value** as `TEMP_CLAIM_SECRET` on MailVault main (step 6b) |
 | `ADMIN_TOKEN` | Bearer for `/admin/*` (≥ 24 chars) |
 | `TURNSTILE_SECRET` | step 5 |
 | `CF_ANALYTICS_TOKEN` + `CF_ACCOUNT_ID` | optional: Account Analytics **Read** token on the temp account; lets the 5-minute cron cross-check usage with GraphQL Analytics. Without it the cron uses the worker's own metering only. |
+
+### 6b. Claim link on MailVault main (the MailVault account, not the temp one)
+
+The receiver ships in this PR (`POST /api/saas/temp-claim`, register-page banner, onboarding
+pre-fills the primary name from `sessionStorage["mailvault-temp-claim"]`). It is **off**
+(`{ enabled: false }`) until the main worker has the secret:
+
+```bash
+cd apps/worker
+npx wrangler secret put TEMP_CLAIM_SECRET   # same value as the temp worker's CLAIM_SECRET
+```
+
+Rotate both together; tickets signed with the old value stop verifying (they live 15 minutes).
+The onboarding pre-fill reads `sessionStorage`, so it only applies when onboarding continues in
+the same tab as sign-up (an email-verification link opened in a new tab starts without it).
 
 Check the **Rate Limiting** binding: `npx wrangler deploy --dry-run` passes locally, but if the
 real deploy rejects `ratelimits` on the Free plan, delete that block from `wrangler.jsonc`. The
@@ -99,6 +117,36 @@ npx wrangler deploy
 `TEMP_CF_ACCOUNT_ID`, variables `TEMP_SITE_ORIGIN`, `TEMP_TURNSTILE_SITE_KEY`,
 `TEMP_MAILVAULT_URL`, set variable `TEMP_DEPLOY_ENABLED=true`, then run it by hand. It
 is `workflow_dispatch` only; the main CI never deploys `mailvault-temp`.)
+
+### 7b. Ops workflows (optional, read-only)
+
+`temp-blocklist.yml` (daily 03:17 UTC), `temp-dns-health.yml` (every 6 h) and
+`temp-weekly-report.yml` (Mon 01:05 UTC) do nothing until repository variable
+`TEMP_OPS_ENABLED=true`. They never write to Cloudflare; results land in the job summary.
+
+| Kind | Name | Used by |
+|---|---|---|
+| variable | `TEMP_OPS_ENABLED` = `true` | all three (gate) |
+| variable | `TEMP_ADMIN_URL` = `https://<brand domain>` | all three |
+| variable | `TEMP_POOL_DOMAINS` = comma list | blocklist, DNS health |
+| variable | `TEMP_SITE_ORIGIN` = `https://<brand domain>` | DNS health (also deploy) |
+| secret | `TEMP_ADMIN_TOKEN` (= worker `ADMIN_TOKEN`) | all three |
+| secret | `TEMP_CF_ACCOUNT_ID` | weekly report (also deploy) |
+| secret | `TEMP_CF_ANALYTICS_TOKEN` (Account Analytics Read, temp account) | weekly report |
+
+Deploy workflow (`temp-deploy.yml`, manual) uses secrets `TEMP_CF_API_TOKEN`, `TEMP_CF_ACCOUNT_ID` and
+variables `TEMP_DEPLOY_ENABLED`, `TEMP_SITE_ORIGIN`, `TEMP_TURNSTILE_SITE_KEY`, `TEMP_MAILVAULT_URL`, optional `TEMP_CF_BEACON_TOKEN`.
+
+### 7c. Open Graph cards
+
+`site/public/og/og-{vi,en,ja}.png` are committed static files. Regenerate only when the hero
+copy changes, then commit:
+
+```bash
+cd apps/temp
+npx playwright install chromium   # once
+node scripts/og.mjs
+```
 
 ## 8. Email Routing for each pool domain
 
@@ -134,15 +182,25 @@ pool domains always go to the worker.
 | Retire a domain | `PATCH /admin/domains/<d>` `{"status":"cooldown"}` → later `retired`, and set its catch-all to Drop |
 | Waitlist export | `GET /admin/waitlist?since=<ISO date>` |
 
+**Capacity on Workers Free: about 6,000 active visitors/day**, not the 15k in the original
+design. The binding limit is DO rows written (100k/day): a visitor with one mail costs ~14 rows
+(7 written + 7 reserved for its purge) and new inboxes pause at 80 % (RED), so 80,000 / 14 ≈ 5,700
+(≈ 5,000 with two mails each). Details: `REVIEW.md` §B.
+
 **Move the temp account to Workers Paid ($5/mo)** when any of these hold (DESIGN.md §17): RED on
 ≥ 2 days in a week; 7-day average peak ratio ≥ 60 %; `email()` exceededCpu > 0.1 % or p99 CPU > 7 ms;
 waitlist > 200/week.
 
 ## What the owner must provide (summary)
 
-- New free Cloudflare account + its Account ID
-- 3–5 pool domains + 1 brand domain, added as zones on that account
-- D1 database id, Turnstile site key + secret
-- Secrets: ADDR_KEY, IP_SALT, CLAIM_SECRET (shared with MailVault main), ADMIN_TOKEN, optional analytics token
-- MailVault main origin for `MAILVAULT_URL`, and a decision on the claim-ticket receiver in MailVault (`/register?src=temp&claim=` is not implemented on the MailVault side yet)
-- Legal review of the draft Terms / Privacy / AUP / Law-enforcement pages
+- New free Cloudflare account (temp only) + its Account ID
+- 3–5 pool domains + 1 brand domain (never the owner's real domains), added as zones on that account
+- D1 database id (then apply migrations 0001 **and** 0002), Turnstile site key + secret
+- Temp worker secrets: `ADDR_KEY`, `IP_SALT`, `CLAIM_SECRET`, `ADMIN_TOKEN`, `TURNSTILE_SECRET`,
+  optional `CF_ANALYTICS_TOKEN` + `CF_ACCOUNT_ID`
+- MailVault main: `TEMP_CLAIM_SECRET` (same value as `CLAIM_SECRET`) and the origin for `MAILVAULT_URL`
+- GitHub repo variables/secrets for the optional ops + deploy workflows (step 7b)
+- Abuse mailbox forwarding target (step 9)
+- **Legal:** a lawyer to finish Terms / Privacy / AUP / Law-enforcement: operator identity and
+  contact address, governing law and jurisdiction, data-request process
+- Decision: accept ~6,000 visitors/day on Free, or start on Workers Paid
