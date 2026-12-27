@@ -230,8 +230,10 @@ test("desktop: forwarding hands a stored message to somebody new, original attac
   // Sent the way the owner would, and the forwarded row is the receipt.
   await page.locator(".app-rail").getByRole("link", { name: /^Sent/ }).click();
   // The forward committed while the list still showed the previous query's answer; ask
-  // for it plainly rather than trusting the race.
-  await page.getByRole("button", { name: "Refresh" }).click();
+  // for it plainly (Layout A has no Refresh button; a reload re-reads Sent) rather than
+  // trusting the race.
+  await expect(page).toHaveURL(/view=sent/);
+  await page.reload();
   const forwarded = page.locator(".msg").filter({ hasText: `Fwd: ${subject}` });
   await expect(forwarded).toBeVisible();
 

@@ -104,7 +104,25 @@ test("@mobile the compose sheet is usable", async ({ page }) => {
   await page.goto("/#/inbox");
   await expect(page.locator(".msg").first()).toBeVisible();
   await page.locator(".phone-cmdbar-compose").click();
-  await expectDialogUsable(page);
+  // Layout A: on a phone the compose window is the whole screen rather than a modal over a
+  // backdrop, so measure the window itself and the Send button a thumb needs to reach.
+  const viewport = page.viewportSize()!;
+  const win = page.getByRole("dialog", { name: "New message" });
+  await expect(win).toBeVisible();
+  const box = await settledBox(win);
+  expect(Math.round(box!.y), "the window starts on the screen").toBeGreaterThanOrEqual(0);
+  expect(box!.height, "and is no taller than it").toBeLessThanOrEqual(viewport.height + 1);
+  const send = win.getByRole("button", { name: "Send", exact: true });
+  await send.scrollIntoViewIfNeeded();
+  const sendBox = await settledBox(send);
+  expect(sendBox!.y + sendBox!.height, "Send is inside the screen").toBeLessThanOrEqual(viewport.height + 1);
+  const hit = await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    return el?.closest("button")?.textContent ?? "none";
+  }, { x: sendBox!.x + sendBox!.width / 2, y: sendBox!.y + sendBox!.height / 2 });
+  expect(hit, "a tap at its centre lands on Send").toContain("Send");
+  await win.getByRole("button", { name: "Close" }).click();
+  await expect(win).toHaveCount(0);
 });
 
 test("@mobile the create-alias sheet is usable", async ({ page }) => {
