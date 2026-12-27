@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
 
 test("workspace shell loads inbox and the API reports healthy", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.locator(".gmail-topbar")).toBeVisible();
-  await expect(page.locator(".inbox-bar")).toBeVisible();
+  await page.goto("/#/inbox?tab=all");
+  await expect(page.locator(".app-rail")).toBeVisible();
+  await expect(page.locator(".list-head")).toBeVisible();
   await expect(page.locator(".msg-list .msg")).toHaveCount(5);
 
   const health = await page.request.get("/api/health");
@@ -12,23 +12,23 @@ test("workspace shell loads inbox and the API reports healthy", async ({ page })
   expect(body.ok).toBe(true);
 });
 
-test("primary navigation switches between inbox, console, and settings", async ({ page }) => {
-  await page.goto("/");
-  await page.locator(".gmail-rail-footer").getByRole("link", { name: /Admin Console/ }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Workspace Overview" })).toBeVisible();
+test("primary navigation: the rail reaches Settings, its section nav reaches every page", async ({ page }) => {
+  await page.goto("/#/inbox");
+  await page.locator(".app-rail").getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/#\/settings/);
 
-  await page.locator(".console-nav").getByRole("link", { name: "Domains" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Domains" })).toBeVisible();
+  const nav = page.locator(".stg-nav");
+  for (const name of ["Overview & limits", "Domains", "Addresses (aliases)", "Account & security", "Appearance"]) {
+    await nav.getByRole("link", { name, exact: true }).click();
+    await expect(page.locator(".stg-main").getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+  }
 
-  await page.locator(".console-nav").getByRole("link", { name: "Aliases" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Aliases" })).toBeVisible();
+  // Old addresses still land somewhere sensible.
+  await page.goto("/#/console/security");
+  await expect(page).toHaveURL(/#\/settings\/account$/);
+  await page.goto("/#/domains");
+  await expect(page).toHaveURL(/#\/settings\/domains$/);
 
-  await page.locator(".console-nav").getByRole("link", { name: "Security" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Security" })).toBeVisible();
-
-  await page.locator(".console-nav").getByRole("link", { name: "Settings" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
-
-  await page.locator(".gmail-topbar").getByRole("link", { name: /MailVault/ }).click();
-  await expect(page.locator(".msg-list .msg")).toHaveCount(5);
+  await page.locator(".app-rail").getByRole("link", { name: "MailVault" }).click();
+  await expect(page.locator(".msg-list .msg").first()).toBeVisible();
 });

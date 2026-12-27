@@ -17,7 +17,7 @@ import { resetSeededFlags, SEEDED_ALIAS_ADDRESS, SEEDED_MAILS } from "./fixtures
  * opened it to perform is where a tap at its own centre actually lands.
  */
 
-const VIEWS = ["/#/", "/#/inbox", "/#/console", "/#/aliases", "/#/domains", "/#/settings"];
+const VIEWS = ["/#/", "/#/inbox", "/#/settings/overview", "/#/settings/addresses", "/#/settings/domains", "/#/settings"];
 const M1 = SEEDED_MAILS[0];
 const M2 = SEEDED_MAILS[1];
 
@@ -30,10 +30,10 @@ const M2 = SEEDED_MAILS[1];
 test("@mobile no view creates a containing block for the overlays inside it", async ({ page }) => {
   for (const view of VIEWS) {
     await page.goto(view);
-    await expect(page.locator(".gmail-sheet, .page").first()).toBeVisible();
+    await expect(page.locator(".app-main").first()).toBeVisible();
     const offenders = await page.evaluate(() => {
       const bad: string[] = [];
-      for (const el of document.querySelectorAll("body, .gmail-shell, .gmail-body, .gmail-main, .gmail-sheet, .page")) {
+      for (const el of document.querySelectorAll("body, .app-shell, .app-stage, .app-main, .inbox-workspace, .stg, .stg-main, .page")) {
         const cs = getComputedStyle(el);
         const name = (el.className || el.tagName).toString();
         if (cs.transform !== "none") bad.push(`${name}: transform=${cs.transform}`);
@@ -103,18 +103,18 @@ async function expectDialogUsable(page: Page) {
 test("@mobile the compose sheet is usable", async ({ page }) => {
   await page.goto("/#/inbox");
   await expect(page.locator(".msg").first()).toBeVisible();
-  await page.locator(".mobile-compose-fab").click();
+  await page.locator(".phone-cmdbar-compose").click();
   await expectDialogUsable(page);
 });
 
 test("@mobile the create-alias sheet is usable", async ({ page }) => {
-  await page.goto("/#/aliases");
+  await page.goto("/#/settings/addresses");
   await page.getByRole("button", { name: "+ Create alias" }).click();
   await expectDialogUsable(page);
 });
 
 test("@mobile the alias delete confirmation is usable", async ({ page }) => {
-  await page.goto("/#/aliases");
+  await page.goto("/#/settings/addresses");
   const row = page.locator(".entity").filter({ hasText: SEEDED_ALIAS_ADDRESS });
   await row.locator(".entity-summary").click();
   await row.getByRole("button", { name: "More" }).click();
@@ -134,7 +134,7 @@ test("@mobile the message delete confirmation is usable", async ({ page }) => {
 });
 
 test("@mobile a selection's bulk bar and its confirmation are both within reach", async ({ page }) => {
-  await page.goto("/#/inbox");
+  await page.goto("/#/inbox?tab=all");
   await expect(page.locator(".msg").first()).toBeVisible();
   await resetSeededFlags(page, []);
   await page.reload();

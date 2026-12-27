@@ -13,17 +13,20 @@ const STRESS = "00000000-0000-4000-8000-0000000000m5";
 
 test("conversations: the list groups by thread and says so per row", async ({ page }) => {
   await page.goto("/#/inbox");
+  // Threads lives in the list options sheet (the "…" beside the scope pill).
+  const openOptions = () => page.getByRole("button", { name: "List options" }).click();
+  await openOptions();
   const toggle = page.getByRole("button", { name: "Threads" });
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
 
   await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(page.evaluate(() => localStorage.getItem("mailvault-threaded"))).resolves.toBe("0");
 
   // The preference is the point: it survives a reload, like the language and the theme.
   await page.reload();
+  await openOptions();
   await expect(page.getByRole("button", { name: "Threads" })).toHaveAttribute("aria-pressed", "false");
-  await toggle.click();
+  await page.getByRole("button", { name: "Threads" }).click();
   await expect(page.locator(".msg").first()).toBeVisible();
 });
 
@@ -46,7 +49,8 @@ test("a reply carries the message it answers, quoted", async ({ page }) => {
 
 test("the `r` key answers what is on screen", async ({ page }) => {
   await page.goto(`/#/messages/${COMMUNITY}`);
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  // The list's own title is an h1 too; wait for the message itself before typing.
+  await expect(page.locator(".reader-subject")).toBeVisible();
   await page.keyboard.press("r");
   await expect(page.getByRole("dialog", { name: "Reply" })).toBeVisible();
 });

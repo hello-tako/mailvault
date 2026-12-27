@@ -153,7 +153,7 @@ test("phone: the compose sheet fits the viewport and its fields stay thumb-sized
   page,
 }) => {
   await page.goto("/#/inbox");
-  await page.locator(".mobile-compose-fab").click();
+  await page.locator(".phone-cmdbar-compose").click();
   const dialog = page.getByRole("dialog", { name: "New message" });
   await expect(dialog).toBeVisible();
 
@@ -228,7 +228,7 @@ test("desktop: forwarding hands a stored message to somebody new, original attac
 
   // The forward left from the reading pane, so the list has not moved by itself: ask for
   // Sent the way the owner would, and the forwarded row is the receipt.
-  await page.locator(".rail-nav").getByRole("link", { name: /^Sent/ }).click();
+  await page.locator(".app-rail").getByRole("link", { name: /^Sent/ }).click();
   // The forward committed while the list still showed the previous query's answer; ask
   // for it plainly rather than trusting the race.
   await page.getByRole("button", { name: "Refresh" }).click();

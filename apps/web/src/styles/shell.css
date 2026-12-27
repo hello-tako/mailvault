@@ -735,9 +735,6 @@
   background: var(--hue, var(--sky));
 }
 
-.app-shell .list-sep {
-  padding: 12px 16px 4px;
-}
 
 /* ── Reader: one pinned action bar, one reply box ──────────────── */
 .app-shell .reader-shell {
@@ -1603,8 +1600,7 @@
   letter-spacing: -0.02em;
 }
 
-.stg-main .page-head p,
-.stg-main .page-sub {
+.stg-main .page-head p {
   font-size: 13px;
 }
 
@@ -1712,8 +1708,7 @@
 
 /* One primary per page carries the offset shadow: the one in the page head. */
 .app-shell .stg-main button.primary,
-.app-shell .stg-main .btn.primary,
-.app-shell .onboarding button.primary {
+.app-shell .stg-main .btn.primary {
   box-shadow: none;
 }
 
@@ -1924,5 +1919,19 @@
 @media (max-width: 639px) {
   .stg-nav-title {
     font-size: 24px;
+  }
+}
+
+/* Phones keep thumb-sized menus and segments, whatever the desktop density says. */
+@media (max-width: 639px) {
+  [data-surface="app"] .menu-pop > button,
+  .app-shell .menu-pop > button {
+    min-height: 44px;
+  }
+
+  .app-shell .seg > button,
+  .app-shell .tabs > button {
+    min-height: 40px;
+    height: auto;
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatVnd, relativeTime, senderName } from "./format";
+import { formatBytes, formatVnd, listTime, relativeTime, senderName } from "./format";
 
 describe("formatBytes", () => {
   it("formats common magnitudes", () => {
@@ -60,5 +60,17 @@ describe("senderName", () => {
   });
   it("falls back to the provided fallback", () => {
     expect(senderName(null, "envelope@host")).toBe("envelope@host");
+  });
+});
+
+describe("listTime", () => {
+  const now = new Date(2026, 11, 28, 10, 0);
+  it("shows the clock for today", () => {
+    expect(listTime(new Date(2026, 11, 28, 8, 5).toISOString(), now)).toBe("08:05");
+  });
+  it("shows a short date for older mail and nothing for bad input", () => {
+    expect(listTime(new Date(2026, 8, 19, 8, 5).toISOString(), now)).toMatch(/19/);
+    expect(listTime("", now)).toBe("");
+    expect(listTime("nope", now)).toBe("");
   });
 });

@@ -492,14 +492,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   flex-direction: column;
 }
 
-.list-sep {
-  padding: 14px 16px 6px;
-  font: 700 var(--text-2xs) var(--font-ui);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--faint);
-}
-
 .msg {
   position: relative;
   border-bottom: 1.5px solid var(--border-soft);
@@ -2310,10 +2302,6 @@ select.prefix-input-select {
   .inbox-bar-right {
     flex: none;
     flex-wrap: nowrap;
-  }
-
-  .list-sep {
-    padding-top: 8px;
   }
 
   .msg.is-active {

@@ -15,7 +15,8 @@ import { MQ_SPLIT_PANE } from "../lib/breakpoints";
 import { NEW_MAIL_EVENT } from "../lib/live";
 import { t } from "../lib/i18n";
 import { ConfirmDialog, EmptyState, ErrorBanner, Loading, SkeletonList, cssVars } from "../components/ui";
-import { IconBell, IconCheck, IconChevronDown, IconCompose, IconCreditCard, IconInbox, IconSparkles, IconTag, IconTrash, IconUsers } from "../components/Icons";
+import { IconBell, IconCheck, IconChevronDown, IconCompose, IconCreditCard, IconSparkles, IconTag, IconTrash, IconUsers } from "../components/Icons";
+import type { IconInbox } from "../components/Icons";
 import { MsgItem } from "../components/MessageRow";
 import { BulkBar } from "../components/mail/BulkBar";
 import { InboxToolbar } from "../components/mail/InboxToolbar";
@@ -362,7 +363,8 @@ export function Inbox({
 
   const tabCounts = useMemo(() => countInboxTabs(baseItems), [baseItems]);
   // Tabs split the inbox itself; a search, a category or a label filter shows everything it found.
-  const tabsApply = view === "all" && !search && category === null && labelId === null;
+  // `?tab=all` is the unsplit inbox: every message, for links and checks that count them all.
+  const tabsApply = route.get("tab") !== "all" && view === "all" && !search && category === null && labelId === null;
   const items = useMemo(
     () => (tabsApply ? baseItems.filter((m) => matchesInboxTab(m, tab)) : baseItems),
     [baseItems, tabsApply, tab],
@@ -976,7 +978,7 @@ export function Inbox({
               />
             ) : null}
             <ul className={`msg-list${density === "compact" ? " compact" : ""}`}>
-              {items.map((m, i) => (
+              {items.map((m) => (
                 <Fragment key={m.id}>
                   <MsgItem
                     key={m.id}

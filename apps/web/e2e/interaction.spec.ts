@@ -10,10 +10,10 @@ import { resetSeededMail, SEEDED_UNREAD } from "./fixtures";
  */
 
 test("command palette: finds a message and goes to it", async ({ page }) => {
-  await page.goto("/#/settings");
+  await page.goto("/#/settings/appearance");
   // Wait for the app to be mounted before pressing a key: the shortcut is a listener the
   // bundle installs, and a key typed into a page that has not started is simply lost.
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Appearance" })).toBeVisible();
   // "/" is the keyboard trigger. Chromium keeps Ctrl/Cmd+K for its own address bar on
   // some platforms, so a page cannot treat it as the only way in.
   await page.keyboard.press("/");
@@ -26,22 +26,23 @@ test("command palette: finds a message and goes to it", async ({ page }) => {
   const options = dialog.getByRole("option");
   await expect.poll(async () => await options.count(), { timeout: 8000 }).toBeGreaterThan(0);
 
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/#\/messages\//);
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  // The first row searches all mail for the words (Enter); a found message is its own row.
+  await expect(options.first()).toContainText("verification");
+  await dialog.getByRole("option", { name: /Please enter your verification code/ }).click();
+  await expect(page).toHaveURL(/#\/messages\/|open=/);
+  await expect(page.locator(".reader-subject")).toBeVisible();
 });
 
 test("command palette: runs a domain action and leaves no marker behind", async ({ page }) => {
-  await page.goto("/#/settings");
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await page.goto("/#/settings/appearance");
+  await expect(page.getByRole("heading", { level: 1, name: "Appearance" })).toBeVisible();
   // Wait for NewMailToast's initial unread baseline fetch before toggling state.
   await expect.poll(() => page.evaluate(() => localStorage.getItem("mailvault-last-unread"))).not.toBeNull();
   await page.keyboard.press("/");
   await page.keyboard.type("sync from");
-  await expect(page.getByRole("option", { name: /Sync from Cloudflare/ })).toBeVisible();
-  await page.keyboard.press("Enter");
+  await page.getByRole("option", { name: /Sync from Cloudflare/ }).click();
 
-  await expect(page).toHaveURL(/#\/domains$/);
+  await expect(page).toHaveURL(/#\/settings\/domains$/);
   // The action ran: the screen answered the sync with what it got back — with no Cloudflare
   // credential in this environment, that answer is the token warning, and it is still proof
   // the request was made. The standing "Synced from Cloudflare" label the page used to carry
@@ -78,7 +79,8 @@ test("phone: the code in a row copies without opening the message @mobile", asyn
 });
 
 test("phone: a forged code is still not offered for copying @mobile", async ({ page }) => {
-  await page.goto("/#/inbox");
+  // A spoofed sender is filed under "Other", never among the mail that matters.
+  await page.goto("/#/inbox?tab=other");
   await resetSeededMail(page);
   await page.reload();
   const spoofed = page.locator(".msg", { hasText: "Urgent" });
@@ -87,7 +89,7 @@ test("phone: a forged code is still not offered for copying @mobile", async ({ p
 });
 
 test("desktop: a message opens beside the list, and the list survives", async ({ page }) => {
-  await page.goto("/#/inbox");
+  await page.goto("/#/inbox?tab=all");
   await resetSeededMail(page);
   await page.reload();
   await expect(page.locator(".msg")).toHaveCount(5);
@@ -113,8 +115,8 @@ test("desktop: a message opens beside the list, and the list survives", async ({
 });
 
 test("a nudge says how much arrived, and nothing else", async ({ page }) => {
-  await page.goto("/#/settings");
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await page.goto("/#/settings/appearance");
+  await expect(page.getByRole("heading", { level: 1, name: "Appearance" })).toBeVisible();
   // Wait for NewMailToast's initial unread baseline fetch before toggling state.
   await expect.poll(() => page.evaluate(() => localStorage.getItem("mailvault-last-unread"))).not.toBeNull();
 

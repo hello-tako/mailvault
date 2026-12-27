@@ -39,7 +39,7 @@ test("desktop: real WebAuthn gates deletion and last-passkey removal", async ({
       automaticPresenceSimulation: true,
     },
   });
-  await page.goto("/#/console/security");
+  await page.goto("/#/settings/account");
   await page.getByRole("button", { name: "Register a passkey" }).click();
   await expect(page.getByText("Passkey registered.", { exact: false })).toBeVisible();
   const security = await page.request.get("/api/security/status");
@@ -97,7 +97,7 @@ test("desktop: real WebAuthn gates deletion and last-passkey removal", async ({
     await page.evaluate(() => Object.keys(localStorage).some((key) => /grant|stepup/i.test(key))),
   ).toBe(false);
 
-  await page.goto("/#/console/security");
+  await page.goto("/#/settings/account");
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Remove passkey?" })
