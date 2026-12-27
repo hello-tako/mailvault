@@ -2349,3 +2349,10 @@
     margin-left: auto;
   }
 }
+
+/* The Screener's undo toast sits above the phone's bottom bar instead of over it. */
+@media (max-width: 639px) {
+  .scr .toast-host {
+    bottom: calc(var(--phone-bar-h, 72px) + env(safe-area-inset-bottom) + 8px);
+  }
+}
