@@ -46,7 +46,7 @@ export async function rateLimit(binding: RateLimit | undefined, key: string): Pr
  * Per-IP daily create cap in the Cache API (free; needs a custom domain in production).
  * Not atomic by design: it is a soft cap layered on Turnstile + the rate-limit binding.
  */
-export async function dailyCapHit(iph: string, now = Date.now()): Promise<{ hit: boolean; bump: () => Promise<void> }> {
+export async function dailyCapHit(iph: string, now = Date.now(), cap: number = LIMITS.createPerDay): Promise<{ hit: boolean; bump: () => Promise<void> }> {
   const cache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
   if (!cache) return { hit: false, bump: async () => {} };
   const key = new Request(`https://temp-rl.invalid/rl/${iph}/${utcDay(now)}`);
@@ -59,7 +59,7 @@ export async function dailyCapHit(iph: string, now = Date.now()): Promise<{ hit:
   }
   const ttl = Math.max(60, Math.floor((nextUtcMidnight(now) - now) / 1000));
   return {
-    hit: n >= LIMITS.createPerDay,
+    hit: n >= cap,
     bump: async () => {
       try {
         await cache.put(key, new Response(String(n + 1), { headers: { "cache-control": `max-age=${ttl}` } }));

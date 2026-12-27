@@ -73,7 +73,9 @@ async function createInbox(c: Ctx, turnstile: string | null, ttlParam: string | 
   const iph = await ipHash(env, ip(c.req));
   if ((await getBans(env)).has(iph)) throw new HttpError("forbidden");
   if (!(await rateLimit(env.TEMP_CREATE, `c:${iph}`))) throw new HttpError("rate_limited", { retryAfter: 60 });
-  const cap = await dailyCapHit(iph);
+  // DAILY_CREATE_CAP only raises the cap for local dev / e2e, where the Cache API persists
+  const devCap = isDev(env) ? Number.parseInt(env.DAILY_CREATE_CAP || "", 10) : Number.NaN;
+  const cap = await dailyCapHit(iph, Date.now(), Number.isFinite(devCap) && devCap > 0 ? devCap : undefined);
   if (cap.hit) throw new HttpError("rate_limited", { retryAfter: Math.ceil((nextUtcMidnight() - Date.now()) / 1000) });
 
   const opts = ttlOptions(env);

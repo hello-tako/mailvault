@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { deliver, notionMail } from "./mail";
+import { deliver, notionMail, xssMail } from "./mail";
 
 const BASE = "http://127.0.0.1:8790";
 const ADMIN = "dev-admin-token-for-local-only-000000";
@@ -46,6 +46,25 @@ test("open page → address → mail arrives live → tap OTP → read sanitised
   expect(srcdoc).not.toContain("<script");
   expect(srcdoc).not.toContain("track.example");
   await expect(page.locator(".frame .fh")).toContainText("(2)");
+});
+
+test("hostile HTML mail: no dialog, no script, no form in the sandboxed reader", async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on("dialog", (d) => {
+    dialogs.push(d.message());
+    void d.dismiss();
+  });
+  await page.goto("/vi/");
+  const to = await address(page);
+  const res = await deliver(BASE, to, xssMail(to));
+  expect(res, res).toMatch(/^2/);
+  await page.locator(".mrow[data-id]").first().click({ timeout: 10_000 });
+  const frame = page.frameLocator(".frame iframe");
+  await expect(frame.locator("body")).toContainText("XSS-E2E", { timeout: 10_000 });
+  await expect(frame.locator("script, iframe, form, input, meta[http-equiv=refresh]")).toHaveCount(0);
+  await frame.locator("a#js, a").first().click({ trial: true }).catch(() => {});
+  await page.waitForTimeout(800);
+  expect(dialogs).toEqual([]);
 });
 
 test("RED mode → busy page with waitlist; marketing box unticked", async ({ page }) => {

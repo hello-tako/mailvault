@@ -24,6 +24,8 @@ export interface Env {
   TTL_OPTIONS?: string;
   /** Hard cap in seconds from creation (default 7200). */
   HARD_CAP_SEC?: string;
+  /** Dev/test only: per-IP daily create cap (production always uses LIMITS.createPerDay). */
+  DAILY_CREATE_CAP?: string;
 
   // secrets
   ADDR_KEY?: string;

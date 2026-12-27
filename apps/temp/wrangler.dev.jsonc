@@ -21,6 +21,8 @@
     "POOL_DOMAINS": "sunbox.example,mailpop.test",
     "TTL_OPTIONS": "600,3600",
     "HARD_CAP_SEC": "7200",
+    // per-IP daily create cap is 30 in production; the local Cache API persists across e2e runs
+    "DAILY_CREATE_CAP": "1000",
     "ADMIN_TOKEN": "dev-admin-token-for-local-only-000000"
   }
 }
