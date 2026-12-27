@@ -397,6 +397,9 @@ describe("inbound guardrails, traceId & queue backoff", () => {
     expect(bindings.queue.sent).toHaveLength(0);
 
     env.INBOUND_RATE_LIMIT_PER_MIN = "2";
+    // The limiter counts in fixed 60s windows; hold the clock still so the three sends below
+    // cannot straddle a minute boundary (which resets the count and made this test flaky).
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
     for (let i = 1; i <= 2; i += 1) {
       const ok = makeEmail("user@flood.test", aliasAddress, `From: user@flood.test\r\nMessage-ID: <f${i}@flood.test>\r\n\r\nbody ${i}`);
       await worker.email(ok.message, env);
@@ -407,6 +410,7 @@ describe("inbound guardrails, traceId & queue backoff", () => {
     const third = makeEmail("user@flood.test", aliasAddress, "From: user@flood.test\r\nMessage-ID: <f3@flood.test>\r\n\r\nbody 3");
     await worker.email(third.message, env);
     expect(third.rejections[0]).toContain("rate limited");
+    clock.mockRestore();
 
     env.MAX_INBOUND_ATTACHMENTS = "1";
     const twoAtt = makeEmail(
