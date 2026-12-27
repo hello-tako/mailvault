@@ -81,7 +81,7 @@ function req(path: string, init?: RequestInit, origin = "https://mail.customer.e
   return new Request(`${origin}${path}`, init);
 }
 
-describe("Standalone Sovereign Worker v3 (generated bundle)", () => {
+describe("Standalone Sovereign Worker v4 (generated bundle)", () => {
   let mf: Miniflare;
   let db: D1Database;
   let bucket: R2Bucket;
