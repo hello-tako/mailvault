@@ -20,7 +20,7 @@ import {
   notifyByocRailRefresh,
   type NormalizedMailboxItem,
 } from "./lib/mail-adapter";
-import { matchRoute, navigate, useRoute } from "./lib/router";
+import { currentPath, matchRoute, navigate, useRoute } from "./lib/router";
 import { useTheme } from "./lib/theme";
 import { useMediaQuery } from "./lib/useMediaQuery";
 import { VaultMark } from "./components/Icons";
@@ -193,9 +193,12 @@ function AppShell({
   // Old addresses (bookmarks, mailed links, the billing return URL) land on their new page.
   useEffect(() => {
     if (!legacyTarget) return;
+    // Redirect only the address that is still in the bar: if the hash has already moved on,
+    // replacing it would throw away where the user (or a link) just went.
+    if (currentPath() !== path) return;
     const qs = query.toString();
     navigate(qs ? `${legacyTarget}?${qs}` : legacyTarget, true);
-  }, [legacyTarget, query]);
+  }, [legacyTarget, path, query]);
 
   // A settings page this account cannot see falls back to the first one it can.
   useEffect(() => {

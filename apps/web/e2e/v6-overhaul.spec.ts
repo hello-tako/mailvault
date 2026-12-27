@@ -304,7 +304,8 @@ test("desktop: BYOC workspace supports multi-domain switching, command palette, 
   await page.locator(".mbx-switch-pop").getByRole("button", { name: /studio\.dev/ }).click();
   await expect(page).toHaveURL(/domain=studio\.dev/);
   await expect(page.getByText("Design handoff ready")).toBeVisible();
-  expect(requestedDomains).toContain("studio.dev");
+  // The list may paint from the all-mailboxes answer first; the scoped fetch follows.
+  await expect.poll(() => requestedDomains).toContain("studio.dev");
 
   // Command palette (⌘K / Ctrl+K) is enabled in BYOC mode too.
   await page.keyboard.press("Control+k");
