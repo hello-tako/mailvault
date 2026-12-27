@@ -3,22 +3,23 @@ import { api } from "../../lib/api";
 import { t } from "../../lib/i18n";
 import { Link } from "../../lib/router";
 import { useAsync } from "../../lib/useAsync";
-import { IconAlias, IconCloud, IconCreditCard, IconGlobe, IconHeartPulse, IconRefresh, IconSparkles, IconUsers } from "../../components/Icons";
-import { ErrorBanner, Loading, ProgressBar, SkeletonCards } from "../../components/ui";
+import { IconHeartPulse, IconRefresh, IconSparkles } from "../../components/Icons";
+import { ErrorBanner, Loading, PageHeader, ProgressBar, SkeletonCards } from "../../components/ui";
 import { guardrailTone } from "./helpers";
 
 export function ConsoleOverview({
   session,
   controlPlaneOnly,
+  part = "overview",
 }: {
   session: SaasSessionView | null;
   controlPlaneOnly: boolean;
+  /** "overview": plan, node and quotas (every member). "ops": platform health (operator). */
+  part?: "overview" | "ops";
 }) {
   const billing = useAsync(() => api.billingStatus(), []);
   const fleet = useAsync(() => api.fleetStatus(), []);
-  const canAccessOwnerOps =
-    !controlPlaneOnly &&
-    Boolean(session?.isOperator || session?.workspace?.role === "owner");
+  const canAccessOwnerOps = part === "ops" && !controlPlaneOnly && Boolean(session?.isOperator);
   const ops = useAsync(
     () => (canAccessOwnerOps ? api.opsStatus() : Promise.resolve(null)),
     [canAccessOwnerOps],
@@ -42,21 +43,23 @@ export function ConsoleOverview({
 
   return (
     <div className="page stack g-20">
-      <div className="page-head">
-        <div>
-          <h1>{t("console.overviewTitle")}</h1>
-          <p>{session?.workspace?.name ?? t("console.workspaceDefault")}</p>
-        </div>
-        <Link to="/onboarding" className="btn primary small">
-          <IconSparkles size={14} />
-          <span>{t("console.launch60s")}</span>
-        </Link>
-      </div>
+      <PageHeader
+        title={t("console.overviewTitle")}
+        lede={session?.workspace?.name ?? t("console.workspaceDefault")}
+        actions={
+          part === "overview" ? (
+            <Link to="/onboarding" className="btn primary small">
+              <IconSparkles size={14} />
+              <span>{t("console.launch60s")}</span>
+            </Link>
+          ) : null
+        }
+      />
 
-      {billing.error ? <ErrorBanner message={billing.error} /> : null}
-      {fleet.error ? <ErrorBanner message={fleet.error} /> : null}
+      {part === "overview" && billing.error ? <ErrorBanner message={billing.error} /> : null}
+      {part === "overview" && fleet.error ? <ErrorBanner message={fleet.error} /> : null}
 
-      {billing.loading && fleet.loading && !billing.data && !fleet.data ? (
+      {part !== "overview" ? null : billing.loading && fleet.loading && !billing.data && !fleet.data ? (
         <SkeletonCards count={4} />
       ) : (
       <div className="kpi-grid">
@@ -157,11 +160,11 @@ export function ConsoleOverview({
 
       <div className="console-bento-grid">
         <div className="console-bento-main stack g-16">
-          {overviewMetrics.length > 0 ? (
+          {part === "overview" && overviewMetrics.length > 0 ? (
             <div className="card stack g-12">
               <div className="row spread wrap g-8">
                 <h2 className="t-lg m-0">{t("console.usagePanelTitle")}</h2>
-                <Link to="/console/billing" className={`btn small ${nearQuotaLimit ? "primary" : "tonal"}`}>
+                <Link to="/settings/billing" className={`btn small ${nearQuotaLimit ? "primary" : "tonal"}`}>
                   {t("billing.upgradeQuotaCta")}
                 </Link>
               </div>
@@ -329,54 +332,6 @@ export function ConsoleOverview({
       ) : null}
         </div>
 
-        <div className="console-tiles">
-          <Link to="/console/byoc" className="console-tile">
-            <span className="console-tile-icon"><IconCloud size={18} /></span>
-            <div>
-              <b>{t("console.navByoc")}</b>
-              <p className="muted mt-3 mb-0 ml-0 mr-0 t-xs">{t("console.tileByocDesc")}</p>
-            </div>
-          </Link>
-          <Link to="/console/billing" className="console-tile">
-            <span className="console-tile-icon"><IconCreditCard size={18} /></span>
-            <div>
-              <b>{t("console.navBilling")}</b>
-              <p className="muted mt-3 mb-0 ml-0 mr-0 t-xs">{t("console.tileBillingDesc")}</p>
-            </div>
-          </Link>
-          <Link to="/console/team" className="console-tile">
-            <span className="console-tile-icon"><IconUsers size={18} /></span>
-            <div>
-              <b>{t("console.navTeam")}</b>
-              <p className="muted mt-3 mb-0 ml-0 mr-0 t-xs">{t("console.tileTeamDesc")}</p>
-            </div>
-          </Link>
-          <Link to="/console/ai" className="console-tile">
-            <span className="console-tile-icon"><IconSparkles size={18} /></span>
-            <div>
-              <b>{t("console.navAi")}</b>
-              <p className="muted mt-3 mb-0 ml-0 mr-0 t-xs">{t("console.tileAiDesc")}</p>
-            </div>
-          </Link>
-          {!controlPlaneOnly ? (
-            <>
-              <Link to="/console/domains" className="console-tile">
-                <span className="console-tile-icon"><IconGlobe size={18} /></span>
-                <div>
-                  <b>{t("nav.domains")}</b>
-                  <p className="muted mt-3 mb-0 ml-0 mr-0 t-xs">{t("console.tileDomainsDesc")}</p>
-                </div>
-              </Link>
-              <Link to="/console/aliases" className="console-tile">
-                <span className="console-tile-icon"><IconAlias size={18} /></span>
-                <div>
-                  <b>{t("nav.aliases")}</b>
-                  <p className="muted mt-3 mb-0 ml-0 mr-0 t-xs">{t("console.tileAliasesDesc")}</p>
-                </div>
-              </Link>
-            </>
-          ) : null}
-        </div>
       </div>
     </div>
   );

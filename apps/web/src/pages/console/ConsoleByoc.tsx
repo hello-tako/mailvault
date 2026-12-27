@@ -7,18 +7,26 @@ import { Link } from "../../lib/router";
 import { useAsync } from "../../lib/useAsync";
 import { ByocCloudCard } from "../../components/ByocCloudCard";
 import { IconHeartPulse, IconKey, IconRefresh, IconSent, IconTrash, IconWrench } from "../../components/Icons";
-import { ConfirmDialog, CopyButton, DomainBadge, EntitlementErrorBanner, ErrorBanner, Loading } from "../../components/ui";
+import { ConfirmDialog, CopyButton, DomainBadge, EntitlementErrorBanner, ErrorBanner, Loading, PageHeader } from "../../components/ui";
 import { authPillTone, checkTone, deliverabilityScoreClass } from "./helpers";
 
 export function ConsoleByoc({
   session,
   isOperator,
   onSessionRefresh,
+  part = "infra",
 }: {
   session: SaasSessionView | null;
   isOperator: boolean;
   onSessionRefresh?: () => void;
+  /**
+   * One page, three jobs, now in three places: "infra" (connection, node, deployments) is
+   * BYOC infrastructure, "domains" (the Cloudflare domains control center) sits under
+   * Domains, and "fleet" (release & rolling upgrade) is operator-only under Operations.
+   */
+  part?: "infra" | "domains" | "fleet";
 }) {
+  const showInfra = part === "infra";
   const domains = useAsync(() => api.cloudflareDomains(), []);
   const deployments = useAsync(() => api.cloudflareDeployments(), []);
   const fleet = useAsync(() => api.fleetStatus(), []);
@@ -396,18 +404,14 @@ export function ConsoleByoc({
   const health = fleetHealth.data;
 
   return (
-    <div className="page stack g-16">
-      <div className="page-head">
-        <div>
-          <h1>{t("console.navByoc")}</h1>
-          <p>{t("console.tileByocDesc")}</p>
-        </div>
-      </div>
+    <div className={part === "infra" ? "page stack g-16" : "stack g-16"}>
+      {showInfra ? <PageHeader title={t("console.navByoc")} lede={t("console.tileByocDesc")} /> : null}
 
       {notice ? <div className="banner ok" role="status">{notice}</div> : null}
       {warn ? <div className="banner warn" role="status">{warn}</div> : null}
       {errObj ? <EntitlementErrorBanner error={errObj} /> : null}
 
+      {showInfra ? (
       <ByocCloudCard
         onChanged={() => {
           domains.reload();
@@ -418,8 +422,9 @@ export function ConsoleByoc({
           onSessionRefresh?.();
         }}
       />
+      ) : null}
 
-      {byocConnected || domains.loading || domains.error || (domains.data?.items?.length ?? 0) > 0 ? (
+      {part === "domains" && (byocConnected || domains.loading || domains.error || (domains.data?.items?.length ?? 0) > 0) ? (
         <div className="card stack g-12">
           <div className="row spread wrap g-8">
             <h2 className="t-lg m-0">{t("console.connectedDomains")}</h2>
@@ -682,6 +687,7 @@ export function ConsoleByoc({
         </div>
       ) : null}
 
+      {showInfra ? (
       <div className="card stack g-12">
         <div className="row spread wrap g-8">
           <div className="row wrap g-8 items-center">
@@ -836,7 +842,9 @@ export function ConsoleByoc({
         </div>
       </div>
 
-      {(deployments.data?.items?.length ?? 0) > 0 ? (
+      ) : null}
+
+      {showInfra && (deployments.data?.items?.length ?? 0) > 0 ? (
         <div className="card">
           <h2 className="t-lg mb-12">{t("cloud.deploymentsTitle")}</h2>
           <div className="table-wrap">
@@ -868,6 +876,7 @@ export function ConsoleByoc({
         </div>
       ) : null}
 
+      {showInfra ? (
       <details
         className="fold"
         onToggle={(e) => {
@@ -935,8 +944,9 @@ export function ConsoleByoc({
           )}
         </div>
       </details>
+      ) : null}
 
-      {isOperator ? (
+      {part === "fleet" && isOperator ? (
         <details className="fold">
           <summary>{t("cloud.operatorTitle")}</summary>
           <div className="fold-body">

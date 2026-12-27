@@ -77,7 +77,7 @@ export function PublicNav({ authenticated = false }: { authenticated?: boolean }
             <span>{nextThemeLabel}</span>
           </button>
           {authenticated ? (
-            <Link to="/console" className="btn primary small mkt-nav-cta">
+            <Link to="/settings/overview" className="btn primary small mkt-nav-cta">
               {t("mkt.openConsole")}
             </Link>
           ) : (
@@ -160,7 +160,7 @@ export function PublicFooter({ authenticated = false }: { authenticated?: boolea
         <div className="mkt-footer-links">
           <Link to="/pricing">{t("mkt.navPricing")}</Link>
           {authenticated ? (
-            <Link to="/console">{t("mkt.openConsole")}</Link>
+            <Link to="/settings/overview">{t("mkt.openConsole")}</Link>
           ) : (
             <>
               <Link to="/login">{t("mkt.signIn")}</Link>

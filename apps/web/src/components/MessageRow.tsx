@@ -172,6 +172,14 @@ export function MsgItem({
           <div className="msg-card-top">
             <span className="msg-sender">
               {!m.isRead ? <span className="msg-unread-dot" aria-hidden="true" /> : null}
+              {/* Which address it arrived at, as a colour — the name is in the reader and the scope pill. */}
+              {!scoped && m.domainName ? (
+                <span
+                  className={`msg-id-dot ${domainHueClass(m.domainName)}`}
+                  title={m.aliasAddress || m.domainName}
+                  aria-hidden="true"
+                />
+              ) : null}
               <span className="msg-sender-name">{displaySender}</span>
             </span>
 
@@ -227,8 +235,7 @@ export function MsgItem({
               {m.preview && !spoofed ? <span className="msg-preview">{m.preview}</span> : null}
             </Link>
 
-            {(!scoped && m.domainName) ||
-            spoofed ||
+            {spoofed ||
             m.spoofSuspicious ||
             (!spoofed && !sent && m.primaryCode) ||
             (!spoofed && m.attachmentCount > 0) ? (
@@ -239,11 +246,6 @@ export function MsgItem({
                   <span className="msg-warn">{t("inbox.homograph")}</span>
                 ) : null}
                 {!spoofed && !sent && m.primaryCode ? <CodeChip code={m.primaryCode} /> : null}
-                {!scoped && m.domainName ? (
-                  <span className={`msg-domain-chip ${domainHueClass(m.domainName)}`}>
-                    {m.domainName}
-                  </span>
-                ) : null}
                 {!spoofed && m.attachmentCount > 0 ? (
                   <span
                     className="msg-file"

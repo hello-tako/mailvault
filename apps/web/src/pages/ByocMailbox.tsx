@@ -1306,7 +1306,7 @@ export function ByocMailbox({
             <IconSparkles size={16} />
             <span>{t("byocmail.startSetupBtn")} →</span>
           </Link>
-          <Link to="/console/byoc" className="btn">
+          <Link to="/settings/infra" className="btn">
             {t("console.title")}
           </Link>
         </div>
@@ -1523,7 +1523,7 @@ export function ByocMailbox({
                 currentAliasKey={aliasFilter}
                 currentSearch={searchString}
                 addDomainHref="/onboarding?step=2&addDomain=1"
-                manageDomainsHref="/console/byoc"
+                manageDomainsHref="/settings/domains"
                 workspaces={session?.workspaces}
                 activeWorkspaceId={session?.workspace?.id}
                 onSwitchWorkspace={onSwitchWorkspace}

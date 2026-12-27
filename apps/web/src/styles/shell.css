@@ -1,0 +1,1318 @@
+/*
+ * Layout A — "command-first".
+ *
+ * One frame for the whole signed-in app: a 56px icon rail and the stage beside it. Mail is
+ * three panes (rail · list · reader); Settings is rail · section nav · page. No top bar.
+ * Phones lose the rail and gain a bottom command bar. Quiet neo-pop: hairlines, one lemon.
+ */
+
+/* ── Quiet controls (scoped by data-surface="app", see tokens.css) ─ */
+[data-surface="app"] button,
+[data-surface="app"] .btn,
+[data-surface="app"] .button {
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-weight: 600;
+  font-size: var(--text-sm);
+}
+
+[data-surface="app"] button.small,
+[data-surface="app"] .btn.small {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: var(--text-xs);
+}
+
+@media (hover: hover) {
+  [data-surface="app"] button:hover:not(:disabled),
+  [data-surface="app"] .btn:hover,
+  [data-surface="app"] .button:hover {
+    transform: none;
+    box-shadow: var(--btn-sh);
+    --btn-bg: var(--hover);
+  }
+}
+
+[data-surface="app"] button:active:not(:disabled),
+[data-surface="app"] .btn:active {
+  transform: none;
+}
+
+/* The one primary keeps its ink outline and small hard shadow. */
+[data-surface="app"] button.primary,
+[data-surface="app"] .btn.primary {
+  border-color: var(--ink);
+  --btn-sh: 2px 2px 0 var(--shadow-c);
+}
+
+@media (hover: hover) {
+  [data-surface="app"] button.primary:hover:not(:disabled),
+  [data-surface="app"] .btn.primary:hover {
+    --btn-bg: var(--primary-press);
+  }
+}
+
+[data-surface="app"] button.ghost,
+[data-surface="app"] .btn.ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+[data-surface="app"] .icon-btn {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+[data-surface="app"] .icon-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+[data-surface="app"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+[data-surface="app"] select {
+  min-height: 36px;
+  padding: 6px 10px;
+}
+
+[data-surface="app"] kbd {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 4px;
+  border: 1px solid var(--rule-2);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 600 10.5px/16px var(--mono);
+  text-align: center;
+  box-shadow: none;
+}
+
+/* ── Frame ─────────────────────────────────────────────────────── */
+.app-shell {
+  display: grid;
+  grid-template-columns: var(--rail-w, 56px) minmax(0, 1fr);
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--paper);
+}
+
+.app-shell.is-phone {
+  grid-template-columns: minmax(0, 1fr);
+  height: auto;
+  min-height: 100dvh;
+  overflow: visible;
+}
+
+.app-stage {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.app-shell.is-mail:not(.is-phone) .app-main {
+  overflow: hidden;
+}
+
+.app-shell.is-phone .app-main {
+  overflow: visible;
+  padding-bottom: calc(var(--phone-bar-h, 72px) + env(safe-area-inset-bottom));
+}
+
+/* ── Rail ──────────────────────────────────────────────────────── */
+.app-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-height: 0;
+  padding: 12px 0 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  border-right: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.app-rail-brand {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  text-decoration: none;
+}
+
+.app-rail-brand svg {
+  width: 30px;
+  height: 30px;
+}
+
+.app-rail-compose {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  margin: 8px 0 10px;
+  padding: 0;
+  flex: none;
+  border: 1px solid var(--ink);
+  border-radius: 10px;
+  --btn-bg: var(--lemon);
+  --btn-fg: var(--on-fill);
+  --btn-sh: 2px 2px 0 var(--shadow-c);
+}
+
+[data-surface="app"] .app-rail-compose {
+  min-height: 38px;
+  padding: 0;
+  border-color: var(--ink);
+  --btn-sh: 2px 2px 0 var(--shadow-c);
+}
+
+@media (hover: hover) {
+  [data-surface="app"] .app-rail-compose:hover:not(:disabled) {
+    --btn-bg: var(--primary-press);
+  }
+}
+
+.app-rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.app-rail-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-2);
+  text-decoration: none;
+  box-shadow: none;
+}
+
+[data-surface="app"] .app-rail-btn {
+  min-height: 38px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.app-rail-btn:hover,
+[data-surface="app"] .app-rail-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.app-rail-btn.is-active,
+[data-surface="app"] .app-rail-btn.is-active {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.app-rail-btn.is-active::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--ink);
+}
+
+.app-rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--ink);
+  color: var(--paper);
+  font: 700 9px/14px var(--mono);
+  text-align: center;
+}
+
+.app-rail-sep {
+  width: 22px;
+  height: 1px;
+  margin: 6px 0;
+  flex: none;
+  background: var(--rule-2);
+}
+
+.app-rail-spacer {
+  flex: 1 0 8px;
+}
+
+.app-rail-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.app-rail-account,
+[data-surface="app"] .app-rail-account {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Short windows: the rail scrolls rather than clipping its foot (the old 900px bug). */
+@media (max-height: 620px) {
+  .app-rail-compose {
+    margin: 4px 0 6px;
+  }
+
+  .app-rail-btn,
+  [data-surface="app"] .app-rail-btn {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
+}
+
+/* ── Phone command bar ─────────────────────────────────────────── */
+.phone-cmdbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-bottom-nav);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.phone-cmdbar-field,
+[data-surface="app"] .phone-cmdbar-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  height: 46px;
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--rule-2);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 500 var(--text-md) var(--font-ui);
+  box-shadow: none;
+}
+
+.phone-cmdbar-field span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phone-cmdbar-compose,
+[data-surface="app"] .phone-cmdbar-compose {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 46px;
+  min-height: 46px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--ink);
+  border-radius: 12px;
+  --btn-bg: var(--lemon);
+  --btn-fg: var(--on-fill);
+  --btn-sh: 2px 2px 0 var(--shadow-c);
+}
+
+/* BYOC mailbox kept its own floating compose; the command bar carries compose now. */
+.mobile-compose-fab {
+  display: none !important;
+}
+
+/* ── Mail: panes ───────────────────────────────────────────────── */
+.app-shell .inbox-workspace {
+  background: var(--paper);
+}
+
+@media (min-width: 900px) {
+  .app-shell .inbox-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell .inbox-split.has-open {
+    grid-template-columns: clamp(340px, 31vw, var(--list-w, 420px)) minmax(0, 1fr);
+  }
+
+  .app-shell .inbox-split .inbox-pane-list {
+    border-right: 1px solid var(--rule);
+  }
+
+  .app-shell .inbox-split:not(.has-open) .inbox-pane-list {
+    border-right: 0;
+  }
+
+  .app-shell .inbox-split .inbox-pane-reader {
+    background: var(--surface);
+  }
+}
+
+/* ── Mail: list header ─────────────────────────────────────────── */
+.list-head {
+  flex: none;
+  padding: 14px 0 0;
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+}
+
+.list-head-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 0 16px;
+}
+
+.list-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: 700 19px/1.2 var(--font-display);
+  letter-spacing: -0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 172px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--rule-2);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+  transition: width var(--dur-2) var(--ease-out);
+}
+
+.list-search:focus-within {
+  width: 240px;
+  border-color: var(--ink);
+}
+
+.list-search input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+[data-surface="app"] .list-search input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
+  flex: 1;
+  min-width: 0;
+  min-height: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-xs);
+  box-shadow: none;
+}
+
+.list-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.list-search-clear,
+[data-surface="app"] .list-search-clear {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.list-head-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 0 10px 0 16px;
+}
+
+.list-unread {
+  flex: none;
+  color: var(--faint);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.list-head-spacer {
+  flex: 1;
+}
+
+.list-head-labels {
+  display: inline-flex;
+}
+
+.list-options-btn {
+  position: relative;
+}
+
+.list-options-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--coral);
+}
+
+.list-chip,
+[data-surface="app"] .list-chip {
+  min-height: 22px;
+  height: 22px;
+  padding: 0 8px;
+  gap: 4px;
+  border: 1px solid var(--rule-2);
+  border-radius: 99px;
+  background: var(--sel);
+  font: 600 11px var(--font-ui);
+}
+
+/* The labels trigger is an icon until a label filter is on; its name stays accessible. */
+.label-trigger:not(.is-active) .label-trigger-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+[data-surface="app"] .label-trigger:not(.is-active) {
+  width: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+
+/* The scope pill ("All addresses ▾") is a quiet chip, not a button. */
+[data-surface="app"] .list-head-meta .mbx-switch-pill {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--rule-2);
+  border-radius: 99px;
+  background: var(--surface);
+  font: 600 12px var(--font-ui);
+  box-shadow: none;
+}
+
+.list-tabs {
+  display: flex;
+  gap: 18px;
+  margin-top: 10px;
+  padding: 0 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.list-tab,
+[data-surface="app"] .list-tab {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-height: 0;
+  height: auto;
+  padding: 0 0 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 600 12.5px var(--font-ui);
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+[data-surface="app"] .list-tab:hover:not(:disabled) {
+  background: transparent;
+  color: var(--ink);
+}
+
+.list-tab.is-active,
+[data-surface="app"] .list-tab.is-active {
+  border-bottom-color: var(--ink);
+  color: var(--ink);
+}
+
+.list-tab-count {
+  color: var(--faint);
+  font: 600 10.5px var(--mono);
+}
+
+.list-tab.is-active .list-tab-count {
+  color: var(--ink);
+}
+
+.list-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 16px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.list-end-link,
+[data-surface="app"] .list-end-link {
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 600 var(--text-xs) var(--font-ui);
+  box-shadow: none;
+}
+
+/* ── Mail: rows (compact) ──────────────────────────────────────── */
+.app-shell .msg {
+  border-bottom: 1px solid var(--rule);
+}
+
+.app-shell .msg:hover {
+  background: var(--hover);
+}
+
+.app-shell .msg.unread::before {
+  top: 14px;
+  bottom: auto;
+  left: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.app-shell .msg.is-active {
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  background: var(--sel);
+  box-shadow: none;
+}
+
+.app-shell .msg.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--ink);
+}
+
+.app-shell .msg.is-active.unread::before {
+  left: 8px;
+}
+
+.app-shell .msg-row {
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 10px;
+  padding: 9px 14px 9px 16px;
+}
+
+.app-shell .msg-list.compact .msg-row {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.app-shell .msg-avatar-slot,
+.app-shell .msg-avatar-btn,
+.app-shell .msg-avatar-btn .mono-avatar {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+}
+
+.app-shell .msg-avatar-btn .mono-avatar {
+  font-size: 11px;
+  border-width: 1px;
+}
+
+.app-shell .msg-time {
+  font: 500 11px var(--mono);
+}
+
+.app-shell .msg-link {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 0;
+  font-size: var(--text-sm);
+}
+
+.app-shell .msg-subject-row {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.app-shell .msg-preview {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.app-shell .msg-preview::before {
+  content: " — ";
+  color: var(--faint);
+}
+
+.app-shell .msg-line {
+  gap: 5px;
+}
+
+.app-shell .msg-code {
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px solid #e9c92a;
+  border-radius: 5px;
+  font: 700 11.5px var(--mono);
+  letter-spacing: 0.04em;
+}
+
+.app-shell .msg-file,
+.app-shell .msg-warn {
+  border-width: 1px;
+}
+
+.msg-id-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--hue, var(--sky));
+}
+
+.app-shell .list-sep {
+  padding: 12px 16px 4px;
+}
+
+/* ── Reader: one pinned action bar, one reply box ──────────────── */
+.app-shell .reader-shell {
+  background: var(--surface);
+}
+
+.app-shell .reader-bar {
+  min-height: 52px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+.reader-pos {
+  margin: 0 8px 0 4px;
+  color: var(--faint);
+  font: 500 var(--text-xs) var(--mono);
+  white-space: nowrap;
+}
+
+.reader-back {
+  gap: 6px;
+}
+
+.reader-act,
+[data-surface="app"] .reader-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  font: 600 12.5px var(--font-ui);
+  box-shadow: none;
+}
+
+[data-surface="app"] .reader-act:hover:not(:disabled),
+.reader-act.is-on {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.reader-act kbd {
+  margin-left: 2px;
+}
+
+.app-shell .reader-bar-actions {
+  gap: 2px;
+  flex-wrap: nowrap;
+}
+
+.app-shell .reader-content {
+  max-width: 820px;
+  margin: 0;
+  padding: 22px 40px 32px;
+}
+
+.app-shell .reader-shell:not(.is-pane) .reader-content {
+  margin: 0 auto;
+}
+
+.reader-summary-btn {
+  margin-left: auto;
+}
+
+.reader-replybox {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 740px;
+  margin: auto 40px 18px;
+  padding: 6px 8px 6px 4px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: 0 -12px 18px -12px var(--surface);
+}
+
+.reader-replybox-main,
+[data-surface="app"] .reader-replybox-main {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 500 var(--text-sm) var(--font-ui);
+  box-shadow: none;
+}
+
+.reader-replybox-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-replybox-alt,
+[data-surface="app"] .reader-replybox-alt {
+  min-height: 28px;
+  padding: 0 6px;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 var(--text-xs) var(--font-ui);
+  box-shadow: none;
+}
+
+/* Phone: five actions pinned at the thumb, reply in the middle. */
+.reader-mobile-dock {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  grid-template-columns: 1fr 1fr 1.6fr 1fr 1fr;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+.reader-dock-btn,
+[data-surface="app"] .reader-dock-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-height: 50px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 11.5px var(--font-ui);
+  box-shadow: none;
+}
+
+.reader-dock-btn.is-on {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.reader-dock-reply,
+[data-surface="app"] .reader-dock-reply {
+  min-height: 44px;
+  gap: 6px;
+  border-radius: 12px;
+  font-size: var(--text-md);
+}
+
+.reader-content.has-mobile-dock {
+  padding-bottom: 96px;
+}
+
+/* ── Command palette (dialog and phone sheet) ──────────────────── */
+[data-surface="app"] .palette {
+  border: 1px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: var(--sh-l);
+}
+
+[data-surface="app"] .palette-input {
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+[data-surface="app"] .palette-input input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
+  font: 500 var(--text-md) var(--font-ui);
+  color: var(--ink);
+}
+
+.palette-esc {
+  flex: none;
+}
+
+[data-surface="app"] .palette-group {
+  padding: 8px 10px 4px;
+}
+
+[data-surface="app"] .palette-opt {
+  min-height: 38px;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 0;
+  font-weight: 500;
+}
+
+[data-surface="app"] .palette-opt:hover:not(:disabled),
+[data-surface="app"] .palette-opt[data-active="true"] {
+  border: 0;
+  background: var(--sel);
+  box-shadow: none;
+}
+
+[data-surface="app"] .palette-opt-icon {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+[data-surface="app"] .palette-opt[data-active="true"] .palette-opt-icon {
+  background: transparent;
+}
+
+[data-surface="app"] .palette-opt-label {
+  flex: 0 1 auto;
+}
+
+[data-surface="app"] .palette-opt-sub {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  font: 400 var(--text-xs) var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-opt-code {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid #e9c92a;
+  border-radius: 5px;
+  background: var(--lemon);
+  color: var(--on-fill);
+  font: 700 11.5px/20px var(--mono);
+  letter-spacing: 0.04em;
+}
+
+.palette-opt-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--faint);
+  font: 500 var(--text-xs) var(--mono);
+}
+
+.palette-opt-keys {
+  display: inline-flex;
+  flex: none;
+  gap: 3px;
+  margin-left: auto;
+}
+
+[data-surface="app"] .palette-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.palette-foot-end {
+  margin-left: auto;
+}
+
+.palette-backdrop.is-sheet {
+  align-items: flex-end;
+  padding: 0;
+}
+
+.palette.palette--sheet {
+  width: 100%;
+  max-height: 82dvh;
+  border: 0;
+  border-top: 1px solid var(--rule-2);
+  border-radius: 22px 22px 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  animation: sheet-up var(--dur-3) var(--ease-out);
+}
+
+.palette--sheet .palette-input {
+  margin: 4px 12px 6px;
+  padding: 4px 12px;
+  border: 1px solid var(--ink) !important;
+  border-radius: 12px;
+}
+
+.palette--sheet .palette-opt {
+  min-height: 46px;
+  font-size: var(--text-md);
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+/* ── Settings: section nav + page ──────────────────────────────── */
+.stg {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+}
+
+.stg-nav {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 12px 24px;
+  border-right: 1px solid var(--rule);
+  background: var(--paper);
+  scrollbar-width: thin;
+}
+
+.stg-nav-title {
+  margin: 0 0 12px 6px;
+  font: 700 21px/1.2 var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.stg-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin-bottom: 14px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.stg-search:focus-within {
+  border-color: var(--ink);
+}
+
+.stg-search input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+[data-surface="app"] .stg-search input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--text-sm);
+}
+
+.stg-nav-empty {
+  margin: 4px 8px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.stg-nav-group + .stg-nav-group {
+  margin-top: 14px;
+}
+
+.stg-nav-label {
+  padding: 2px 10px 4px;
+  color: var(--faint);
+  font: 600 10.5px var(--font-ui);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.stg-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font: 500 var(--text-sm) var(--font-ui);
+  text-decoration: none;
+}
+
+.stg-nav-item > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stg-nav-item:hover {
+  background: var(--hover);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.stg-nav-item.is-active {
+  border-color: var(--rule-2);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.stg-main {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 26px 40px 56px;
+  scrollbar-width: thin;
+}
+
+.stg-main > .page,
+.stg-main .page {
+  max-width: 960px;
+}
+
+.stg-main .page + .page {
+  margin-top: 20px;
+}
+
+.page.page--flush {
+  gap: 16px;
+}
+
+.stg-main .page-head h1 {
+  font-size: 26px;
+}
+
+.stg-main .page-head {
+  align-items: flex-start;
+}
+
+.stg-crumb {
+  color: var(--faint);
+  font: 500 var(--text-xs) var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.stg-crumb a {
+  color: var(--faint);
+  font-weight: 500;
+}
+
+.stg-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: var(--ink-2);
+  font: 600 var(--text-sm) var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+[data-surface="app"] .stg-main .card,
+[data-surface="app"] .stg-main .section-card {
+  border-color: var(--rule);
+  box-shadow: none;
+}
+
+/* Signatures (Compose & signatures) */
+.sig-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sig-row {
+  padding: 12px 16px;
+  border-top: 1px solid var(--rule);
+}
+
+.sig-row-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sig-row-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sig-row-addr {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sig-row-state {
+  color: var(--faint);
+  font-size: var(--text-xs);
+}
+
+.sig-row-state.is-set {
+  color: var(--ok);
+}
+
+/* ── Phone ─────────────────────────────────────────────────────── */
+@media (max-width: 639px) {
+  .list-head {
+    padding-top: 14px;
+  }
+
+  .list-title {
+    font-size: 28px;
+  }
+
+  .list-search {
+    display: none;
+  }
+
+  .list-tabs {
+    gap: 16px;
+  }
+
+  .list-tab,
+  [data-surface="app"] .list-tab {
+    font-size: var(--text-md);
+  }
+
+  .app-shell .msg-link {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .app-shell .msg-preview::before {
+    content: none;
+  }
+
+  .stg {
+    display: block;
+  }
+
+  .stg-nav {
+    border-right: 0;
+    padding: 18px 14px 24px;
+  }
+
+  .stg-nav-title {
+    font-size: 28px;
+  }
+
+  .stg-nav-item {
+    min-height: 46px;
+    font-size: var(--text-md);
+  }
+
+  .stg-main {
+    overflow: visible;
+    padding: 16px 16px 40px;
+  }
+
+  .stg-main .page-head h1 {
+    font-size: 24px;
+  }
+
+  .app-shell .reader-bar {
+    padding: 8px 10px;
+  }
+
+  .app-shell .reader-content {
+    padding: 16px 16px 24px;
+  }
+}

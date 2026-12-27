@@ -8,7 +8,7 @@ import { t } from "../../lib/i18n";
 import { useRoute } from "../../lib/router";
 import { useAsync } from "../../lib/useAsync";
 import { PricingCard } from "../../components/PricingCard";
-import { ConfirmDialog, ErrorBanner, ProgressBar } from "../../components/ui";
+import { ConfirmDialog, ErrorBanner, PageHeader } from "../../components/ui";
 import { formatShortDate, isAllowedCheckoutUrl } from "./helpers";
 
 export function ConsoleBilling({
@@ -197,19 +197,6 @@ export function ConsoleBilling({
     }
   }
 
-  const usageRows = b
-    ? [
-        { label: t("billing.usageSeats"), used: b.usage.seats, limit: b.entitlements.seatsLimit },
-        { label: t("billing.usageDomains"), used: b.usage.domains, limit: b.entitlements.domainsLimit },
-        {
-          label: t("billing.usageAliases"),
-          used: b.usage.aliases?.used ?? 0,
-          limit: b.usage.aliases?.limit ?? b.entitlements.aliasesLimit,
-        },
-        { label: t("billing.usageSends"), used: b.usage.sendsToday, limit: b.entitlements.sendsPerDayLimit },
-        { label: t("billing.usageAi"), used: b.usage.aiRequestsToday, limit: b.entitlements.aiRequestsPerDay },
-      ]
-    : [];
   const noCheckoutProviders =
     Boolean(b) &&
     !b?.isSelfHostedExempt &&
@@ -218,11 +205,10 @@ export function ConsoleBilling({
 
   return (
     <div className="page stack g-20">
-      <div className="page-head">
-        <div>
-          <h1>{t("console.navBilling")}</h1>
-          <p>{t("console.tileBillingDesc")}</p>
-        </div>
+      <PageHeader
+        title={t("console.navBilling")}
+        lede={t("console.tileBillingDesc")}
+        actions={
         <div className="row wrap g-8">
           {b ? (
             <span className={`pill ${b.status === "PAST_DUE" ? "conflict" : b.isSelfHostedExempt ? "accent" : "ready"}`}>
@@ -245,7 +231,8 @@ export function ConsoleBilling({
             </button>
           ) : null}
         </div>
-      </div>
+        }
+      />
 
       {b?.isSelfHostedExempt ? (
         <div className="banner ok">{t("billing.selfHostedNote")}</div>
@@ -300,16 +287,6 @@ export function ConsoleBilling({
         </div>
       ) : null}
 
-      {usageRows.length > 0 && !b?.isSelfHostedExempt ? (
-        <div className="card stack g-12">
-          <h2 className="t-lg m-0">{t("billing.usageTitle")}</h2>
-          <div className="usage-grid">
-            {usageRows.map((u) => (
-              <ProgressBar key={u.label} label={u.label} value={u.used} limit={u.limit} />
-            ))}
-          </div>
-        </div>
-      ) : null}
 
       {noCheckoutProviders ? (
         <div

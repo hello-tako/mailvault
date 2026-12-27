@@ -4,7 +4,6 @@ import { api, ApiClientError } from "../../lib/api";
 import { relativeTime } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { useAsync } from "../../lib/useAsync";
-import { EcosystemSuiteCard } from "../../components/EcosystemSuiteCard";
 import { IconEye, IconEyeOff } from "../../components/Icons";
 import { ErrorBanner, PageHeader, SectionCard } from "../../components/ui";
 import { PasskeysCard } from "./PasskeysCard";
@@ -18,6 +17,9 @@ export function ConsoleSecurity({
   controlPlaneOnly: boolean;
   onSessionRefresh?: () => void;
 }) {
+  // Personal account security only: password, sessions, passkeys. The protocol tools that
+  // used to share this page (JMAP, E2E keys, MTA-STS) live under Encryption & protocols
+  // and Domains.
   const isSaasSession = session?.authMode === "saas-session";
   const hasPassword = session?.user?.hasPassword !== false;
   const sessionsReq = useAsync(
@@ -232,7 +234,6 @@ export function ConsoleSecurity({
       ) : null}
 
       {!controlPlaneOnly ? <PasskeysCard /> : null}
-      {!controlPlaneOnly ? <EcosystemSuiteCard /> : null}
     </div>
   );
 }

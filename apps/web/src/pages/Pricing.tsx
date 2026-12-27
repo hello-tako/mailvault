@@ -154,8 +154,8 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
                 const tagline = TIER_TAGLINES[p.tier]?.[isVi ? "vi" : "en"];
                 const targetUrl = authenticated
                   ? p.tier === "FREE"
-                    ? "/console/billing"
-                    : `/console/billing?plan=${p.tier}`
+                    ? "/settings/billing"
+                    : `/settings/billing?plan=${p.tier}`
                   : p.tier === "FREE"
                     ? "/register"
                     : `/register?plan=${p.tier}`;

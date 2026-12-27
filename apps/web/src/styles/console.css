@@ -1,52 +1,4 @@
-/*
- * Console — admin console shell (own rail), page headers, KPI cards, bento panels, domains
- * board + stepper + DNS records, onboarding wizard, settings/aliases/contacts pages.
- */
 
-/* ── Console shell: own rail + content ─────────────────────────── */
-.console-layout {
-  flex: 1;
-  display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
-  min-height: calc(100dvh - var(--topbar-h));
-  /* The rail's rule runs the full height of the page, not only the sticky viewport. */
-  background: linear-gradient(var(--border), var(--border)) 246px 0 / 2px 100% no-repeat;
-}
-
-.console-nav {
-  position: sticky;
-  top: var(--topbar-h);
-  align-self: start;
-  height: calc(100dvh - var(--topbar-h));
-  overflow-y: auto;
-  padding: 18px 14px;
-  border-right: var(--line);
-  background: var(--paper);
-}
-
-.console-nav-inner {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.console-nav-chip {
-  align-self: flex-start;
-  margin: 0 0 10px 6px;
-  padding: 3px 10px;
-  border: var(--line-thin);
-  border-radius: var(--radius-pill);
-  background: var(--violet);
-  color: var(--on-fill);
-  font: 750 var(--text-2xs) var(--font-ui);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
-.console-content {
-  min-width: 0;
-  padding: 28px clamp(16px, 3vw, 34px) 48px;
-}
 
 .page {
   width: 100%;
@@ -54,15 +6,6 @@
   display: flex;
   flex-direction: column;
   gap: 20px;
-}
-
-.studio-main > .page,
-.studio-main > .console-content {
-  margin: 0 auto;
-}
-
-.studio-main > .page {
-  padding: 28px clamp(16px, 3vw, 34px) 48px;
 }
 
 /* ── Page header ───────────────────────────────────────────────── */
@@ -244,57 +187,6 @@
 .console-bento-main {
   min-width: 0;
 }
-
-.console-tiles {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.console-tile {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  padding: 14px 16px;
-  border: var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--sh-s);
-  color: var(--text);
-  text-decoration: none;
-  transition:
-    transform var(--dur-1) var(--ease-out),
-    box-shadow var(--dur-1) var(--ease-out);
-}
-
-.console-tile:hover {
-  transform: translate(-2px, -2px);
-  box-shadow: var(--sh);
-  text-decoration: none;
-}
-
-.console-tile:active {
-  transform: translate(2px, 2px);
-  box-shadow: none;
-}
-
-.console-tile-icon {
-  width: 40px;
-  height: 40px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border: var(--line);
-  border-radius: 10px;
-  background: var(--lemon);
-  color: var(--on-fill);
-}
-
-.console-tile:nth-child(2) .console-tile-icon { background: var(--mint); }
-.console-tile:nth-child(3) .console-tile-icon { background: var(--sky); }
-.console-tile:nth-child(4) .console-tile-icon { background: var(--violet); }
-.console-tile:nth-child(5) .console-tile-icon { background: var(--pink); }
-.console-tile:nth-child(6) .console-tile-icon { background: var(--coral); }
 
 .console-pricing-grid {
   display: grid;
@@ -1069,59 +961,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 }
 
 @media (max-width: 819px) {
-  .console-layout {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    background: none;
-  }
-
-  .console-nav {
-    position: sticky;
-    top: 0;
-    z-index: var(--z-sticky);
-    height: auto;
-    padding: 10px 12px;
-    border-right: 0;
-    border-bottom: var(--line);
-  }
-
-  .console-nav-inner {
-    flex-direction: row;
-    gap: 6px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .console-nav-inner::-webkit-scrollbar {
-    display: none;
-  }
-
-  .console-nav-chip {
-    display: none;
-  }
-
-  .console-nav .rail-link {
-    flex: none;
-    min-height: 40px;
-    border-color: var(--border);
-    border-radius: var(--radius-pill);
-    background: var(--surface);
-  }
-
-  .console-nav .rail-link.active {
-    background: var(--ink);
-    color: var(--paper);
-    box-shadow: none;
-  }
-
-  .console-content {
-    padding: 18px 14px 32px;
-  }
-
-  .studio-main > .page {
-    padding: 18px 14px 32px;
-  }
 
   .toolbar > .search {
     max-width: none;

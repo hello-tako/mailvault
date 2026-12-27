@@ -13,6 +13,7 @@ import {
   ErrorBanner,
   Menu,
   Modal,
+  PageHeader,
   Row,
   SkeletonList,
   StatusPill,
@@ -515,7 +516,7 @@ export function Domains() {
     }
     if (fired.current === run) return;
     fired.current = run;
-    navigate("/domains", true);
+    navigate("/settings/domains", true);
     if (run === "sync") void runSync();
     if (run === "verify") void runVerify();
   }, [run]);
@@ -526,12 +527,11 @@ export function Domains() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div className="page-head-text">
-          <h1>{t("dom.title")}</h1>
-          <p className="page-lede">{t("console.tileDomainsDesc")}</p>
-        </div>
-        <div className="actions">
+      <PageHeader
+        title={t("dom.title")}
+        lede={t("console.tileDomainsDesc")}
+        actions={
+          <>
           <button type="button" className="primary" onClick={runSync} disabled={busy}>
             {busy ? t("common.working") : t("dom.sync")}
           </button>
@@ -552,8 +552,9 @@ export function Domains() {
           >
             {t("dom.verify")}
           </button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {notice && <div className="banner ok">{notice}</div>}
       {error && <ErrorBanner message={error} />}

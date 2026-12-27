@@ -322,7 +322,7 @@ export function AuthPortal({
       }
       const chosenPlan = consumePlanIntent();
       const dest = chosenPlan
-        ? `/console/billing?plan=${chosenPlan}`
+        ? `/settings/billing?plan=${chosenPlan}`
         : nextIntent || undefined;
       onAuthenticated(dest);
     } catch (err) {
@@ -798,7 +798,7 @@ export function AuthPortal({
                       const chosenPlan = consumePlanIntent();
                       onAuthenticated(
                         chosenPlan
-                          ? `/console/billing?plan=${chosenPlan}`
+                          ? `/settings/billing?plan=${chosenPlan}`
                           : nextIntent || "/onboarding",
                       );
                     }}
@@ -948,7 +948,7 @@ export function AuthPortal({
               onClick={() => {
                 const chosenPlan = consumePlanIntent();
                 onAuthenticated(
-                  chosenPlan ? `/console/billing?plan=${chosenPlan}` : nextIntent || "/onboarding",
+                  chosenPlan ? `/settings/billing?plan=${chosenPlan}` : nextIntent || "/onboarding",
                 );
               }}
             >

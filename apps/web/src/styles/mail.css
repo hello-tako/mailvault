@@ -25,8 +25,7 @@
 }
 
 .inbox-pane-list,
-.inbox-pane-reader,
-.inbox-pane-reader-idle {
+.inbox-pane-reader {
   min-width: 0;
   min-height: 0;
 }
@@ -36,25 +35,6 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
-}
-
-.reader-empty-pane {
-  display: none;
-}
-
-/* ── Inbox toolbar ─────────────────────────────────────────────── */
-.inbox-bar {
-  position: relative;
-  flex-shrink: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 60px;
-  padding: 10px 14px;
-  border-bottom: var(--line);
-  background: var(--paper);
 }
 
 .inbox-bar-left,
@@ -78,27 +58,6 @@
 .inbox-bar-count {
   font: 700 var(--text-xs) var(--mono);
   color: var(--muted);
-}
-
-.stream-pill-btn {
-  min-height: 34px;
-  padding: 5px 12px;
-  border-radius: var(--radius-pill);
-  font-size: var(--text-sm);
-  box-shadow: none;
-}
-
-.stream-pill-btn.active {
-  --btn-bg: var(--ink);
-  --btn-fg: var(--paper);
-}
-
-.stream-desktop-only {
-  display: inline-flex;
-}
-
-.stream-desktop-labels {
-  display: inline-flex;
 }
 
 .inbox-filter-btn {
@@ -265,67 +224,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 .color-swatch.active {
   outline: 2.5px solid var(--ink);
   outline-offset: 2px;
-}
-
-/* Pill tabs: one dark pill is the current stream. */
-.split-stream-bar {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 14px;
-  border-bottom: var(--line);
-  background: var(--paper);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.split-stream-bar::-webkit-scrollbar {
-  display: none;
-}
-
-.split-stream-btn {
-  flex: none;
-  min-height: 34px;
-  padding: 5px 13px;
-  gap: 6px;
-  border: 2px solid transparent;
-  border-radius: var(--radius-pill);
-  --btn-bg: transparent;
-  background: var(--btn-bg);
-  box-shadow: none;
-  font-size: var(--text-sm);
-}
-
-.split-stream-btn:hover:not(:disabled) {
-  --btn-bg: var(--surface);
-  border-color: var(--border);
-  transform: none;
-  box-shadow: none;
-}
-
-.split-stream-btn.active {
-  --btn-bg: var(--ink);
-  --btn-fg: var(--paper);
-  border-color: var(--ink);
-}
-
-.split-stream-btn.is-danger:not(.active) {
-  color: var(--danger);
-}
-
-.split-stream-count {
-  font: 700 var(--text-2xs) var(--mono);
-  opacity: 0.85;
-}
-
-.stream-filter-sep {
-  flex: none;
-  width: 2px;
-  height: 20px;
-  margin: 0 4px;
-  border-radius: 2px;
-  background: var(--rule-dash);
 }
 
 /* Mailbox switcher pill (inside the toolbar). */
@@ -2356,42 +2254,11 @@ select.prefix-input-select {
   }
 
   /* Idle = nothing open: the same column shows the placeholder, but is not "the reader". */
-  .inbox-split .inbox-pane-reader,
-  .inbox-split .inbox-pane-reader-idle {
+  .inbox-split .inbox-pane-reader {
     height: 100%;
     overflow-y: auto;
     scrollbar-width: thin;
     background: var(--paper);
-  }
-
-  .reader-empty-pane {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    height: 100%;
-    padding: 40px;
-    text-align: center;
-  }
-
-  .reader-empty-title {
-    font-size: var(--text-h2);
-  }
-
-  .reader-empty-sub {
-    max-width: 380px;
-    margin: 0;
-    color: var(--muted);
-  }
-
-  .reader-empty-keys {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 14px;
-    font-size: var(--text-sm);
-    color: var(--muted);
   }
 }
 
@@ -2435,20 +2302,6 @@ select.prefix-input-select {
 }
 
 @media (max-width: 819px) {
-  .stream-desktop-labels,
-  .stream-desktop-only {
-    display: none;
-  }
-
-  /* Wrapping is for the wide list pane, where Threads/Labels would otherwise squash the
-     mailbox switcher. Here those two are hidden, so the bar stays one row and the
-     switcher's label ellipsizes instead: two rows of controls push mail off the first screen. */
-  .inbox-bar {
-    flex-wrap: nowrap;
-    min-height: 0;
-    padding: 4px 16px 8px;
-    border-bottom: 0;
-  }
 
   .inbox-bar-left {
     flex: 1 1 0;
@@ -2459,17 +2312,8 @@ select.prefix-input-select {
     flex-wrap: nowrap;
   }
 
-  .split-stream-bar {
-    padding: 4px 16px 10px;
-  }
-
   .list-sep {
     padding-top: 8px;
-  }
-
-  .split-stream-btn:not(.active) {
-    --btn-bg: var(--surface);
-    border-color: var(--border);
   }
 
   .msg.is-active {

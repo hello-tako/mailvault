@@ -380,66 +380,6 @@ input[type="radio"]:focus-visible {
   gap: 8px;
 }
 
-/* Search pill: the global "find anything" field, ⌘K affordance on its right. */
-.search-pill {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 44px;
-  padding: 0 8px 0 14px;
-  border: var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  transition: box-shadow var(--dur-1) var(--ease-out);
-}
-
-.search-pill:hover {
-  background: var(--surface-2);
-}
-
-.search-pill:focus-within {
-  box-shadow: 3px 3px 0 var(--lemon), 3px 3px 0 2px var(--shadow-c);
-  background: var(--surface);
-}
-
-.search-pill input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
-  flex: 1;
-  min-width: 0;
-  min-height: 40px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.search-pill input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus {
-  box-shadow: none;
-}
-
-.search-clear-btn {
-  min-height: 28px;
-  height: 28px;
-  width: 28px;
-  padding: 0;
-  border-width: 1.5px;
-  box-shadow: none;
-  font-size: 12px;
-  flex: none;
-}
-
-.search-kbd {
-  flex: none;
-  min-height: 26px;
-  height: 26px;
-  padding: 0 7px;
-  border-width: 1.5px;
-  border-radius: 6px;
-  background: var(--paper);
-  font: 700 11px var(--mono);
-  box-shadow: 1px 1px 0 var(--shadow-c);
-}
-
 /* ── Segmented control & pill tabs ─────────────────────────────── */
 .seg,
 .tabs {
@@ -1624,14 +1564,12 @@ tbody tr:hover {
   }
 
   /* Compact scoped inputs still go to 16px on touch layouts (iOS focus zoom). */
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).mbx-filter-input.mbx-filter-input,
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).label-inline-input.label-inline-input,
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).mbx-switch-search.mbx-switch-search,
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).wizard-input-lg.wizard-input-lg {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).mbx-switch-search.mbx-switch-search,
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]).wizard-input-lg.wizard-input-lg {
     font-size: 16px;
   }
 
-  .search-pill input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
   .palette-input input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
     font-size: 16px;
     min-height: 44px;
@@ -1656,8 +1594,7 @@ tbody tr:hover {
     min-height: 40px;
   }
 
-  .icon-btn,
-  .search-clear-btn {
+  .icon-btn {
     width: 44px;
     height: 44px;
     min-height: 44px;

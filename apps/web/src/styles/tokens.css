@@ -276,3 +276,33 @@
   --skel-base: #2a261d;
   --skel-shine: #3a352a;
 }
+
+/*
+ * Layout A — the signed-in app is "neo-pop, quiet": the same paper, ink and accents, but
+ * hairline rules instead of 2px ink borders and no offset shadows, except on the ONE lemon
+ * primary action per screen. Scoped to the app (the shell sets data-surface="app" on
+ * <html>, so portals — menus, sheets, modals — get it too); marketing and sign-in keep the
+ * loud version.
+ */
+[data-surface="app"] {
+  --rule-2: #e2d4ba;
+  --sel: #fff0b3;
+  --border: #e2d4ba;
+  --border-w: 1px;
+  --line: 1px solid var(--border);
+  --line-thin: 1px solid var(--border);
+  --sh-s: none;
+  --sh: 0 10px 24px -14px rgb(60 40 10 / 0.35);
+  --sh-l: 0 30px 60px -20px rgb(20 20 20 / 0.45);
+  --rail-w: 56px;
+  --list-w: 420px;
+  --phone-bar-h: 72px;
+}
+
+[data-theme="graphite"][data-surface="app"] {
+  --rule-2: #4a4436;
+  --sel: #3a3420;
+  --border: #4a4436;
+  --sh: 0 10px 24px -14px rgb(0 0 0 / 0.6);
+  --sh-l: 0 30px 60px -20px rgb(0 0 0 / 0.7);
+}

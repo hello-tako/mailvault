@@ -6,37 +6,51 @@ import type {
   ByocMailboxDomainStat,
   ByocMailboxMessage,
   Domain,
+  InboxCategoryTab,
   MessageSummary,
 } from "@mailvault/shared";
 import { api } from "../lib/api";
+import { copyText } from "../lib/clipboard";
 import { relativeTime, senderName } from "../lib/format";
 import { lang, setLang, t, type Lang } from "../lib/i18n";
+import { NEW_MAIL_EVENT } from "../lib/live";
 import { extractDomainFromAddress, type NormalizedMailboxItem } from "../lib/mail-adapter";
 import { navigate } from "../lib/router";
 import { setTheme, theme, themeName } from "../lib/theme";
 import {
+  filterSettingsPages,
+  settingsHref,
+  type SettingsPageDef,
+} from "../pages/settings/registry";
+import {
   IconAlias,
   IconArchive,
+  IconAuto,
   IconCompose,
-  IconGauge,
+  IconCopy,
+  IconGear,
   IconGlobe,
   IconInbox,
+  IconLogOut,
+  IconMoon,
   IconPlus,
+  IconRefresh,
   IconSearch,
-  IconSent,
-  IconShieldAlert,
   IconSliders,
-  IconStar,
-  IconTrash,
+  IconSun,
+  IconTag,
 } from "./Icons";
+import type { RailFolder } from "./shell/AppRail";
 import { DomainBadge } from "./ui";
 
 /**
- * One keyboard-driven surface for jumping anywhere in BOTH Owner and BYOC workspaces.
+ * ⌘K — the one way to go anywhere and do anything.
  *
- * On empty query, Mailboxes & Domains appear right at the top for 1-keystroke mailbox
- * switching, followed by quick actions (Compose, Theme, Language, Admin Console) and folders.
- * When typing, server-side search queries messages, aliases, and domains in the active mode.
+ * Empty, it lists every place: folders, addresses, every Settings page, then commands
+ * (compose, theme, language, copy the latest code, shortcuts). Typed, the first row is
+ * always "search mail for …", followed by matching mail, addresses, domains, settings
+ * pages and commands. On phones the same list opens as a bottom sheet from the command bar
+ * and starts with folders, addresses and Settings, which is how a phone navigates at all.
  */
 
 interface Item {
@@ -45,23 +59,44 @@ interface Item {
   label: string;
   sub?: string;
   icon?: ReactNode;
+  chip?: string;
+  keys?: string[];
+  count?: number;
   run: () => void;
 }
 
+const CATEGORY_KEYS: Array<[InboxCategoryTab, string]> = [
+  ["primary", "inbox.catPrimary"],
+  ["updates", "inbox.catUpdates"],
+  ["finance", "inbox.catFinance"],
+  ["promotions", "inbox.catPromotions"],
+  ["social", "inbox.catSocialShort"],
+];
+
 export function CommandPalette({
   onClose,
+  variant = "dialog",
   controlPlaneOnly = false,
   ownerDomains = [],
   byocDomains = [],
   byocAliases = [],
+  folders = [],
+  settingsPages = [],
   onCompose,
+  onHelp,
+  onSignOut,
 }: {
   onClose: () => void;
+  variant?: "dialog" | "sheet";
   controlPlaneOnly?: boolean;
   ownerDomains?: NormalizedMailboxItem[];
   byocDomains?: ByocMailboxDomainStat[];
   byocAliases?: ByocMailboxAlias[];
+  folders?: RailFolder[];
+  settingsPages?: SettingsPageDef[];
   onCompose?: () => void;
+  onHelp?: () => void;
+  onSignOut?: () => void;
 }) {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
@@ -69,13 +104,17 @@ export function CommandPalette({
   const [aliases, setAliases] = useState<Alias[]>([]);
   const [domains, setDomains] = useState<Domain[]>([]);
   const [byocMessages, setByocMessages] = useState<ByocMailboxMessage[]>([]);
+  const [latestCode, setLatestCode] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
+  const sheet = variant === "sheet";
 
   useEffect(() => {
-    inputRef.current?.focus();
+    // A sheet opened by a tap must not throw the keyboard over the list it just showed.
+    if (!sheet) inputRef.current?.focus();
     const onWinKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -85,7 +124,24 @@ export function CommandPalette({
     };
     window.addEventListener("keydown", onWinKey);
     return () => window.removeEventListener("keydown", onWinKey);
-  }, [onClose]);
+  }, [onClose, sheet]);
+
+  // The newest one-time code, so "copy the latest OTP" is one keystroke from anywhere.
+  useEffect(() => {
+    if (controlPlaneOnly) return;
+    let alive = true;
+    api
+      .listMessages({ limit: 20, filter: "all" })
+      .then((res) => {
+        if (!alive) return;
+        const withCode = res.items.find((m) => Boolean(m.primaryCode));
+        setLatestCode(withCode?.primaryCode ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [controlPlaneOnly]);
 
   const query = q.trim();
 
@@ -142,132 +198,216 @@ export function CommandPalette({
   const items = useMemo<Item[]>(() => {
     const other = theme() === "paper" ? "graphite" : "paper";
     const otherLang: Lang = lang() === "vi" ? "en" : "vi";
+    const gFolders = t("pal.group.folders");
+    const gAddresses = t("pal.group.addresses");
+    const gActions = t("pal.group.actions");
+    const gSettings = t("pal.group.settings");
 
-    const mailboxItems: Item[] = [
-      {
-        id: "mbx-all",
-        group: t("palette.mailboxes"),
-        label: t("switcher.allMailboxes"),
-        sub: t("pal.openMailbox"),
-        icon: <IconInbox size={16} />,
-        run: () => navigate("/inbox"),
-      },
-      ...(controlPlaneOnly
-        ? byocDomains.map((d) => ({
-            id: `mbx-byoc-${d.domain}`,
-            group: t("palette.mailboxes"),
-            label:
-              d.displayLabel && d.displayLabel !== d.domain
-                ? `${d.displayLabel} (${d.domain})`
-                : d.domain,
-            sub: d.unread > 0 ? `${d.unread} · ${t("pal.openMailbox")}` : t("pal.openMailbox"),
-            icon: <DomainBadge name={d.domain} accentColor={d.accentColor} size="sm" />,
-            run: () => navigate(`/inbox?domain=${encodeURIComponent(d.domain.toLowerCase())}`),
-          }))
-        : ownerDomains.map((m) => ({
+    // Spam and Trash ride with Archive on a phone, exactly as on the rail.
+    const folderItems: Item[] = (sheet
+      ? folders.filter((f) => f.id !== "spam" && f.id !== "trash")
+      : folders
+    ).map((f) => ({
+      id: `folder-${f.id}`,
+      group: gFolders,
+      label: sheet && f.id === "archived" ? t("shell.archiveGroup") : f.label,
+      icon: <f.Icon size={16} />,
+      count: f.unreadStyle || f.id === "snoozed" ? f.count : undefined,
+      run: () => navigate(f.to),
+    }));
+
+    const addressItems: Item[] = controlPlaneOnly
+      ? byocDomains.map((d) => ({
+          id: `mbx-byoc-${d.domain}`,
+          group: gAddresses,
+          label:
+            d.displayLabel && d.displayLabel !== d.domain ? `${d.displayLabel} (${d.domain})` : d.domain,
+          icon: <DomainBadge name={d.domain} accentColor={d.accentColor} size="sm" />,
+          count: d.unread,
+          run: () => navigate(`/inbox?domain=${encodeURIComponent(d.domain.toLowerCase())}`),
+        }))
+      : ownerDomains.flatMap((m) => {
+          const domainRow: Item = {
             id: `mbx-owner-${m.key}`,
-            group: t("palette.mailboxes"),
-            label:
-              m.displayLabel && m.displayLabel !== m.name
-                ? `${m.displayLabel} (${m.name})`
-                : m.name,
-            sub: m.unread > 0 ? `${m.unread} · ${t("pal.openMailbox")}` : t("pal.openMailbox"),
+            group: gAddresses,
+            label: m.displayLabel && m.displayLabel !== m.name ? `${m.displayLabel} (${m.name})` : m.name,
+            sub: t("pal.openMailbox"),
             icon: <DomainBadge name={m.name} accentColor={m.accentColor} size="sm" />,
+            count: m.unread,
             run: () => navigate(`/inbox?domain=${encodeURIComponent(m.key)}`),
-          }))),
-    ];
+          };
+          const aliasRows: Item[] = m.aliases
+            .filter((a) => a.status !== "deleted")
+            .slice(0, 8)
+            .map((a) => ({
+              id: `mbx-alias-${a.key}`,
+              group: gAddresses,
+              label: a.address,
+              sub: a.label ?? t("pal.addressSub"),
+              icon: <IconAlias size={16} />,
+              count: a.unread,
+              run: () =>
+                navigate(`/inbox?domain=${encodeURIComponent(m.key)}&alias=${encodeURIComponent(a.key)}`),
+            }));
+          return [domainRow, ...aliasRows];
+        });
+
+    const newAddress: Item = controlPlaneOnly
+      ? {
+          id: "add-domain",
+          group: gAddresses,
+          label: t("switcher.addDomain"),
+          icon: <IconPlus size={16} />,
+          run: () => navigate("/onboarding?step=2&addDomain=1"),
+        }
+      : {
+          id: "new-alias",
+          group: gAddresses,
+          label: t("shell.newAddress"),
+          icon: <IconPlus size={16} />,
+          keys: ["N"],
+          run: () => navigate("/settings/addresses?new=1"),
+        };
+
+    const settingsItems: Item[] = settingsPages.map((p) => ({
+      id: `settings-${p.id}`,
+      group: gSettings,
+      label: t("pal.settingsCrumb", { page: t(p.label) }),
+      icon: <IconGear size={16} />,
+      run: () => navigate(settingsHref(p.id)),
+    }));
 
     const actionItems: Item[] = [
       ...(onCompose
+        ? [{ id: "compose", group: gActions, label: t("palette.compose"), icon: <IconCompose size={16} />, keys: ["C"], run: onCompose }]
+        : []),
+      ...(latestCode
         ? [
             {
-              id: "compose",
-              group: t("pal.group.actions"),
-              label: t("palette.compose"),
-              icon: <IconCompose size={16} />,
-              run: onCompose,
+              id: "copy-otp",
+              group: gActions,
+              label: t("pal.copyOtp"),
+              chip: latestCode,
+              icon: <IconCopy size={16} />,
+              run: () => {
+                void copyText(latestCode).then(() => setCopied(latestCode));
+              },
             },
           ]
         : []),
       ...(!controlPlaneOnly
         ? [
             {
-              id: "new-alias",
-              group: t("pal.group.actions"),
-              label: t("dash.newAlias"),
-              icon: <IconAlias size={16} />,
-              run: () => navigate("/aliases?new=1"),
+              id: "refresh",
+              group: gActions,
+              label: t("common.refresh"),
+              icon: <IconRefresh size={16} />,
+              run: () => {
+                window.dispatchEvent(new Event(NEW_MAIL_EVENT));
+                window.dispatchEvent(new Event("mailvault:counters-changed"));
+              },
+            },
+            ...CATEGORY_KEYS.map(([key, label]) => ({
+              id: `cat-${key}`,
+              group: t("pal.group.filters"),
+              label: t("pal.filterCategory", { name: t(label) }),
+              icon: <IconTag size={16} />,
+              run: () => navigate(`/inbox?cat=${key}`),
+            })),
+            {
+              id: "filter-unread",
+              group: t("pal.group.filters"),
+              label: t("inbox.unreadOnly"),
+              icon: <IconInbox size={16} />,
+              run: () => navigate("/inbox?view=unread"),
             },
             {
               id: "sync",
-              group: t("pal.group.actions"),
+              group: gActions,
               label: t("dom.sync"),
               sub: t("pal.sub.readonly"),
               icon: <IconGlobe size={16} />,
-              run: () => navigate("/domains?run=sync"),
+              run: () => navigate("/settings/domains?run=sync"),
             },
             {
               id: "verify",
-              group: t("pal.group.actions"),
+              group: gActions,
               label: t("dom.verify"),
               sub: t("dom.verifyTitle"),
-              icon: <IconGauge size={16} />,
-              run: () => navigate("/domains?run=verify"),
+              icon: <IconGlobe size={16} />,
+              run: () => navigate("/settings/domains?run=verify"),
             },
           ]
-        : [
-            {
-              id: "add-domain",
-              group: t("pal.group.actions"),
-              label: t("switcher.addDomain"),
-              icon: <IconPlus size={16} />,
-              run: () => navigate("/onboarding?step=2&addDomain=1"),
-            },
-          ]),
+        : []),
       {
         id: "theme",
-        group: t("pal.group.actions"),
+        group: gActions,
         label: t("pal.switchTo", { name: themeName(other) }),
-        icon: <IconGauge size={16} />,
+        icon: other === "graphite" ? <IconMoon size={16} /> : <IconSun size={16} />,
         run: () => setTheme(other),
       },
       {
+        id: "theme-system",
+        group: gActions,
+        label: t("pal.switchTo", { name: t("theme.system") }),
+        icon: <IconAuto size={16} />,
+        run: () => setTheme("system"),
+      },
+      {
         id: "lang",
-        group: t("pal.group.actions"),
+        group: gActions,
         label: t("pal.switchTo", { name: otherLang === "vi" ? "Tiếng Việt" : "English" }),
         icon: <IconSliders size={16} />,
         run: () => setLang(otherLang),
       },
+      ...(onHelp
+        ? [{ id: "help", group: gActions, label: t("help.title"), icon: <span className="kbd-glyph">?</span>, keys: ["?"], run: onHelp }]
+        : []),
+      ...(onSignOut
+        ? [{ id: "sign-out", group: gActions, label: t("saas.signOut"), icon: <IconLogOut size={16} />, run: onSignOut }]
+        : []),
     ];
 
-    const goItems: Item[] = controlPlaneOnly
-      ? [
-          { id: "go-inbox", group: t("pal.group.go"), label: t("nav.inbox"), icon: <IconInbox size={16} />, run: () => navigate("/inbox") },
-          { id: "go-starred", group: t("pal.group.go"), label: t("inbox.starredTab"), icon: <IconStar size={16} />, run: () => navigate("/inbox?folder=starred") },
-          { id: "go-sent", group: t("pal.group.go"), label: t("inbox.sentTab"), icon: <IconSent size={16} />, run: () => navigate("/inbox?folder=sent") },
-          { id: "go-archived", group: t("pal.group.go"), label: t("inbox.filed"), icon: <IconArchive size={16} />, run: () => navigate("/inbox?folder=archived") },
-          { id: "go-spam", group: t("pal.group.go"), label: t("inbox.spamTab"), icon: <IconShieldAlert size={16} />, run: () => navigate("/inbox?folder=spam") },
-          { id: "go-trash", group: t("pal.group.go"), label: t("inbox.trashTab"), icon: <IconTrash size={16} />, run: () => navigate("/inbox?folder=trash") },
-          { id: "go-dash", group: t("pal.group.go"), label: t("console.title"), icon: <IconGauge size={16} />, run: () => navigate("/console/byoc") },
-          { id: "go-settings", group: t("pal.group.go"), label: t("nav.settings"), icon: <IconSliders size={16} />, run: () => navigate("/settings") },
-        ]
-      : [
-          { id: "go-inbox", group: t("pal.group.go"), label: t("nav.inbox"), icon: <IconInbox size={16} />, run: () => navigate("/inbox") },
-          { id: "go-aliases", group: t("pal.group.go"), label: t("nav.aliases"), icon: <IconAlias size={16} />, run: () => navigate("/aliases") },
-          { id: "go-domains", group: t("pal.group.go"), label: t("nav.domains"), icon: <IconGlobe size={16} />, run: () => navigate("/domains") },
-          { id: "go-dash", group: t("pal.group.go"), label: t("nav.dashboard"), icon: <IconGauge size={16} />, run: () => navigate("/console") },
-          { id: "go-settings", group: t("pal.group.go"), label: t("nav.settings"), icon: <IconSliders size={16} />, run: () => navigate("/settings") },
-        ];
-
-    const cmds = [...mailboxItems, ...actionItems, ...goItems];
     if (!query) {
-      return cmds;
+      if (sheet) {
+        return [
+          ...folderItems,
+          ...addressItems,
+          newAddress,
+          {
+            id: "settings-root",
+            group: gSettings,
+            label: t("nav.settings"),
+            icon: <IconGear size={16} />,
+            run: () => navigate("/settings"),
+          },
+        ];
+      }
+      return [...folderItems, ...addressItems, newAddress, ...actionItems, ...settingsItems];
     }
 
     const needle = query.toLowerCase();
-    const matchingCmds = cmds.filter(
-      (c) => c.label.toLowerCase().includes(needle) || (c.sub ?? "").toLowerCase().includes(needle),
-    );
+    const matches = (c: Item) =>
+      c.label.toLowerCase().includes(needle) || (c.sub ?? "").toLowerCase().includes(needle);
+    const matchedSettings = filterSettingsPages(settingsPages, query).map((p) => ({
+      id: `settings-${p.id}`,
+      group: gSettings,
+      label: t("pal.settingsCrumb", { page: t(p.label) }),
+      icon: <IconGear size={16} />,
+      run: () => navigate(settingsHref(p.id)),
+    }));
+    const matchedPlaces = [...folderItems, ...addressItems, newAddress].filter(matches);
+    const matchedActions = actionItems.filter(matches);
+
+    const searchAll: Item = {
+      id: "search-mail",
+      group: t("pal.group.mail"),
+      label: t("pal.searchMail", { q: query }),
+      sub: t("pal.searchMailSub"),
+      icon: <IconSearch size={16} />,
+      keys: ["↵"],
+      run: () => navigate(`/inbox?q=${encodeURIComponent(query)}`),
+    };
 
     if (controlPlaneOnly) {
       const foundByoc: Item[] = [
@@ -276,6 +416,7 @@ export function CommandPalette({
           group: t("pal.group.mail"),
           label: m.subject || t("inbox.noSubject"),
           sub: `${m.senderName || m.sender} — ${relativeTime(m.receivedAt)}`,
+          icon: <IconArchive size={16} />,
           run: () => navigate(`/inbox?open=${encodeURIComponent(m.id)}`),
         })),
         ...byocAliases
@@ -293,7 +434,7 @@ export function CommandPalette({
               : `/inbox?alias=${encodeURIComponent(a.address.toLowerCase())}`;
             return {
               id: `ba-${a.address}`,
-              group: t("pal.group.aliases"),
+              group: gAddresses,
               label: a.label || a.address,
               sub: a.label ? a.address : undefined,
               icon: <IconAlias size={16} />,
@@ -301,7 +442,7 @@ export function CommandPalette({
             };
           }),
       ];
-      return [...foundByoc, ...matchingCmds];
+      return [searchAll, ...foundByoc, ...matchedPlaces, ...matchedSettings, ...matchedActions];
     }
 
     const found: Item[] = [
@@ -310,26 +451,31 @@ export function CommandPalette({
         group: t("pal.group.mail"),
         label: m.subject || t("inbox.noSubject"),
         sub: `${senderName(m.headerFrom, m.envelopeFrom)} — ${relativeTime(m.receivedAt)}`,
+        chip: m.primaryCode ?? undefined,
         run: () => navigate(`/messages/${m.id}`),
       })),
       ...aliases.map((a) => ({
         id: `a-${a.id}`,
-        group: t("pal.group.aliases"),
+        group: gAddresses,
         label: a.label || a.address,
-        sub: a.label ? a.address : undefined,
+        sub: a.label ? a.address : t("pal.addressSub"),
         icon: <IconAlias size={16} />,
-        run: () => navigate(`/aliases/${a.id}`),
+        run: () => navigate(`/settings/addresses/${a.id}`),
       })),
       ...domains.map((d) => ({
         id: `d-${d.id}`,
-        group: t("pal.group.domains"),
-        label: d.name,
-        sub: t("pal.openMailbox"),
-        icon: <DomainBadge name={d.name} accentColor={d.accentColor} size="sm" />,
-        run: () => navigate(`/inbox?domain=${encodeURIComponent(d.id)}`),
+        group: gSettings,
+        label: t("pal.settingsCrumb", { page: `${t("stg.domains")} › ${d.name}` }),
+        icon: <IconGlobe size={16} />,
+        run: () => navigate(`/settings/domains`),
       })),
     ];
-    return [...found, ...matchingCmds];
+    const seen = new Set<string>();
+    return [searchAll, ...found, ...matchedPlaces, ...matchedSettings, ...matchedActions].filter((i) => {
+      if (seen.has(i.id)) return false;
+      seen.add(i.id);
+      return true;
+    });
   }, [
     aliases,
     byocAliases,
@@ -337,10 +483,16 @@ export function CommandPalette({
     byocMessages,
     controlPlaneOnly,
     domains,
+    folders,
+    latestCode,
     messages,
     onCompose,
+    onHelp,
+    onSignOut,
     ownerDomains,
     query,
+    settingsPages,
+    sheet,
   ]);
 
   useEffect(() => setActive(0), [items.length, query]);
@@ -352,9 +504,19 @@ export function CommandPalette({
   }, [active, items.length]);
 
   function choose(item: Item) {
+    if (item.id === "copy-otp") {
+      item.run();
+      return;
+    }
     onClose();
     item.run();
   }
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(onClose, 900);
+    return () => window.clearTimeout(timer);
+  }, [copied, onClose]);
 
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.key === "Escape") {
@@ -389,14 +551,15 @@ export function CommandPalette({
   let lastGroup = "";
 
   return createPortal(
-    <div className="palette-backdrop" onMouseDown={onClose}>
+    <div className={`palette-backdrop${sheet ? " is-sheet" : ""}`} onMouseDown={onClose}>
       <div
-        className="palette"
+        className={`palette${sheet ? " palette--sheet" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label={t("pal.title")}
         onMouseDown={(e) => e.stopPropagation()}
       >
+        {sheet ? <div className="sheet-handle" aria-hidden="true" /> : null}
         <div className="palette-input">
           <IconSearch size={18} />
           <input
@@ -407,11 +570,12 @@ export function CommandPalette({
             aria-activedescendant={items[active] ? `pal-opt-${active}` : undefined}
             aria-autocomplete="list"
             value={q}
-            placeholder={t("pal.placeholder")}
+            placeholder={sheet ? t("shell.searchOrCommand") : t("pal.placeholder")}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={onKeyDown}
           />
           {busy ? <span className="spinner" /> : null}
+          {!sheet ? <kbd className="palette-esc">esc</kbd> : null}
         </div>
 
         <div
@@ -442,17 +606,41 @@ export function CommandPalette({
                 >
                   {item.icon ? <span className="palette-opt-icon">{item.icon}</span> : null}
                   <span className="palette-opt-label">{item.label}</span>
-                  {item.sub ? <span className="palette-opt-sub">{item.sub}</span> : null}
+                  {item.sub ? <span className="palette-opt-sub">· {item.sub}</span> : null}
+                  {item.chip ? (
+                    <span className="palette-opt-code">{copied === item.chip ? t("pal.copied", { code: item.chip }) : item.chip}</span>
+                  ) : null}
+                  {item.count ? <span className="palette-opt-count">{item.count}</span> : null}
+                  {item.keys && !sheet ? (
+                    <span className="palette-opt-keys">
+                      {item.keys.map((k) => (
+                        <kbd key={k}>{k}</kbd>
+                      ))}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             );
           })}
         </div>
 
-        <div className="palette-foot">
-          <span>{t("pal.hint")}</span>
-          {query ? <span className="num">{items.length}</span> : null}
-        </div>
+        {!sheet ? (
+          <div className="palette-foot">
+            <span>
+              <kbd>↑</kbd> <kbd>↓</kbd> {t("pal.footSelect")}
+            </span>
+            <span>
+              <kbd>↵</kbd> {t("pal.footOpen")}
+            </span>
+            <span>
+              <kbd>⌘</kbd>
+              <kbd>,</kbd> {t("pal.footSettings")}
+            </span>
+            <span className="palette-foot-end">
+              <kbd>?</kbd> {t("pal.footAll")}
+            </span>
+          </div>
+        ) : null}
       </div>
     </div>,
     document.body,

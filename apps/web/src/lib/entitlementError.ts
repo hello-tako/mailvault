@@ -24,7 +24,7 @@ export function isEntitlementError(err: unknown): err is ApiClientError {
 export function buildUpgradeUrl(requiredPlan: string, feature?: string): string {
   const plan = encodeURIComponent(requiredPlan.trim().toUpperCase() || "PRO");
   const from = feature && feature.trim() ? `&from=${encodeURIComponent(feature.trim())}` : "";
-  return `/console/billing?plan=${plan}${from}`;
+  return `/settings/billing?plan=${plan}${from}`;
 }
 
 export function parseEntitlementError(err: unknown): ParsedEntitlementError | null {

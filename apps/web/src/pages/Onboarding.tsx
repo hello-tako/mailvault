@@ -1508,7 +1508,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
               {error ? <EntitlementErrorBanner error={error} /> : null}
 
               <div className="wizard-actions">
-                <Link to="/console/byoc" className="btn ghost">
+                <Link to="/settings/infra" className="btn ghost">
                   {t("onboard.skipToConsole")}
                 </Link>
                 <button
@@ -2443,7 +2443,7 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
                   {t("onboard.openStandaloneNode")} ↗
                 </a>
               ) : null}
-              <Link to="/console/byoc" className="btn ghost">
+              <Link to="/settings/infra" className="btn ghost">
                 {t("console.title")}
               </Link>
             </div>
