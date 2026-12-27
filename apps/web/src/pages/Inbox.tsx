@@ -1091,7 +1091,7 @@ export function Inbox({
 
   const submitSearch = (value: string) => {
     const next = new URLSearchParams();
-    for (const key of ["view", "domain", "alias", "cat", "label"]) {
+    for (const key of ["view", "tab", "domain", "alias", "cat", "label"]) {
       const val = route.get(key);
       if (val) next.set(key, val);
     }
