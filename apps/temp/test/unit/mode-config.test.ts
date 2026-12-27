@@ -20,6 +20,9 @@ describe("budget modes (DESIGN.md §11 table)", () => {
     [u({ rowsWritten: 85_000 }), 0.9, "RED"],
     [u({ rowsRead: 4_100_000 }), 0.9, "RED"],
     [u({ rowsWritten: 80_000, pendingPurge: 15_000 }), 1, "BLACK"],
+    // REVIEW.md H2: the purge reserve counts toward the ratio, not only toward BLACK
+    [u({ rowsWritten: 50_000, pendingPurge: 31_000 }), 0.9, "RED"],
+    [u({ rowsWritten: 35_000, pendingPurge: 26_000 }), 0.9, "AMBER"],
     [u({ workerReq: 95_000 }), 1, "BLACK"],
   ])("%o projected %f → %s", (usage, projected, mode) => {
     expect(computeMode(usage, projected)).toBe(mode);
@@ -37,7 +40,7 @@ describe("budget modes (DESIGN.md §11 table)", () => {
 describe("guards on config and repo", () => {
   test("owner domains are forbidden for the pool", () => {
     for (const d of ["tung.codes", "a.tung.codes", "tungjp.store", "MAIL.TUNGJP.STORE", "omnipos.tech", "x.y.omnipos.tech"]) expect(isForbiddenPoolDomain(d)).toBe(true);
-    for (const d of ["sunbox.click", "nottung.codes.example", "tungjpstore.com"]) expect(isForbiddenPoolDomain(d)).toBe(false);
+    for (const d of ["sunbox.example", "nottung.codes.example", "tungjpstore.com"]) expect(isForbiddenPoolDomain(d)).toBe(false);
   });
 
   test("no send_email binding and no owner domain anywhere in the temp worker config or site", () => {
@@ -78,7 +81,7 @@ describe("guards on config and repo", () => {
 describe("email() cheap rejections", () => {
   test("> 2 MiB is rejected before reading the body or touching any binding", async () => {
     let reason = "";
-    const msg = { rawSize: 3 * 1024 * 1024, to: "a.b.0000@sunbox.click", from: "x@y.z", setReject: (r: string) => (reason = r) } as unknown as ForwardableEmailMessage;
+    const msg = { rawSize: 3 * 1024 * 1024, to: "a.b.0000@sunbox.example", from: "x@y.z", setReject: (r: string) => (reason = r) } as unknown as ForwardableEmailMessage;
     expect(await handleEmail(msg, {} as Env)).toBe("too_large");
     expect(reason).toBe("Message too large");
   });

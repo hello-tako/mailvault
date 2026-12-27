@@ -54,10 +54,11 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /** Proof-of-work for the waitlist (works when Turnstile can't run, e.g. busy/429). */
-export async function pow(email: string): Promise<string> {
+export async function pow(email: string, now = Date.now()): Promise<string> {
   const enc = new TextEncoder();
+  const day = new Date(now).toISOString().slice(0, 10); // UTC day, checked by the worker
   for (let n = 0; n < 2_000_000; n++) {
-    const d = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(`${email}|${n}`)));
+    const d = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(`${day}|${email}|${n}`)));
     if (d[0] === 0 && d[1] === 0) return String(n);
   }
   return "0";

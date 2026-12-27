@@ -18,7 +18,7 @@
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
     "ENVIRONMENT": "dev",
-    "POOL_DOMAINS": "sunbox.click,mailpop.test",
+    "POOL_DOMAINS": "sunbox.example,mailpop.test",
     "TTL_OPTIONS": "600,3600",
     "HARD_CAP_SEC": "7200",
     "ADMIN_TOKEN": "dev-admin-token-for-local-only-000000"

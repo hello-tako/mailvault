@@ -127,7 +127,7 @@ function appShell(lc, page) {
 <h1 style="margin-top:14px">${esc(h1a)}<br><span class="hl">${esc(h1b)}</span></h1>
 <p class="lead">${esc(t.hero.lead)}</p><div class="ticks">${t.hero.ticks.map((x) => `<span>${esc(x)}</span>`).join("")}</div></div>
 <div class="card addr" id="addr"><div class="ahead"><span class="label">${esc(t.app.yourAddress)}</span><span class="sp"></span></div>
-<div class="addr-line"><span class="a"><span class="loc skeleton">mint.otter.7k2q@sunbox.click</span></span><button class="btn pri cp" disabled>${esc(t.app.copy)}</button></div>
+<div class="addr-line"><span class="a"><span class="loc skeleton">mint.otter.7xk2q9@sunbox.example</span></span><button class="btn pri cp" disabled>${esc(t.app.copy)}</button></div>
 <div class="prog"><span>${esc(t.app.creating)}</span></div></div></section>
 <section class="inbox-sec"><div class="card panel"><div class="panel-h"><h2>${esc(t.app.inbox)}</h2></div><div class="wait"><span class="dot off"></span>${esc(t.app.waiting)}</div></div>
 <div class="side"><div class="card upsell"><span class="chip">${esc(t.app.upsellChip)}</span><h3>${esc(t.app.upsellH)}</h3><p>${esc(t.app.upsellP)}</p><a class="btn ink" href="${MAILVAULT}/register?src=temp&amp;w=side" rel="noopener">${esc(t.app.upsellBtn)}</a></div></div></section>

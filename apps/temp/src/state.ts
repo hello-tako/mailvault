@@ -1,5 +1,5 @@
 import { type Env, isDev } from "./env";
-import { isForbiddenPoolDomain, isValidDomain, utcDay } from "./config";
+import { isForbiddenPoolDomain, isReservedDomain, isValidDomain, utcDay } from "./config";
 import type { Mode } from "./inbox/protocol";
 
 /**
@@ -57,7 +57,7 @@ export async function getDomains(env: Env, now = Date.now()): Promise<{ active: 
     ).all<{ domain: string; status: string; weight: number }>();
     for (const r of rows.results) {
       const d = r.domain.toLowerCase();
-      if (isForbiddenPoolDomain(d) || !isValidDomain(d)) continue;
+      if (isForbiddenPoolDomain(d) || !isValidDomain(d) || (!isDev(env) && isReservedDomain(d))) continue;
       receiving.add(d);
       if (r.status === "active") for (let i = 0; i < Math.max(1, Math.round((r.weight ?? 100) / 25)); i++) active.push(d);
     }
@@ -66,7 +66,7 @@ export async function getDomains(env: Env, now = Date.now()): Promise<{ active: 
   }
   if (!receiving.size) {
     for (const d of (env.POOL_DOMAINS || "").split(",").map((s) => s.trim().toLowerCase())) {
-      if (!d || isForbiddenPoolDomain(d) || !isValidDomain(d)) continue;
+      if (!d || isForbiddenPoolDomain(d) || !isValidDomain(d) || (!isDev(env) && isReservedDomain(d))) continue;
       receiving.add(d);
       active.push(d);
     }
@@ -96,40 +96,51 @@ export async function getBans(env: Env, now = Date.now()): Promise<Set<string>> 
 
 // ---------------------------------------------------------------------------------------
 // Budget meter: per-isolate counters flushed as one additive D1 upsert (and one AE point)
-// every 20 s or 100 events (DESIGN.md §11). Flushed via ctx.waitUntil.
+// every 60 s or 200 events (DESIGN.md §11; REVIEW.md M3: each flush is itself a D1 row
+// write, so N warm isolates cost up to 1,440·N writes/day; the flush counts itself).
 
 export interface Counters {
   workerReq: number;
   doReq: number;
   rowsWritten: number;
+  /** rows the eventual purge alarms of today's data will write (REVIEW.md H2) */
+  purgeReserve: number;
   inboxes: number;
   mails: number;
+  /** D1 row writes made by this isolate (waitlist, reports, the flush itself) */
+  d1Writes: number;
+  waitlist: number;
 }
 
-let pending: Counters = { workerReq: 0, doReq: 0, rowsWritten: 0, inboxes: 0, mails: 0 };
+const ZERO: Counters = { workerReq: 0, doReq: 0, rowsWritten: 0, purgeReserve: 0, inboxes: 0, mails: 0, d1Writes: 0, waitlist: 0 };
+let pending: Counters = { ...ZERO };
 let events = 0;
 let lastFlush = Date.now();
+export const FLUSH_MS = 60_000;
+export const FLUSH_EVENTS = 200;
 
 export function meter(c: Partial<Counters>): void {
-  pending.workerReq += c.workerReq ?? 0;
-  pending.doReq += c.doReq ?? 0;
-  pending.rowsWritten += c.rowsWritten ?? 0;
-  pending.inboxes += c.inboxes ?? 0;
-  pending.mails += c.mails ?? 0;
+  for (const k of Object.keys(ZERO) as (keyof Counters)[]) pending[k] += c[k] ?? 0;
   events++;
 }
 
+/** Unflushed counters of this isolate (tests, and the waitlist soft cap). */
+export function pendingCounters(): Readonly<Counters> {
+  return pending;
+}
+
 export async function maybeFlush(env: Env, force = false, now = Date.now()): Promise<void> {
-  if (!force && !isDev(env) && events < 100 && now - lastFlush < 20_000) return;
+  if (!force && !isDev(env) && events < FLUSH_EVENTS && now - lastFlush < FLUSH_MS) return;
   if (!events) return;
   const c = pending;
-  pending = { workerReq: 0, doReq: 0, rowsWritten: 0, inboxes: 0, mails: 0 };
+  c.d1Writes += 1; // this upsert
+  pending = { ...ZERO };
   events = 0;
   lastFlush = now;
   try {
     env.TEMP_EVENTS?.writeDataPoint({
       blobs: ["budget"],
-      doubles: [c.workerReq, c.doReq, c.rowsWritten, c.inboxes, c.mails],
+      doubles: [c.workerReq, c.doReq, c.rowsWritten, c.inboxes, c.mails, c.purgeReserve, c.d1Writes, c.waitlist],
       indexes: ["budget"],
     });
   } catch {
@@ -137,12 +148,13 @@ export async function maybeFlush(env: Env, force = false, now = Date.now()): Pro
   }
   try {
     await env.TEMP_DB.prepare(
-      `INSERT INTO budget_day (day, worker_req, do_req, rows_written, rows_read, gbs, inboxes, mails, mode, updated_at)
-       VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?6, NULL, ?7)
+      `INSERT INTO budget_day (day, worker_req, do_req, rows_written, rows_read, gbs, inboxes, mails, mode, updated_at, purge_reserve, d1_writes, waitlist)
+       VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?6, NULL, ?7, ?8, ?9, ?10)
        ON CONFLICT(day) DO UPDATE SET worker_req = coalesce(worker_req,0) + ?2, do_req = coalesce(do_req,0) + ?3,
-         rows_written = coalesce(rows_written,0) + ?4, inboxes = coalesce(inboxes,0) + ?5, mails = coalesce(mails,0) + ?6, updated_at = ?7`,
+         rows_written = coalesce(rows_written,0) + ?4, inboxes = coalesce(inboxes,0) + ?5, mails = coalesce(mails,0) + ?6, updated_at = ?7,
+         purge_reserve = coalesce(purge_reserve,0) + ?8, d1_writes = coalesce(d1_writes,0) + ?9, waitlist = coalesce(waitlist,0) + ?10`,
     )
-      .bind(utcDay(now), c.workerReq, c.doReq, c.rowsWritten, c.inboxes, c.mails, new Date(now).toISOString())
+      .bind(utcDay(now), c.workerReq, c.doReq, c.rowsWritten, c.inboxes, c.mails, new Date(now).toISOString(), c.purgeReserve, c.d1Writes, c.waitlist)
       .run();
   } catch {
     /* metering is best effort; GraphQL cross-check covers gaps */

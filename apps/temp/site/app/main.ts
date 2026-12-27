@@ -167,7 +167,8 @@ async function connect(o: ConnectOpts = {}): Promise<void> {
       socket = new WebSocket(wsUrl({}), ["mvtemp.v1", `bearer.${S.token}`]);
     } else {
       const cf = await turnstileToken();
-      socket = new WebSocket(wsUrl({ cf, ttl: o.ttl ?? S.ttl, domain: o.domain, replace: o.replace ?? undefined, auto: o.auto ? 1 : undefined }), ["mvtemp.v1"]);
+      // the old token rides in a subprotocol, never in the URL (it would reach request logs)
+      socket = new WebSocket(wsUrl({ cf, ttl: o.ttl ?? S.ttl, domain: o.domain, auto: o.auto ? 1 : undefined }), o.replace ? ["mvtemp.v1", `replace.${o.replace}`] : ["mvtemp.v1"]);
     }
   } catch {
     showError("turnstile_failed");
@@ -306,7 +307,13 @@ function parseLast(): { address: string; at: number } | null {
 
 async function onClose(code: number): Promise<void> {
   clearInterval(pingTimer);
-  if (code === 4410 || code === 4409) return; // expired / replaced: frame already handled
+  // 4410 expired / 4409 purged because the address was replaced (maybe in another tab):
+  // the inbox is gone either way. Normally the `expired` / error frame already switched the
+  // view; if that frame was lost, switch now rather than sit on a dead socket.
+  if (code === 4410 || code === 4409) {
+    if (S.view !== "expired") onExpired();
+    return;
+  }
   if ([4503, 4403, 4429, 4401, 4428].includes(code)) return; // error frame already handled
   if (S.view === "expired" || S.view === "busy" || S.view === "click") return;
   if (!gotHello) {

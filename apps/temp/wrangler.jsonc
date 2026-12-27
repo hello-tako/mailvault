@@ -51,7 +51,7 @@
     "ENVIRONMENT": "production",
     // Bootstrap pool only; once D1 `domains` has an active row, D1 wins.
     // TODO(owner): replace the placeholder with the cheap domains bought for the pool.
-    "POOL_DOMAINS": "sunbox.click",
+    "POOL_DOMAINS": "sunbox.example",
     // TODO(owner): https://<brand domain>
     "SITE_ORIGIN": "https://temp.example",
     // TODO(owner): MailVault main product origin for the claim/CTA links.

@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { nextUtcMidnight, utcDay } from "../config";
+import { meter } from "../state";
 import type { Mode } from "../inbox/protocol";
 import { type Usage, computeMode, projectRatio, ratioOf } from "./mode";
 
@@ -11,38 +12,44 @@ interface Snapshot {
 /**
  * Optional cross-check against Cloudflare's GraphQL Analytics (read-only token on the temp
  * account). GraphQL can lag or be empty for the current day, so the cron always takes
- * max(metered, GraphQL) (DESIGN.md §11). Two subrequests at most.
+ * max(metered, GraphQL) (DESIGN.md §11). One subrequest.
+ *
+ * Field names verified against the published schema (REVIEW.md §B, 2026-12-28):
+ *   workersInvocationsAdaptive.sum.requests                 (filter: date)
+ *   durableObjectsInvocationsAdaptiveGroups.sum.requests    (filter: date)
+ *   durableObjectsPeriodicGroups.sum.{rowsRead,rowsWritten,duration}  duration is GB-s
+ *     already weighted by the DO memory limit, so it maps 1:1 to the 13,000 GB-s quota
+ *   d1AnalyticsAdaptiveGroups.sum.rowsWritten               (filter: date)
  */
+export const GRAPHQL_QUERY = `query($a: String!, $d: Date!) { viewer { accounts(filter: {accountTag: $a}) {
+    w: workersInvocationsAdaptive(limit: 1000, filter: {date: $d}) { sum { requests } }
+    o: durableObjectsInvocationsAdaptiveGroups(limit: 1000, filter: {date: $d}) { sum { requests } }
+    p: durableObjectsPeriodicGroups(limit: 1000, filter: {date: $d}) { sum { rowsWritten rowsRead duration } }
+    q: d1AnalyticsAdaptiveGroups(limit: 1000, filter: {date: $d}) { sum { rowsWritten } }
+  } } }`;
+
 export async function graphqlUsage(env: Env, now = Date.now()): Promise<Partial<Usage> | null> {
   if (!env.CF_ANALYTICS_TOKEN || !env.CF_ACCOUNT_ID) return null;
-  const day = utcDay(now);
-  const query = `query($a: String!, $d: Date!, $s: Time!, $e: Time!) { viewer { accounts(filter: {accountTag: $a}) {
-    w: workersInvocationsAdaptive(limit: 100, filter: {date: $d}) { sum { requests } }
-    o: durableObjectsInvocationsAdaptiveGroups(limit: 100, filter: {date: $d}) { sum { requests } }
-    p: durableObjectsPeriodicGroups(limit: 100, filter: {datetimeMinute_geq: $s, datetimeMinute_lt: $e}) { sum { rowsWritten rowsRead activeTime } }
-  } } }`;
   try {
     const r = await fetch("https://api.cloudflare.com/client/v4/graphql", {
       method: "POST",
       headers: { authorization: `Bearer ${env.CF_ANALYTICS_TOKEN}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        query,
-        variables: { a: env.CF_ACCOUNT_ID, d: day, s: `${day}T00:00:00Z`, e: new Date(nextUtcMidnight(now)).toISOString() },
-      }),
+      body: JSON.stringify({ query: GRAPHQL_QUERY, variables: { a: env.CF_ACCOUNT_ID, d: utcDay(now) } }),
     });
     if (!r.ok) return null;
     type Sum = { sum: Record<string, number> }[];
-    const j = (await r.json()) as { data?: { viewer?: { accounts?: { w: Sum; o: Sum; p: Sum }[] } } };
+    const j = (await r.json()) as { data?: { viewer?: { accounts?: { w?: Sum; o?: Sum; p?: Sum; q?: Sum }[] } }; errors?: unknown[] };
+    if (j.errors?.length) console.warn("graphql_usage_errors", JSON.stringify(j.errors).slice(0, 300));
     const acc = j.data?.viewer?.accounts?.[0];
     if (!acc) return null;
-    const add = (rows: Sum, k: string) => rows.reduce((s, x) => s + (x.sum[k] ?? 0), 0);
+    const add = (rows: Sum | undefined, k: string) => (rows ?? []).reduce((s, x) => s + (Number(x.sum?.[k]) || 0), 0);
     return {
       workerReq: add(acc.w, "requests"),
       doReq: add(acc.o, "requests"),
       rowsWritten: add(acc.p, "rowsWritten"),
       rowsRead: add(acc.p, "rowsRead"),
-      // activeTime is µs; Free DO duration is GB-s at 128 MB
-      gbs: (add(acc.p, "activeTime") / 1e6) * 0.125,
+      gbs: add(acc.p, "duration"),
+      d1Written: add(acc.q, "rowsWritten"),
     };
   } catch {
     return null;
@@ -53,11 +60,10 @@ export async function runCron(env: Env, now = Date.now()): Promise<{ mode: Mode;
   const day = utcDay(now);
   const db = env.TEMP_DB;
   const row = await db
-    .prepare("SELECT worker_req, do_req, rows_written, inboxes, mails FROM budget_day WHERE day = ?")
+    .prepare("SELECT worker_req, do_req, rows_written, inboxes, mails, purge_reserve, d1_writes FROM budget_day WHERE day = ?")
     .bind(day)
-    .first<{ worker_req: number | null; do_req: number | null; rows_written: number | null; inboxes: number | null; mails: number | null }>();
+    .first<{ worker_req: number | null; do_req: number | null; rows_written: number | null; inboxes: number | null; mails: number | null; purge_reserve: number | null; d1_writes: number | null }>();
   const inboxes = row?.inboxes ?? 0;
-  const mails = row?.mails ?? 0;
   const metered: Usage = {
     // +288 cron invocations/day and alarms (1 DO request per inbox) are not metered inline
     workerReq: (row?.worker_req ?? 0) + Math.ceil((now - Date.parse(`${day}T00:00:00Z`)) / 300_000),
@@ -65,8 +71,9 @@ export async function runCron(env: Env, now = Date.now()): Promise<{ mode: Mode;
     rowsWritten: row?.rows_written ?? 0,
     rowsRead: 0,
     gbs: 0,
-    // every inbox row + its alarm + every message row will be deleted by a purge alarm
-    pendingPurge: inboxes * 2 + mails,
+    // reserved by init()/deliver() for the purge alarms (REVIEW.md H2)
+    pendingPurge: row?.purge_reserve ?? 0,
+    d1Written: row?.d1_writes ?? 0,
   };
   const gq = await graphqlUsage(env, now);
   const usage: Usage = {
@@ -75,7 +82,10 @@ export async function runCron(env: Env, now = Date.now()): Promise<{ mode: Mode;
     rowsWritten: Math.max(metered.rowsWritten, gq?.rowsWritten ?? 0),
     rowsRead: Math.max(metered.rowsRead, gq?.rowsRead ?? 0),
     gbs: Math.max(metered.gbs, gq?.gbs ?? 0),
+    // GraphQL rowsWritten already contains purges that ran; adding the full reserve on top
+    // double-counts those, which errs on the safe side.
     pendingPurge: metered.pendingPurge,
+    d1Written: Math.max(metered.d1Written ?? 0, gq?.d1Written ?? 0),
   };
 
   const settings = await db.prepare("SELECT k, v FROM settings WHERE k IN ('mode','budget_snapshot')").all<{ k: string; v: string }>();
@@ -109,5 +119,6 @@ export async function runCron(env: Env, now = Date.now()): Promise<{ mode: Mode;
   writes.push(db.prepare("DELETE FROM reports WHERE rowid IN (SELECT rowid FROM reports WHERE created_at < ? LIMIT 50)").bind(d90));
   writes.push(db.prepare("DELETE FROM bans WHERE rowid IN (SELECT rowid FROM bans WHERE until < ? LIMIT 50)").bind(iso));
   await db.batch(writes);
+  meter({ d1Writes: writes.length });
   return { mode, ratio: ratioOf(usage), projected, usage };
 }

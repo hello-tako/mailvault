@@ -13,6 +13,8 @@ export const LIMITS = {
   createPerDay: 30,
   apiPerMinute: 60,
   mailPerMinute: 12,
+  /** app frames one WebSocket may send in its lifetime (analytics batches of ≤10 events) */
+  wsFrameCap: 60,
 } as const;
 
 /**
@@ -24,6 +26,15 @@ export const FORBIDDEN_POOL_SUFFIXES = ["tung.codes", "tungjp.store", "omnipos.t
 export function isForbiddenPoolDomain(domain: string): boolean {
   const d = domain.trim().toLowerCase().replace(/\.$/, "");
   return FORBIDDEN_POOL_SUFFIXES.some((s) => d === s || d.endsWith("." + s));
+}
+
+/**
+ * RFC 2606 / 6761 reserved names. Fine for tests and the placeholder in wrangler.jsonc, but a
+ * production worker never treats them as a live pool, so a forgotten placeholder cannot go
+ * live (and nothing ever points at a real third-party domain by accident; REVIEW.md L4).
+ */
+export function isReservedDomain(domain: string): boolean {
+  return /\.(example|test|invalid|localhost|local)$/.test(domain.trim().toLowerCase().replace(/\.$/, ""));
 }
 
 const DOMAIN_RE = /^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -51,6 +62,11 @@ export function secret(env: Env, name: "ADDR_KEY" | "IP_SALT" | "CLAIM_SECRET"):
   if (v && v.length >= 16) return v;
   if (isDev(env)) return `dev-only-${name}-not-for-production`;
   throw new Error(`missing_secret:${name}`);
+}
+
+/** Age after which an address can no longer receive mail: hard cap + grace (DESIGN.md §8). */
+export function addressMaxAgeMs(env: Env): number {
+  return (hardCapSec(env) + LIMITS.graceSec) * 1000;
 }
 
 export function siteOrigin(env: Env, req?: Request): string {

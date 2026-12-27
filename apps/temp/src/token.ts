@@ -53,3 +53,13 @@ export function bearerFrom(req: Request): string | null {
   }
   return null;
 }
+
+/** Old token to purge when creating a new address: WS subprotocol `replace.mvt1…`. */
+export function replaceFrom(req: Request): string | null {
+  const proto = req.headers.get("sec-websocket-protocol");
+  if (!proto) return null;
+  for (const p of proto.split(",").map((s) => s.trim())) {
+    if (p.startsWith("replace.")) return p.slice(8);
+  }
+  return null;
+}

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
@@ -42,7 +42,7 @@ export async function startMf(vars: Record<string, string> = {}, opts: { mailLim
     },
     bindings: {
       ENVIRONMENT: "test",
-      POOL_DOMAINS: "sunbox.click,mailpop.test",
+      POOL_DOMAINS: "sunbox.example,mailpop.test",
       SITE_ORIGIN: ORIGIN,
       TTL_OPTIONS: "3,600,3600",
       HARD_CAP_SEC: "7200",
@@ -52,21 +52,23 @@ export async function startMf(vars: Record<string, string> = {}, opts: { mailLim
     },
   });
   const db = await mf.getD1Database("TEMP_DB");
-  const sql = readFileSync(ROOT + "migrations/0001_init.sql", "utf8")
-    .replace(/--[^\n]*\n/g, "\n")
-    .split(";")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  for (const s of sql) await db.prepare(s).run();
+  for (const f of readdirSync(ROOT + "migrations").filter((x) => x.endsWith(".sql")).sort()) {
+    const sql = readFileSync(ROOT + "migrations/" + f, "utf8")
+      .replace(/--[^\n]*\n/g, "\n")
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const s of sql) await db.prepare(s).run();
+  }
   return mf;
 }
 
 export type Frame = Record<string, unknown> & { t: string };
 
 /** Opens the inbox WebSocket (create when no token, resume with bearer subprotocol). */
-export async function openWs(mf: Miniflare, query = "cf=dev", token?: string) {
+export async function openWs(mf: Miniflare, query = "cf=dev", token?: string, extraProto?: string) {
   const headers: Record<string, string> = { upgrade: "websocket", origin: ORIGIN };
-  headers["sec-websocket-protocol"] = token ? `mvtemp.v1, bearer.${token}` : "mvtemp.v1";
+  headers["sec-websocket-protocol"] = (token ? `mvtemp.v1, bearer.${token}` : "mvtemp.v1") + (extraProto ? `, ${extraProto}` : "");
   const res = await mf.dispatchFetch(`${ORIGIN}/api/v1/inbox/connect?${query}`, { headers });
   const ws = res.webSocket;
   if (!ws) throw new Error(`no websocket, status ${res.status}: ${await res.text()}`);
@@ -123,7 +125,7 @@ export function sendEmail(mf: Miniflare, to: string, raw: string, from = "sender
 export function eml(opts: { from?: string; subject?: string; body?: string; headers?: string; to?: string }): string {
   return [
     `From: ${opts.from ?? "Notion <notify@mail.notion.so>"}`,
-    `To: ${opts.to ?? "x@sunbox.click"}`,
+    `To: ${opts.to ?? "x@sunbox.example"}`,
     `Subject: ${opts.subject ?? "Your login code"}`,
     "Date: Mon, 28 Dec 2026 10:43:00 +0900",
     "Message-ID: <t-" + Math.random().toString(36).slice(2) + "@example.com>",

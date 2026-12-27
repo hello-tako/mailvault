@@ -16,8 +16,11 @@ export async function verifyTurnstile(env: Env, token: string | null, ip: string
     if (ip) body.set("remoteip", ip);
     const r = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body });
     if (!r.ok) return false;
-    const j = (await r.json()) as { success?: boolean };
-    return j.success === true;
+    const j = (await r.json()) as { success?: boolean; hostname?: string };
+    if (j.success !== true) return false;
+    // A token is only valid for the brand host it was solved on (REVIEW.md L3).
+    if (env.SITE_ORIGIN && j.hostname && j.hostname !== new URL(env.SITE_ORIGIN).hostname) return false;
+    return true;
   } catch {
     return false;
   }

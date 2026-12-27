@@ -11,8 +11,8 @@ describe("address (HMAC + hour slot)", () => {
   test("generated addresses verify, are lowercase and well-formed", async () => {
     const now = Date.UTC(2026, 11, 28, 3, 15);
     for (let i = 0; i < 50; i++) {
-      const g = await generateAddress(KEY, "sunbox.click", now);
-      expect(g.address).toMatch(/^[a-z]+\.[a-z]+\.[0-9a-z]{4}@sunbox\.click$/);
+      const g = await generateAddress(KEY, "sunbox.example", now);
+      expect(g.address).toMatch(/^[a-z]+\.[a-z]+\.[0-9a-z]{6}@sunbox\.example$/);
       const v = await verifyAddress(KEY, g.address, MAX, now + 30 * 60_000);
       expect(v.ok).toBe(true);
     }
@@ -20,17 +20,17 @@ describe("address (HMAC + hour slot)", () => {
 
   test("wrong key, wrong domain, tampered tail → bad_mac", async () => {
     const now = Date.now();
-    const g = await generateAddress(KEY, "sunbox.click", now);
+    const g = await generateAddress(KEY, "sunbox.example", now);
     expect((await verifyAddress("other-key-0123456789abcdef", g.address, MAX, now)).ok).toBe(false);
     expect(await verifyAddress(KEY, g.local + "@mailpop.test", MAX, now)).toEqual({ ok: false, reason: "bad_mac" });
     const last = g.local.slice(-1);
     const swapped = g.local.slice(0, -1) + (last === "a" ? "b" : "a");
-    expect((await verifyAddress(KEY, swapped + "@sunbox.click", MAX, now)).ok).toBe(false);
+    expect((await verifyAddress(KEY, swapped + "@sunbox.example", MAX, now)).ok).toBe(false);
   });
 
   test("slot age: valid until hard cap + grace + 1 h slot, expired after; 32 h ring wraps", async () => {
     const created = Date.UTC(2026, 11, 28, 10, 59);
-    const g = await generateAddress(KEY, "sunbox.click", created);
+    const g = await generateAddress(KEY, "sunbox.example", created);
     const slotStart = Math.floor(created / H) * H;
     expect((await verifyAddress(KEY, g.address, MAX, slotStart + H + MAX - 1)).ok).toBe(true);
     expect(await verifyAddress(KEY, g.address, MAX, slotStart + H + MAX + 1)).toEqual({ ok: false, reason: "expired" });
@@ -40,12 +40,12 @@ describe("address (HMAC + hour slot)", () => {
 
   test("+tag and case are canonicalised; junk is malformed", async () => {
     const now = Date.now();
-    const g = await generateAddress(KEY, "sunbox.click", now);
-    const tagged = g.local.toUpperCase() + "+netflix@SUNBOX.CLICK";
+    const g = await generateAddress(KEY, "sunbox.example", now);
+    const tagged = g.local.toUpperCase() + "+netflix@SUNBOX.EXAMPLE";
     const v = await verifyAddress(KEY, tagged, MAX, now);
     expect(v.ok && v.address).toBe(g.address);
     expect(canonicalize("noat")).toBeNull();
-    expect((await verifyAddress(KEY, "admin@sunbox.click", MAX, now)).ok).toBe(false);
+    expect((await verifyAddress(KEY, "admin@sunbox.example", MAX, now)).ok).toBe(false);
     expect(B32).toHaveLength(32);
     expect(new Set(B32).size).toBe(32);
   });
@@ -59,9 +59,9 @@ describe("address (HMAC + hour slot)", () => {
 
 describe("token", () => {
   test("mint → parse → verify; tampered secret fails (constant-time compare)", async () => {
-    const { token, secret } = mintToken("mint.otter.7k2q@sunbox.click");
+    const { token, secret } = mintToken("mint.otter.7k2q@sunbox.example");
     const p = parseToken(token)!;
-    expect(p.address).toBe("mint.otter.7k2q@sunbox.click");
+    expect(p.address).toBe("mint.otter.7k2q@sunbox.example");
     const h = await tokenHash(secret);
     expect(await verifySecret(p.secret, h)).toBe(true);
     const bad = new Uint8Array(p.secret);

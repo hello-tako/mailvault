@@ -1,5 +1,5 @@
-import type { Env } from "../env";
-import { LIMITS, hardCapSec, isForbiddenPoolDomain, secret } from "../config";
+import { type Env, isDev } from "../env";
+import { LIMITS, addressMaxAgeMs, isForbiddenPoolDomain, secret } from "../config";
 import { getBans, getControl, getDomains, meter } from "../state";
 import { rateLimit } from "../guard/guards";
 import { verifyAddress } from "./address";
@@ -50,11 +50,12 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env, _c
   const domain = rcpt.split("@")[1] ?? "";
   if (isForbiddenPoolDomain(domain)) return reject("foreign_domain");
 
-  const check = await verifyAddress(secret(env, "ADDR_KEY"), rcpt, hardCapSec(env) * 1000 + LIMITS.graceSec * 1000);
+  const check = await verifyAddress(secret(env, "ADDR_KEY"), rcpt, addressMaxAgeMs(env));
   if (!check.ok) return reject(check.reason === "expired" ? "expired_address" : "bad_address");
 
   const pool = await getDomains(env);
-  if (pool.receiving.size && !pool.receiving.has(check.domain)) return reject("foreign_domain");
+  // Fail closed: with no receiving pool configured, production accepts nothing (REVIEW.md L4).
+  if ((pool.receiving.size || !isDev(env)) && !pool.receiving.has(check.domain)) return reject("foreign_domain");
 
   const control = await getControl(env);
   if (control.mode === "BLACK" || control.killSwitch) return reject("black");
@@ -106,6 +107,6 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env, _c
   meter({ doReq: 1 });
   const res = await env.TEMP_INBOX.get(env.TEMP_INBOX.idFromName(check.address)).deliver(input);
   if (!res.ok) return reject(res.code === "rate_limited" ? "mailbox_full" : "no_mailbox");
-  meter({ rowsWritten: res.rowsWritten, mails: 1 });
+  meter({ rowsWritten: res.rowsWritten, purgeReserve: res.purgeRows, mails: 1 });
   return "delivered";
 }

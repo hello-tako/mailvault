@@ -50,7 +50,7 @@ export async function parseMessage(raw: Uint8Array, showImages: boolean): Promis
     DOMPurify.removeAllHooks();
     DOMPurify.addHook("afterSanitizeAttributes", (node) => {
       const el = node as Element;
-      if (el.tagName === "A" && el.getAttribute("href")) {
+      if ((el.tagName === "A" || el.tagName === "AREA") && el.getAttribute("href")) {
         el.setAttribute("target", "_blank");
         el.setAttribute("rel", "noopener noreferrer");
       }

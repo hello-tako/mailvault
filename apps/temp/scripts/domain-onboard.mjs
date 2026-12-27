@@ -7,8 +7,8 @@
  *                            Zone:Read, Zone:DNS:Edit, Zone:Email Routing Rules:Edit (+ Email Routing Addresses: Read)
  *   TEMP_ADMIN_URL=https://<brand domain>   TEMP_ADMIN_TOKEN=…  (the worker's ADMIN_TOKEN secret)
  *
- *   node scripts/domain-onboard.mjs --domain sunbox.click            # plan only
- *   node scripts/domain-onboard.mjs --domain sunbox.click --apply    # do it
+ *   node scripts/domain-onboard.mjs --domain sunbox.example            # plan only
+ *   node scripts/domain-onboard.mjs --domain sunbox.example --apply    # do it
  *
  * Steps: find zone → enable Email Routing (MX/SPF records) → catch-all → Worker
  * `mailvault-temp` → DMARC p=reject (domain never sends) → register in D1 via

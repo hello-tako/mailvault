@@ -2,12 +2,12 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Miniflare } from "miniflare";
 import { ADMIN, api, eml, openWs, sendEmail, startMf } from "./_mf";
 
-type Budget = { days: { rows_written: number; do_req: number; inboxes: number; mails: number }[] };
+type Budget = { days: { rows_written: number; do_req: number; inboxes: number; mails: number; purge_reserve: number }[] };
 
 async function budget(mf: Miniflare) {
   const r = await api(mf, "/admin/budget", { token: ADMIN });
   const j = (await r.json()) as Budget;
-  return j.days[0] ?? { rows_written: 0, do_req: 0, inboxes: 0, mails: 0 };
+  return j.days[0] ?? { rows_written: 0, do_req: 0, inboxes: 0, mails: 0, purge_reserve: 0 };
 }
 
 async function setMode(mf: Miniflare, mode: string | null) {
@@ -24,15 +24,17 @@ describe("TempInbox end to end (workerd via Miniflare)", () => {
     await mf.dispose();
   });
 
-  test("create-on-connect → hello, then deliver → live mail frame with OTP + raw; row budget 2 + 1", async () => {
+  test("create-on-connect → hello, then deliver → live mail frame with OTP + raw; honest row budget + purge reserve", async () => {
     const before = await budget(mf);
     const c = await openWs(mf, "cf=dev&ttl=600&lang=vi");
     const hello = await c.next("hello");
-    expect(hello.address).toMatch(/^[a-z]+\.[a-z]+\.[0-9a-z]{4}@(sunbox\.click|mailpop\.test)$/);
+    expect(hello.address).toMatch(/^[a-z]+\.[a-z]+\.[0-9a-z]{6}@(sunbox\.example|mailpop\.test)$/);
     expect(String(hello.token)).toMatch(/^mvt1\./);
     expect(hello.messages).toEqual([]);
     const afterCreate = await budget(mf);
-    expect(afterCreate.rows_written - before.rows_written).toBe(2); // INSERT inbox + setAlarm
+    // workerd bills CREATE TABLE as 2 rows: inbox schema 2 + INSERT 1 + setAlarm 1 (REVIEW.md H2)
+    expect(afterCreate.rows_written - before.rows_written).toBe(4);
+    expect(afterCreate.purge_reserve - before.purge_reserve).toBe(4);
 
     const res = await sendEmail(mf, String(hello.address), eml({ to: String(hello.address) }));
     expect(res.status).toBe(200);
@@ -42,13 +44,20 @@ describe("TempInbox end to end (workerd via Miniflare)", () => {
     expect(mail.m.auth.dkim).toBe("pass");
     expect(atob(mail.m.raw)).toContain("Your verification code is 482913");
     const afterMail = await budget(mf);
-    expect(afterMail.rows_written - afterCreate.rows_written).toBe(1); // one INSERT, no index
+    // first mail creates the msg table lazily (2) + one INSERT, no index
+    expect(afterMail.rows_written - afterCreate.rows_written).toBe(3);
+    expect(afterMail.purge_reserve - afterCreate.purge_reserve).toBe(3);
+    await sendEmail(mf, String(hello.address), eml({ to: String(hello.address), subject: "second" }));
+    await c.next("mail");
+    const afterSecond = await budget(mf);
+    expect(afterSecond.rows_written - afterMail.rows_written).toBe(1);
+    expect(afterSecond.purge_reserve - afterMail.purge_reserve).toBe(1);
 
     // resume with bearer subprotocol: hello carries the stored summary
     const r2 = await openWs(mf, "", String(hello.token));
     const h2 = await r2.next("hello");
     expect(h2.token).toBeUndefined();
-    expect((h2.messages as unknown[]).length).toBe(1);
+    expect((h2.messages as unknown[]).length).toBe(2);
 
     // pong is an auto-response
     c.ws.send("ping");
@@ -112,7 +121,7 @@ describe("TempInbox end to end (workerd via Miniflare)", () => {
 
   test("invented / foreign addresses are rejected without any DO request", async () => {
     const before = await budget(mf);
-    for (const to of ["mint.otter.7k2q@sunbox.click", "random@sunbox.click", "hi@tungjp.store", "mint.otter.7k2q@unknown.example"]) {
+    for (const to of ["mint.otter.7k2q@sunbox.example", "random@sunbox.example", "hi@tungjp.store", "mint.otter.7k2q@unknown.example"]) {
       const res = await sendEmail(mf, to, eml({ to }));
       expect(await res.text()).toMatch(/reject/i);
     }
@@ -190,8 +199,14 @@ describe("TempInbox end to end (workerd via Miniflare)", () => {
     const email = "lead@example.com";
     let nonce = 0;
     const enc = new TextEncoder();
+    const day = new Date().toISOString().slice(0, 10);
+    // an undated (old-format) solution is refused: PoW is bound to the UTC day
+    let stale = 0;
+    while (!Buffer.from(await crypto.subtle.digest("SHA-256", enc.encode(`${email}|${stale}`))).toString("hex").startsWith("0000")) stale++;
+    const staleOk = Buffer.from(await crypto.subtle.digest("SHA-256", enc.encode(`${day}|${email}|${stale}`))).toString("hex").startsWith("0000");
+    if (!staleOk) expect((await api(mf, "/api/v1/waitlist", { method: "POST", body: { email, pow: String(stale) } })).status).toBe(403);
     for (;;) {
-      const h = Buffer.from(await crypto.subtle.digest("SHA-256", enc.encode(`${email}|${nonce}`))).toString("hex");
+      const h = Buffer.from(await crypto.subtle.digest("SHA-256", enc.encode(`${day}|${email}|${nonce}`))).toString("hex");
       if (h.startsWith("0000")) break;
       nonce++;
     }
@@ -207,7 +222,7 @@ describe("TempInbox end to end (workerd via Miniflare)", () => {
       const r = await api(mf, "/admin/domains", { method: "POST", token: ADMIN, body: { domain: d } });
       expect(r.status).toBe(403);
     }
-    expect((await api(mf, "/admin/domains", { method: "POST", token: ADMIN, body: { domain: "sunbox.click" } })).status).toBe(201);
+    expect((await api(mf, "/admin/domains", { method: "POST", token: ADMIN, body: { domain: "sunbox.example" } })).status).toBe(201);
     expect((await api(mf, "/admin/budget")).status).toBe(401);
 
     const db = await mf.getD1Database("TEMP_DB");

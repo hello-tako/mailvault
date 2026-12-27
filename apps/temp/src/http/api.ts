@@ -1,12 +1,13 @@
 import type { Env } from "../env";
 import { HttpError, errorJson, json, pickLang } from "../errors";
-import { hardCapSec, isForbiddenPoolDomain, isValidDomain, mailvaultUrl, nextUtcMidnight, secret, siteOrigin, ttlOptions, utcDay } from "../config";
+import { addressMaxAgeMs, hardCapSec, isForbiddenPoolDomain, isReservedDomain, isValidDomain, mailvaultUrl, nextUtcMidnight, secret, siteOrigin, ttlOptions, utcDay } from "../config";
+import { isDev } from "../env";
 import { b64urlEncode, hex, hmac, randomInt, sha256, timingSafeEqual } from "../crypto";
-import { bearerFrom, mintToken, parseToken, tokenHash } from "../token";
-import { generateAddress } from "../ingest/address";
+import { type ParsedToken, bearerFrom, mintToken, parseToken, replaceFrom, tokenHash } from "../token";
+import { generateAddress, verifyAddress } from "../ingest/address";
 import { WS_CLOSE, type Mode, type ServerFrame } from "../inbox/protocol";
 import { dailyCapHit, ipHash, rateLimit, verifyTurnstile } from "../guard/guards";
-import { getBans, getControl, getDomains, meter, uniqueDomains } from "../state";
+import { getBans, getControl, getDomains, meter, pendingCounters, uniqueDomains } from "../state";
 import { RESET_LABEL } from "../budget/mode";
 
 type Ctx = { env: Env; req: Request; url: URL; exec: ExecutionContext; lang: "vi" | "en" | "ja" };
@@ -27,6 +28,24 @@ function wsError(code: string, closeCode: number, extra: { resetAt?: number; ret
   server.send(JSON.stringify({ t: "error", code, ...extra } satisfies ServerFrame));
   server.close(closeCode, code);
   return new Response(null, { status: 101, webSocket: pair[0], headers: { "sec-websocket-protocol": "mvtemp.v1" } });
+}
+
+/**
+ * Bearer gate (REVIEW.md H1). A token only names its inbox; before this check, any
+ * well-formed token for an invented address woke (and billed) a fresh Durable Object, so a
+ * script could burn the 100k/day DO request quota without passing Turnstile. The address
+ * HMAC + hour slot is verified here with zero subrequests, before any Durable Object is
+ * touched. What is left (replaying one valid token) is rate limited per inbox address: each
+ * valid token cost a Turnstile solve, and a per-IP key would trip on mobile CGNAT.
+ */
+async function tokenGate(c: Ctx, raw: string | null): Promise<{ ok: true; t: ParsedToken } | { ok: false; code: "unauthorized" | "inbox_expired" | "rate_limited" }> {
+  const t = parseToken(raw);
+  if (!t) return { ok: false, code: "unauthorized" };
+  const v = await verifyAddress(secret(c.env, "ADDR_KEY"), t.address, addressMaxAgeMs(c.env));
+  if (!v.ok) return { ok: false, code: v.reason === "expired" ? "inbox_expired" : "unauthorized" };
+  if (v.address !== t.address) return { ok: false, code: "unauthorized" };
+  if (!(await rateLimit(c.env.TEMP_API, `t:${t.address}`))) return { ok: false, code: "rate_limited" };
+  return { ok: true, t };
 }
 
 function stubFor(env: Env, address: string) {
@@ -68,10 +87,10 @@ async function createInbox(c: Ctx, turnstile: string | null, ttlParam: string | 
   const domain = wanted && pool.active.includes(wanted) ? wanted : pool.active[randomInt(pool.active.length)]!;
 
   if (replace) {
-    const old = parseToken(replace);
-    if (old) {
+    const old = await tokenGate(c, replace);
+    if (old.ok) {
       meter({ doReq: 1 });
-      await stubFor(env, old.address).purge(old.secret);
+      await stubFor(env, old.t.address).purge(old.t.secret);
     }
   }
 
@@ -90,7 +109,7 @@ async function createInbox(c: Ctx, turnstile: string | null, ttlParam: string | 
     });
     meter({ doReq: 1 });
     if (res.ok) {
-      meter({ rowsWritten: res.rowsWritten, inboxes: 1 });
+      meter({ rowsWritten: res.rowsWritten, purgeReserve: res.purgeRows, inboxes: 1 });
       c.exec.waitUntil(cap.bump());
       env.TEMP_EVENTS?.writeDataPoint({ blobs: ["inbox_created", c.lang, String(ttl), domain, control.mode], doubles: [1], indexes: ["inbox_created"] });
       return {
@@ -118,8 +137,12 @@ async function connect(c: Ctx): Promise<Response> {
   if (!originOk(c)) return wsError("forbidden", WS_CLOSE.forbidden);
   const bearer = bearerFrom(c.req);
   if (bearer) {
-    const t = parseToken(bearer);
-    if (!t) return wsError("unauthorized", WS_CLOSE.unauthorized);
+    const g = await tokenGate(c, bearer);
+    if (!g.ok) {
+      const close = g.code === "inbox_expired" ? WS_CLOSE.expired : g.code === "rate_limited" ? WS_CLOSE.rateLimited : WS_CLOSE.unauthorized;
+      return wsError(g.code, close, g.code === "rate_limited" ? { retryAfter: 60 } : {});
+    }
+    const t = g.t;
     const control = await getControl(c.env);
     if (control.killSwitch === "off") return wsError("busy", WS_CLOSE.busy, { resetAt: nextUtcMidnight() });
     const pool = await getDomains(c.env);
@@ -132,7 +155,9 @@ async function connect(c: Ctx): Promise<Response> {
     if (control.mode === "AMBER") return wsError("click_to_create", 4428);
   }
   try {
-    const { created, mode } = await createInbox(c, c.url.searchParams.get("cf"), c.url.searchParams.get("ttl"), c.url.searchParams.get("domain"), c.url.searchParams.get("replace"));
+    // The old token travels in the `replace.<token>` subprotocol, never in the URL, so it
+    // cannot end up in request logs (REVIEW.md M2).
+    const { created, mode } = await createInbox(c, c.url.searchParams.get("cf"), c.url.searchParams.get("ttl"), c.url.searchParams.get("domain"), replaceFrom(c.req));
     return forwardWs(c, created.address, created.secret, mode, created.domains, created.token);
   } catch (e) {
     if (e instanceof HttpError) {
@@ -161,9 +186,9 @@ async function createRest(c: Ctx): Promise<Response> {
 }
 
 async function authed(c: Ctx) {
-  const t = parseToken(bearerFrom(c.req));
-  if (!t) throw new HttpError("unauthorized");
-  if (!(await rateLimit(c.env.TEMP_API, `a:${t.address}`))) throw new HttpError("rate_limited", { retryAfter: 60 });
+  const g = await tokenGate(c, bearerFrom(c.req));
+  if (!g.ok) throw new HttpError(g.code, g.code === "rate_limited" ? { retryAfter: 60 } : {});
+  const t = g.t;
   meter({ doReq: 1 });
   return { t, stub: stubFor(c.env, t.address) };
 }
@@ -186,7 +211,16 @@ async function getRaw(c: Ctx, id: number): Promise<Response> {
   const { t, stub } = await authed(c);
   const r = await stub.raw(t.secret, id);
   if (!r.ok) return fail(r, c.lang);
-  return new Response(r.raw, { headers: { "content-type": "message/rfc822", "cache-control": "private, max-age=7200, immutable" } });
+  return new Response(r.raw, {
+    headers: {
+      "content-type": "message/rfc822",
+      "cache-control": "private, max-age=7200, immutable",
+      // never rendered by the browser at the API origin (REVIEW.md L2)
+      "content-disposition": "attachment",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox; default-src 'none'",
+    },
+  });
 }
 
 async function extend(c: Ctx): Promise<Response> {
@@ -226,10 +260,41 @@ async function claim(c: Ctx): Promise<Response> {
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,253}\.[a-z]{2,63}$/i;
 
-/** Proof-of-work for waitlist posts made while Turnstile can't run (busy / 429 retry). */
-export async function powOk(email: string, nonce: string | undefined): Promise<boolean> {
+/**
+ * Proof-of-work for waitlist posts made while Turnstile can't run (busy / 429 retry).
+ * Bound to the UTC day (REVIEW.md M4) so solutions cannot be precomputed or replayed later;
+ * yesterday's day is accepted too, for a form filled around midnight or the localStorage
+ * retry after `resetAt`.
+ */
+export const POW_PREFIX = "0000";
+export async function powOk(email: string, nonce: string | undefined, now = Date.now()): Promise<boolean> {
   if (!nonce || nonce.length > 32) return false;
-  return hex(await sha256(`${email}|${nonce}`)).startsWith("0000");
+  for (const day of [utcDay(now), utcDay(now - 86_400_000)]) {
+    if (hex(await sha256(`${day}|${email}|${nonce}`)).startsWith(POW_PREFIX)) return true;
+  }
+  return false;
+}
+
+/**
+ * Daily waitlist ceiling (REVIEW.md M4): a 16-bit proof-of-work is cheap for a script, and
+ * every insert is a D1 row write on a 100k/day plan. Read from today's metered counter at
+ * most once a minute per isolate, plus this isolate's unflushed count.
+ */
+export const WAITLIST_DAY_CAP = 3000;
+let wlSeen: { day: string; n: number; at: number } | null = null;
+async function waitlistToday(env: Env, now = Date.now()): Promise<number> {
+  const day = utcDay(now);
+  if (!wlSeen || wlSeen.day !== day || now - wlSeen.at > (isDev(env) ? 0 : 60_000)) {
+    let n = 0;
+    try {
+      const row = await env.TEMP_DB.prepare("SELECT waitlist FROM budget_day WHERE day = ?").bind(day).first<{ waitlist: number | null }>();
+      n = row?.waitlist ?? 0;
+    } catch {
+      /* keep 0 */
+    }
+    wlSeen = { day, n, at: now };
+  }
+  return wlSeen.n + pendingCounters().waitlist;
 }
 
 async function waitlist(c: Ctx): Promise<Response> {
@@ -240,7 +305,9 @@ async function waitlist(c: Ctx): Promise<Response> {
   if (!okHuman) return errorJson("turnstile_failed", c.lang);
   const iph = await ipHash(c.env, ip(c.req));
   if (!(await rateLimit(c.env.TEMP_API, `w:${iph}`))) return errorJson("rate_limited", c.lang, { retryAfter: 60 });
+  if ((await waitlistToday(c.env)) >= WAITLIST_DAY_CAP) return errorJson("busy", c.lang, { resetAt: nextUtcMidnight() });
   const source = ["busy", "expiring", "expired", "landing"].includes(b.source || "") ? b.source! : "busy";
+  meter({ waitlist: 1, d1Writes: 2 }); // row + its email PRIMARY KEY entry
   await c.env.TEMP_DB.prepare("INSERT INTO waitlist (email, lang, source, marketing, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(email) DO NOTHING")
     .bind(email, pickLang(b.lang), source, b.marketing === true ? 1 : 0, new Date().toISOString())
     .run();
@@ -252,6 +319,7 @@ async function report(c: Ctx): Promise<Response> {
   const b = await readJson<{ address?: string; reason?: string; details?: string; turnstile?: string }>(c.req);
   if (!["phishing", "abuse", "illegal", "other"].includes(b.reason || "")) return errorJson("bad_request", c.lang);
   if (!(await verifyTurnstile(c.env, b.turnstile ?? null, ip(c.req)))) return errorJson("turnstile_failed", c.lang);
+  meter({ d1Writes: 2 });
   await c.env.TEMP_DB.prepare("INSERT INTO reports (id, address, reason, details, created_at) VALUES (?, ?, ?, ?, ?)")
     .bind(crypto.randomUUID(), (b.address || "").slice(0, 320), b.reason, (b.details || "").slice(0, 2000), new Date().toISOString())
     .run();
@@ -263,8 +331,10 @@ async function status(c: Ctx): Promise<Response> {
   const resetAt = nextUtcMidnight();
   let ratio: number | null = null;
   try {
-    const row = await c.env.TEMP_DB.prepare("SELECT rows_written, worker_req FROM budget_day WHERE day = ?").bind(utcDay()).first<{ rows_written: number | null; worker_req: number | null }>();
-    if (row) ratio = Math.round(Math.max((row.rows_written ?? 0) / 100_000, (row.worker_req ?? 0) / 100_000) * 100) / 100;
+    const row = await c.env.TEMP_DB.prepare("SELECT rows_written, purge_reserve, worker_req FROM budget_day WHERE day = ?")
+      .bind(utcDay())
+      .first<{ rows_written: number | null; purge_reserve: number | null; worker_req: number | null }>();
+    if (row) ratio = Math.round(Math.max(((row.rows_written ?? 0) + (row.purge_reserve ?? 0)) / 100_000, (row.worker_req ?? 0) / 100_000) * 100) / 100;
   } catch {
     /* optional */
   }
@@ -296,6 +366,7 @@ async function admin(c: Ctx, path: string): Promise<Response> {
     const d = (b.domain || "").trim().toLowerCase();
     if (!isValidDomain(d)) return errorJson("bad_request", "en");
     if (isForbiddenPoolDomain(d)) return errorJson("forbidden", "en");
+    if (!isDev(c.env) && isReservedDomain(d)) return errorJson("bad_request", "en");
     await db.prepare("INSERT INTO domains (domain, pool, status, weight, zone_id, added_at) VALUES (?, ?, 'probing', ?, ?, ?) ON CONFLICT(domain) DO NOTHING")
       .bind(d, b.pool === "private" ? "private" : "public", Math.max(1, Math.min(1000, b.weight ?? 100)), b.zone_id ?? null, now)
       .run();

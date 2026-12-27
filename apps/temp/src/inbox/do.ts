@@ -10,6 +10,10 @@ import { type DeliverInput, type Hello, type Mode, type ServerFrame, type Summar
 /**
  * One SQLite Durable Object per inbox (DESIGN.md §5–§7, §9.1).
  * - No secondary indexes, no AUTOINCREMENT (every index entry is a billed row write).
+ * - workerd reports 2 rows written per CREATE TABLE (REVIEW.md H2), so `msg` is created
+ *   lazily on the first delivery and every RPC returns the cursor counts it really spent,
+ *   plus the rows its eventual purge will write (`purgeRows`), so the budget meter can hold
+ *   them in reserve.
  * - Expiry lives in the alarm only; extend = 1 setAlarm, nothing else.
  * - Schema is created lazily in init(), so a delivery to an invented address never writes.
  * - WebSocket hibernation with a protocol-level ping/pong auto-response.
@@ -44,6 +48,13 @@ interface Meta {
 }
 
 export type Fail = { ok: false; code: ErrorCode };
+
+/**
+ * Rows a purge (deleteAll) is assumed to write, reserved when the data is created. Deletes
+ * bill as row writes; we count the schema rows too, to be safe: inbox row + its 2 schema
+ * rows + deleteAlarm; each message row; the msg table's 2 schema rows.
+ */
+export const PURGE_ROWS = { inbox: 4, msgTable: 2, msg: 1 } as const;
 export interface InitArgs {
   address: string;
   domain: string;
@@ -102,6 +113,7 @@ const MSG_COLS = "id, received_at, from_addr, from_name, subject, preview, otp, 
 export class TempInbox extends DurableObject<Env> {
   private sql: SqlStorage;
   private meta: Meta | null | undefined; // undefined = not loaded yet
+  private hasMsg: boolean | undefined; // msg table exists (created on first delivery)
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -154,12 +166,17 @@ export class TempInbox extends DurableObject<Env> {
     return Math.max(0, Math.min(byCap, byMode));
   }
 
-  async init(a: InitArgs): Promise<{ ok: true; createdAt: number; expiresAt: number; hardCapAt: number; rowsWritten: number } | Fail> {
+  private msgTable(): boolean {
+    if (this.hasMsg === undefined) this.hasMsg = this.sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='msg'").toArray().length > 0;
+    return this.hasMsg;
+  }
+
+  async init(a: InitArgs): Promise<{ ok: true; createdAt: number; expiresAt: number; hardCapAt: number; rowsWritten: number; purgeRows: number } | Fail> {
     if (this.load()) return { ok: false, code: "bad_request" }; // address collision: caller regenerates
     const now = a.now ?? Date.now();
     const expiresAt = now + a.ttlSec * 1000;
     const hardCapAt = now + a.hardCapSec * 1000;
-    for (const s of SCHEMA) this.sql.exec(s);
+    const schemaRows = this.sql.exec(SCHEMA[0]!).rowsWritten;
     const cur = this.sql.exec(
       "INSERT INTO inbox (id, address, domain, token_hash, created_at, hard_cap_at, ttl, lang, creator) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
       a.address,
@@ -173,10 +190,11 @@ export class TempInbox extends DurableObject<Env> {
     );
     await this.ctx.storage.setAlarm(expiresAt);
     this.meta = { address: a.address, domain: a.domain, tokenHash: a.tokenHash, createdAt: now, hardCapAt, ttl: a.ttlSec, lang: a.lang };
-    return { ok: true, createdAt: now, expiresAt, hardCapAt, rowsWritten: cur.rowsWritten + 1 };
+    return { ok: true, createdAt: now, expiresAt, hardCapAt, rowsWritten: schemaRows + cur.rowsWritten + 1, purgeRows: PURGE_ROWS.inbox };
   }
 
   private summaries(): Summary[] {
+    if (!this.msgTable()) return [];
     return this.sql.exec<MsgRow>(`SELECT ${MSG_COLS} FROM msg ORDER BY id DESC`).toArray().map(rowToSummary);
   }
 
@@ -226,9 +244,14 @@ export class TempInbox extends DurableObject<Env> {
     }
   }
 
-  async deliver(m: DeliverInput): Promise<{ ok: true; id: number; rowsWritten: number } | Fail> {
+  async deliver(m: DeliverInput): Promise<{ ok: true; id: number; rowsWritten: number; purgeRows: number } | Fail> {
     const st = await this.live();
     if ("ok" in st) return { ok: false, code: st.code === "inbox_expired" ? "not_found" : st.code };
+    let schemaRows = 0;
+    if (!this.msgTable()) {
+      schemaRows = this.sql.exec(SCHEMA[1]!).rowsWritten;
+      this.hasMsg = true;
+    }
     const agg = this.sql.exec<{ c: number; s: number }>("SELECT count(*) AS c, coalesce(sum(size), 0) AS s FROM msg").one();
     if (agg.c >= LIMITS.maxMessages || agg.s + m.size > LIMITS.maxTotalRaw) return { ok: false, code: "rate_limited" };
     const auth = `spf=${m.auth.spf ?? ""};dkim=${m.auth.dkim ?? ""};dmarc=${m.auth.dmarc ?? ""}`;
@@ -252,7 +275,7 @@ export class TempInbox extends DurableObject<Env> {
     const summary = rowToSummary(row);
     if (m.raw && m.size <= LIMITS.wsRawBytes) summary.raw = b64Encode(m.raw);
     this.broadcast({ t: "mail", m: summary });
-    return { ok: true, id, rowsWritten: cur.rowsWritten };
+    return { ok: true, id, rowsWritten: schemaRows + cur.rowsWritten, purgeRows: PURGE_ROWS.msg + (schemaRows ? PURGE_ROWS.msgTable : 0) };
   }
 
   async list(secret: Uint8Array, mode: Mode = "GREEN") {
@@ -274,6 +297,7 @@ export class TempInbox extends DurableObject<Env> {
   async raw(secret: Uint8Array, id: number): Promise<{ ok: true; raw: ArrayBuffer } | Fail> {
     const st = await this.live(secret);
     if ("ok" in st) return st;
+    if (!this.msgTable()) return { ok: false, code: "not_found" };
     const r = this.sql.exec<{ raw: ArrayBuffer | null }>("SELECT raw FROM msg WHERE id = ?", id).toArray()[0];
     if (!r || !r.raw) return { ok: false, code: "not_found" };
     return { ok: true, raw: r.raw };
@@ -317,6 +341,7 @@ export class TempInbox extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.meta = null;
+    this.hasMsg = undefined;
   }
 
   async alarm(): Promise<void> {
@@ -324,7 +349,24 @@ export class TempInbox extends DurableObject<Env> {
     this.env.TEMP_EVENTS?.writeDataPoint({ blobs: ["purge"], doubles: [1], indexes: ["purge"] });
   }
 
-  async webSocketMessage(_ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+  /**
+   * App frames (keep-alive "ping" never reaches here: it is an auto-response). Each incoming
+   * message is billed as 1/20 DO request, so one valid inbox could flood frames and push the
+   * whole account toward RED. A socket gets LIMITS.wsFrameCap frames for its lifetime, then is
+   * closed with 4429 (REVIEW.md M5). The count lives in the socket attachment, which
+   * survives hibernation and costs no storage writes.
+   */
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const seen = ((ws.deserializeAttachment() as { n?: number } | null)?.n ?? 0) + 1;
+    if (seen > LIMITS.wsFrameCap) {
+      try {
+        ws.close(WS_CLOSE.rateLimited, "rate_limited");
+      } catch {
+        /* closed */
+      }
+      return;
+    }
+    ws.serializeAttachment({ n: seen });
     if (typeof message !== "string" || message.length > 2048) return;
     try {
       const f = JSON.parse(message) as { t?: string; e?: [string, string][] };

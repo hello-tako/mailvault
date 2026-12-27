@@ -29,7 +29,7 @@ test("open page → address → mail arrives live → tap OTP → read sanitised
   await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
   await page.goto("/vi/");
   const to = await address(page);
-  expect(to).toMatch(/^[a-z]+\.[a-z]+\.[0-9a-z]{4}@/);
+  expect(to).toMatch(/^[a-z]+\.[a-z]+\.[0-9a-z]{6}@/);
   await deliver(BASE, to, notionMail(to));
   const chip = page.locator(".mrow .otp").first();
   await expect(chip).toContainText("482 913", { timeout: 8_000 });
