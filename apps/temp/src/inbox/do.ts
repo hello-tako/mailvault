@@ -176,6 +176,10 @@ export class TempInbox extends DurableObject<Env> {
     const now = a.now ?? Date.now();
     const expiresAt = now + a.ttlSec * 1000;
     const hardCapAt = now + a.hardCapSec * 1000;
+    // Alarm first (REVIEW.md M6): if anything after it fails, the alarm still purges whatever
+    // was written. Inserting first could leave a row with no alarm, which nothing would ever
+    // delete because invented/expired addresses never reach the object again.
+    await this.ctx.storage.setAlarm(expiresAt);
     const schemaRows = this.sql.exec(SCHEMA[0]!).rowsWritten;
     const cur = this.sql.exec(
       "INSERT INTO inbox (id, address, domain, token_hash, created_at, hard_cap_at, ttl, lang, creator) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -188,7 +192,6 @@ export class TempInbox extends DurableObject<Env> {
       a.lang,
       a.creator,
     );
-    await this.ctx.storage.setAlarm(expiresAt);
     this.meta = { address: a.address, domain: a.domain, tokenHash: a.tokenHash, createdAt: now, hardCapAt, ttl: a.ttlSec, lang: a.lang };
     return { ok: true, createdAt: now, expiresAt, hardCapAt, rowsWritten: schemaRows + cur.rowsWritten + 1, purgeRows: PURGE_ROWS.inbox };
   }
@@ -344,9 +347,35 @@ export class TempInbox extends DurableObject<Env> {
     this.hasMsg = undefined;
   }
 
+  /**
+   * Expiry. If the purge throws (for example the account ran out of DO rows written), the
+   * address is parked in D1 `purge_retry` (D1 has its own quota) and the error is rethrown so
+   * the platform retries the alarm too. The 5-minute cron re-drives parked purges, so a lost
+   * alarm cannot leave mail behind once quotas recover (REVIEW.md M6).
+   */
   async alarm(): Promise<void> {
-    await this.purgeNow(WS_CLOSE.expired);
+    const address = this.meta?.address ?? this.load()?.address ?? null;
+    try {
+      await this.purgeNow(WS_CLOSE.expired);
+    } catch (e) {
+      if (address) {
+        try {
+          await this.env.TEMP_DB.prepare("INSERT INTO purge_retry (address, due_at, tries) VALUES (?, ?, 0) ON CONFLICT(address) DO NOTHING")
+            .bind(address, Date.now())
+            .run();
+        } catch {
+          /* D1 down too: the platform alarm retry is all that is left */
+        }
+      }
+      throw e;
+    }
     this.env.TEMP_EVENTS?.writeDataPoint({ blobs: ["purge"], doubles: [1], indexes: ["purge"] });
+  }
+
+  /** Cron backstop for a parked purge (see alarm()). Always deletes; no token needed. */
+  async forcePurge(): Promise<{ ok: true }> {
+    await this.purgeNow(WS_CLOSE.expired);
+    return { ok: true };
   }
 
   /**

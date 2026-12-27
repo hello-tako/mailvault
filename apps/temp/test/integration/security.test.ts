@@ -91,6 +91,19 @@ describe("REVIEW.md fixes (workerd via Miniflare)", () => {
     expect((await api(mf, "/api/v1/waitlist", { method: "POST", body: { email: "cap@example.com", turnstile: "dev" } })).status).toBe(202);
   });
 
+  test("M6: a parked purge (alarm failed) is re-driven by the cron and deletes the inbox", async () => {
+    const c = await openWs(mf);
+    const hello = await c.next("hello");
+    await sendEmail(mf, String(hello.address), eml({ to: String(hello.address) }));
+    await c.next("mail");
+    const db = await mf.getD1Database("TEMP_DB");
+    await db.prepare("INSERT INTO purge_retry (address, due_at, tries) VALUES (?, 0, 0)").bind(String(hello.address)).run();
+    const r = await mf.dispatchFetch("http://temp.test/cdn-cgi/handler/scheduled?cron=*/5+*+*+*+*");
+    expect(r.status).toBe(200);
+    await expect.poll(async () => (await api(mf, "/api/v1/inbox", { token: String(hello.token) })).status, { timeout: 5000 }).toBe(410);
+    await expect.poll(async () => (await db.prepare("SELECT count(*) AS n FROM purge_retry").first<{ n: number }>())?.n, { timeout: 5000 }).toBe(0);
+  });
+
   test("L2: raw mail is served as a download that the browser will not sniff or render", async () => {
     const c = await openWs(mf);
     const hello = await c.next("hello");

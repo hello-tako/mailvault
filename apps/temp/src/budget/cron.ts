@@ -120,5 +120,38 @@ export async function runCron(env: Env, now = Date.now()): Promise<{ mode: Mode;
   writes.push(db.prepare("DELETE FROM bans WHERE rowid IN (SELECT rowid FROM bans WHERE until < ? LIMIT 50)").bind(iso));
   await db.batch(writes);
   meter({ d1Writes: writes.length });
+  await redrivePurges(env, now);
   return { mode, ratio: ratioOf(usage), projected, usage };
+}
+
+/**
+ * Re-drive purges whose alarm failed (REVIEW.md M6). Few rows in normal operation (zero);
+ * at most 20 per run so the cron stays far below 50 subrequests.
+ */
+export async function redrivePurges(env: Env, now = Date.now()): Promise<{ purged: number; failed: number }> {
+  let purged = 0;
+  let failed = 0;
+  let rows: { address: string; tries: number }[] = [];
+  try {
+    rows = (await env.TEMP_DB.prepare("SELECT address, tries FROM purge_retry WHERE due_at <= ? ORDER BY due_at LIMIT 20").bind(now).all<{ address: string; tries: number }>()).results;
+  } catch {
+    return { purged, failed };
+  }
+  for (const r of rows) {
+    try {
+      meter({ doReq: 1 });
+      await env.TEMP_INBOX.get(env.TEMP_INBOX.idFromName(r.address)).forcePurge();
+      await env.TEMP_DB.prepare("DELETE FROM purge_retry WHERE address = ?").bind(r.address).run();
+      purged++;
+    } catch {
+      failed++;
+      try {
+        await env.TEMP_DB.prepare("UPDATE purge_retry SET tries = tries + 1, due_at = ? WHERE address = ?").bind(now + 15 * 60_000, r.address).run();
+      } catch {
+        /* next run */
+      }
+    }
+  }
+  if (rows.length) meter({ d1Writes: rows.length });
+  return { purged, failed };
 }

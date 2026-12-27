@@ -210,7 +210,7 @@
     "privacy": {
       "title": "Quyền riêng tư",
       "sections": [
-        { "h": "Chúng tôi lưu gì", "p": ["Nội dung thư và địa chỉ tạm chỉ tồn tại tới khi hộp hết hạn (tối đa 2 giờ), sau đó bị xoá khỏi máy chủ. Trong sự cố hạn mức hiếm gặp, dữ liệu có thể tồn tại tối đa thời hạn + 24 giờ.", "Không lưu IP thô. Để chống lạm dụng chúng tôi dùng mã băm của IP với khoá đổi mỗi ngày."] },
+        { "h": "Chúng tôi lưu gì", "p": ["Nội dung thư và địa chỉ tạm chỉ tồn tại tới khi hộp hết hạn (tối đa 2 giờ), sau đó bị xoá khỏi máy chủ. Trong sự cố hạn mức hiếm gặp, dữ liệu có thể tồn tại tối đa thời hạn + 24 giờ.", "Không lưu IP thô. Để chống lạm dụng chúng tôi dùng mã băm của IP với khoá đổi mỗi ngày.", "Khoá hộp thư chỉ nằm trong bộ nhớ cục bộ (localStorage) của trình duyệt bạn; máy chủ chỉ giữ bản băm một chiều của nó. Xoá dữ liệu trang hoặc xoá hộp thư là mất khoá."] },
         { "h": "Thư nhạy cảm", "p": ["Thư từ ngân hàng, cổng thanh toán, sàn tiền mã hoá và cơ quan nhà nước không được lưu nội dung; chỉ hiển thị tên miền người gửi."] },
         { "h": "Phân tích", "p": ["Chúng tôi dùng Cloudflare Web Analytics (không cookie) và bộ đếm sự kiện ẩn danh, không gắn với địa chỉ hay nội dung thư."] },
         { "h": "Danh sách chờ", "p": ["Nếu bạn để lại email, chúng tôi chỉ dùng nó cho mục đích bạn chọn. Email chưa xác nhận bị xoá sau 30 ngày."] }

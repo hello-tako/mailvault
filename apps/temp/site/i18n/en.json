@@ -210,7 +210,7 @@
     "privacy": {
       "title": "Privacy",
       "sections": [
-        { "h": "What we keep", "p": ["Message content and the temporary address exist only until the inbox expires (2 hours at most), then they are deleted from the server. During a rare quota incident data may live up to the expiry + 24 hours.", "We never store raw IP addresses. To fight abuse we use a hash of the IP with a key that rotates daily."] },
+        { "h": "What we keep", "p": ["Message content and the temporary address exist only until the inbox expires (2 hours at most), then they are deleted from the server. During a rare quota incident data may live up to the expiry + 24 hours.", "We never store raw IP addresses. To fight abuse we use a hash of the IP with a key that rotates daily.", "Your inbox key is kept only in your browser's local storage; the server keeps a one-way hash of it. Clearing site data, or deleting the inbox, removes it."] },
         { "h": "Sensitive mail", "p": ["Content from banks, payment gateways, crypto exchanges and government agencies is not stored; only the sender's domain is shown."] },
         { "h": "Analytics", "p": ["We use Cloudflare Web Analytics (no cookies) and anonymous event counters that are not linked to addresses or message content."] },
         { "h": "Waitlist", "p": ["If you leave your email we only use it for the purpose you chose. Unconfirmed emails are deleted after 30 days."] }
