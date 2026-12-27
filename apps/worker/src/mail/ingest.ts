@@ -12,6 +12,8 @@ import { listEnabledRules } from "../db/rules";
 import { applyRules, NO_RULES, type AppliedRules } from "./rules";
 import { dispatchProgrammableRules } from "./programmable";
 import { insertMessage, findThreadRoot } from "../db/messages";
+import { applyScreenOutcome, decideScreenOutcome } from "../db/screener";
+import { senderAddressOf } from "./screener";
 import type { InsertMessageInput, InsertAttachmentInput } from "../db/messages";
 import { bumpMessagesSync } from "../db/sync";
 import {
@@ -679,6 +681,10 @@ export async function commitIngest(
     arcSealer: staged.verifiedArc?.sealerDomain ?? null,
     bimiLogoUrl: staged.bimiLogoUrl ?? null,
     homograph: auth.homograph ?? null,
+    // An ambiguous author (null) is never screened: no key, no Screener.
+    senderKey: senderAddressOf(
+      staged.authorAddress !== undefined ? staged.authorAddress : staged.from,
+    ),
   };
 
   if (record && record.dedupeKey !== job.dedupeKey) throw new Error("ingest_message_id_conflict");
@@ -793,6 +799,26 @@ export async function commitIngest(
           env?.ENCRYPTION_MASTER_KEY ?? "",
         );
       }
+    }
+    // The Screener runs in the same stage as rules and before the stage is committed, so a
+    // redelivery repeats it (the write is idempotent) and a finished message is never moved.
+    try {
+      const outcome = await decideScreenOutcome(db, {
+        messageId: job.messageId,
+        threadRootId: insert.threadRootId ?? null,
+        senderKey: insert.senderKey ?? null,
+        hasCode: codes.length > 0,
+        spoofed: auth.verdict === AuthVerdict.Spoofed || auth.homograph?.suspicious === true,
+        filedByRule: filed.archive,
+      });
+      await applyScreenOutcome(db, job.messageId, outcome);
+    } catch (err) {
+      // Delivering is always the safe failure: a screening error must never hide mail.
+      log.warn("screener_failed", {
+        traceId,
+        messageId: job.messageId,
+        error: err instanceof Error ? err.message : "error",
+      });
     }
     await commitIngestRules(db, job.messageId, filed);
     record = await findIngestById(db, job.messageId);

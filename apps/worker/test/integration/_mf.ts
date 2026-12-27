@@ -82,6 +82,10 @@ export async function getTestBindings(): Promise<TestBindings> {
 
   const statements = loadSchema();
   await db.batch(statements.map((sql) => db.prepare(sql)));
+  // Migration 0041 turns the Screener on for real mailboxes. Suites that are not about it
+  // ingest mail from first-time senders and read it back from the inbox, so the shared test
+  // database starts with it off; screener.test.ts turns it on for itself.
+  await db.prepare(`DELETE FROM app_settings WHERE key = 'screener.enabled'`).run();
 
   const sent: IngestJob[] = [];
   const queue: CapturedQueue = {
