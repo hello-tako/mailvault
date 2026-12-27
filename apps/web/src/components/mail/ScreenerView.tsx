@@ -246,7 +246,7 @@ export function ScreenerView({
                     <div className="scr-buttons">
                       <button
                         type="button"
-                        className="small primary"
+                        className={focused ? "small primary" : "small"}
                         disabled={busy !== null}
                         aria-keyshortcuts={focused ? "y" : undefined}
                         onClick={(e) => {
