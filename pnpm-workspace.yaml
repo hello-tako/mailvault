@@ -1,6 +1,9 @@
 packages:
   - "apps/*"
   - "packages/*"
+  # The IMAP/SMTP gateway runs on a VPS, not on Cloudflare: a standalone npm project with its
+  # own package-lock.json, verified by its own CI steps and never deployed by the Worker job.
+  - "!apps/mail-gateway"
 
 onlyBuiltDependencies:
   - esbuild
