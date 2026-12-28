@@ -2689,7 +2689,8 @@
 
 .fw-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 44px auto;
+  /* Fixed count + action columns so every row's status starts at the same x. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) 44px 92px;
   gap: 8px;
   align-items: center;
   min-height: 38px;
@@ -2852,7 +2853,7 @@
   }
 
   .fw-row {
-    grid-template-columns: minmax(0, 1fr) 36px auto;
+    grid-template-columns: minmax(0, 1fr) 28px 72px;
   }
 
   .fw-row-status {
