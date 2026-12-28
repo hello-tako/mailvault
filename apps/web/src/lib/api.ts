@@ -133,6 +133,18 @@ import type {
   WorkspaceInviteMemberInput,
   WorkspaceListItem,
   WorkspaceRole,
+  ScreenerDecideResult,
+  AliasFirewall,
+  AliasFirewallSummary,
+  FirewallBreachCheck,
+  FirewallBurnResult,
+  FirewallSenderDecisionResult,
+  ScreenerList,
+  ScreenerSettingsResult,
+  ScreenerUndoResult,
+  SenderDecision,
+  SenderDecisionScope,
+  SenderDecisionValue,
 } from "@mailvault/shared";
 import { grantHeaders } from "./grant";
 
@@ -870,6 +882,43 @@ export const api = {
       mutation(undefined, "DELETE"),
     ),
   addressReuse: () => request<{ items: AddressReuse[] }>("/report/address-reuse"),
+
+  /** Screener (Sàng lọc): first-time senders waiting for a yes or a no. */
+  screener: () => request<ScreenerList>("/screener"),
+  screenerDecide: (sender: string, decision: SenderDecisionValue, scope: SenderDecisionScope = "address") =>
+    request<ScreenerDecideResult>("/screener/decide", mutation({ sender, decision, scope })),
+  screenerUndo: (target: { id: string } | { sender: string; scope?: SenderDecisionScope }) =>
+    request<ScreenerUndoResult>("/screener/undo", mutation(target)),
+  screenerDecisions: () => request<{ enabled: boolean; items: SenderDecision[] }>("/screener/decisions"),
+  screenerSetEnabled: (enabled: boolean) =>
+    request<ScreenerSettingsResult>("/screener/settings", mutation({ enabled }, "PUT")),
+
+  /** Alias Firewall (Tường lửa alias): who each alias is for, its leak lane, burn & replace. */
+  firewallSummaries: () => request<{ items: AliasFirewallSummary[] }>("/firewall/aliases"),
+  firewall: (aliasId: string) => request<AliasFirewall>(`/firewall/aliases/${encodeURIComponent(aliasId)}`),
+  firewallUpdate: (aliasId: string, patch: { enabled?: boolean; madeFor?: string | null }) =>
+    request<AliasFirewall>(`/firewall/aliases/${encodeURIComponent(aliasId)}`, mutation(patch, "PUT")),
+  firewallDecide: (aliasId: string, domain: string, decision: "allow" | "block") =>
+    request<FirewallSenderDecisionResult>(
+      `/firewall/aliases/${encodeURIComponent(aliasId)}/senders`,
+      mutation({ domain, decision }),
+    ),
+  firewallUndo: (aliasId: string, domain: string) =>
+    request<FirewallSenderDecisionResult>(
+      `/firewall/aliases/${encodeURIComponent(aliasId)}/senders/undo`,
+      mutation({ domain }),
+    ),
+  firewallRemoveSender: (aliasId: string, domain: string) =>
+    request<{ removed: boolean }>(
+      `/firewall/aliases/${encodeURIComponent(aliasId)}/senders/remove`,
+      mutation({ domain }),
+    ),
+  firewallBurn: (aliasId: string) =>
+    request<FirewallBurnResult>(`/firewall/aliases/${encodeURIComponent(aliasId)}/burn`, mutation({})),
+  firewallUnburn: (aliasId: string) =>
+    request<{ restored: boolean }>(`/firewall/aliases/${encodeURIComponent(aliasId)}/unburn`, mutation({})),
+  firewallBreaches: (aliasId: string) =>
+    request<FirewallBreachCheck>(`/firewall/aliases/${encodeURIComponent(aliasId)}/breaches`),
 
   semanticStatus: () => request<SemanticStatus>("/semantic"),
   semanticSet: (enabled: boolean) =>

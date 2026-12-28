@@ -7,6 +7,7 @@ import { useMediaQuery } from "../../lib/useMediaQuery";
 import { AiEngineCard } from "../../components/AiEngineCard";
 import { EcosystemSuiteCard } from "../../components/EcosystemSuiteCard";
 import { RulesCard } from "../../components/RulesCard";
+import { ScreenerSettingsCard } from "../../components/ScreenerSettingsCard";
 import {
   IconAlias,
   IconArrowLeft,
@@ -266,6 +267,7 @@ function SettingsPageBody({
       return (
         <div className="page stack g-16">
           <PageHeader title={t("stg.rules")} />
+          <ScreenerSettingsCard />
           <RulesCard />
         </div>
       );

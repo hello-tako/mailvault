@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, ApiClientError, ALIASES_EXPORT_HREF } from "../lib/api";
 import { LocalPartMode, MailStatus, localPartProblem, normalizeLocalPartInput } from "@mailvault/shared/constants";
-import type { Alias, CreateAliasInput, Domain, ImportAliasesInput, UpdateAliasInput } from "@mailvault/shared";
+import type { Alias, AliasFirewallSummary, CreateAliasInput, Domain, ImportAliasesInput, UpdateAliasInput } from "@mailvault/shared";
 import { navigate } from "../lib/router";
 import { withStepUp } from "../lib/passkeys";
 import { useAsync } from "../lib/useAsync";
@@ -9,6 +9,21 @@ import { relativeTime } from "../lib/format";
 import { localPartPhrases, t } from "../lib/i18n";
 import { ConfirmDialog, CopyButton, EmptyState, ErrorBanner, Loading, Menu, Modal, PageHeader, Row, SkeletonList, useOpenRow } from "../components/ui";
 import { AddressReuseCard } from "../components/RulesCard";
+
+/** The alias's firewall in a few words: burned, leaking, or who it is for. */
+function FirewallFact({ f }: { f: AliasFirewallSummary | undefined }) {
+  if (!f) return null;
+  if (f.state === "burned") return <span className="fw-fact">{t("fw.burnedChip")}</span>;
+  if (f.score.leaks > 0) {
+    return (
+      <span className="fw-fact" data-level={f.score.level} title={t("fw.scoreLabel", { score: f.score.score ?? "—" })}>
+        {t("fw.factLeaks", { n: f.score.leaks })}
+      </span>
+    );
+  }
+  const owner = f.madeFor ?? f.owners[0];
+  return owner ? <span className="fw-fact">{t("fw.factFor", { site: owner })}</span> : null;
+}
 
 function describeError(e: unknown): string {
   if (!(e instanceof ApiClientError)) return t("aliases.createFail");
@@ -170,6 +185,9 @@ export function Aliases({ openNew }: { openNew: boolean }) {
     () => api.listAliases(debouncedQ || undefined, view),
     [debouncedQ, view],
   );
+  // Alias Firewall: one quiet fact per alias (made for, leaks, burned) — never blocks the list.
+  const { data: firewall } = useAsync(() => api.firewallSummaries().catch(() => ({ items: [] })), [data]);
+  const fwBy = useMemo(() => new Map((firewall?.items ?? []).map((f) => [f.aliasId, f])), [firewall]);
   const [showNew, setShowNew] = useState(openNew);
   const [deleting, setDeleting] = useState<Alias | null>(null);
   const [purge, setPurge] = useState(false);
@@ -367,6 +385,7 @@ export function Aliases({ openNew }: { openNew: boolean }) {
                     <span>{a.unreadCount ? t("common.nUnread", { n: a.unreadCount }) : t("common.allRead")}</span>
                     <span>{t("common.created", { at: relativeTime(a.createdAt) })}</span>
                     {a.archived ? <span>{t("aliases.archived")}</span> : null}
+                    <FirewallFact f={fwBy.get(a.id)} />
                   </div>
                 </div>
               }

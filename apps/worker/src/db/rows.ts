@@ -107,6 +107,8 @@ export interface MessageRow {
   trashed_at?: string | null;
   is_spam?: number | null;
   snoozed_until?: string | null;
+  sender_key?: string | null;
+  screener_state?: string | null;
   nudge_dismissed_at?: string | null;
   mod_seq?: number | null;
   created_at: string;

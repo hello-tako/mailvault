@@ -103,7 +103,7 @@ async function expectDialogUsable(page: Page) {
 test("@mobile the compose sheet is usable", async ({ page }) => {
   await page.goto("/#/inbox");
   await expect(page.locator(".msg").first()).toBeVisible();
-  await page.locator(".phone-cmdbar-compose").click();
+  await page.locator(".tabbar [data-tab=compose]").click();
   // Layout A: on a phone the compose window is the whole screen rather than a modal over a
   // backdrop, so measure the window itself and the Send button a thumb needs to reach.
   const viewport = page.viewportSize()!;

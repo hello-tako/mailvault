@@ -81,19 +81,28 @@ export function countSplitStreams(messages: readonly MessageSummary[]): SplitStr
 }
 
 /**
- * The three tabs above the list (Layout A): Important · Other · OTP.
+ * The tabs above the list (Layout A): Important · Other · Screener · OTP.
  *
  * "Other" is what can wait — newsletters and promotions, social and update notices, and
  * anything whose sender failed the spoof check (it keeps its red chip; it just never gets
  * to sit among the mail that matters). Everything else is Important, one-time codes
  * included, because a code is wanted now. OTP is the codes and transactions on their own.
+ *
+ * "Screener" (Sàng lọc) is not a filter over the list: it is mail from first-time senders
+ * that the server keeps out of the inbox until the owner allows or blocks the sender. Its
+ * view shows one card per sender, read from `/api/screener`, so its count comes from there.
+ * Held mail never counts toward the other tabs, even when it reaches the list from a cache.
  */
-export type InboxTab = "important" | "other" | "otp";
+export type InboxTab = "important" | "other" | "screener" | "otp";
 
-export const INBOX_TABS: InboxTab[] = ["important", "other", "otp"];
+export const INBOX_TABS: InboxTab[] = ["important", "other", "screener", "otp"];
 
 export function parseInboxTab(raw: string | null | undefined): InboxTab {
-  return raw === "other" || raw === "otp" ? raw : "important";
+  return raw === "other" || raw === "otp" || raw === "screener" ? raw : "important";
+}
+
+export function isScreenerHeld(msg: MessageSummary): boolean {
+  return msg.screenerState === "pending";
 }
 
 export function isOtherMail(msg: MessageSummary): boolean {
@@ -108,6 +117,8 @@ export function isOtherMail(msg: MessageSummary): boolean {
 }
 
 export function matchesInboxTab(msg: MessageSummary, tab: InboxTab): boolean {
+  if (tab === "screener") return isScreenerHeld(msg);
+  if (isScreenerHeld(msg)) return false;
   if (tab === "otp") return matchesSplitStream(msg, "otp_tx");
   return tab === "other" ? isOtherMail(msg) : !isOtherMail(msg);
 }
@@ -116,6 +127,7 @@ export function countInboxTabs(messages: readonly MessageSummary[]): Record<Inbo
   const out: Record<InboxTab, { total: number; unread: number }> = {
     important: { total: 0, unread: 0 },
     other: { total: 0, unread: 0 },
+    screener: { total: 0, unread: 0 },
     otp: { total: 0, unread: 0 },
   };
   for (const m of messages) {

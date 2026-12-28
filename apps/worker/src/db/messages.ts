@@ -84,6 +84,8 @@ export interface InsertMessageInput {
   bimiLogoUrl?: string | null;
   homograph?: HomographRisk | null;
   dsnForMessageId?: string | null;
+  /** Lower-cased sender address the Screener reasons about (received mail only). */
+  senderKey?: string | null;
 }
 
 export interface InsertAttachmentInput {
@@ -118,11 +120,12 @@ export async function insertMessage(db: D1Database, m: InsertMessageInput): Prom
           auth_verdict, auth_json, created_at,
           direction, thread_root_id, in_reply_to, references_json, reply_to, cc,
           send_status, send_error, list_unsubscribe, list_unsubscribe_post, header_date,
-          arc_status, arc_sealer, bimi_logo_url, spoof_risk_json, dsn_for_message_id
+          arc_status, arc_sealer, bimi_logo_url, spoof_risk_json, dsn_for_message_id,
+          sender_key
         ) VALUES (
           ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,
           ?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,
-          ?35,?36,?37,?38,?39
+          ?35,?36,?37,?38,?39,?40
         )`,
       )
       .bind(
@@ -172,6 +175,7 @@ export async function insertMessage(db: D1Database, m: InsertMessageInput): Prom
           ? JSON.stringify(m.homograph)
           : null,
         m.dsnForMessageId ?? null,
+        m.senderKey ?? null,
       )
       .run();
     return id;
@@ -389,6 +393,11 @@ function buildListFilters(query: ListInput): {
     clauses.push("m.snoozed_until IS NOT NULL AND m.trashed_at IS NULL");
   } else if (folder === "inbox") {
     clauses.push("m.trashed_at IS NULL AND m.is_spam = 0");
+    // Mail waiting in the Screener is not in the inbox until its sender is allowed. A text
+    // search still finds it, so nothing that arrived is ever unfindable.
+    if (!intent.text && !query.threadId) {
+      clauses.push("(m.screener_state IS NULL OR m.screener_state <> 'pending')");
+    }
     if (
       direction === "in" &&
       !intent.filedOnly &&
@@ -999,7 +1008,8 @@ export async function messageCounters(
     scopeClauses.push(`m.alias_id = ?${scopeParams.length}`);
   }
   const scopeSql = scopeClauses.length > 0 ? ` AND ${scopeClauses.join(" AND ")}` : "";
-  const activeInbox = `m.direction = 'IN' AND m.archived = 0 AND m.trashed_at IS NULL AND m.is_spam = 0 AND (m.snoozed_until IS NULL OR m.snoozed_until <= ?1)`;
+  const activeInbox = `m.direction = 'IN' AND m.archived = 0 AND m.trashed_at IS NULL AND m.is_spam = 0 AND (m.snoozed_until IS NULL OR m.snoozed_until <= ?1) AND (m.screener_state IS NULL OR m.screener_state <> 'pending')`;
+  const screenerWaiting = `m.direction = 'IN' AND m.screener_state = 'pending' AND m.trashed_at IS NULL AND m.is_spam = 0`;
 
   // 4-statement batch:
   // 1. Single conditional-aggregation pass for all scoped folder totals & unreads
@@ -1023,7 +1033,9 @@ export async function messageCounters(
            COALESCE(SUM(CASE WHEN m.is_spam = 1 AND m.trashed_at IS NULL THEN 1 ELSE 0 END), 0) AS spam_total,
            COALESCE(SUM(CASE WHEN m.is_spam = 1 AND m.trashed_at IS NULL AND m.is_read = 0 THEN 1 ELSE 0 END), 0) AS spam_unread,
            COALESCE(SUM(CASE WHEN m.snoozed_until IS NOT NULL AND m.snoozed_until > ?1 AND m.trashed_at IS NULL THEN 1 ELSE 0 END), 0) AS snoozed_total,
-           COALESCE(SUM(CASE WHEN m.snoozed_until IS NOT NULL AND m.snoozed_until > ?1 AND m.trashed_at IS NULL AND m.is_read = 0 THEN 1 ELSE 0 END), 0) AS snoozed_unread
+           COALESCE(SUM(CASE WHEN m.snoozed_until IS NOT NULL AND m.snoozed_until > ?1 AND m.trashed_at IS NULL AND m.is_read = 0 THEN 1 ELSE 0 END), 0) AS snoozed_unread,
+           COALESCE(SUM(CASE WHEN ${screenerWaiting} THEN 1 ELSE 0 END), 0) AS screener_total,
+           COALESCE(SUM(CASE WHEN ${screenerWaiting} AND m.is_read = 0 THEN 1 ELSE 0 END), 0) AS screener_unread
          FROM messages m
         WHERE ${visibleMessageSql()}${scopeSql}`,
       )
@@ -1098,6 +1110,8 @@ export async function messageCounters(
         spam_unread?: number;
         snoozed_total?: number;
         snoozed_unread?: number;
+        screener_total?: number;
+        screener_unread?: number;
       }>;
     }
   )?.results?.[0];
@@ -1127,6 +1141,7 @@ export async function messageCounters(
     trash: { total: n(agg?.trash_total), unread: n(agg?.trash_unread) },
     spam: { total: n(agg?.spam_total), unread: n(agg?.spam_unread) },
     snoozed: { total: n(agg?.snoozed_total), unread: n(agg?.snoozed_unread) },
+    screener: { total: n(agg?.screener_total), unread: n(agg?.screener_unread) },
     nudges,
     categories,
     mailboxes: (

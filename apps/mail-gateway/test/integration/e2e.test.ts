@@ -64,9 +64,9 @@ async function waitFor<T>(fn: () => Promise<T | null | undefined | false>, timeo
   throw new Error(`timed out waiting for ${what}${last ? `: ${String(last)}` : ""}\n--- worker log tail ---\n${workerLog.slice(-3000)}`);
 }
 
-async function deliver(subject: string, body = "Hello from the e2e test"): Promise<void> {
+async function deliver(subject: string, body = "Hello from the e2e test", from = "news@shop-e2e.example"): Promise<void> {
   const raw = [
-    "From: Shop <news@shop-e2e.example>",
+    `From: Shop <${from}>`,
     `To: ${ALIAS}`,
     `Subject: ${subject}`,
     `Date: ${new Date().toUTCString()}`,
@@ -85,7 +85,7 @@ async function deliver(subject: string, body = "Hello from the e2e test"): Promi
     "--b1--",
     "",
   ].join("\r\n");
-  const q = `from=${encodeURIComponent("news@shop-e2e.example")}&to=${encodeURIComponent(ALIAS)}`;
+  const q = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(ALIAS)}`;
   let res = await fetch(`${BASE}/cdn-cgi/local/email?${q}`, { method: "POST", body: raw });
   if (res.status === 404) res = await fetch(`${BASE}/cdn-cgi/handler/email?${q}`, { method: "POST", body: raw });
   assert.ok(res.ok, `email handler answered ${res.status}: ${await res.text()}`);
@@ -131,7 +131,10 @@ describe("gateway against a local MailVault worker", { skip: available ? false :
        INSERT INTO aliases (id, domain_id, local_part, address, status, created_at, updated_at)
        VALUES ('alias-e2e', 'dom-e2e', 'phone-e2e', '${ALIAS}', 'ACTIVE', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
        INSERT INTO aliases (id, domain_id, local_part, address, status, created_at, updated_at)
-       VALUES ('alias-import', 'dom-e2e', 'moved-e2e', 'moved-e2e@gw-e2e.example', 'ACTIVE', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');`,
+       VALUES ('alias-import', 'dom-e2e', 'moved-e2e', 'moved-e2e@gw-e2e.example', 'ACTIVE', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+       -- The Screener (migration 0041) is on for a fresh mailbox: the owner already let the shop in.
+       INSERT INTO sender_decisions (id, scope, value, decision, source, created_at, updated_at)
+       VALUES ('dec-e2e', 'address', 'news@shop-e2e.example', 'allow', 'user', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');`,
     );
     run(["d1", "execute", "mail-vault-db", "--local", "--config", "wrangler.dev.jsonc", "--persist-to", state, "--file", seed]);
 
@@ -319,6 +322,21 @@ describe("gateway against a local MailVault worker", { skip: available ? false :
     await c.connect();
     const st = await c.status("Sent", { messages: true });
     assert.equal(st && st.messages, 1);
+    await c.logout();
+  });
+
+  test("mail held in the Screener (or an alias's firewall lane) never reaches IMAP", async () => {
+    const c = imap();
+    await c.connect();
+    const before = await c.status("INBOX", { messages: true });
+    await deliver("A first-time sender", "Hello from someone new", "hello@stranger-e2e.example");
+    await waitFor(async () => {
+      const res = await fetch(`${BASE}/api/screener`, { headers: { origin: BASE } });
+      const body = (await res.json()) as { totalMessages: number };
+      return body.totalMessages >= 1;
+    }, 30_000, "the stranger's mail held in the Screener");
+    const after = await c.status("INBOX", { messages: true });
+    assert.equal(after && after.messages, before && before.messages);
     await c.logout();
   });
 

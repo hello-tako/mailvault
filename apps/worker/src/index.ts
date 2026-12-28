@@ -483,6 +483,8 @@ async function consumeIngestBatch(
   let cachedQuiet: ReturnType<typeof parseQuietHours> | undefined;
   let cachedAutoAi: Awaited<ReturnType<typeof resolveAutoTriageAiConfig>> | undefined;
   let batchNotify = false;
+  // Screened mail updates open tabs (the Screener count) without a push notification.
+  let batchLive = false;
   let batchSendFailed = false;
 
   for (const message of batch.messages) {
@@ -498,9 +500,18 @@ async function consumeIngestBatch(
       if (result.status === "stored") {
         // A muted alias or sender keeps its mail — only the interruption is withheld, and
         // the choice is read after the commit so it can never affect delivery either.
-        const msgRow = await env.DB.prepare(`SELECT header_from FROM messages WHERE id = ?1`)
+        const msgRow = await env.DB.prepare(
+          `SELECT header_from, screener_state, firewall_hold FROM messages WHERE id = ?1`,
+        )
           .bind(result.messageId)
-          .first<{ header_from: string | null }>();
+          .first<{ header_from: string | null; screener_state: string | null; firewall_hold: string | null }>();
+        // Mail held by the Screener (or blocked) is stored and shown in its tab, but never
+        // interrupts: a first-time sender has not earned a buzz on the owner's phone.
+        const screened =
+          msgRow?.screener_state === "pending" ||
+          msgRow?.screener_state === "blocked" ||
+          msgRow?.firewall_hold === "held" ||
+          msgRow?.firewall_hold === "blocked";
         const muted = await isNotificationMuted(env.DB, {
           aliasId: message.body.aliasId,
           envelopeFrom: message.body.envelopeFrom,
@@ -509,7 +520,10 @@ async function consumeIngestBatch(
         if (cachedQuiet === undefined) {
           cachedQuiet = parseQuietHours(await getSetting(env.DB, "quietHours"));
         }
-        if (muted) {
+        if (screened) {
+          batchLive = true;
+          writeMetric(env, "notify", { outcome: "skipped", reason: "screener" });
+        } else if (muted) {
           writeMetric(env, "notify", { outcome: "skipped", reason: "muted" });
         } else if (cachedQuiet && isQuietAt(cachedQuiet, new Date())) {
           // Quiet hours (D2): the mail is stored, the interruption waits for the digest.
@@ -568,6 +582,8 @@ async function consumeIngestBatch(
     ctx.waitUntil(
       Promise.allSettled([pushToAll(env, env.DB), notifyNewMail(env)]).then(() => undefined),
     );
+  } else if (batchLive) {
+    ctx.waitUntil(notifyNewMail(env).catch(() => undefined));
   }
   if (batchSendFailed) {
     ctx.waitUntil(notifySendFailed(env).catch(() => undefined));

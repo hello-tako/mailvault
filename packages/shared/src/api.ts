@@ -151,6 +151,8 @@ export const MessageCountersSchema = z.object({
   snoozed: CountSchema.optional(),
   nudges: z.number().int().nonnegative().optional(),
   categories: z.record(z.string(), CountSchema).optional(),
+  /** Mail from first-time senders waiting in the Screener (not part of `inbox`). */
+  screener: CountSchema.optional(),
 });
 export type MessageCounters = z.infer<typeof MessageCountersSchema>;
 

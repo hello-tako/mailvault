@@ -128,7 +128,7 @@ export function RulesCard() {
   }
 
   return (
-    <div className="card mt">
+    <div className="card">
       <h2 className="mt-0">{t("rule.title")}</h2>
       <p className="muted mt-0">
         {t("rule.intro")}
