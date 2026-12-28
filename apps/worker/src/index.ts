@@ -14,6 +14,8 @@ import { stageEmail, commitIngest, type IngestJob } from "./mail/ingest";
 import { isPortalHost } from "./portal/link";
 import { gatewayRoute } from "./routes/gateway";
 import { sweepImportCredentials } from "./import/jobs";
+import { agentApiRoute } from "./routes/agent-api";
+import { onAgentBatchCommitted, runAgentMaintenance } from "./agent/pipeline";
 import { consumeDeliveryEvents } from "./mail/delivery";
 import { pushToAll } from "./push";
 import { Elapsed, writeMetric } from "./lib/metrics";
@@ -114,6 +116,12 @@ export default {
           headers: { "content-type": "text/plain; charset=utf-8", "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" },
         }),
       );
+    }
+    // Agent & QA API: authenticated by a scoped agent key only, never by the owner's session,
+    // so it is answered before the owner router and its Access/CSRF gate.
+    if (url.pathname.startsWith("/api/agent/v1/") || url.pathname === "/api/agent/v1") {
+      if (portalOnly) return notFoundPlain(env, request.url);
+      return decorateResponse(env, request.url, await agentApiRoute.fetch(request, env, ctx));
     }
     if (request.method === "GET" && url.pathname === "/api/saas/workspace/invitations/preview") {
       const res = await handleInvitationPreviewRequest(request, env);
@@ -239,6 +247,10 @@ export default {
    * zone (section 9: no automatic domain mutation).
    */
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    // Agent & QA inbox: expire CI namespaces and stale send requests, retry due webhooks.
+    // Awaited (it never throws), so a CI namespace is closed before this sweep returns.
+    await runAgentMaintenance(env);
+
     // Run purge BEFORE deletion drain so newly expired trash is cleaned in the same sweep.
     try {
       const purgedTrash = await purgeExpiredTrash(env.DB, 30);
@@ -486,6 +498,7 @@ async function consumeIngestBatch(
   // Screened mail updates open tabs (the Screener count) without a push notification.
   let batchLive = false;
   let batchSendFailed = false;
+  const agentStored: string[] = [];
 
   for (const message of batch.messages) {
     const timer = new Elapsed();
@@ -498,6 +511,7 @@ async function consumeIngestBatch(
         commitMs: timer.stop(),
       });
       if (result.status === "stored") {
+        agentStored.push(result.messageId);
         // A muted alias or sender keeps its mail — only the interruption is withheld, and
         // the choice is read after the commit so it can never affect delivery either.
         const msgRow = await env.DB.prepare(
@@ -587,6 +601,11 @@ async function consumeIngestBatch(
   }
   if (batchSendFailed) {
     ctx.waitUntil(notifySendFailed(env).catch(() => undefined));
+  }
+  // Agent long-polls, webhooks and the injection verdict: independent of mute and quiet hours,
+  // which only withhold interruptions meant for a person.
+  if (agentStored.length > 0) {
+    ctx.waitUntil(onAgentBatchCommitted(env, agentStored).catch(() => undefined));
   }
 }
 
