@@ -9,7 +9,15 @@ import { ErrorBanner } from "../ui";
 
 /** A translated sentence with its site names in bold (the part the eye is looking for). */
 function Emph({ text, owner, stranger }: { text: string; owner: string; stranger: string }) {
-  const parts = text.split(/(\u0001|\u0002)/);
+  const parts: string[] = [];
+  let buf = "";
+  for (const ch of text) {
+    if (ch === "\u0001" || ch === "\u0002") {
+      parts.push(buf, ch);
+      buf = "";
+    } else buf += ch;
+  }
+  parts.push(buf);
   return (
     <>
       {parts.map((p, i) =>
