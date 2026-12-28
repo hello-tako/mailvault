@@ -128,6 +128,9 @@ export function toMessageSummary(row: MessageRow): MessageSummary {
     ...(Number(row.is_spam ?? 0) === 1 ? { isSpam: true } : {}),
     ...(row.snoozed_until ? { snoozedUntil: row.snoozed_until } : {}),
     ...(row.mod_seq != null && Number(row.mod_seq) > 0 ? { modSeq: Number(row.mod_seq) } : {}),
+    ...(row.screener_state === "pending" || row.screener_state === "allowed" || row.screener_state === "blocked"
+      ? { screenerState: row.screener_state }
+      : {}),
   };
 }
 

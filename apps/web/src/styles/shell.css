@@ -2430,6 +2430,421 @@
   }
 }
 
+/* ── Screener (Sàng lọc): one quiet card per first-time sender ───── */
+.scr {
+  padding: 4px 0 24px;
+}
+
+.scr-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 10px 16px 8px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.scr-keys {
+  margin-left: auto;
+  color: var(--faint);
+  font: 500 11px var(--mono);
+  white-space: nowrap;
+}
+
+.scr-off {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 16px 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.scr-off span {
+  flex: 1 1 auto;
+}
+
+.scr-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule);
+}
+
+.scr-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: start;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.scr-card.is-focused {
+  background: var(--surface-2);
+}
+
+.scr-card:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.scr-card[aria-busy="true"] {
+  opacity: 0.6;
+  transition: opacity 120ms ease;
+}
+
+.scr-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.scr-error .banner {
+  flex: 1;
+  margin: 0;
+}
+
+.scr-card.is-focused::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--ink);
+}
+
+.scr-card .mono-avatar {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--rule-2);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.scr-body {
+  min-width: 0;
+}
+
+.scr-who {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.scr-name {
+  flex: 0 0 auto;
+  max-width: 62%;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 650 var(--text-sm) var(--font-ui);
+}
+
+.scr-addr {
+  flex: 0 12 auto;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--muted);
+  font: 500 11.5px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scr-count {
+  flex: none;
+  color: var(--faint);
+  white-space: nowrap;
+  font: 600 10.5px var(--mono);
+}
+
+.scr-msgs {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scr-msg,
+[data-surface="app"] .scr-msg {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  min-height: 0;
+  height: auto;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: 400 var(--text-xs) var(--font-ui);
+  text-align: left;
+  box-shadow: none;
+}
+
+[data-surface="app"] .scr-msg:hover:not(:disabled) {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-surface="app"] .scr-msg:hover .scr-subj,
+.scr-msg.is-open .scr-subj {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.scr-subj {
+  flex: 0 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scr-msg.is-unread .scr-subj {
+  font-weight: 650;
+}
+
+.scr-prev {
+  flex: 1 1 0;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scr-prev::before {
+  content: "— ";
+}
+
+.scr-time {
+  flex: none;
+  margin-left: auto;
+  color: var(--faint);
+  font: 500 10.5px var(--mono);
+}
+
+.scr-more {
+  display: block;
+  margin-top: 2px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.scr-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.scr-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.scr-buttons button {
+  gap: 5px;
+}
+
+.scr-domain {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.scr-domain input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+@media (max-width: 639px) {
+  .scr-card {
+    grid-template-columns: 32px minmax(0, 1fr);
+    padding: 12px 14px;
+  }
+
+  .scr-actions {
+    grid-column: 1 / -1;
+    flex-direction: row-reverse;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 44px;
+  }
+
+  .scr-buttons {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+  }
+
+  .scr-buttons button {
+    flex: 1 1 0;
+    max-width: 140px;
+    justify-content: center;
+  }
+
+  .scr-time {
+    display: none;
+  }
+}
+
+/* Settings › Rules & screening */
+[data-surface="app"] .scr-dec-tools .pill-tab {
+  min-height: 28px;
+  padding: 3px 10px;
+  gap: 6px;
+  border-radius: 7px;
+  font-size: var(--text-xs);
+}
+
+[data-surface="app"] .scr-dec-tools .pill-tab.is-on,
+[data-surface="app"] .scr-dec-tools .pill-tab.is-on:hover:not(:disabled) {
+  --btn-bg: var(--surface-2);
+  --btn-fg: var(--ink);
+  border-color: var(--rule-2);
+}
+
+.scr-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+.scr-notice {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.scr-dec-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+}
+
+.scr-dec-search {
+  width: min(240px, 100%);
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: var(--text-xs);
+}
+
+.scr-dec-empty {
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+}
+
+.scr-dec-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule);
+}
+
+.scr-dec {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.scr-dec-mark {
+  flex: none;
+  min-width: 64px;
+  color: var(--ink);
+  font: 650 11px var(--font-ui);
+}
+
+.scr-dec-mark.is-block {
+  color: var(--danger);
+}
+
+.scr-dec-value {
+  flex: 1 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--ink);
+  font: 500 12.5px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scr-dec-tag {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--rule-2);
+  border-radius: 99px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.scr-dec-time {
+  flex: none;
+  color: var(--faint);
+  font: 500 10.5px var(--mono);
+}
+
+@media (max-width: 639px) {
+  .scr-dec {
+    flex-wrap: wrap;
+    gap: 2px 10px;
+  }
+
+  .scr-dec-value {
+    flex-basis: calc(100% - 80px);
+  }
+
+  .scr-dec-time {
+    margin-left: 74px;
+  }
+
+  .scr-dec button {
+    margin-left: auto;
+  }
+}
+
+/* The Screener's undo toast sits above the phone's bottom bar instead of over it. */
+@media (max-width: 639px) {
+  .scr .toast-host {
+    bottom: calc(var(--phone-bar-h, 72px) + env(safe-area-inset-bottom) + 8px);
+  }
+}
+
 /* ---- Settings › Tài khoản & bảo mật › Thêm vào Gmail/Outlook (IMAP/SMTP gateway) ----------- */
 .mapp-block {
   display: grid;

@@ -549,9 +549,9 @@
   flex: none;
   min-height: 34px;
   padding: 5px 13px;
+  --btn-bg: transparent;
   border-color: transparent;
   border-radius: var(--radius-pill);
-  background: transparent;
   box-shadow: none;
 }
 

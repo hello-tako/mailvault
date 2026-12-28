@@ -163,6 +163,12 @@ export const MessageSummarySchema = z.object({
   isSpam: z.boolean().optional(),
   snoozedUntil: z.string().nullable().optional(),
   modSeq: z.number().int().nonnegative().optional(),
+  /**
+   * Screener (Sàng lọc): `pending` is mail from a first-time sender waiting for the owner's
+   * yes/no and is kept out of the inbox; `allowed`/`blocked` record that a decision moved it.
+   * Absent on mail that was never held.
+   */
+  screenerState: z.enum(["pending", "allowed", "blocked"]).nullable().optional(),
 });
 export type MessageSummary = z.infer<typeof MessageSummarySchema>;
 
