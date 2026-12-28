@@ -19,3 +19,4 @@ export const MAILVAULT_VERSION = "0.1.0";
 
 /** Stable identifier prefix used to namespace generated ids in logs/UI. */
 export const APP_NAME = "MailVault";
+export * from "./ledger";

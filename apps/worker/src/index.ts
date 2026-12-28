@@ -24,6 +24,8 @@ import { runWatchdog } from "./provisioning/watchdog";
 import { getSetting, setSetting } from "./db/settings";
 import { backfillFtsBodies } from "./mail/fts-backfill";
 import { processScheduledSend, sweepOverdueScheduledSends } from "./mail/scheduled";
+import { runBriefingTick, runReminderTick } from "./ledger/briefing";
+import { sweepLedgerCandidates } from "./ledger/ai";
 import { isNotificationMuted } from "./db/notifications";
 import { digestDueAt, isQuietAt, localDay, parseQuietHours } from "./lib/quiet-hours";
 import { drainDeletionJobs } from "./db/deletions";
@@ -282,6 +284,15 @@ export default {
       log.warn("billing_expiry_sweep_failed", { error: err instanceof Error ? err.message : "error" });
     }
 
+    // M4: the daily briefing is due at the owner's chosen minute, so it is checked on every
+    // tick; when nothing is due this is one settings read.
+    try {
+      const now = Number.isFinite(controller.scheduledTime) ? new Date(controller.scheduledTime) : new Date();
+      await runBriefingTick(env, now);
+    } catch (err) {
+      log.warn("briefing_tick_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
     // Throttle heavy hourly housekeeping (watchdog, FTS backfill, staged cleanup, ops guardrails)
     // to once per hour when running on a 5-minute cron schedule.
     const scheduledMinute = Number.isFinite(controller.scheduledTime)
@@ -356,6 +367,20 @@ export default {
       log.warn("fts_body_backfill_failed", {
         error: err instanceof Error ? err.message : "error",
       });
+    }
+
+    // M4: trial-ending / renewal reminders, then a few Workers AI readings of money mail the
+    // rules could not price (capped per run and per day).
+    try {
+      await runReminderTick(env);
+    } catch (err) {
+      log.warn("ledger_reminders_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+    try {
+      const ai = await sweepLedgerCandidates(env);
+      if (ai.read > 0) log.info("ledger_ai_sweep", { read: ai.read, priced: ai.priced });
+    } catch (err) {
+      log.warn("ledger_ai_sweep_failed", { error: err instanceof Error ? err.message : "error" });
     }
 
     // D2: the hour the quiet window ends is the digest hour — send only when at least one
