@@ -828,46 +828,50 @@ export async function commitIngest(
     }
     // The Screener runs in the same stage as rules and before the stage is committed, so a
     // redelivery repeats it (the write is idempotent) and a finished message is never moved.
-    try {
-      const facts = {
-        threadRootId: insert.threadRootId ?? null,
-        senderKey: insert.senderKey ?? null,
-        hasCode: codes.length > 0,
-        spoofed: auth.verdict === AuthVerdict.Spoofed || auth.homograph?.suspicious === true,
-        filedByRule: filed.archive,
-      };
-      const outcome = await decideScreenOutcome(db, { ...facts, messageId: job.messageId });
-      // The Alias Firewall runs after the owner's own block (a blocked sender stays blocked)
-      // and before the first-time-sender check: a stranger writing to an alias made for
-      // someone else belongs in that alias's lane, with the leak warning.
-      let firewalled = false;
-      if (outcome !== "blocked") {
-        try {
-          const fw = await decideFirewall(db, {
-            ...facts,
-            aliasId: job.aliasId,
-            messageId: job.messageId,
-            authenticated: auth.alignedPass.dkim || auth.alignedPass.spf || auth.alignedPass.dmarc,
-          });
-          // Mail from the site the alias was made for skips the first-time-sender hold.
-          firewalled = fw === "rightful" ? outcome === "pending" : await applyFirewallOutcome(db, job.messageId, fw);
-        } catch (err) {
-          // A firewall error delivers, like a screening error: it must never hide mail.
-          log.warn("alias_firewall_failed", {
-            traceId,
-            messageId: job.messageId,
-            error: err instanceof Error ? err.message : "error",
-          });
+    // Mail copied in by the Gmail-exit importer was judged long ago in the owner's own
+    // mailbox: it is never held as a first-time sender nor parked in an alias firewall lane.
+    if (!job.import) {
+      try {
+        const facts = {
+          threadRootId: insert.threadRootId ?? null,
+          senderKey: insert.senderKey ?? null,
+          hasCode: codes.length > 0,
+          spoofed: auth.verdict === AuthVerdict.Spoofed || auth.homograph?.suspicious === true,
+          filedByRule: filed.archive,
+        };
+        const outcome = await decideScreenOutcome(db, { ...facts, messageId: job.messageId });
+        // The Alias Firewall runs after the owner's own block (a blocked sender stays blocked)
+        // and before the first-time-sender check: a stranger writing to an alias made for
+        // someone else belongs in that alias's lane, with the leak warning.
+        let firewalled = false;
+        if (outcome !== "blocked") {
+          try {
+            const fw = await decideFirewall(db, {
+              ...facts,
+              aliasId: job.aliasId,
+              messageId: job.messageId,
+              authenticated: auth.alignedPass.dkim || auth.alignedPass.spf || auth.alignedPass.dmarc,
+            });
+            // Mail from the site the alias was made for skips the first-time-sender hold.
+            firewalled = fw === "rightful" ? outcome === "pending" : await applyFirewallOutcome(db, job.messageId, fw);
+          } catch (err) {
+            // A firewall error delivers, like a screening error: it must never hide mail.
+            log.warn("alias_firewall_failed", {
+              traceId,
+              messageId: job.messageId,
+              error: err instanceof Error ? err.message : "error",
+            });
+          }
         }
+        if (!firewalled) await applyScreenOutcome(db, job.messageId, outcome, facts);
+      } catch (err) {
+        // Delivering is always the safe failure: a screening error must never hide mail.
+        log.warn("screener_failed", {
+          traceId,
+          messageId: job.messageId,
+          error: err instanceof Error ? err.message : "error",
+        });
       }
-      if (!firewalled) await applyScreenOutcome(db, job.messageId, outcome, facts);
-    } catch (err) {
-      // Delivering is always the safe failure: a screening error must never hide mail.
-      log.warn("screener_failed", {
-        traceId,
-        messageId: job.messageId,
-        error: err instanceof Error ? err.message : "error",
-      });
     }
     await commitIngestRules(db, job.messageId, filed);
     record = await findIngestById(db, job.messageId);
