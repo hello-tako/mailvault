@@ -44,6 +44,10 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      # Ratchet: legacy files are listed in .prettierignore; anything new must be formatted.
+      - name: Format check (prettier)
+        run: pnpm format:check
+
       - name: CSS & HTML contract check
         run: pnpm run check:css
 
