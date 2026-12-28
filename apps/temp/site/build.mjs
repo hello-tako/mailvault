@@ -8,6 +8,7 @@
  *   SITE_ORIGIN         https://<brand domain>      canonical / hreflang / sitemap
  *   TURNSTILE_SITE_KEY  public Turnstile site key   (empty = dev mode, sends cf=dev)
  *   MAILVAULT_URL       MailVault main origin for CTA links
+ *   POOL_DOMAINS        optional; first entry is used in the loading skeleton address
  *   CF_BEACON_TOKEN     Cloudflare Web Analytics token (optional)
  */
 import { createHash } from "node:crypto";
@@ -22,6 +23,8 @@ const ORIGIN = (process.env.SITE_ORIGIN || "https://temp.example").replace(/\/$/
 const SITEKEY = process.env.TURNSTILE_SITE_KEY || "";
 const MAILVAULT = (process.env.MAILVAULT_URL || "https://mailvault.example").replace(/\/$/, "");
 const BEACON = process.env.CF_BEACON_TOKEN || "";
+// Skeleton address shown until the real one arrives: first pool domain when known.
+const PLACEHOLDER_DOMAIN = (process.env.POOL_DOMAINS || "sunbox.example").split(",")[0].trim() || "sunbox.example";
 const LOCALES = ["vi", "en", "ja"];
 const DEFAULT = "vi"; // Vietnamese is the default locale (served at /)
 const T = Object.fromEntries(LOCALES.map((l) => [l, JSON.parse(readFileSync(join(HERE, "i18n", `${l}.json`), "utf8"))]));
@@ -129,7 +132,7 @@ function appShell(lc, page) {
 <h1 style="margin-top:14px">${esc(h1a)}<br><span class="hl">${esc(h1b)}</span></h1>
 <p class="lead">${esc(t.hero.lead)}</p><div class="ticks">${t.hero.ticks.map((x) => `<span>${esc(x)}</span>`).join("")}</div></div>
 <div class="card addr" id="addr"><div class="ahead"><span class="label">${esc(t.app.yourAddress)}</span><span class="sp"></span></div>
-<div class="addr-line"><span class="a"><span class="loc skeleton">mint.otter.7xk2q9@sunbox.example</span></span><button class="btn pri cp" disabled>${esc(t.app.copy)}</button></div>
+<div class="addr-line"><span class="a"><span class="loc skeleton">mint.otter.7xk2q9@${esc(PLACEHOLDER_DOMAIN)}</span></span><button class="btn pri cp" disabled>${esc(t.app.copy)}</button></div>
 <div class="prog"><span>${esc(t.app.creating)}</span></div></div></section>
 <section class="inbox-sec"><div class="card panel"><div class="panel-h"><h2>${esc(t.app.inbox)}</h2></div><div class="wait"><span class="dot off"></span>${esc(t.app.waiting)}</div></div>
 <div class="side"><div class="card upsell"><span class="chip">${esc(t.app.upsellChip)}</span><h3>${esc(t.app.upsellH)}</h3><p>${esc(t.app.upsellP)}</p><a class="btn ink" href="${MAILVAULT}/register?src=temp&amp;w=side" rel="noopener">${esc(t.app.upsellBtn)}</a></div></div></section>
