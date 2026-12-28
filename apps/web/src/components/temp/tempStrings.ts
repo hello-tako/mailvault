@@ -47,7 +47,7 @@ const VI = {
   rejectedQ: "Trang web từ chối địa chỉ?",
   wayH: "Trang web không nhận địa chỉ tạm",
   wayP: "Nhiều trang chặn tên miền dùng chung. Hai lối thoát:",
-  waySite: "Trang nào từ chối? (không bắt buộc)",
+  waySite: "Trang nào từ chối? (tuỳ chọn)",
   wayOther: "Thử tên miền khác",
   wayKeep: "Nhận địa chỉ riêng trên MailVault",
   wayNote: "Địa chỉ riêng nằm trên tên miền của bạn, không ai chặn hàng loạt được.",
