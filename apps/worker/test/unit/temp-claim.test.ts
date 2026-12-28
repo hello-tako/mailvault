@@ -54,7 +54,8 @@ describe("MailVault Temp claim tickets", () => {
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ enabled: true, valid: true, local: "calm.heron", locale: "ja" });
 
-    const bad = await req({ TEMP_CLAIM_SECRET: VECTOR.secret }, VECTOR.ticket); // expired vector
+    const expired = await sign(VECTOR.secret, { l: "calm.heron", lc: "ja", exp: now - 60 });
+    const bad = await req({ TEMP_CLAIM_SECRET: VECTOR.secret }, expired);
     expect(bad.status).toBe(400);
     expect(await bad.json()).toMatchObject({ enabled: true, valid: false, reason: "expired" });
 
