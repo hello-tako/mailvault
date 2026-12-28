@@ -1,0 +1,31 @@
+name: Temp — weekly report
+
+# Read-only. No-op until repository variable TEMP_OPS_ENABLED=true. The report lands in the
+# run's job summary (no addresses, IPs or mail content exist in either source).
+on:
+  schedule:
+    - cron: "5 1 * * 1" # Monday 01:05 UTC (08:05 Vietnam, 10:05 Japan)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    if: vars.TEMP_OPS_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: apps/temp/scripts/ops
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Budget days + Analytics Engine funnel
+        env:
+          TEMP_ADMIN_URL: ${{ vars.TEMP_ADMIN_URL }}
+          TEMP_ADMIN_TOKEN: ${{ secrets.TEMP_ADMIN_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.TEMP_CF_ACCOUNT_ID }}
+          CF_ANALYTICS_TOKEN: ${{ secrets.TEMP_CF_ANALYTICS_TOKEN }}
+        run: node apps/temp/scripts/ops/weekly-report.mjs

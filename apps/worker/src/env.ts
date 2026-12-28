@@ -141,6 +141,8 @@ export interface Env {
   CLOUDFLARE_OAUTH_CLIENT_SECRET?: string;
   /** Optional dedicated HMAC secret for customer code portal view tickets (else HKDF from ENCRYPTION_MASTER_KEY / VAPID_PRIVATE_KEY). */
   PORTAL_TICKET_SECRET?: string;
+  /** Optional: same value as the MailVault Temp worker's CLAIM_SECRET. Unset = temp claim links are ignored. */
+  TEMP_CLAIM_SECRET?: string;
 
   // Dual-Brain AI: System 2 (FPT AI Factory) & System 1 (TypeSafe AI Jev)
   FPT_AI_API_KEY?: string;

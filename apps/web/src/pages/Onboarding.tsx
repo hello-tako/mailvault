@@ -6,7 +6,7 @@ import { Link, navigate, useRoute } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
 import { IconCheckCircle, IconCloud, IconEye, IconEyeOff, IconGlobe, IconKey, IconLock, IconRefresh, IconSent, IconShieldAlert, IconShieldCheck, IconSparkles } from "../components/Icons";
 import { CopyButton, EntitlementErrorBanner, ErrorBanner, Loading } from "../components/ui";
-import { REQUIRED_CAPS, authPillTone, collectMissingRequired, extractAccessKey, isMissingPermStep, isSafeHttpUrl, isStepBad, isStepDone, isTakeoverStep, pick, resolveCfOAuthError, sanitizeSubdomain, stepPillClass, tlsPillTone } from "./onboarding/helpers";
+import { REQUIRED_CAPS, authPillTone, collectMissingRequired, extractAccessKey, isMissingPermStep, isSafeHttpUrl, isStepBad, isStepDone, isTakeoverStep, pick, readTempClaimLocal, resolveCfOAuthError, sanitizeSubdomain, stepPillClass, tlsPillTone } from "./onboarding/helpers";
 
 type WizardStep = 1 | 2 | 3 | 4;
 type TokenScope = "user" | "account";
@@ -72,7 +72,14 @@ export function Onboarding({ onComplete }: { onComplete?: () => void | Promise<u
 
   // Step 2 state
   const [selectedZoneId, setSelectedZoneId] = useState("");
-  const [primaryLocal, setPrimaryLocal] = useState("hello");
+  const [primaryLocal, setPrimaryLocal] = useState(() => {
+    // A verified MailVault Temp claim (set on /register?src=temp&claim=…) pre-fills the name.
+    try {
+      return readTempClaimLocal(window.sessionStorage) ?? "hello";
+    } catch {
+      return "hello";
+    }
+  });
   const [customSubPreset, setCustomSubPreset] = useState<"mail" | "webmail" | "custom">("mail");
   const [customSubInput, setCustomSubInput] = useState("mail");
   const [showAddDomain, setShowAddDomain] = useState(false);
