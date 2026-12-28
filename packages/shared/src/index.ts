@@ -15,6 +15,7 @@ export * from "./mail-v4";
 export * from "./mail-v5";
 export * from "./mail-v6";
 export * from "./screener";
+export * from "./alias-firewall";
 
 export const MAILVAULT_VERSION = "0.1.0";
 

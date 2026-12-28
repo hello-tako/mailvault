@@ -13,6 +13,7 @@ import { applyRules, NO_RULES, type AppliedRules } from "./rules";
 import { dispatchProgrammableRules } from "./programmable";
 import { insertMessage, findThreadRoot } from "../db/messages";
 import { applyScreenOutcome, decideScreenOutcome } from "../db/screener";
+import { applyFirewallOutcome, decideFirewall, isBurnedAddress } from "../db/alias-firewall";
 import { senderAddressOf } from "./screener";
 import type { InsertMessageInput, InsertAttachmentInput } from "../db/messages";
 import { bumpMessagesSync } from "../db/sync";
@@ -257,11 +258,14 @@ export async function stageEmail(
 
   const alias = await findActiveAliasByAddress(db, recipient);
   if (!alias) {
-    // Unknown or disabled aliases are dropped — never auto-created (section 11).
+    // Unknown or disabled aliases are dropped — never auto-created (section 11). A burned
+    // alias (Alias Firewall "Đốt & thay") is a disabled one: refused here, at SMTP, so the
+    // sender gets a bounce and nothing is stored. The reply never says it was burned.
+    const burned = await isBurnedAddress(db, recipient).catch(() => false);
     message.setReject("no mailbox for this address");
     log.info("mail_rejected", {
       traceId,
-      reason: "unknown_recipient",
+      reason: burned ? "burned_alias" : "unknown_recipient",
       recipientDomain: redactEmailForLog(recipient),
     });
     return { status: "rejected", result: { status: "rejected", reason: "unknown_recipient" } };
@@ -811,7 +815,30 @@ export async function commitIngest(
         filedByRule: filed.archive,
       };
       const outcome = await decideScreenOutcome(db, { ...facts, messageId: job.messageId });
-      await applyScreenOutcome(db, job.messageId, outcome, facts);
+      // The Alias Firewall runs after the owner's own block (a blocked sender stays blocked)
+      // and before the first-time-sender check: a stranger writing to an alias made for
+      // someone else belongs in that alias's lane, with the leak warning.
+      let firewalled = false;
+      if (outcome !== "blocked") {
+        try {
+          const fw = await decideFirewall(db, {
+            ...facts,
+            aliasId: job.aliasId,
+            messageId: job.messageId,
+            authenticated: auth.alignedPass.dkim || auth.alignedPass.spf || auth.alignedPass.dmarc,
+          });
+          // Mail from the site the alias was made for skips the first-time-sender hold.
+          firewalled = fw === "rightful" ? outcome === "pending" : await applyFirewallOutcome(db, job.messageId, fw);
+        } catch (err) {
+          // A firewall error delivers, like a screening error: it must never hide mail.
+          log.warn("alias_firewall_failed", {
+            traceId,
+            messageId: job.messageId,
+            error: err instanceof Error ? err.message : "error",
+          });
+        }
+      }
+      if (!firewalled) await applyScreenOutcome(db, job.messageId, outcome, facts);
     } catch (err) {
       // Delivering is always the safe failure: a screening error must never hide mail.
       log.warn("screener_failed", {

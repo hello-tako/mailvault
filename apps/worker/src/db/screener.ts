@@ -240,7 +240,10 @@ interface PendingMessageRow {
   alias_address: string | null;
 }
 
-const PENDING_SQL = `m.screener_state = 'pending' AND m.trashed_at IS NULL AND m.is_spam = 0 AND m.sender_key IS NOT NULL`;
+// Mail the Alias Firewall holds is also `pending` (so every surface hides it) but is shown in
+// its alias's lane, not as a first-time-sender card.
+const NOT_FIREWALL_HELD = `(m.firewall_hold IS NULL OR m.firewall_hold <> 'held')`;
+const PENDING_SQL = `m.screener_state = 'pending' AND m.trashed_at IS NULL AND m.is_spam = 0 AND m.sender_key IS NOT NULL AND ${NOT_FIREWALL_HELD}`;
 
 /**
  * Everyone waiting in the Screener, newest sender first, with up to three of their messages.
@@ -322,6 +325,9 @@ export async function listScreener(db: D1Database, limit = 100): Promise<Screene
     senders,
     totalSenders: Number(t.senders ?? 0),
     totalMessages: Number(t.messages ?? 0),
+    // Filled by the route from the Alias Firewall (db/alias-firewall listLeakLanes).
+    leaks: [],
+    leakHeld: 0,
   };
 }
 
@@ -355,7 +361,7 @@ export async function decideSender(
       ? await db
           .prepare(
             `UPDATE messages AS m SET screener_state = 'allowed'
-              WHERE m.screener_state = 'pending' AND ${match} AND ${governs}
+              WHERE m.screener_state = 'pending' AND ${NOT_FIREWALL_HELD} AND ${match} AND ${governs}
               RETURNING id`,
           )
           .bind(input.value, now, row.id)
@@ -465,7 +471,9 @@ export async function setScreenerEnabled(
     return { enabled, released: 0 };
   }
   const res = await db
-    .prepare(`UPDATE messages SET screener_state = NULL WHERE screener_state = 'pending' RETURNING id`)
+    .prepare(
+      `UPDATE messages AS m SET screener_state = NULL WHERE m.screener_state = 'pending' AND ${NOT_FIREWALL_HELD} RETURNING id`,
+    )
     .all<{ id: string }>();
   const ids = (res.results ?? []).map((r) => r.id);
   await bumpMessagesSync(db, ids, "upsert").catch(() => undefined);
@@ -484,7 +492,9 @@ export async function releaseHeldFrom(db: D1Database, addresses: readonly string
   const marks = keys.map((_, i) => `?${i + 1}`).join(", ");
   const res = await db
     .prepare(
-      `UPDATE messages SET screener_state = NULL
+      `UPDATE messages
+          SET screener_state = NULL,
+              firewall_hold = CASE WHEN firewall_hold = 'held' THEN 'released' ELSE firewall_hold END
         WHERE screener_state = 'pending' AND sender_key IN (${marks})
         RETURNING id`,
     )
