@@ -91,6 +91,8 @@ export interface Env {
   /** Hostnames shown on the setup page. */
   GATEWAY_IMAP_HOST?: string;
   GATEWAY_SMTP_HOST?: string;
+  /** Gmail-exit importer: how many import jobs may run at once across gateway workers (default 2). */
+  IMPORT_MAX_CONCURRENT?: string;
   DEV_AUTH_BYPASS?: string;
   /**
    * Name of the queue that Email Sending delivery events land on, since one Worker consumes

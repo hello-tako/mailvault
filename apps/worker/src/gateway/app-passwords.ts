@@ -342,3 +342,62 @@ export async function listAuthEvents(db: D1Database, limit = 50): Promise<AuthEv
     .all<AuthEventRow>();
   return results ?? [];
 }
+
+export interface PasswordActivity {
+  passwordId: string;
+  aliasAddress: string | null;
+  createdAt: string;
+  revoked: boolean;
+  /** A mail app signed in with this password over IMAP / SMTP since it was created. */
+  imap: { ok: boolean; at: string | null; client: string | null };
+  smtp: { ok: boolean; at: string | null; client: string | null };
+  /**
+   * The newest failed sign-in for this alias since the password was created, so the setup
+   * wizard can say "wrong password" or "locked" instead of waiting forever.
+   */
+  lastFailure: { outcome: AuthOutcome; proto: GatewayScope; at: string } | null;
+}
+
+/**
+ * What the Gmail-exit setup wizard polls while the user types the settings into their mail
+ * app: did a sign-in with THIS password succeed yet, per protocol, and if not, the latest
+ * failure for the same address (bad password / locked / unknown user carry no password id).
+ */
+export async function passwordActivity(db: D1Database, passwordId: string): Promise<PasswordActivity | null> {
+  const pw = await db
+    .prepare(
+      `SELECT p.id, p.alias_id, p.created_at, p.revoked_at, a.address
+         FROM gateway_app_passwords p LEFT JOIN aliases a ON a.id = p.alias_id WHERE p.id = ?1`,
+    )
+    .bind(passwordId)
+    .first<{ id: string; alias_id: string; created_at: string; revoked_at: string | null; address: string | null }>();
+  if (!pw) return null;
+  const okRows = await db
+    .prepare(
+      `SELECT proto, MAX(at) AS at, client FROM gateway_auth_events
+        WHERE password_id = ?1 AND outcome = 'ok' GROUP BY proto`,
+    )
+    .bind(pw.id)
+    .all<{ proto: GatewayScope; at: string; client: string | null }>();
+  const byProto = new Map((okRows.results ?? []).map((r) => [r.proto, r]));
+  const fail = await db
+    .prepare(
+      `SELECT outcome, proto, at FROM gateway_auth_events
+        WHERE (alias_id = ?1 OR username = ?2) AND outcome <> 'ok' AND at >= ?3
+        ORDER BY at DESC LIMIT 1`,
+    )
+    .bind(pw.alias_id, (pw.address ?? "").toLowerCase(), pw.created_at)
+    .first<{ outcome: AuthOutcome; proto: GatewayScope; at: string }>();
+  const okAt = (p: GatewayScope) => byProto.get(p)?.at ?? null;
+  const newestOk = [okAt("imap"), okAt("smtp")].filter(Boolean).sort().pop() ?? null;
+  return {
+    passwordId: pw.id,
+    aliasAddress: pw.address,
+    createdAt: pw.created_at,
+    revoked: pw.revoked_at !== null,
+    imap: { ok: byProto.has("imap"), at: okAt("imap"), client: byProto.get("imap")?.client ?? null },
+    smtp: { ok: byProto.has("smtp"), at: okAt("smtp"), client: byProto.get("smtp")?.client ?? null },
+    // A failure older than the newest success is history, not the current problem.
+    lastFailure: fail && (!newestOk || fail.at > newestOk) ? fail : null,
+  };
+}

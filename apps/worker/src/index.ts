@@ -13,6 +13,7 @@ import { decorateResponse } from "./security/headers";
 import { stageEmail, commitIngest, type IngestJob } from "./mail/ingest";
 import { isPortalHost } from "./portal/link";
 import { gatewayRoute } from "./routes/gateway";
+import { sweepImportCredentials } from "./import/jobs";
 import { consumeDeliveryEvents } from "./mail/delivery";
 import { pushToAll } from "./push";
 import { Elapsed, writeMetric } from "./lib/metrics";
@@ -309,6 +310,14 @@ export default {
       ]);
     } catch (err) {
       log.warn("gateway_prune_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
+    try {
+      // Gmail-exit importer: no sealed source password outlives 7 days of inactivity.
+      const wiped = await sweepImportCredentials(env.DB);
+      if (wiped > 0) log.info("import_credentials_swept", { wiped });
+    } catch (err) {
+      log.warn("import_sweep_failed", { error: err instanceof Error ? err.message : "error" });
     }
 
     try {

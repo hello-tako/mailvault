@@ -10,6 +10,7 @@
  *   6. marketing   landing, pricing, public nav/footer, split auth
  *   7. console     admin console, onboarding wizard, domains, aliases, contacts, settings, billing
  *   7b. shell      Layout A: icon rail, list header & tabs, reader actions, palette, Settings
+ *   7c. gmail-exit "Rời Gmail" landing, setup wizard, old-mail importer
  *   8. utilities   single-purpose helpers (last, so they win ties)
  *   9. print       clean reader print stylesheet
  */
@@ -22,5 +23,6 @@
 @import "./styles/tempmail.css";
 @import "./styles/console.css";
 @import "./styles/shell.css";
+@import "./styles/gmail-exit.css";
 @import "./styles/utilities.css";
 @import "./styles/print.css";

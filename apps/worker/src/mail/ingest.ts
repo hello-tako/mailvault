@@ -90,6 +90,12 @@ export interface IngestJob {
   envelopeTo: string;
   /** Optional correlation ID carried from the SMTP `email()` handler into queue commit logs. */
   traceId?: string;
+  /**
+   * Set for mail pulled from another mailbox by the Gmail-exit importer. Such a message was
+   * delivered (and judged) long ago somewhere else: the commit files it without running the
+   * owner's rules (a rule may forward or call a webhook) and without DSN correlation.
+   */
+  import?: true;
 }
 
 /** DKIM key lookups. Omitted in production, where the DNS-over-HTTPS resolver is used. */
@@ -99,6 +105,14 @@ export interface IngestOptions {
   resolveBimi?: boolean;
   /** Optional correlation ID supplied by the caller for structured trace logging. */
   traceId?: string;
+  /**
+   * Import mode (Gmail-exit importer, import/jobs.ts). The message is old mail copied from
+   * the user's own mailbox, not a live delivery: it keeps the source's INTERNALDATE as
+   * received_at, is exempt from the inbound flood limits and the blocked-sender list, skips
+   * DKIM/ARC/BIMI lookups (keys of years-old mail are often rotated, and a re-verification
+   * would wrongly mark it spoofed) and is never rejected by the domain's auth policy.
+   */
+  import?: { receivedAt: string };
 }
 
 const INBOUND_STAGING_LEASE_MS = 5 * 60 * 1000;
@@ -247,7 +261,8 @@ export async function stageEmail(
   options: IngestOptions = {},
 ): Promise<StageResult> {
   const traceId = options.traceId ?? newTraceId("mail");
-  const receivedAt = nowIso();
+  const importing = options.import ?? null;
+  const receivedAt = importing?.receivedAt ?? nowIso();
   const recipient = normalizeLookupAddress(message.to);
   const { valid } = splitAddress(message.to);
   if (!valid || !recipient) {
@@ -272,7 +287,7 @@ export async function stageEmail(
   }
 
   const senderDomain = senderDomainOf(message.from);
-  const blockedDomains = inboundBlockedDomains(env);
+  const blockedDomains = importing ? [] : inboundBlockedDomains(env);
   if (senderDomain && blockedDomains.includes(senderDomain)) {
     message.setReject("sender domain blocked");
     log.info("mail_rejected", { traceId, reason: "blocked_sender", aliasId: alias.id, senderDomain });
@@ -282,7 +297,7 @@ export async function stageEmail(
   // Basic inbound flood protection (fail-open on transient D1 failure so legitimate mail is never lost).
   const senderCap = parsePositiveInt(env.INBOUND_RATE_LIMIT_PER_MIN, 60, 1, 5_000);
   const aliasCap = parsePositiveInt(env.INBOUND_ALIAS_LIMIT_PER_MIN, 300, 1, 10_000);
-  if (senderDomain) {
+  if (senderDomain && !importing) {
     const senderRl = await checkRateLimit(db, {
       key: `in:sd:${alias.id}:${senderDomain}`,
       limit: senderCap,
@@ -300,11 +315,13 @@ export async function stageEmail(
       return { status: "rejected", result: { status: "rejected", reason: "rate_limited" } };
     }
   }
-  const aliasRl = await checkRateLimit(db, {
-    key: `in:alias:${alias.id}`,
-    limit: aliasCap,
-    windowSeconds: 60,
-  });
+  const aliasRl = importing
+    ? { allowed: true }
+    : await checkRateLimit(db, {
+        key: `in:alias:${alias.id}`,
+        limit: aliasCap,
+        windowSeconds: 60,
+      });
   if (!aliasRl.allowed) {
     message.setReject("temporarily rate limited; try again later");
     log.warn("mail_rejected", { traceId, reason: "rate_limited", scope: "alias", aliasId: alias.id });
@@ -428,7 +445,7 @@ export async function stageEmail(
     return { status: "rejected", result: { status: "rejected", reason: "too_many_attachments" } };
   }
 
-  const dsnReport = !degraded
+  const dsnReport = !degraded && !importing
     ? parseInboundDsn(bytes, {
         envelopeFrom: message.from,
         headerFrom,
@@ -442,19 +459,23 @@ export async function stageEmail(
   // Judged before anything is stored: a spoofed message must never reach the owner
   // looking like a verified one, and its "code"/"verify link" are what a phisher forges.
   const effectiveAuthor = authorAddress !== undefined ? authorAddress : headerFrom;
-  const { evidence: dkimEvidence, arc: preparsedArc } = await verifyDkimWithArc(bytes, {
-    resolveTxt: options.resolveTxt,
-  });
-  const verifiedArc = await verifyArcChain(bytes, effectiveAuthor, {
-    resolveTxt: options.resolveTxt,
-    trustedSealers: trustedArcSealers(env, DEFAULT_TRUSTED_ARC_SEALERS),
-    ...(preparsedArc !== undefined ? { preparsedArc } : {}),
-  });
-  const dmarcEvidence = await verifyDmarcOnAlignedDkimFail(
-    effectiveAuthor,
-    dkimEvidence,
-    { resolveTxt: options.resolveTxt },
-  );
+  const { evidence: dkimEvidence, arc: preparsedArc } = importing
+    ? { evidence: [] as Awaited<ReturnType<typeof verifyDkimWithArc>>["evidence"], arc: undefined }
+    : await verifyDkimWithArc(bytes, {
+        resolveTxt: options.resolveTxt,
+      });
+  const verifiedArc = importing
+    ? null
+    : await verifyArcChain(bytes, effectiveAuthor, {
+        resolveTxt: options.resolveTxt,
+        trustedSealers: trustedArcSealers(env, DEFAULT_TRUSTED_ARC_SEALERS),
+        ...(preparsedArc !== undefined ? { preparsedArc } : {}),
+      });
+  const dmarcEvidence = importing
+    ? []
+    : await verifyDmarcOnAlignedDkimFail(effectiveAuthor, dkimEvidence, {
+        resolveTxt: options.resolveTxt,
+      });
   const verifiedAuthEvidence = [...dkimEvidence, ...dmarcEvidence];
   const domainRow = await getDomainById(db, alias.domainId);
   const protectedDomains = domainRow ? [domainRow.name] : [];
@@ -468,14 +489,14 @@ export async function stageEmail(
     protectedDomains,
   });
   if (auth.verdict === AuthVerdict.Spoofed) {
-    if (domainRow?.authPolicy === AuthPolicy.Reject) {
+    if (domainRow?.authPolicy === AuthPolicy.Reject && !importing) {
       message.setReject("sender authentication failed");
       log.warn("mail_rejected", { reason: "unauthenticated", aliasId: alias.id });
       return { status: "rejected", result: { status: "rejected", reason: "unauthenticated" } };
     }
   }
   const bimi =
-    auth.verdict === AuthVerdict.Trusted && (bimiSelector !== null || options.resolveBimi)
+    !importing && auth.verdict === AuthVerdict.Trusted && (bimiSelector !== null || options.resolveBimi)
       ? await resolveVerifiedBimi(db, {
           verdict: auth.verdict,
           authorFrom: effectiveAuthor,
@@ -513,6 +534,7 @@ export async function stageEmail(
     envelopeFrom: message.from,
     envelopeTo: message.to,
     traceId,
+    ...(importing ? { import: true as const } : {}),
   };
   const leaseToken = newId();
   const manifestStarted = await beginInboundStaging(db, {
@@ -774,7 +796,7 @@ export async function commitIngest(
   if (record.status === "RULES_PENDING") {
     if (await isIngestDeletionBlocked(db, job.messageId, job.dedupeKey, job.aliasId))
       return deletedIngestDuplicate(job, env);
-    const rules = await listEnabledRules(db);
+    const rules = job.import ? [] : await listEnabledRules(db);
     if (rules.length > 0) {
       filed = applyRules(rules, {
         senderDomain: senderDomainOf(job.envelopeFrom),
@@ -876,7 +898,7 @@ export async function commitIngest(
   await markInboundStagingCommitted(db, job.messageId);
 
   let dsnFailedOutboundId: string | null = null;
-  if (staged.dsnReport && auth.verdict !== "SPOOFED") {
+  if (staged.dsnReport && auth.verdict !== "SPOOFED" && !job.import) {
     try {
       const correlated = await correlateInboundDsn(db, job.messageId, staged.dsnReport, {
         allowSuppress: true,

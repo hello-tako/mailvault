@@ -12,6 +12,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { Env } from "../env";
 import { log } from "../lib/logging";
+import { AppError } from "../lib/errors";
 import { createLabel } from "../db/labels";
 import { hubOwners } from "../live/hub";
 import {
@@ -34,6 +35,15 @@ import {
 } from "../gateway/mailbox";
 import { verifySignedRequest } from "../gateway/signing";
 import { submitRawMessage } from "../gateway/submit";
+import {
+  IMPORT_MAX_MESSAGE_BYTES,
+  LeaseLost,
+  claimImportJob,
+  finishImportJob,
+  importMessage,
+  knownMessageIds,
+  reportProgress,
+} from "../import/jobs";
 
 export const GATEWAY_API_VERSION = "1";
 const MAX_JSON = 512 * 1024;
@@ -49,6 +59,10 @@ const MUTATING = new Set([
   "/gw/v1/messages/expunge",
   "/gw/v1/mailbox/create",
   "/gw/v1/submit",
+  "/gw/v1/import/claim",
+  "/gw/v1/import/progress",
+  "/gw/v1/import/message",
+  "/gw/v1/import/finish",
 ]);
 
 function json(c: Ctx, status: number, body: unknown): Response {
@@ -99,6 +113,7 @@ const Session = z.object({
 });
 const MailboxKey = z.string().min(1).max(80);
 const Uids = z.array(z.number().int().positive()).max(5000);
+const WorkerId = z.string().min(1).max(80).regex(/^[A-Za-z0-9._:-]+$/);
 
 const SearchSchema: z.ZodType<SearchNode> = z.lazy(() =>
   z.union([
@@ -371,4 +386,112 @@ export const gatewayRoute = new Hono<GwEnv>()
       return json(c, 422, result);
     }
     return json(c, 200, result);
+  })
+
+  // ---- Gmail-exit importer (apps/mail-gateway src/importer). The VPS claims a job, reads the
+  // source mailbox read-only and posts messages back; every call renews the lease, and a
+  // paused/cancelled job answers 409 STOP so the worker drops it at once.
+
+  .post("/gw/v1/import/claim", async (c) => {
+    const body = parseBody(c, z.object({ worker: WorkerId, maxConcurrent: z.number().int().min(1).max(8).optional() }));
+    if (body instanceof Response) return body;
+    const max = Math.min(body.maxConcurrent ?? 2, Number(c.env.IMPORT_MAX_CONCURRENT ?? 2) || 2);
+    const job = await claimImportJob(c.env, body.worker, max);
+    return json(c, 200, { job });
+  })
+
+  .post("/gw/v1/import/progress", async (c) => {
+    const body = parseBody(
+      c,
+      z.object({
+        jobId: z.string().min(1).max(64),
+        worker: WorkerId,
+        folder: z.string().min(1).max(300).optional(),
+        uidvalidity: z.number().int().nonnegative().optional(),
+        folderTotal: z.number().int().nonnegative().optional(),
+        skippedLarge: z.number().int().nonnegative().max(10_000).optional(),
+        skippedDuplicate: z.number().int().nonnegative().max(10_000).optional(),
+        failed: z.number().int().nonnegative().max(10_000).optional(),
+        lastUid: z.number().int().nonnegative().optional(),
+      }),
+    );
+    if (body instanceof Response) return body;
+    try {
+      await reportProgress(c.env.DB, body.jobId, body.worker, body);
+      return json(c, 200, { ok: true });
+    } catch (err) {
+      return importStop(c, err);
+    }
+  })
+
+  .post("/gw/v1/import/known", async (c) => {
+    const body = parseBody(
+      c,
+      z.object({ jobId: z.string().min(1).max(64), worker: WorkerId, messageIds: z.array(z.string().max(998)).max(200) }),
+    );
+    if (body instanceof Response) return body;
+    try {
+      return json(c, 200, { known: await knownMessageIds(c.env.DB, body.jobId, body.messageIds) });
+    } catch (err) {
+      return importStop(c, err);
+    }
+  })
+
+  /** Body = the raw RFC 822 message. Job + source position ride in the (signed) query string. */
+  .post("/gw/v1/import/message", async (c) => {
+    const url = new URL(c.req.url);
+    const jobId = url.searchParams.get("jobId") ?? "";
+    const worker = url.searchParams.get("worker") ?? "";
+    const folder = url.searchParams.get("folder") ?? "";
+    const uid = Number(url.searchParams.get("uid") ?? "0");
+    if (!jobId || !worker || !folder || !Number.isInteger(uid) || uid <= 0) {
+      return fail(c, 400, "VALIDATION_ERROR", "Missing job position");
+    }
+    const raw = new Uint8Array(c.get("body"));
+    if (raw.byteLength === 0) return fail(c, 400, "EMPTY", "Empty message");
+    if (raw.byteLength > IMPORT_MAX_MESSAGE_BYTES) return fail(c, 413, "TOO_LARGE", "Message too large");
+    try {
+      const result = await importMessage(
+        c.env,
+        jobId,
+        worker,
+        {
+          folder,
+          uid,
+          flags: (url.searchParams.get("flags") ?? "").split(",").filter(Boolean).slice(0, 20),
+          internalDate: url.searchParams.get("internalDate"),
+          archive: url.searchParams.get("archive") === "1",
+        },
+        raw,
+      );
+      return json(c, 200, { result });
+    } catch (err) {
+      return importStop(c, err);
+    }
+  })
+
+  .post("/gw/v1/import/finish", async (c) => {
+    const body = parseBody(
+      c,
+      z.object({
+        jobId: z.string().min(1).max(64),
+        worker: WorkerId,
+        outcome: z.enum(["done", "failed", "retry"]),
+        errorCode: z.string().max(40).regex(/^[a-z0-9_]+$/).optional(),
+        errorDetail: z.string().max(300).optional(),
+      }),
+    );
+    if (body instanceof Response) return body;
+    try {
+      const status = await finishImportJob(c.env.DB, body.jobId, body.worker, body);
+      return json(c, 200, { status });
+    } catch (err) {
+      return importStop(c, err);
+    }
   });
+
+function importStop(c: Ctx, err: unknown): Response {
+  if (err instanceof LeaseLost) return json(c, 409, { error: { code: "STOP", message: "Job is no longer yours" }, status: err.status });
+  if (err instanceof AppError) return fail(c, err.status, err.code, err.message);
+  throw err;
+}
