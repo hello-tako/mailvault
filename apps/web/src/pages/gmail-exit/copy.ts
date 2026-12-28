@@ -77,7 +77,7 @@ const vi: ExitCopy = {
   heroNote: "Không cần cài gì thêm. Mỗi thiết bị có một mật khẩu ứng dụng riêng, thu hồi lúc nào cũng được.",
   changeTitle: "Điều gì thay đổi",
   stops: "Gmail ngừng",
-  stopsBody: "Lấy thư từ tài khoản khác bằng POP và Gmailify trên Gmail web. Thư mới sẽ không về nữa, và cũng không có lỗi nào báo cho bạn.",
+  stopsBody: "Lấy thư từ tài khoản khác bằng POP và Gmailify trên Gmail web. Từ 1/2026 đã không thêm mới được; cách đang dùng sẽ ngừng hẳn vào tháng 1/2027.",
   keeps: "Gmail vẫn giữ",
   keepsBody: "“Gửi thư dưới dạng” (Send mail as) qua SMTP, và app Gmail trên điện thoại vẫn thêm được tài khoản IMAP bên ngoài.",
   gives: "MailVault cho bạn",
@@ -137,7 +137,7 @@ const vi: ExitCopy = {
   ],
   bottomTitle: "Đừng đợi thư ngừng về mới đổi",
   bottomBody: "Thiết lập trước khi Gmail tắt POP, thư của bạn không bị gián đoạn ngày nào.",
-  source: "Nguồn: thông báo của Google về POP và Gmailify; giá Google Workspace từ trang giá chính thức.",
+  source: "Nguồn: trợ giúp Gmail về POP và Gmailify (cập nhật 16/12/2026); giá Google Workspace tại Mỹ, trả theo năm (12/2026).",
 };
 
 const en: ExitCopy = {
@@ -153,7 +153,7 @@ const en: ExitCopy = {
   heroNote: "Nothing to install. Every device gets its own app password, revocable any time.",
   changeTitle: "What changes",
   stops: "Gmail stops",
-  stopsBody: "Fetching mail from other accounts over POP, and Gmailify on Gmail web. New mail simply stops arriving, with no error to warn you.",
+  stopsBody: "Fetching mail from other accounts over POP, and Gmailify on Gmail web. New setups closed in January 2026; existing ones stop in January 2027.",
   keeps: "Gmail keeps",
   keepsBody: "“Send mail as” over SMTP, and the Gmail mobile app can still add outside IMAP accounts.",
   gives: "MailVault gives you",
@@ -213,7 +213,7 @@ const en: ExitCopy = {
   ],
   bottomTitle: "Don't wait for mail to stop arriving",
   bottomBody: "Set it up before Gmail turns POP off and your mail never misses a day.",
-  source: "Sources: Google's announcement on POP and Gmailify; Google Workspace pricing from its official pricing page.",
+  source: "Sources: Gmail Help on POP and Gmailify (updated Dec 16, 2026); Google Workspace US pricing, annual plan (Dec 2026).",
 };
 
 const ja: ExitCopy = {
@@ -229,7 +229,7 @@ const ja: ExitCopy = {
   heroNote: "インストール不要。端末ごとに専用のアプリパスワードを発行し、いつでも取り消せます。",
   changeTitle: "何が変わるのか",
   stops: "Gmail が終了するもの",
-  stopsBody: "POP による他アカウントからのメール取得と、Gmail ウェブ版の Gmailify。新着メールが届かなくなっても、エラーは表示されません。",
+  stopsBody: "POP による他アカウントからのメール取得と、Gmail ウェブ版の Gmailify。2026 年 1 月から新規設定は不可、既存の設定も 2027 年 1 月に停止します。",
   keeps: "Gmail に残るもの",
   keepsBody: "SMTP による「他のアドレスからメールを送信」(Send mail as)。スマホの Gmail アプリは外部 IMAP アカウントを引き続き追加できます。",
   gives: "MailVault でできること",
@@ -289,7 +289,7 @@ const ja: ExitCopy = {
   ],
   bottomTitle: "メールが届かなくなる前に",
   bottomBody: "Gmail が POP を止める前に設定しておけば、メールは一日も途切れません。",
-  source: "出典: POP と Gmailify に関する Google の告知、Google Workspace 公式料金ページ。",
+  source: "出典: POP と Gmailify に関する Gmail ヘルプ (2026 年 12 月 16 日更新)、Google Workspace 米国料金・年払い (2026 年 12 月)。",
 };
 
 export const EXIT_COPY: Record<ExitLang, ExitCopy> = { vi, en, ja };
