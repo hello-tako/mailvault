@@ -20,6 +20,8 @@ import {
 type AuthMode = "login" | "register" | "forgot" | "reset" | "verify" | "accept-invite";
 
 const PLAN_INTENT_KEY = "mailvault-plan-intent";
+/** Suggested local part from a verified MailVault Temp claim ticket (read by onboarding later). */
+const TEMP_CLAIM_KEY = "mailvault-temp-claim";
 
 function modeFromPath(path: string): AuthMode {
   if (path === "/register") return "register";
@@ -91,6 +93,35 @@ export function AuthPortal({
   const rawNext = (query.get("next") ?? searchParams.get("next") ?? "").trim();
   const nextIntent = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "";
   const oauthError = resolveAuthError(query.get("authError") ?? searchParams.get("authError"));
+
+  // MailVault Temp claim link: /register?src=temp&claim=<signed ticket>. The worker verifies
+  // the HMAC (TEMP_CLAIM_SECRET); unconfigured, invalid or expired tickets show nothing.
+  const tempTicket =
+    (query.get("src") ?? searchParams.get("src")) === "temp"
+      ? (query.get("claim") ?? searchParams.get("claim") ?? "").trim()
+      : "";
+  const [tempClaimName, setTempClaimName] = useState<string | null>(null);
+  useEffect(() => {
+    if (!tempTicket || mode !== "register") return;
+    let live = true;
+    api
+      .tempClaim(tempTicket)
+      .then((r) => {
+        if (!live || !r.enabled || !r.valid || !r.local) return;
+        setTempClaimName(r.local);
+        try {
+          sessionStorage.setItem(TEMP_CLAIM_KEY, JSON.stringify({ local: r.local, locale: r.locale, expiresAt: r.expiresAt }));
+        } catch {
+          /* ignore */
+        }
+      })
+      .catch(() => {
+        /* a bad or expired ticket simply shows no suggestion */
+      });
+    return () => {
+      live = false;
+    };
+  }, [tempTicket, mode]);
 
   useEffect(() => {
     if (rawPlan === "PRO" || rawPlan === "TEAM" || rawPlan === "AGENCY") {
@@ -572,6 +603,11 @@ export function AuthPortal({
             <p>{t("auth.forgotIntro")}</p>
           ) : mode === "reset" ? (
             <p>{t("auth.resetIntro")}</p>
+          ) : null}
+          {tempClaimName && mode === "register" ? (
+            <div className="banner ok mt-4" role="status" data-testid="temp-claim">
+              {t("auth.tempClaim", { name: tempClaimName })}
+            </div>
           ) : null}
           {planIntent && (mode === "login" || mode === "register" || mode === "verify") ? (
             <span className="pill accent mt-4">

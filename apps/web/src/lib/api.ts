@@ -827,6 +827,12 @@ export const api = {
       expiresAt: string;
     }>("/saas/auth/login", mutation(input)),
   saasLogout: () => request<{ ok: boolean }>("/saas/auth/logout", mutation()),
+  /** MailVault Temp claim link (`/register?src=temp&claim=…`): verifies a signed name suggestion. */
+  tempClaim: (ticket: string) =>
+    request<{ enabled: boolean; valid?: boolean; local?: string; locale?: "vi" | "en" | "ja"; expiresAt?: number }>(
+      "/saas/temp-claim",
+      mutation({ ticket }),
+    ),
   saasForgotPassword: (email: string, lang?: "en" | "vi") =>
     request<{ ok: boolean }>("/saas/auth/forgot-password", mutation(lang ? { email, lang } : { email })),
   saasResetPassword: (token: string, newPassword: string) =>

@@ -70,6 +70,44 @@ jobs:
         # rebuilds the SPA, and the bundle built above is the one under test.
         run: npx playwright test --reporter=line
 
+      # --- MailVault Temp (apps/temp): standalone npm project, separate Cloudflare account.
+      # Verified here; never deployed by this workflow (see the deploy job below and
+      # apps/temp/test/unit/mode-config.test.ts, which fails if it ever is).
+      - name: Temp — install (npm)
+        if: success() || failure()
+        working-directory: apps/temp
+        run: npm ci
+
+      - name: Temp — typecheck
+        if: success() || failure()
+        working-directory: apps/temp
+        run: npm run typecheck
+
+      - name: Temp — unit + integration (workerd)
+        if: success() || failure()
+        working-directory: apps/temp
+        run: npm test
+
+      - name: Temp — site build + worker dry-run
+        if: success() || failure()
+        working-directory: apps/temp
+        run: npm run build
+
+      - name: Temp — Playwright smoke (1440 + 390)
+        if: success() || failure()
+        working-directory: apps/temp
+        env:
+          CI: "true"
+          WRANGLER_SEND_METRICS: "false"
+        run: npx playwright install chromium && npx playwright test --reporter=line
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: temp-playwright-traces
+          path: apps/temp/test-results
+          retention-days: 5
+
       # --- IMAP/SMTP gateway (apps/mail-gateway): standalone npm project that runs on a VPS.
       # Verified here (unit + an end-to-end run against `wrangler dev` with real IMAP/SMTP
       # clients); never deployed by this workflow — scripts/deploy-gateway.sh does that.
