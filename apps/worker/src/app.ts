@@ -18,6 +18,7 @@ import { liveRoute } from "./routes/live";
 import { securityRoute } from "./routes/security";
 import { rulesRoute } from "./routes/rules";
 import { screenerRoute } from "./routes/screener";
+import { aliasFirewallRoute } from "./routes/alias-firewall";
 import { semanticRoute } from "./routes/semantic";
 import { notificationsRoute } from "./routes/notifications";
 import { draftsRoute } from "./routes/drafts";
@@ -211,6 +212,7 @@ export function createApp(): Hono<AppEnv> {
   app.route("/", securityRoute);
   app.route("/", rulesRoute);
   app.route("/", screenerRoute);
+  app.route("/", aliasFirewallRoute);
   app.route("/", notificationsRoute);
   app.route("/", draftsRoute);
   app.route("/", contactsRoute);

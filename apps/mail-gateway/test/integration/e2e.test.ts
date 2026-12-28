@@ -320,7 +320,7 @@ describe("gateway against a local MailVault worker", { skip: available ? false :
     await c.logout();
   });
 
-  test("mail held in the Screener never reaches IMAP", async () => {
+  test("mail held in the Screener (or an alias's firewall lane) never reaches IMAP", async () => {
     const c = imap();
     await c.connect();
     const before = await c.status("INBOX", { messages: true });

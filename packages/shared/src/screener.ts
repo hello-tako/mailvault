@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FirewallLaneSchema } from "./alias-firewall";
 
 /**
  * The Screener (Sàng lọc). Mail from a sender this mailbox has never dealt with waits here
@@ -54,6 +55,10 @@ export const ScreenerListSchema = z.object({
   senders: z.array(ScreenerSenderSchema),
   totalSenders: z.number().int().nonnegative(),
   totalMessages: z.number().int().nonnegative(),
+  /** Alias Firewall: one lane per alias a stranger wrote to (a possible leak). */
+  leaks: z.array(FirewallLaneSchema).default([]),
+  /** Messages held across every alias lane. */
+  leakHeld: z.number().int().nonnegative().default(0),
 });
 export type ScreenerList = z.infer<typeof ScreenerListSchema>;
 

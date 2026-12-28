@@ -374,7 +374,8 @@ export function Inbox({
   // `?tab=all` is the unsplit inbox: every message, for links and checks that count them all.
   const tabsApply = route.get("tab") !== "all" && view === "all" && !search && category === null && labelId === null;
   const screenerMode = tabsApply && tab === "screener";
-  const screenerSenders = screenerData?.totalSenders ?? 0;
+  // First-time senders plus the Alias Firewall's lanes (each alias a stranger wrote to).
+  const screenerSenders = (screenerData?.totalSenders ?? 0) + (screenerData?.leaks?.length ?? 0);
   // The tab is there while the Screener is on, or while anyone is still waiting in it.
   const showScreenerTab = Boolean(screenerData && (screenerData.enabled || screenerSenders > 0)) || tab === "screener";
   const items = useMemo(

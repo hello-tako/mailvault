@@ -492,14 +492,17 @@ async function consumeIngestBatch(
         // A muted alias or sender keeps its mail — only the interruption is withheld, and
         // the choice is read after the commit so it can never affect delivery either.
         const msgRow = await env.DB.prepare(
-          `SELECT header_from, screener_state FROM messages WHERE id = ?1`,
+          `SELECT header_from, screener_state, firewall_hold FROM messages WHERE id = ?1`,
         )
           .bind(result.messageId)
-          .first<{ header_from: string | null; screener_state: string | null }>();
+          .first<{ header_from: string | null; screener_state: string | null; firewall_hold: string | null }>();
         // Mail held by the Screener (or blocked) is stored and shown in its tab, but never
         // interrupts: a first-time sender has not earned a buzz on the owner's phone.
         const screened =
-          msgRow?.screener_state === "pending" || msgRow?.screener_state === "blocked";
+          msgRow?.screener_state === "pending" ||
+          msgRow?.screener_state === "blocked" ||
+          msgRow?.firewall_hold === "held" ||
+          msgRow?.firewall_hold === "blocked";
         const muted = await isNotificationMuted(env.DB, {
           aliasId: message.body.aliasId,
           envelopeFrom: message.body.envelopeFrom,

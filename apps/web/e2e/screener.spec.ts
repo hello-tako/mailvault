@@ -42,7 +42,8 @@ test("first-time senders wait in the Screener, not in the inbox", async ({ page 
   const tabs = page.getByRole("tablist", { name: "Inbox tabs" });
   const screenerTab = tabs.getByRole("tab", { name: /^Screener/ });
   await expect(screenerTab).toBeVisible();
-  await expect(screenerTab.locator(".list-tab-count")).toHaveText("2");
+  // Two first-time senders + one Alias Firewall lane (the seeded leak on shopee-q7m2xk@).
+  await expect(screenerTab.locator(".list-tab-count")).toHaveText("3");
   // Held mail is not in Important (or anywhere else in the list).
   await expect(page.locator(`[data-msg-id="${LINH_REV3}"]`)).toHaveCount(0);
 
@@ -64,7 +65,7 @@ test("Let in moves the sender's mail to the inbox; Undo puts it back", async ({ 
   const toast = page.locator(".toast");
   await expect(toast).toContainText("Linh Phạm can reach your inbox now");
   await expect(page.locator(".scr-card")).toHaveCount(1);
-  await expect(page.getByRole("tab", { name: /^Screener/ }).locator(".list-tab-count")).toHaveText("1");
+  await expect(page.getByRole("tab", { name: /^Screener/ }).locator(".list-tab-count")).toHaveText("2");
 
   await toast.getByRole("button", { name: "Undo" }).click();
   await expect(page.locator(".scr-card")).toHaveCount(2);
