@@ -67,11 +67,12 @@ test("Settings › agents: create a key, open a CI namespace and waitForOtp on a
   await expect(page.getByText(token)).toHaveCount(0);
 
   const auth = { authorization: `Bearer ${token}` };
-  const nsRes = await request.post("/api/agent/v1/namespaces", { headers: auth, data: { alias: SEEDED_ALIAS_ADDRESS, ttlMinutes: 15 } });
-  expect(nsRes.status()).toBe(201);
-  const ns = (await nsRes.json()) as { id: string; address: string };
-  expect(ns.address).toMatch(/^github-x9f2\+run-[a-z0-9]+@demo\.example$/);
+  let ns: { id: string; address: string } | null = null;
   try {
+    const nsRes = await request.post("/api/agent/v1/namespaces", { headers: auth, data: { alias: SEEDED_ALIAS_ADDRESS, ttlMinutes: 15 } });
+    expect(nsRes.status()).toBe(201);
+    ns = (await nsRes.json()) as { id: string; address: string };
+    expect(ns.address).toMatch(/^github-x9f2\+run-[a-z0-9]+@demo\.example$/);
     // A key is never a session and a session is never a key.
     expect((await request.get("/api/agent/v1/me")).status()).toBe(401);
 
@@ -91,7 +92,7 @@ test("Settings › agents: create a key, open a CI namespace and waitForOtp on a
     await page.reload();
     await expect(page.locator(".agt-rows li", { hasText: ns.address })).toBeVisible();
   } finally {
-    await request.delete(`/api/agent/v1/namespaces/${ns.id}`, { headers: auth });
+    if (ns) await request.delete(`/api/agent/v1/namespaces/${ns.id}`, { headers: auth });
     const keys = await ownerFetch<{ keys: Array<{ id: string; label: string; revokedAt: string | null }> }>(page, "/api/agent-inbox/overview");
     for (const k of keys.keys.filter((k) => k.label === label && !k.revokedAt)) await ownerFetch(page, `/api/agent-inbox/keys/${k.id}`, "DELETE");
   }

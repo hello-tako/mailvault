@@ -2194,7 +2194,6 @@
   overflow: auto;
   padding: 8px 10px;
   border-left: 1px solid var(--border);
-  background: var(--sunken);
   font: 12px/1.5 var(--sans);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -2223,6 +2222,31 @@
 }
 .agt-rows--3 li {
   grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.agt-rows--q li {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+}
+.agt code {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.agt input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  transform: translateY(2px);
+}
+.agt input[type="checkbox"]:checked {
+  background: var(--text);
+}
+.agt input[type="checkbox"]:checked::after {
+  width: 8px;
+  height: 5px;
+  border-color: var(--surface);
+  border-width: 0 0 2px 2px;
 }
 .agt-ellipsis {
   min-width: 0;
@@ -2287,10 +2311,11 @@
   min-width: 0;
 }
 .agt-fieldset legend {
-  margin-bottom: 4px;
+  margin-bottom: 6px;
   padding: 0;
-  color: var(--muted);
-  font-size: 12px;
+  font: 700 var(--text-xs) / 1.2 var(--font-ui);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
 .agt-checks {
   display: grid;
@@ -2352,8 +2377,11 @@
 }
 .agt-tabs {
   display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
   align-items: center;
   gap: 2px;
+  min-width: 0;
   border-bottom: 1px solid var(--border-soft);
 }
 .agt-tab {
@@ -2371,10 +2399,20 @@
   color: var(--text);
   border-bottom-color: var(--text);
 }
-.agt-tabs-spacer {
-  flex: 1;
+.agt-codewrap {
+  position: relative;
+  min-width: 0;
+}
+.agt-codecopy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  border-radius: var(--radius-xs);
+  background: var(--sunken);
 }
 .agt-code {
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   max-height: 360px;
   overflow: auto;
@@ -2401,6 +2439,17 @@
   }
   .agt-rows--3 li {
     grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .agt-rows--q li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .agt-rows--q li > :nth-child(1) {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .agt-rows--q li > :nth-child(2) {
+    grid-column: 1;
+    grid-row: 2;
   }
   .agt-rows--3 li > :nth-child(3) {
     grid-column: 2;

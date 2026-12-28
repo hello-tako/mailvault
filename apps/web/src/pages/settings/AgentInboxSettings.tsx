@@ -238,14 +238,20 @@ export function AgentInboxSettings() {
           </h2>
           <p className="faint t-xs m-0">{t("agt.quarantineIntro")}</p>
           {quarantineQ.data && quarantineQ.data.items.length > 0 ? (
-            <ul className="agt-rows">
+            <ul className="agt-rows agt-rows--q">
               {quarantineQ.data.items.map((q) => (
                 <li key={q.messageId}>
                   <span className={STATUS_CLS.RISK}>{t("agt.risk.high")}</span>
-                  <a className="agt-ellipsis" href={`#/messages/${q.messageId}`}>
-                    {q.subject || t("agt.noSubject")}
-                  </a>
-                  <span className="faint t-xs">{q.reasons.map((r) => t(`agt.reasonCode.${r.replace(/_(\w)/g, (_m, c: string) => c.toUpperCase())}`)).join(" · ")}</span>
+                  <div className="agt-cell-main">
+                    <a className="agt-ellipsis" href={`#/messages/${q.messageId}`}>
+                      {q.subject || t("agt.noSubject")}
+                    </a>
+                    <span className="faint t-xs">
+                      {[q.from, q.reasons.map((r) => t(`agt.reasonCode.${r.replace(/_(\w)/g, (_m, c: string) => c.toUpperCase())}`)).join(" · ")]
+                        .filter(Boolean)
+                        .join(" — ")}
+                    </span>
+                  </div>
                   <button
                     type="button"
                     className="ghost small"
@@ -545,12 +551,15 @@ export function AgentInboxSettings() {
                 {s.label}
               </button>
             ))}
-            <span className="agt-tabs-spacer" />
-            <CopyButton value={snippet(tab, rest, mcp)} />
           </div>
-          <pre className="agt-code" role="tabpanel">
-            <code>{snippet(tab, rest, mcp)}</code>
-          </pre>
+          <div className="agt-codewrap">
+            <pre className="agt-code" role="tabpanel">
+              <code>{snippet(tab, rest, mcp)}</code>
+            </pre>
+            <div className="agt-codecopy">
+              <CopyButton value={snippet(tab, rest, mcp)} />
+            </div>
+          </div>
         </section>
       </div>
 

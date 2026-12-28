@@ -75,7 +75,10 @@ export const agentAdminRoute = new Hono<AppEnv>()
       listSendRequests(db, { status: "PENDING", limit: 50 }),
       listSendRequests(db, { status: "ALL", limit: 10 }),
       db
-        .prepare(`SELECT COUNT(*) AS n FROM agent_message_safety WHERE quarantined = 1 AND released_at IS NULL`)
+        .prepare(
+          `SELECT COUNT(*) AS n FROM agent_message_safety s JOIN messages m ON m.id = s.message_id
+            WHERE s.quarantined = 1 AND s.released_at IS NULL AND m.trashed_at IS NULL`,
+        )
         .first<{ n: number }>(),
     ]);
     const base = origin(c);

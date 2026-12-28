@@ -2530,7 +2530,8 @@ function AgentSafetyBanner({ messageId }: { messageId: string }) {
   if (!v || !v.quarantined) return null;
   return (
     <div className="banner error mt" role="note">
-      <strong>{t("msg.safety.title")}</strong> — {t("msg.safety.body", { hidden: v.hiddenChars > 0 ? t("msg.safety.hidden") : "" })}
+      <strong>{t("msg.safety.title")}</strong>
+      <span>{t("msg.safety.body", { hidden: v.hiddenChars > 0 ? t("msg.safety.hidden") : "" })}</span>
     </div>
   );
 }
