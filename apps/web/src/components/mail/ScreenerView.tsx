@@ -6,12 +6,12 @@ import { t } from "../../lib/i18n";
 import { navigate } from "../../lib/router";
 import { IconCheck } from "../Icons";
 import { EmptyState, ErrorBanner, Monogram, SkeletonList } from "../ui";
+import { LeakLanes } from "./LeakLanes";
 
-interface Toast {
-  text: string;
-  sender: string;
-  scope: SenderDecisionScope;
-}
+type Toast =
+  | { kind: "screener"; text: string; sender: string; scope: SenderDecisionScope }
+  /** A decision in an Alias Firewall lane (one site on one alias). */
+  | { kind: "lane"; text: string; aliasId: string; domain: string };
 
 /**
  * The Screener (Sàng lọc): one card per first-time sender, newest first. "Cho vào" lets the
@@ -102,6 +102,7 @@ export function ScreenerView({
         });
         const label = scope === "domain" ? `@${s.domain}` : s.name || s.sender;
         setToast({
+          kind: "screener",
           text: t(decision === "allow" ? "scr.allowedToast" : "scr.blockedToast", { sender: label }),
           sender: s.sender,
           scope,
@@ -121,7 +122,8 @@ export function ScreenerView({
     const target = toast;
     setToast(null);
     try {
-      await api.screenerUndo({ sender: target.sender, scope: target.scope });
+      if (target.kind === "lane") await api.firewallUndo(target.aliasId, target.domain);
+      else await api.screenerUndo({ sender: target.sender, scope: target.scope });
       setGone(new Set());
       onChanged();
     } catch (err) {
@@ -199,7 +201,17 @@ export function ScreenerView({
 
       {loading && !data ? <SkeletonList rows={4} /> : null}
 
-      {data && senders.length === 0 && !error ? (
+      {data && (data.leaks?.length ?? 0) > 0 ? (
+        <LeakLanes
+          lanes={data.leaks}
+          openId={openId}
+          onOpen={open}
+          onChanged={onChanged}
+          onToast={(lt) => setToast({ kind: "lane", ...lt })}
+        />
+      ) : null}
+
+      {data && senders.length === 0 && (data.leaks?.length ?? 0) === 0 && !error ? (
         <EmptyState art="mailbox" title={t("scr.empty")} hint={t("scr.emptyHint")} />
       ) : null}
 

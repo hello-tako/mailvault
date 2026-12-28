@@ -6,6 +6,7 @@ import { fullTime, relativeTime } from "../lib/format";
 import { t } from "../lib/i18n";
 import { Chip, CopyButton, EmptyState, ErrorBanner, Kpi, Loading, SectionCard } from "../components/ui";
 import { PortalLinks } from "../components/PortalLinks";
+import { AliasFirewallCard } from "../components/AliasFirewallCard";
 
 export function AliasDetail({ id }: { id: string }) {
   const { data, error, loading, reload } = useAsync(() => api.getAlias(id), [id]);
@@ -148,6 +149,8 @@ export function AliasDetail({ id }: { id: string }) {
               value={<span className="kpi-value--sm">{stats.lastReceivedAt ? relativeTime(stats.lastReceivedAt) : t("common.dash")}</span>}
             />
           </div>
+
+          <AliasFirewallCard aliasId={a.id} onChanged={reload} />
 
           <PortalLinks aliasId={a.id} />
 
