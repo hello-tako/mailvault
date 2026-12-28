@@ -182,8 +182,8 @@ async function isKnownToOwner(db: D1Database, f: FirewallFacts, senderKey: strin
 /**
  * What the firewall does with one freshly stored message, and what it learns from it.
  *
- *  - A one-time code always passes (and teaches the alias that site, since the owner signed
- *    up there with it). So does mail that failed the spoof check (it keeps its own red chip
+ *  - A one-time code always passes. When the site signed it (aligned DKIM/SPF) it also
+ *    teaches the alias that site, since the owner signed up there with it. So does mail that failed the spoof check (it keeps its own red chip
  *    and "Khác" treatment) and mail a rule of the owner's already filed.
  *  - While learning, every authenticated sender domain becomes rightful.
  *  - Once armed, a site that is not rightful is held — unless the owner already knows the
