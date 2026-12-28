@@ -17,8 +17,11 @@
   // custom domain can be added later; the per-IP daily cap (Cache API) needs one.
   "workers_dev": true,
   // A pool domain apex (cskh.dev) is NOT a site: the worker answers it with a 301 to the
-  // MailVault landing. Email Routing catch-all on every pool domain stays → email().
-  "routes": [{ "pattern": "cskh.dev", "custom_domain": true }],
+  // MailVault landing (www too). Email Routing catch-all on every pool domain stays → email().
+  "routes": [
+    { "pattern": "cskh.dev", "custom_domain": true },
+    { "pattern": "www.cskh.dev", "custom_domain": true }
+  ],
   "durable_objects": {
     "bindings": [{ "name": "TEMP_INBOX", "class_name": "TempInbox" }]
   },
