@@ -23,7 +23,7 @@ export default {
       return res;
     }
     // The responsible-use policy lives on the landing too.
-    const to = pathname === "/abuse" || pathname === "/policy" ? `${mailvaultUrl(env)}/temp-policy` : `${mailvaultUrl(env)}/`;
+    const to = pathname === "/abuse" || pathname === "/policy" ? `${mailvaultUrl(env)}/#/temp-policy` : `${mailvaultUrl(env)}/`;
     return new Response(null, { status: 301, headers: { location: to, "cache-control": "public, max-age=86400" } });
   },
 

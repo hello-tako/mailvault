@@ -44,6 +44,7 @@ const AuthPortal = lazy(() =>
 );
 const Landing = lazy(() => import("./pages/Landing").then((m) => ({ default: m.Landing })));
 const Pricing = lazy(() => import("./pages/Pricing").then((m) => ({ default: m.Pricing })));
+const TempPolicy = lazy(() => import("./components/temp/TempPolicy").then((m) => ({ default: m.TempPolicy })));
 const Inbox = lazy(() => import("./pages/Inbox").then((m) => ({ default: m.Inbox })));
 const Onboarding = lazy(() =>
   import("./pages/Onboarding").then((m) => ({ default: m.Onboarding })),
@@ -835,6 +836,15 @@ export function App() {
     return (
       <Suspense fallback={splash}>
         <Pricing authenticated={Boolean(session?.authenticated)} />
+      </Suspense>
+    );
+  }
+
+  // Tempmail responsible-use policy (the temp plane has no site; its /abuse 301s here)
+  if (path === "/temp-policy") {
+    return (
+      <Suspense fallback={splash}>
+        <TempPolicy authenticated={Boolean(session?.authenticated)} />
       </Suspense>
     );
   }

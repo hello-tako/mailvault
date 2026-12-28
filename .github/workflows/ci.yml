@@ -88,18 +88,28 @@ jobs:
         working-directory: apps/temp
         run: npm test
 
-      - name: Temp — site build + worker dry-run
+      - name: Temp — worker dry-run (API + email only, no site)
         if: success() || failure()
         working-directory: apps/temp
         run: npm run build
 
-      - name: Temp — Playwright smoke (1440 + 390)
+      # The temp plane's only UI is the Tempmail card on the MailVault landing. Rebuild the SPA
+      # pointed at the local temp API (no Turnstile key → dev token), then drive the card on the
+      # landing (main worker) against the temp worker, cross-origin like production.
+      - name: Temp — landing card e2e (1440 + 390)
         if: success() || failure()
-        working-directory: apps/temp
         env:
           CI: "true"
           WRANGLER_SEND_METRICS: "false"
-        run: npx playwright install chromium && npx playwright test --reporter=line
+          TEMP_PORT: "8790"
+          WEB_PORT: "8791"
+          VITE_TEMP_API: "http://127.0.0.1:8790"
+          VITE_TEMP_SITEKEY: ""
+        run: |
+          pnpm build:web
+          cd apps/temp
+          npx playwright install chromium
+          npx playwright test --reporter=line
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()

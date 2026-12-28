@@ -83,7 +83,7 @@ describe("T1 people-only: CORS allowlist, no keyless create, landing redirect", 
       const vi = await prod.dispatchFetch("https://pool-one.com/vi/mail-ao-10-phut/", { redirect: "manual" });
       expect(vi.headers.get("location")).toBe("https://landing.example/");
       const abuse = await prod.dispatchFetch("https://pool-one.com/abuse", { redirect: "manual" });
-      expect(abuse.headers.get("location")).toBe("https://landing.example/temp-policy");
+      expect(abuse.headers.get("location")).toBe("https://landing.example/#/temp-policy");
     } finally {
       await prod.dispose();
     }
