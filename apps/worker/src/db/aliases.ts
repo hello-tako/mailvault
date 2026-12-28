@@ -48,6 +48,14 @@ export async function getAliasById(db: D1Database, id: string): Promise<Alias | 
   return row ? toAlias(row) : null;
 }
 
+/**
+ * An alias badge counts unread mail the owner can actually open from the alias view: not mail
+ * the Screener is still holding (it lives in its own tab until allowed), and not mail already
+ * in Trash or Spam. Counting held mail made a badge promise messages the alias list never shows.
+ */
+const UNREAD_IN_VIEW_SQL = `m.is_read = 0 AND m.trashed_at IS NULL AND m.is_spam = 0
+  AND (m.screener_state IS NULL OR m.screener_state <> 'pending')`;
+
 export type AliasListView = "all" | "active" | "archived";
 
 export async function listAliases(
@@ -67,7 +75,7 @@ export async function listAliases(
     FROM aliases a JOIN domains d ON d.id = a.domain_id
     LEFT JOIN (
       SELECT m.alias_id, COUNT(*) AS message_count,
-             SUM(CASE WHEN m.is_read = 0 THEN 1 ELSE 0 END) AS unread_count
+             SUM(CASE WHEN ${UNREAD_IN_VIEW_SQL} THEN 1 ELSE 0 END) AS unread_count
       FROM messages m WHERE ${visibleMessageSql()}
       GROUP BY m.alias_id
     ) c ON c.alias_id = a.id
@@ -83,7 +91,7 @@ export async function aliasStats(db: D1Database, id: string): Promise<AliasStats
   const totals = await db
     .prepare(
       `SELECT COUNT(*) AS messages,
-              COALESCE(SUM(is_read = 0), 0) AS unread,
+              COALESCE(SUM(CASE WHEN ${UNREAD_IN_VIEW_SQL} THEN 1 ELSE 0 END), 0) AS unread,
               MIN(received_at) AS first_received_at,
               MAX(received_at) AS last_received_at
        FROM messages m WHERE alias_id = ?1 AND ${visibleMessageSql()}`,
