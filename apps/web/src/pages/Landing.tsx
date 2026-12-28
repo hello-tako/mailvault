@@ -729,6 +729,17 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
           </div>
         </section>
 
+        {/* Gmail-exit: the POP shutdown is the reason to move now. */}
+        <div className="gx-band">
+          <div className="mkt-container gx-band-inner">
+            <span className="gx-dot" aria-hidden="true" />
+            <span>{t("mkt.gxBand")}</span>
+            <Link to="/gmail-exit" className="gx-link">
+              {t("mkt.gxBandCta")} →
+            </Link>
+          </div>
+        </div>
+
         {/* Ink marquee band. */}
         <div className="mkt-marquee" aria-label={t("mkt.highlights")}>
           <div className="mkt-marquee-track">

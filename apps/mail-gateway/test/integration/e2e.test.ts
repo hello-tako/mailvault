@@ -16,6 +16,9 @@ import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { loadConfig } from "../../src/config.js";
 import { startGateway, type Gateway } from "../../src/main.js";
+import { Importer } from "../../src/importer/loop.js";
+import { openSource } from "../../src/importer/source.js";
+import { WorkerApi } from "../../src/api.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WORKER_DIR = process.env.MV_WORKER_DIR ?? path.resolve(here, "../../../../worker");
@@ -126,7 +129,9 @@ describe("gateway against a local MailVault worker", { skip: available ? false :
       `INSERT INTO domains (id, cloudflare_zone_id, name, zone_status, zone_type, mail_status, routing_status, catch_all_status, conflict_type, sending_status, created_at, updated_at)
        VALUES ('dom-e2e', 'zone-e2e', 'gw-e2e.example', 'active', 'full', 'READY', 'READY', 'OURS', 'NONE', 'ENABLED', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
        INSERT INTO aliases (id, domain_id, local_part, address, status, created_at, updated_at)
-       VALUES ('alias-e2e', 'dom-e2e', 'phone-e2e', '${ALIAS}', 'ACTIVE', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');`,
+       VALUES ('alias-e2e', 'dom-e2e', 'phone-e2e', '${ALIAS}', 'ACTIVE', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+       INSERT INTO aliases (id, domain_id, local_part, address, status, created_at, updated_at)
+       VALUES ('alias-import', 'dom-e2e', 'moved-e2e', 'moved-e2e@gw-e2e.example', 'ACTIVE', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');`,
     );
     run(["d1", "execute", "mail-vault-db", "--local", "--config", "wrangler.dev.jsonc", "--persist-to", state, "--file", seed]);
 
@@ -315,6 +320,64 @@ describe("gateway against a local MailVault worker", { skip: available ? false :
     const st = await c.status("Sent", { messages: true });
     assert.equal(st && st.messages, 1);
     await c.logout();
+  });
+
+  test("Gmail-exit importer copies every folder from an IMAP source into another alias, once", async () => {
+    // The source is this gateway itself (alias-e2e over IMAPS); the target is alias-import.
+    const headers = { origin: BASE, "x-mailvault": "1", "content-type": "application/json" };
+    const start = async () => {
+      const res = await fetch(`${BASE}/api/import/jobs`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          aliasId: "alias-import",
+          provider: "imap",
+          host: "imap.e2e-source.example",
+          port: 993,
+          username: ALIAS,
+          password: appPassword,
+          scope: "all",
+        }),
+      });
+      assert.equal(res.status, 201, await res.clone().text());
+      return ((await res.json()) as { job: { id: string } }).job.id;
+    };
+    const api = new WorkerApi(BASE, SECRET);
+    const importer = new Importer({
+      claim: (w, n) => api.importClaim(w, n),
+      api: api.importApi(),
+      // Test-only: the "public" host is our local gateway on its test port.
+      open: (job) => openSource({ ...job, port: P.imaps }, { unsafeTestAddress: "127.0.0.1", unsafeTestTls: true }),
+      worker: "e2e:1",
+      concurrency: 1,
+      pollMs: 60_000,
+      maxPerSecond: 20,
+      maxMessageBytes: 25 * 1024 * 1024,
+    });
+    type Job = { status: string; imported: number; skippedDuplicate: number; credentialHeld: boolean; errorCode: string | null };
+    const read = async (id: string) => ((await (await fetch(`${BASE}/api/import/jobs/${id}`, { headers })).json()) as { job: Job }).job;
+
+    const first = await start();
+    await importer.tick();
+    const done = await waitFor(async () => {
+      const j = await read(first);
+      return j.status === "done" || j.status === "failed" ? j : null;
+    }, 60_000, "first import to finish");
+    assert.equal(done.status, "done", JSON.stringify(done));
+    assert.ok(done.imported >= 2, `imported ${done.imported}`);
+    assert.equal(done.credentialHeld, false, "credential wiped after the import");
+
+    // Running it again stores nothing new: every Message-ID is already there.
+    const second = await start();
+    await importer.tick();
+    const again = await waitFor(async () => {
+      const j = await read(second);
+      return j.status === "done" || j.status === "failed" ? j : null;
+    }, 60_000, "second import to finish");
+    assert.equal(again.status, "done", JSON.stringify(again));
+    assert.equal(again.imported, 0);
+    assert.ok(again.skippedDuplicate >= done.imported);
+    await importer.stop();
   });
 
   test("a revoked app password ends the session", async () => {

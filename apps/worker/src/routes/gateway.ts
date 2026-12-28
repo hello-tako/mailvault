@@ -410,6 +410,7 @@ export const gatewayRoute = new Hono<GwEnv>()
         uidvalidity: z.number().int().nonnegative().optional(),
         folderTotal: z.number().int().nonnegative().optional(),
         skippedLarge: z.number().int().nonnegative().max(10_000).optional(),
+        skippedDuplicate: z.number().int().nonnegative().max(10_000).optional(),
         failed: z.number().int().nonnegative().max(10_000).optional(),
         lastUid: z.number().int().nonnegative().optional(),
       }),

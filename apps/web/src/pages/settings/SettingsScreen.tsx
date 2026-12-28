@@ -19,6 +19,7 @@ import {
   IconGlobe,
   IconHeartPulse,
   IconLock,
+  IconMailCheck,
   IconSearch,
   IconSparkles,
   IconSun,
@@ -47,6 +48,9 @@ const Domains = lazy(() => import("../Domains").then((m) => ({ default: m.Domain
 const Aliases = lazy(() => import("../Aliases").then((m) => ({ default: m.Aliases })));
 const AliasDetail = lazy(() => import("../AliasDetail").then((m) => ({ default: m.AliasDetail })));
 const Contacts = lazy(() => import("../Contacts").then((m) => ({ default: m.Contacts })));
+const GmailExitWizard = lazy(() =>
+  import("../gmail-exit/GmailExitWizard").then((m) => ({ default: m.GmailExitWizard })),
+);
 
 const PAGE_ICON: Record<SettingsPageId, (p: { size?: number }) => React.ReactElement> = {
   account: IconUser,
@@ -54,6 +58,7 @@ const PAGE_ICON: Record<SettingsPageId, (p: { size?: number }) => React.ReactEle
   notifications: IconBell,
   compose: IconCompose,
   addresses: IconAlias,
+  move: IconMailCheck,
   domains: IconGlobe,
   rules: IconFilter,
   contacts: IconUsers,
@@ -240,6 +245,8 @@ function SettingsPageBody({
       return <ComposeSettings />;
     case "addresses":
       return <Aliases openNew={query.get("new") === "1"} />;
+    case "move":
+      return <GmailExitWizard />;
     case "domains":
       return controlPlaneOnly ? (
         <div className="page stack g-16">

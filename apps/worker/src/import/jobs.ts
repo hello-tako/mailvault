@@ -502,6 +502,8 @@ export interface ProgressInput {
   /** Messages in this folder matching the job's filter (UID SEARCH count). */
   folderTotal?: number;
   skippedLarge?: number;
+  /** Skipped before download because the Message-ID was already stored (known()). */
+  skippedDuplicate?: number;
   failed?: number;
   /** Advance the folder cursor past UIDs that were skipped without a store call. */
   lastUid?: number;
@@ -540,12 +542,23 @@ export async function reportProgress(db: D1Database, jobId: string, owner: strin
       );
     }
   }
-  if (p.skippedLarge || p.failed) {
+  const skipped = (p.skippedLarge ?? 0) + (p.failed ?? 0) + (p.skippedDuplicate ?? 0);
+  if (skipped > 0) {
     stmts.push(
       db
-        .prepare(`UPDATE import_jobs SET skipped_large = skipped_large + ?1, failed = failed + ?2, updated_at = ?3 WHERE id = ?4`)
-        .bind(p.skippedLarge ?? 0, p.failed ?? 0, now, jobId),
+        .prepare(
+          `UPDATE import_jobs SET skipped_large = skipped_large + ?1, failed = failed + ?2,
+              skipped_duplicate = skipped_duplicate + ?3, updated_at = ?4 WHERE id = ?5`,
+        )
+        .bind(p.skippedLarge ?? 0, p.failed ?? 0, p.skippedDuplicate ?? 0, now, jobId),
     );
+    if (p.folder) {
+      stmts.push(
+        db
+          .prepare(`UPDATE import_job_folders SET done = done + ?1 WHERE job_id = ?2 AND folder = ?3`)
+          .bind(skipped, jobId, p.folder),
+      );
+    }
   }
   // Job total = sum of the folder totals.
   stmts.push(

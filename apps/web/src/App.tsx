@@ -44,6 +44,7 @@ const AuthPortal = lazy(() =>
 );
 const Landing = lazy(() => import("./pages/Landing").then((m) => ({ default: m.Landing })));
 const Pricing = lazy(() => import("./pages/Pricing").then((m) => ({ default: m.Pricing })));
+const GmailExit = lazy(() => import("./pages/GmailExit").then((m) => ({ default: m.GmailExit })));
 const Inbox = lazy(() => import("./pages/Inbox").then((m) => ({ default: m.Inbox })));
 const Onboarding = lazy(() =>
   import("./pages/Onboarding").then((m) => ({ default: m.Onboarding })),
@@ -835,6 +836,15 @@ export function App() {
     return (
       <Suspense fallback={splash}>
         <Pricing authenticated={Boolean(session?.authenticated)} />
+      </Suspense>
+    );
+  }
+
+  // Public "Rời Gmail trong 2 phút" landing (VI/EN/JA), before and after login.
+  if (path === "/gmail-exit") {
+    return (
+      <Suspense fallback={splash}>
+        <GmailExit authenticated={Boolean(session?.authenticated)} />
       </Suspense>
     );
   }
