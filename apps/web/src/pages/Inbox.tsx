@@ -20,6 +20,7 @@ import type { IconInbox } from "../components/Icons";
 import { MsgItem } from "../components/MessageRow";
 import { BulkBar } from "../components/mail/BulkBar";
 import { InboxToolbar } from "../components/mail/InboxToolbar";
+import { BriefingCard } from "../components/BriefingCard";
 import { MailboxSwitcherBar } from "../components/mail/MailboxSwitcherBar";
 import type { NormalizedMailboxItem } from "../lib/mail-adapter";
 import { BulkMessageAction } from "@mailvault/shared/constants";
@@ -1280,6 +1281,7 @@ export function Inbox({
         </div>
       ) : null}
 
+      {view === "all" && !search ? <BriefingCard variant="strip" forceOpen={route.get("briefing") === "1"} /> : null}
       <ScheduledStrip refreshKey={scheduledNonce} onError={setBulkError} />
     </>
   );

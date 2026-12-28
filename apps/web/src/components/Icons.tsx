@@ -498,6 +498,16 @@ export function IconCreditCard(p: IconProps) {
   );
 }
 
+/** A till receipt: the ledger of receipts and subscriptions. */
+export function IconReceipt(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M6 2.5h12v19l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4-2 1.4v-19Z" />
+      <path d="M9 7.5h6M9 11h6M9 14.5h3.5" />
+    </Icon>
+  );
+}
+
 export function IconShieldCheck(p: IconProps) {
   return (
     <Icon {...p}>

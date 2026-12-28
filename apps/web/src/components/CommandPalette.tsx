@@ -27,6 +27,7 @@ import {
   IconArchive,
   IconAuto,
   IconCompose,
+  IconReceipt,
   IconCopy,
   IconGear,
   IconGlobe,
@@ -278,6 +279,9 @@ export function CommandPalette({
     }));
 
     const actionItems: Item[] = [
+      ...(!controlPlaneOnly
+        ? [{ id: "ledger", group: gFolders, label: t("ledger.title"), icon: <IconReceipt size={16} />, run: () => navigate("/ledger") }]
+        : []),
       ...(onCompose
         ? [{ id: "compose", group: gActions, label: t("palette.compose"), icon: <IconCompose size={16} />, keys: ["C"], run: onCompose }]
         : []),

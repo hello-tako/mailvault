@@ -54,6 +54,7 @@ const ByocMailbox = lazy(() =>
 const MessageDetail = lazy(() =>
   import("./pages/MessageDetail").then((m) => ({ default: m.MessageDetail })),
 );
+const Ledger = lazy(() => import("./pages/Ledger").then((m) => ({ default: m.Ledger })));
 const SettingsScreen = lazy(() =>
   import("./pages/settings/SettingsScreen").then((m) => ({ default: m.SettingsScreen })),
 );
@@ -164,7 +165,8 @@ function AppShell({
   const msgMatch = matchRoute("/messages/:id", path);
   const isByocMailSurface =
     isControlPlaneOnly && !isSettings && !isOnboarding && !legacyTarget && (path === "/inbox" || byocReady);
-  const isOwnerMailSurface = !isControlPlaneOnly && !isSettings && !isOnboarding && !legacyTarget;
+  const isLedger = !isControlPlaneOnly && path === "/ledger";
+  const isOwnerMailSurface = !isControlPlaneOnly && !isSettings && !isOnboarding && !legacyTarget && !isLedger;
 
   const settingsSegments = isSettings ? path.split("/").filter(Boolean).slice(1) : [];
   const settingsPage = isSettingsPageId(settingsSegments[0]) ? settingsSegments[0] : null;
@@ -387,6 +389,8 @@ function AppShell({
       return <Onboarding onComplete={onSessionRefresh} />;
     }
 
+    if (isLedger) return <Ledger />;
+
     // A deep link to one message opens it in the reading pane beside its list on a wide
     // screen, and as its own screen on a phone.
     if (msgMatch?.id && !wide) return <MessageDetail key={msgMatch.id} id={msgMatch.id} />;
@@ -417,6 +421,7 @@ function AppShell({
           showManage={!isControlPlaneOnly}
           addressesActive={settingsPage === "addresses"}
           contactsActive={settingsPage === "contacts"}
+          ledgerActive={isLedger}
           settingsActive={isSettings && settingsPage !== "addresses" && settingsPage !== "contacts"}
           accountMenuItems={accountMenuItems}
           onCompose={handleOpenCompose}
