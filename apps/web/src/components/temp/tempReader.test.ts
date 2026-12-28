@@ -7,7 +7,7 @@
  * first one, and the e2e smoke pins the sandbox attribute in a real browser.
  */
 import { beforeAll, describe, expect, test } from "vitest";
-import { parseMessage } from "../../site/app/reader";
+import { parseMessage } from "./tempReader";
 
 beforeAll(() => {
   // jsdom has no blob URLs; attachments only need a placeholder
@@ -86,6 +86,7 @@ function assertClean(srcdoc: string, showImages = false) {
       expect(a.name.toLowerCase().startsWith("on"), `${el.tagName} ${a.name}`).toBe(false);
       expect(a.name.toLowerCase().startsWith("data-"), `${el.tagName} ${a.name}`).toBe(false);
       if (URL_ATTRS.includes(a.name.toLowerCase())) {
+        // eslint-disable-next-line no-control-regex -- strip control chars a browser ignores in URLs
         const v = a.value.replace(/[\s\u0000-\u001f]/g, "").toLowerCase();
         expect(v, `${el.tagName} ${a.name}=${a.value}`).not.toMatch(/^(javascript|vbscript|data:text|data:application)/);
         if (!showImages) expect(v, `${el.tagName} ${a.name}`).not.toContain("track.example");
