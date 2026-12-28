@@ -70,6 +70,17 @@ jobs:
         # rebuilds the SPA, and the bundle built above is the one under test.
         run: npx playwright test --reporter=line
 
+      # The deployable SPA is THIS build. Upload it now: the temp card e2e below rebuilds
+      # apps/web/dist pointed at a loopback temp API with no Turnstile key, and that bundle
+      # once shipped to production (2026-12-28: every visitor's card dialled ws://127.0.0.1:8790).
+      - name: Guard — production SPA has no test-only temp config
+        run: bash scripts/check-web-dist.sh apps/web/dist
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: web-dist
+          path: apps/web/dist
+
       # --- MailVault Temp (apps/temp): standalone npm project, separate Cloudflare account.
       # Verified here; never deployed by this workflow (see the deploy job below and
       # apps/temp/test/unit/mode-config.test.ts, which fails if it ever is).
@@ -150,11 +161,6 @@ jobs:
           path: apps/web/test-results
           retention-days: 5
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: web-dist
-          path: apps/web/dist
-
   deploy:
     needs: verify
     if: >-
@@ -184,6 +190,9 @@ jobs:
         with:
           name: web-dist
           path: apps/web/dist
+
+      - name: Guard — no test-only temp config in the bundle being deployed
+        run: bash scripts/check-web-dist.sh apps/web/dist
 
       # Migrations are additive and run before the code that expects them lands, so a
       # deploy can never publish a Worker against yesterday's schema. This is the step
