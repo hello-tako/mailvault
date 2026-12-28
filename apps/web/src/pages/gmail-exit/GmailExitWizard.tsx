@@ -15,8 +15,8 @@ import { ImportPanel } from "./ImportPanel";
  * signed in (polls the gateway's sign-in audit) → optionally pull old mail across.
  */
 
-type AppId = "gmail-app" | "gmail-web" | "outlook" | "apple";
-const APPS: AppId[] = ["gmail-app", "gmail-web", "outlook", "apple"];
+type AppId = "gmailApp" | "gmailWeb" | "outlook" | "apple";
+const APPS: AppId[] = ["gmailApp", "gmailWeb", "outlook", "apple"];
 const STEPS = ["address", "password", "app", "test", "import"] as const;
 type StepId = (typeof STEPS)[number];
 
@@ -51,7 +51,7 @@ export function GmailExitWizard() {
   const aliasesQ = useAsync(() => api.listAliases(undefined, "active"), []);
   const [step, setStep] = useState<StepId>(query.get("step") === "import" ? "import" : "address");
   const [aliasId, setAliasId] = useState("");
-  const [app, setApp] = useState<AppId>("gmail-app");
+  const [app, setApp] = useState<AppId>("gmailApp");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ id: string; secret: string; address: string } | null>(null);
@@ -249,10 +249,10 @@ function AppSteps({
 }) {
   const steps = useMemo(() => {
     const n = (k: string) => t(`gx.${app}.s${k}`, { imap: imapHost, smtp: smtpHost, address });
-    const count = { "gmail-app": 5, "gmail-web": 5, outlook: 4, apple: 3 }[app];
+    const count = { "gmailApp": 5, "gmailWeb": 5, outlook: 4, apple: 3 }[app];
     return Array.from({ length: count }, (_, i) => n(String(i + 1)));
   }, [app, imapHost, smtpHost, address]);
-  const showImap = app !== "gmail-web";
+  const showImap = app !== "gmailWeb";
   return (
     <div className="stack g-12">
       <div className="seg" role="group" aria-label={t("gx.address.appQ")}>
@@ -295,14 +295,14 @@ function AppSteps({
               {t("mapp.mobileconfig")}
             </button>
           ) : null}
-          {app === "gmail-web" ? (
+          {app === "gmailWeb" ? (
             <a className="btn ghost small" href={GOOGLE_LINKS.sendAs} target="_blank" rel="noopener noreferrer">
-              {t("gx.gmail-web.open")}
+              {t("gx.gmailWeb.open")}
             </a>
           ) : null}
         </div>
       </div>
-      {app === "gmail-web" ? <p className="gx-help">{t("gx.gmail-web.note")}</p> : null}
+      {app === "gmailWeb" ? <p className="gx-help">{t("gx.gmailWeb.note")}</p> : null}
     </div>
   );
 }
@@ -312,7 +312,7 @@ function ConnectionTest({ passwordId, app }: { passwordId: string; app: AppId })
   const [health, setHealth] = useState<GatewayHealth | null>(null);
   const [error, setError] = useState<string | null>(null);
   const started = useRef(Date.now());
-  const needImap = app !== "gmail-web";
+  const needImap = app !== "gmailWeb";
   const done = Boolean(activity && (needImap ? activity.imap.ok : activity.smtp.ok));
 
   useEffect(() => {

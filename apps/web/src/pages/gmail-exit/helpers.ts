@@ -100,7 +100,7 @@ export function failureKey(outcome: string): string {
 export function importErrorKey(code: string | null): string | null {
   if (!code) return null;
   const known = ["auth_failed", "connect_failed", "tls_failed", "host_not_found", "host_blocked", "expired", "limit_reached", "source_error", "alias_gone"];
-  return known.includes(code) ? `gx.imp.err.${code}` : "gx.imp.err.other";
+  return known.includes(code) ? `gx.imp.err.${code.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase())}` : "gx.imp.err.other";
 }
 
 /** Gmail's own app passwords are 16 letters shown in groups; accept them pasted any way. */
