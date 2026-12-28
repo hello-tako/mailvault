@@ -1,0 +1,10 @@
+[mail-gateway]
+enabled  = true
+backend  = systemd
+filter   = mail-gateway
+port     = 143,465,587,993
+maxretry = 8
+findtime = 10m
+bantime  = 1h
+bantime.increment = true
+bantime.maxtime   = 1w

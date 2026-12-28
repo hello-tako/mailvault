@@ -40,6 +40,7 @@ import { legalRoute } from "./routes/legal";
 import { suppressionsRoute } from "./routes/suppressions";
 import { webhooksRoute } from "./routes/webhooks";
 import { opsRoute } from "./routes/ops";
+import { gatewayAdminRoute } from "./routes/gateway-admin";
 
 const PUBLIC_API_PATHS = new Set([
   "/api/health",
@@ -226,6 +227,7 @@ export function createApp(): Hono<AppEnv> {
   app.route("/", suppressionsRoute);
   app.route("/", webhooksRoute);
   app.route("/", opsRoute);
+  app.route("/", gatewayAdminRoute);
 
   return app;
 }
