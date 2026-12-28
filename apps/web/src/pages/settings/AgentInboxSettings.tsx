@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   ApiClientError,
@@ -127,6 +127,12 @@ export function AgentInboxSettings() {
   const [deletingHook, setDeletingHook] = useState<AgentWebhook | null>(null);
   const [tab, setTab] = useState<SnippetId>("ts");
   const [notice, setNotice] = useState<string | null>(null);
+  // Action results print at the top of the page; the forms that cause them sit far below on a
+  // phone, so bring the line into view instead of failing (or succeeding) off-screen.
+  const statusRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error || notice) statusRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [error, notice]);
 
   const ov = overviewQ.data;
   const aliases = useMemo(() => aliasesQ.data?.items ?? [], [aliasesQ.data]);
@@ -153,14 +159,18 @@ export function AgentInboxSettings() {
   return (
     <div className="page stack g-16">
       <PageHeader title={t("stg.agents")} />
-      {error ? <ErrorBanner message={error} /> : null}
-      {notice ? (
-        <div className="banner" role="status">
-          {notice}
-        </div>
-      ) : null}
+      <div ref={statusRef} className="stack g-8" hidden={!error && !notice}>
+        {error ? <ErrorBanner message={error} /> : null}
+        {notice ? (
+          <div className="banner" role="status">
+            {notice}
+          </div>
+        ) : null}
+      </div>
       {overviewQ.loading && !ov ? <Loading /> : null}
-      {overviewQ.error ? <ErrorBanner message={overviewQ.error} /> : null}
+      {overviewQ.error ? (
+        <ErrorBanner message={overviewQ.error} onRetry={overviewQ.reload} retrying={overviewQ.loading} />
+      ) : null}
 
       <div className="agt">
         <section className="agt-block" aria-labelledby="agt-ep">

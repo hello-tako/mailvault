@@ -182,10 +182,7 @@ export function ScreenerView({
     <div className="scr">
       {error ? (
         <div className="scr-error">
-          <ErrorBanner message={error} />
-          <button type="button" className="small" onClick={onRetry} disabled={loading}>
-            {t("common.retry")}
-          </button>
+          <ErrorBanner message={error} onRetry={onRetry} retrying={loading} />
         </div>
       ) : null}
       {problem ? <ErrorBanner message={problem} /> : null}

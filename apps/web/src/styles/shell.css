@@ -51,6 +51,14 @@
   [data-surface="app"] .btn.primary:hover {
     --btn-bg: var(--primary-press);
   }
+
+  /* A destructive button stays red under the pointer. The generic app hover above used to
+     repaint it the pale neutral wash, so "Burn & replace" looked harmless at the moment of
+     the click. */
+  [data-surface="app"] button.danger:hover:not(:disabled),
+  [data-surface="app"] .btn.danger:hover {
+    --btn-bg: #ff5734;
+  }
 }
 
 [data-surface="app"] button.ghost,
@@ -2505,7 +2513,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 8px;
+  margin: 8px 16px;
 }
 
 .scr-error .banner {

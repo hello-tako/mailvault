@@ -8,7 +8,7 @@ import type {
   LedgerSubscriptionView,
 } from "@mailvault/shared";
 import { BriefingCard } from "../components/BriefingCard";
-import { IconChevronRight, IconArrowLeft, IconMoreHorizontal } from "../components/Icons";
+import { IconChevronLeft, IconChevronRight, IconMoreHorizontal } from "../components/Icons";
 import { cssVars, ErrorBanner, Loading, Menu, Modal } from "../components/ui";
 import { api, ApiClientError } from "../lib/api";
 import { t, useLang } from "../lib/i18n";
@@ -147,7 +147,7 @@ export function Ledger() {
         <h1>{t("ledger.title")}</h1>
         <div className="ledger-month" role="group" aria-label={t("ledger.month")}>
           <button type="button" className="icon-btn" aria-label={t("ledger.prevMonth")} onClick={() => setMonth((m) => shiftMonth(m, -1))}>
-            <IconArrowLeft size={15} />
+            <IconChevronLeft size={15} />
           </button>
           <span className="ledger-month-label">{monthLabel(month, lang)}</span>
           <button
@@ -163,9 +163,10 @@ export function Ledger() {
         {data && data.pendingAi > 0 ? <span className="ledger-meta">{t("ledger.aiPending", { n: data.pendingAi })}</span> : null}
       </header>
 
-      <div className="ledger-body">
+      {/* While another month loads, the one on screen stays but reads as stale. */}
+      <div className={`ledger-body${loading && data ? " is-stale" : ""}`} aria-busy={loading}>
         {isCurrent ? <BriefingCard variant="panel" /> : null}
-        {error ? <ErrorBanner message={error} /> : null}
+        {error ? <ErrorBanner message={error} onRetry={() => void load()} retrying={loading} /> : null}
         {toast ? (
           <div className="banner ok" role="status">
             {toast}

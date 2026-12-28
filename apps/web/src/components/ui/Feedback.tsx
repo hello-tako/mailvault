@@ -37,8 +37,28 @@ export function SkeletonCards({ count = 4 }: { count?: number }) {
   );
 }
 
-export function ErrorBanner({ message }: { message: string }) {
-  return <div className="banner error" role="alert">{message}</div>;
+/**
+ * An error line. Pass `onRetry` when the thing that failed was a load the owner can simply ask
+ * for again: the button sits inside the banner, so it can never be pushed off a narrow screen.
+ */
+export function ErrorBanner({
+  message,
+  onRetry,
+  retrying = false,
+}: {
+  message: string;
+  onRetry?: () => void;
+  retrying?: boolean;
+}) {
+  if (!onRetry) return <div className="banner error" role="alert">{message}</div>;
+  return (
+    <div className="banner error banner--action" role="alert">
+      <span className="banner-text">{message}</span>
+      <button type="button" className="small banner-retry" onClick={onRetry} disabled={retrying}>
+        {retrying ? t("common.working") : t("common.retry")}
+      </button>
+    </div>
+  );
 }
 
 /**
