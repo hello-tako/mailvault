@@ -247,7 +247,8 @@ export default {
    */
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     // Agent & QA inbox: expire CI namespaces and stale send requests, retry due webhooks.
-    ctx.waitUntil(runAgentMaintenance(env));
+    // Awaited (it never throws), so a CI namespace is closed before this sweep returns.
+    await runAgentMaintenance(env);
 
     // Run purge BEFORE deletion drain so newly expired trash is cleaned in the same sweep.
     try {
