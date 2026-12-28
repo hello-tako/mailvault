@@ -524,6 +524,7 @@
 }
 
 .sheet-panel.sheet--quiet .sheet-title {
+  color: var(--ink);
   font-size: 18px;
 }
 
