@@ -615,6 +615,21 @@ input[type="radio"]:focus-visible {
   background: var(--ok-tint);
 }
 
+.banner--action {
+  align-items: center;
+  flex-wrap: nowrap;
+}
+
+.banner--action .banner-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.banner--action .banner-retry {
+  flex: none;
+  margin-left: auto;
+}
+
 .banner.warn {
   background: var(--warn-tint);
 }

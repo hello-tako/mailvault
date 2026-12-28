@@ -1760,6 +1760,8 @@ export const en: Record<string, string> = {
   "brief.settings": "Settings",
   "brief.regenerate": "Rewrite",
   "brief.writeNow": "Write it now",
+  "brief.loadFail": "Couldn't load the briefing.",
+  "brief.genFail": "Couldn't write the briefing. Try again in a minute.",
   "brief.settingsTitle": "Daily briefing",
   "brief.settingsIntro": "Each morning: what needs you, the codes that came in, what is on its way and what is about to be charged. Written from your mail on this server — no message leaves it.",
   "brief.enabled": "Write a briefing every day",

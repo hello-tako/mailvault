@@ -70,7 +70,7 @@ export function AliasFirewallCard({ aliasId, onChanged }: { aliasId: string; onC
   }
 
   if (loading && !data) return <Loading />;
-  if (!data) return error ? <ErrorBanner message={error} /> : null;
+  if (!data) return error ? <ErrorBanner message={error} onRetry={reload} retrying={loading} /> : null;
   const fw = data;
   const burned = fw.state === "burned";
   const score = fw.score;

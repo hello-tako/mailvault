@@ -39,6 +39,9 @@ export function ImportPanel({ aliasId, aliases }: { aliasId: string; aliases: Ar
   const [since, setSince] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A failed progress poll is its own line: it clears on the next good poll, and never hides
+  // (or is hidden by) the error of something the owner just did.
+  const [pollError, setPollError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<ImportJob | null>(null);
   const [resumePw, setResumePw] = useState<Record<string, string>>({});
 
@@ -50,8 +53,9 @@ export function ImportPanel({ aliasId, aliases }: { aliasId: string; aliases: Ar
     try {
       const res = await api.importJobs();
       setJobs(res.jobs);
+      setPollError(null);
     } catch (e) {
-      setError(errorText(e));
+      setPollError(errorText(e));
     }
   }, []);
 
@@ -62,8 +66,18 @@ export function ImportPanel({ aliasId, aliases }: { aliasId: string; aliases: Ar
   const anyOpen = (jobs ?? []).some((j) => OPEN.has(j.status));
   useEffect(() => {
     if (!anyOpen) return;
-    const timer = setInterval(() => void load(), 3000);
-    return () => clearInterval(timer);
+    // No polling from a background tab; catch up the moment the owner looks again.
+    const timer = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 3000);
+    const onVisible = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [anyOpen, load]);
 
   async function start() {
@@ -215,6 +229,7 @@ export function ImportPanel({ aliasId, aliases }: { aliasId: string; aliases: Ar
           </button>
         </div>
         {error ? <ErrorBanner message={error} /> : null}
+        {pollError ? <ErrorBanner message={pollError} onRetry={() => void load()} /> : null}
       </form>
 
       {jobs && jobs.length > 0 ? (

@@ -358,6 +358,14 @@ export function IconChevronDown(p: IconProps) {
   );
 }
 
+export function IconChevronLeft(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="m14.5 6.5-5.5 5.5 5.5 5.5" />
+    </Icon>
+  );
+}
+
 export function IconChevronRight(p: IconProps) {
   return (
     <Icon {...p}>
