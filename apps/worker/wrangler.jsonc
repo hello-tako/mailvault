@@ -13,7 +13,12 @@
   "routes": [
     { "pattern": "mail.tungjp.store", "custom_domain": true },
     { "pattern": "mail.omnipos.tech", "custom_domain": true },
-    { "pattern": "mail.tung.codes", "custom_domain": true }
+    { "pattern": "mail.tung.codes", "custom_domain": true },
+    // IMAP/SMTP gateway API host (docs/imap-gateway/SPEC.md §11). Must be listed: wrangler deploys
+    // custom domains with replace_state=true, so a custom domain missing here is DETACHED on the
+    // next deploy. No Cloudflare Access in front of it — the Worker answers only /gw/v1/* here,
+    // signed and IP-allowlisted.
+    { "pattern": "mvgw.tungjp.store", "custom_domain": true }
     // The portal hostname `code.tungjp.store` is deliberately NOT listed: this login cannot see the
     // `tungjp.store` zone, so wrangler can neither create nor keep a route for it. It is attached
     // through the API — see DEPLOYMENT.md, "The customer code portal".
