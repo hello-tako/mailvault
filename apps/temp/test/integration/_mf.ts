@@ -27,7 +27,7 @@ async function bundle(): Promise<string> {
   return bundled;
 }
 
-export async function startMf(vars: Record<string, string> = {}, opts: { mailLimit?: number } = {}): Promise<Miniflare> {
+export async function startMf(vars: Record<string, string> = {}, opts: { mailLimit?: number; asnLimit?: number; dcLimit?: number; netLimit?: number } = {}): Promise<Miniflare> {
   const mf = new Miniflare({
     unsafeTriggerHandlers: true,
     modules: true,
@@ -39,6 +39,9 @@ export async function startMf(vars: Record<string, string> = {}, opts: { mailLim
       TEMP_CREATE: { namespace_id: "1", simple: { limit: 50, period: 60 } },
       TEMP_API: { namespace_id: "2", simple: { limit: 500, period: 60 } },
       TEMP_MAIL: { namespace_id: "3", simple: { limit: opts.mailLimit ?? 12, period: 60 } },
+      TEMP_ASN: { namespace_id: "4", simple: { limit: opts.asnLimit ?? 500, period: 60 } },
+      TEMP_DC: { namespace_id: "5", simple: { limit: opts.dcLimit ?? 3, period: 60 } },
+      TEMP_NET: { namespace_id: "6", simple: { limit: opts.netLimit ?? 500, period: 60 } },
     },
     bindings: {
       ENVIRONMENT: "test",
@@ -48,6 +51,8 @@ export async function startMf(vars: Record<string, string> = {}, opts: { mailLim
       HARD_CAP_SEC: "7200",
       ADDR_KEY,
       ADMIN_TOKEN: ADMIN,
+      ALLOWED_ORIGINS: ORIGIN,
+      MAILVAULT_URL: "https://mailvault.example",
       ...vars,
     },
   });

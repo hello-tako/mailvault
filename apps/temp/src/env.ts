@@ -2,7 +2,6 @@ import type { TempInbox } from "./inbox/do";
 
 /** Bindings of the standalone `mailvault-temp` worker (separate free Cloudflare account). */
 export interface Env {
-  ASSETS: Fetcher;
   TEMP_INBOX: DurableObjectNamespace<TempInbox>;
   TEMP_DB: D1Database;
   /** Optional: Workers Analytics Engine dataset for funnel + budget points. */
@@ -11,6 +10,10 @@ export interface Env {
   TEMP_CREATE?: RateLimit;
   TEMP_API?: RateLimit;
   TEMP_MAIL?: RateLimit;
+  /** People-only layer (T1): creates per ASN, per hosting ASN, per /24 · /48 network prefix */
+  TEMP_ASN?: RateLimit;
+  TEMP_DC?: RateLimit;
+  TEMP_NET?: RateLimit;
 
   // vars
   ENVIRONMENT?: string; // "production" | "dev" | "test"
@@ -36,6 +39,8 @@ export interface Env {
   /** Optional read-only Analytics token + account id for the cron's GraphQL cross-check. */
   CF_ANALYTICS_TOKEN?: string;
   CF_ACCOUNT_ID?: string;
+  /** Extra comma list of browser origins allowed to call the API (CORS), on top of config.ts */
+  ALLOWED_ORIGINS?: string;
 }
 
 export function isDev(env: Env): boolean {

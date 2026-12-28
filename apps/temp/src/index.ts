@@ -3,12 +3,16 @@ import { handleApi } from "./http/api";
 import { handleEmail } from "./ingest/email";
 import { runCron } from "./budget/cron";
 import { maybeFlush } from "./state";
+import { mailvaultUrl } from "./config";
 
 export { TempInbox } from "./inbox/do";
 
 /**
- * mailvault-temp: static assets serve every page for free; only /api/* and /admin/* run
- * this worker (assets.run_worker_first). Receive-only: no send_email binding by design.
+ * mailvault-temp: API + email backend only (owner decision 2026-12-28). The only UI is the
+ * Tempmail card on the MailVault landing, which calls /api/v1/* cross-origin (strict CORS
+ * allowlist, src/config.ts). Every other request (a pool domain apex such as cskh.dev, the
+ * workers.dev root) is a 301 to the landing; there is no site and no static assets.
+ * Receive-only: no send_email binding by design.
  */
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -18,7 +22,9 @@ export default {
       ctx.waitUntil(maybeFlush(env));
       return res;
     }
-    return env.ASSETS.fetch(req);
+    // The responsible-use policy lives on the landing too.
+    const to = pathname === "/abuse" || pathname === "/policy" ? `${mailvaultUrl(env)}/temp-policy` : `${mailvaultUrl(env)}/`;
+    return new Response(null, { status: 301, headers: { location: to, "cache-control": "public, max-age=86400" } });
   },
 
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {

@@ -118,8 +118,15 @@ export async function runCron(env: Env, now = Date.now()): Promise<{ mode: Mode;
   writes.push(db.prepare("DELETE FROM waitlist WHERE rowid IN (SELECT rowid FROM waitlist WHERE confirmed_at IS NULL AND created_at < ? LIMIT 50)").bind(d30));
   writes.push(db.prepare("DELETE FROM reports WHERE rowid IN (SELECT rowid FROM reports WHERE created_at < ? LIMIT 50)").bind(d90));
   writes.push(db.prepare("DELETE FROM bans WHERE rowid IN (SELECT rowid FROM bans WHERE until < ? LIMIT 50)").bind(iso));
-  await db.batch(writes);
-  meter({ d1Writes: writes.length });
+  // Acceptance Map keeps 8 UTC days (T2); WITHOUT ROWID, so batch by primary key.
+  writes.push(
+    db
+      .prepare("DELETE FROM acceptance WHERE (label, site, domain, day) IN (SELECT label, site, domain, day FROM acceptance WHERE day < ? LIMIT 200)")
+      .bind(utcDay(now - 8 * 86_400_000)),
+  );
+  const res = await db.batch(writes);
+  // meter what D1 says it wrote (deletes bill as writes), at least one per statement
+  meter({ d1Writes: res.reduce((n, r) => n + Math.max(1, Number(r.meta?.rows_written) || 0), 0) });
   await redrivePurges(env, now);
   return { mode, ratio: ratioOf(usage), projected, usage };
 }
