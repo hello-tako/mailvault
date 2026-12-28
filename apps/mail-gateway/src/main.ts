@@ -18,6 +18,8 @@ import { ImapServers } from "./imap/server.js";
 import { log, setLogLevel } from "./log.js";
 import { ChangeWatcher } from "./notifier.js";
 import { SmtpServers } from "./smtp/server.js";
+import { Importer } from "./importer/loop.js";
+import { openSource } from "./importer/source.js";
 
 export interface Gateway {
   cfg: Config;
@@ -74,6 +76,23 @@ export async function startGateway(cfg: Config = loadConfig()): Promise<Gateway>
 
   if (cfg.mode === "live") watcher.start();
 
+  // Gmail-exit importer: pulls old mail from the user's previous IMAP mailbox into MailVault.
+  // Off unless GW_IMPORT=on; reads the source only, writes only through the signed Worker API.
+  const importer =
+    cfg.mode === "live" && cfg.importEnabled
+      ? new Importer({
+          claim: (w, n) => api.importClaim(w, n),
+          api: api.importApi(),
+          open: (job) => openSource(job),
+          worker: cfg.workerId,
+          concurrency: cfg.importConcurrency,
+          pollMs: cfg.importPollMs,
+          maxPerSecond: cfg.importMaxPerSecond,
+          maxMessageBytes: cfg.importMaxMessageBytes,
+        })
+      : null;
+  importer?.start();
+
   const checkApi = async () => {
     if (cfg.mode !== "live") return;
     try {
@@ -104,6 +123,7 @@ export async function startGateway(cfg: Config = loadConfig()): Promise<Gateway>
         sessions: imap.sessions.size,
         guard: guard.stats(),
         cache: cache.stats(),
+        importer: importer ? importer.stats() : "off",
       };
     },
   };
@@ -145,6 +165,7 @@ export async function startGateway(cfg: Config = loadConfig()): Promise<Gateway>
     stop: async () => {
       clearInterval(apiTimer);
       watcher.stop();
+      await importer?.stop();
       const ph = publicHealth as HttpsServer | null;
       await Promise.all([
         imap.close(),
