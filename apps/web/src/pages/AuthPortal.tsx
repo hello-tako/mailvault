@@ -535,7 +535,7 @@ export function AuthPortal({
           <button
             type="button"
             className="ghost small mkt-util-btn"
-            aria-label={t("set.langLabel")}
+            aria-label={`${currentLang === "vi" ? "EN" : "VI"} · ${t("set.langLabel")}`}
             onClick={() => setLang(currentLang === "vi" ? "en" : "vi")}
           >
             <IconGlobe size={15} />

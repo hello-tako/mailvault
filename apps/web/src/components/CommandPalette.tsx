@@ -86,9 +86,12 @@ export function CommandPalette({
   onCompose,
   onHelp,
   onSignOut,
+  focusSearch = false,
 }: {
   onClose: () => void;
   variant?: "dialog" | "sheet";
+  /** Open the sheet with the keyboard up: the phone "Search" tab wants to type straight away. */
+  focusSearch?: boolean;
   controlPlaneOnly?: boolean;
   ownerDomains?: NormalizedMailboxItem[];
   byocDomains?: ByocMailboxDomainStat[];
@@ -115,7 +118,7 @@ export function CommandPalette({
 
   useEffect(() => {
     // A sheet opened by a tap must not throw the keyboard over the list it just showed.
-    if (!sheet) inputRef.current?.focus();
+    if (!sheet || focusSearch) inputRef.current?.focus();
     const onWinKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -125,7 +128,7 @@ export function CommandPalette({
     };
     window.addEventListener("keydown", onWinKey);
     return () => window.removeEventListener("keydown", onWinKey);
-  }, [onClose, sheet]);
+  }, [onClose, sheet, focusSearch]);
 
   // The newest one-time code, so "copy the latest OTP" is one keystroke from anywhere.
   useEffect(() => {

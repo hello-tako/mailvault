@@ -12,11 +12,13 @@ import { buildFolderHref, extractDomainFromAddress, notifyByocRailRefresh, type 
 import { Link, navigate, useRoute } from "../lib/router";
 import { theme } from "../lib/theme";
 import { useMediaQuery } from "../lib/useMediaQuery";
-import { IconAlias, IconArchive, IconArrowLeft, IconCheck, IconCheckCircle, IconCloud, IconCompose, IconFilter, IconInbox, IconMailCheck, IconMoon, IconMoreHorizontal, IconPaperclip, IconRefresh, IconReply, IconSearch, IconSent, IconShieldAlert, IconShieldCheck, IconSparkles, IconStar, IconSun, IconTrash, IconUsers } from "../components/Icons";
+import { IconAlias, IconArchive, IconArrowLeft, IconCheck, IconCheckCircle, IconCloud, IconCompose, IconInbox, IconMoon, IconMoreHorizontal, IconPaperclip, IconRefresh, IconReply, IconSearch, IconSent, IconShieldAlert, IconSparkles, IconStar, IconSun, IconTrash, IconUsers } from "../components/Icons";
 import { MessageHtml } from "../components/MessageHtml";
 import { MailboxSwitcherBar } from "../components/mail/MailboxSwitcherBar";
-import { AiButton, BottomSheet, ConfirmDialog, CopyButton, EntitlementErrorBanner, ErrorBanner, Loading, Menu, Modal, SkeletonList, type MenuItem } from "../components/ui";
-import { LOCAL_PART_RE, applyCountDelta, avatarColorIndex, bi, emptyFolderCopy, extractEmail, formatShortTime, hasRemoteImageMarkup, isAuthenticatedVerdict, isSpoofedOrFail, matchesFolder, mergeUniqueById, parseRecipients, quoteBody, toHttpsUrl } from "./byoc/helpers";
+import { InboxToolbar } from "../components/mail/InboxToolbar";
+import { VIEW_LABEL } from "../lib/mailviews";
+import { AiButton, BottomSheet, ConfirmDialog, CopyButton, EntitlementErrorBanner, ErrorBanner, Loading, Menu, Modal, Monogram, SkeletonList, type MenuItem } from "../components/ui";
+import { LOCAL_PART_RE, applyCountDelta, bi, emptyFolderCopy, extractEmail, formatShortTime, hasRemoteImageMarkup, isAuthenticatedVerdict, isSpoofedOrFail, matchesFolder, mergeUniqueById, parseRecipients, quoteBody, toHttpsUrl } from "./byoc/helpers";
 import { ByocAttachmentPreviewModal } from "./byoc/ByocAttachmentPreviewModal";
 
 export type ByocFolder = "inbox" | "unread" | "starred" | "sent" | "archived" | "spam" | "trash";
@@ -115,6 +117,24 @@ export function ByocMailbox({
   const openParam = query.get("open") ?? null;
   const searchString = query.toString();
 
+  // The list header's search box edits a draft; Enter writes it to the address (`q`).
+  const [searchDraft, setSearchDraft] = useState(searchQuery);
+  useEffect(() => {
+    setSearchDraft(searchQuery);
+  }, [searchQuery]);
+  const submitSearch = useCallback(
+    (value: string) => {
+      const next = new URLSearchParams(searchString);
+      next.delete("open");
+      const trimmed = value.trim();
+      if (trimmed) next.set("q", trimmed);
+      else next.delete("q");
+      const qs = next.toString();
+      navigate(qs ? `/inbox?${qs}` : "/inbox");
+    },
+    [searchString],
+  );
+
   const [items, setItems] = useState<ByocMailboxMessage[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [counts, setCounts] = useState<ByocMailboxCounts>(EMPTY_COUNTS);
@@ -145,7 +165,6 @@ export function ByocMailbox({
   const [previewAttachment, setPreviewAttachment] = useState<ByocMailboxAttachment | null>(null);
 
   // Mobile sheets
-  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
   // Dual-Brain AI
@@ -653,7 +672,11 @@ export function ByocMailbox({
     }
   }, [reportError, scheduleTimer]);
 
+  const markingAllReadRef = useRef(false);
+  markingAllReadRef.current = markingAllRead;
   const handleMarkAllRead = useCallback(async () => {
+    // One run at a time: the button now lives in the list options sheet, not on the bar.
+    if (markingAllReadRef.current) return;
     setMarkingAllRead(true);
     try {
       const res = await api.byocMarkAllRead({
@@ -846,7 +869,11 @@ export function ByocMailbox({
     if (!d1Ready || !hasManagedToken) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (aliasModalOpen || confirmOpenRef.current || previewAttachment || mobileFilterOpen || mobileMoreOpen) {
+      if (aliasModalOpen || confirmOpenRef.current || previewAttachment || mobileMoreOpen) {
+        return;
+      }
+      // The list options sheet (and any other dialog) owns the keyboard while it is open.
+      if (document.querySelector('[role="dialog"]')) {
         return;
       }
       const el = document.activeElement;
@@ -915,7 +942,6 @@ export function ByocMailbox({
     hasManagedToken,
     aliasModalOpen,
     previewAttachment,
-    mobileFilterOpen,
     mobileMoreOpen,
     isManagedMode,
     selectedId,
@@ -1409,8 +1435,6 @@ export function ByocMailbox({
         ? "banner warn"
         : "banner ok";
 
-  const hasActiveFilter = folder === "unread" || threaded;
-
   const readerMoreItems: MenuItem[] = detail
     ? [
         {
@@ -1513,8 +1537,16 @@ export function ByocMailbox({
       <div className={`byoc-split${selectedId ? " has-selection" : ""}`}>
         {/* LEFT PANE: Adaptive 1-Row Switcher + Message List */}
         <section className="byoc-list-pane" aria-label={t("byocmail.messagesLabel")}>
-          <div className="byoc-list-toolbar">
-            <div className="inbox-bar-left">
+          <InboxToolbar
+            title={t(folder === "inbox" ? "nav.inbox" : VIEW_LABEL[folder])}
+            search={searchDraft}
+            onSearchChange={setSearchDraft}
+            onSearchSubmit={() => submitSearch(searchDraft)}
+            onSearchClear={() => {
+              setSearchDraft("");
+              submitSearch("");
+            }}
+            switcher={
               <MailboxSwitcherBar
                 mode="byoc"
                 mailboxes={mailboxes}
@@ -1532,98 +1564,28 @@ export function ByocMailbox({
                   setToast({ tone: "ok", text: `${t("common.copied")}: ${address}` })
                 }
               />
-              {trimmedSearch ? (
-                <span
-                  className="pill accent maxw-120 ov-hidden ellipsis"
-                  title={trimmedSearch}
-                >
-                  {trimmedSearch}
-                </span>
-              ) : null}
-            </div>
-
-            {isMobile ? (
-              <div className="inbox-bar-right">
-                <button
-                  type="button"
-                  className={`inbox-filter-btn${hasActiveFilter ? " is-active" : ""}`}
-                  aria-expanded={mobileFilterOpen}
-                  onClick={() => setMobileFilterOpen(true)}
-                >
-                  <IconFilter size={14} />
-                  <span>{t("inbox.filterShort")}</span>
-                  {hasActiveFilter ? <span className="inbox-filter-dot" aria-hidden="true" /> : null}
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label={t("common.refresh")}
-                  title={t("common.refresh")}
-                  onClick={() => void loadList()}
-                >
-                  <IconRefresh size={16} />
-                </button>
-              </div>
-            ) : (
-              <div className="inbox-bar-right">
-                {folder === "inbox" || folder === "unread" ? (
-                  <button
-                    type="button"
-                    className={folder === "unread" ? "tonal small" : "ghost small"}
-                    aria-pressed={folder === "unread"}
-                    onClick={() =>
-                      navigate(
-                        buildFolderHref("byoc", searchString, folder === "unread" ? "inbox" : "unread"),
-                      )
-                    }
-                  >
-                    {t("inbox.unreadOnly")}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className={threaded ? "tonal small" : "ghost small"}
-                  aria-pressed={threaded}
-                  onClick={() => setThreaded((v) => !v)}
-                >
-                  {t("inbox.threaded")}
-                </button>
-                {counts.unread > 0 && (folder === "inbox" || folder === "unread") ? (
-                  <button
-                    type="button"
-                    className="ghost small"
-                    disabled={markingAllRead}
-                    title={t("inbox.markAllRead")}
-                    aria-label={t("inbox.markAllRead")}
-                    onClick={() => void handleMarkAllRead()}
-                  >
-                    <IconMailCheck size={15} />
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="ghost small"
-                  title={t("byocmail.aliasesHeading")}
-                  aria-label={t("byocmail.aliasesHeading")}
-                  onClick={openAliasModal}
-                >
-                  <IconAlias size={15} />
-                </button>
-                {isManagedMode && folder === "inbox" ? (
-                  <button
-                    type="button"
-                    className="ghost small"
-                    disabled={sendingTest}
-                    title={t("byocmail.sendTestBtn")}
-                    onClick={() => void handleSendTest()}
-                  >
-                    <IconSent size={14} />
-                  </button>
-                ) : null}
+            }
+            view={folder === "inbox" ? "all" : folder}
+            total={folderTotal}
+            unreadCount={folder === "inbox" || folder === "unread" ? counts.unread : 0}
+            threaded={threaded}
+            threadedByDefault={false}
+            hasActiveFilters={Boolean(trimmedSearch)}
+            onToggleUnread={() =>
+              navigate(buildFolderHref("byoc", searchString, folder === "unread" ? "inbox" : "unread"))
+            }
+            onToggleThreaded={() => setThreaded((v) => !v)}
+            onMarkAllRead={() => void handleMarkAllRead()}
+            onClearFilters={() => {
+              setSearchDraft("");
+              submitSearch("");
+            }}
+            actions={
+              <>
                 {folder === "trash" && (counts.trash > 0 || items.length > 0) ? (
                   <button
                     type="button"
-                    className="danger small"
+                    className="ghost small danger-text"
                     disabled={bulkBusy}
                     onClick={() => setConfirmState({ kind: "emptyTrash" })}
                   >
@@ -1631,7 +1593,6 @@ export function ByocMailbox({
                     <span>{t("trash.emptyBtn")}</span>
                   </button>
                 ) : null}
-                <span className="inbox-bar-count faint">{folderTotal}</span>
                 <button
                   type="button"
                   className="icon-btn"
@@ -1641,13 +1602,46 @@ export function ByocMailbox({
                 >
                   <IconRefresh size={16} />
                 </button>
-              </div>
+              </>
+            }
+            extraOptions={(close) => (
+              <>
+                <button
+                  type="button"
+                  className="sheet-filter-row"
+                  onClick={() => {
+                    close();
+                    openAliasModal();
+                  }}
+                >
+                  <span className="row g-8">
+                    <IconAlias size={15} />
+                    {t("byocmail.aliasesHeading")}
+                  </span>
+                </button>
+                {isManagedMode ? (
+                  <button
+                    type="button"
+                    className="sheet-filter-row"
+                    disabled={sendingTest}
+                    onClick={() => {
+                      close();
+                      void handleSendTest();
+                    }}
+                  >
+                    <span className="row g-8">
+                      <IconSent size={15} />
+                      {sendingTest ? t("byocmail.sendingTest") : t("byocmail.sendTestBtn")}
+                    </span>
+                  </button>
+                ) : null}
+              </>
             )}
-          </div>
+          />
 
-          {!loading && !error && items.length > 0 ? (
+          {!loading && !error && items.length > 0 && someSelected ? (
             <div
-              className={`bulkbar${!someSelected ? " is-idle" : ""}`}
+              className="bulkbar"
               role="toolbar"
               aria-label={t("bulk.actions")}
             >
@@ -1662,11 +1656,7 @@ export function ByocMailbox({
                   aria-label={t("inbox.selectAllPage")}
                 />
               </span>
-              <span className="bulk-count">
-                {someSelected
-                  ? t("bulk.nSelected", { n: selectedCount })
-                  : t("inbox.selectAllHint")}
-              </span>
+              <span className="bulk-count">{t("bulk.nSelected", { n: selectedCount })}</span>
               {someSelected ? (
                 <div className="bulk-actions">
                   {bulkActions.map(({ action, label, danger }) => (
@@ -1748,16 +1738,12 @@ export function ByocMailbox({
             </div>
           ) : (
             <div>
+              <ul className="msg-list byoc-msg-list">
               {items.map((m) => {
                 const isOut = m.direction === "OUT" || folder === "sent";
                 const displayParty = isOut
-                  ? `${t("msg.toPrefix")}: ${m.recipient}`
+                  ? `${t("msg.toPrefix")} ${m.recipient}`
                   : m.senderName || m.sender;
-                const seed = isOut ? m.recipient : m.sender;
-                const initial = (
-                  (isOut ? m.recipient : m.senderName || m.sender)[0] || "M"
-                ).toUpperCase();
-                const avClass = `byoc-av c${avatarColorIndex(seed)}`;
                 const isSel = selectedId === m.id;
                 const isChecked = selectedIds.has(m.id);
                 const rowSpoofed = isSpoofedOrFail(m.authVerdict);
@@ -1768,9 +1754,10 @@ export function ByocMailbox({
                     : "";
 
                 return (
-                  <div
+                  <li
                     key={m.id}
-                    className={`byoc-msg-row${!m.isRead ? " is-unread" : ""}${isSel ? " is-selected" : ""}`}
+                    data-msg-id={m.id}
+                    className={`msg byoc-msg${!m.isRead ? " unread" : ""}${isSel ? " is-active" : ""}${isChecked ? " is-selected" : ""}`}
                     onTouchStart={(e) => {
                       const touch = e.touches[0];
                       if (touch) {
@@ -1793,94 +1780,103 @@ export function ByocMailbox({
                       }
                     }}
                   >
-                    <input className="mt-9"
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={() => toggleSelectRow(m.id)}
-                      aria-label={t("inbox.selectRow", { subject: subjText })}
-                    />
+                    <div className="msg-row">
+                      {/* Same row as the owner inbox: the avatar is the selection toggle. */}
+                      <div className="msg-avatar-slot">
+                        <button
+                          type="button"
+                          className={`msg-avatar-btn${isChecked ? " is-selected" : ""}`}
+                          aria-label={t("inbox.selectRow", { subject: subjText })}
+                          aria-pressed={isChecked}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectRow(m.id);
+                          }}
+                        >
+                          {isChecked ? <IconCheck size={15} /> : <Monogram name={displayParty} />}
+                        </button>
+                      </div>
 
-                    <div className="byoc-msg-body-col">
-                      <button
-                        type="button"
-                        className="byoc-msg-open"
-                        aria-current={isSel ? "true" : undefined}
-                        onClick={() => void openMessage(m.id)}
-                      >
-                        <span className={avClass} aria-hidden="true">
-                          {initial}
-                        </span>
-                        <span className="byoc-msg-main">
-                          <span className="byoc-msg-head-line">
-                            <span className="byoc-msg-sender">{displayParty}</span>
-                            {m.threadCount && m.threadCount > 1 ? (
-                              <span className="msg-thread-count">{m.threadCount}</span>
-                            ) : null}
-                          </span>
-                          <span className="byoc-msg-subj-line">
+                      <div className="msg-card-body">
+                        <div className="msg-card-top">
+                          <span className="msg-sender">
                             {rowDomain ? (
-                              <span className={`msg-domain-chip ${domainHueClass(rowDomain)}`}>
-                                {rowDomain}
-                              </span>
+                              <span
+                                className={`msg-id-dot ${domainHueClass(rowDomain)}`}
+                                title={m.mailboxAddress || rowDomain}
+                                aria-hidden="true"
+                              />
                             ) : null}
-                            <span className="byoc-msg-subj">{subjText}</span>
+                            <span className="msg-sender-name">{displayParty}</span>
                           </span>
-                          <span className="byoc-msg-prev">{m.preview}</span>
-                        </span>
-                      </button>
-
-                      {m.otpCode || m.hasAttachments || rowSpoofed ? (
-                        <div className="byoc-msg-badges">
-                          {m.otpCode ? (
+                          <span className="msg-card-right">
+                            <span className="msg-time">{formatShortTime(m.receivedAt)}</span>
                             <button
                               type="button"
-                              className={`msg-code${copiedKey === `otp-${m.id}` ? " is-copied" : ""}`}
-                              aria-label={t("common.copyX", { what: `OTP ${m.otpCode}` })}
+                              className={`star${m.starred ? " is-on" : ""}`}
+                              aria-label={m.starred ? t("msg.unstar") : t("byocmail.starAction")}
+                              title={m.starred ? t("msg.unstar") : t("byocmail.starAction")}
+                              aria-pressed={m.starred}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void copyValue(`otp-${m.id}`, m.otpCode!);
+                                void patchSelected(m.id, { starred: !m.starred });
                               }}
                             >
-                              {copiedKey === `otp-${m.id}` ? (
-                                <>
-                                  <IconCheck size={12} />
-                                  <span>{t("common.copied")}</span>
-                                </>
-                              ) : (
-                                `OTP: ${m.otpCode}`
-                              )}
+                              <IconStar size={14} fill={m.starred ? "currentColor" : "none"} />
                             </button>
-                          ) : null}
-                          {m.hasAttachments ? (
-                            <span className="msg-file" title={t("msg.attachments")}>
-                              <IconPaperclip size={12} />
+                          </span>
+                        </div>
+
+                        <div className="msg-line">
+                          <button
+                            type="button"
+                            className="msg-link msg-link-btn"
+                            aria-current={isSel ? "true" : undefined}
+                            onClick={() => void openMessage(m.id)}
+                          >
+                            <span className="msg-subject-row">
+                              <span className="msg-subject">{subjText}</span>
+                              {m.threadCount && m.threadCount > 1 ? (
+                                <span className="msg-thread-count" title={t("inbox.nInThread", { n: m.threadCount })}>
+                                  {m.threadCount}
+                                </span>
+                              ) : null}
                             </span>
-                          ) : null}
-                          {rowSpoofed ? (
-                            <span className="msg-warn">{t("inbox.spoofed")}</span>
+                            {m.preview && !rowSpoofed ? <span className="msg-preview">{m.preview}</span> : null}
+                          </button>
+
+                          {m.otpCode || m.hasAttachments || rowSpoofed ? (
+                            <div className="msg-meta-chips">
+                              {rowSpoofed ? <span className="msg-warn">{t("inbox.spoofed")}</span> : null}
+                              {m.otpCode && !rowSpoofed ? (
+                                <button
+                                  type="button"
+                                  className={`msg-code mono${copiedKey === `otp-${m.id}` ? " is-copied" : ""}`}
+                                  aria-label={t("common.copyX", { what: `OTP ${m.otpCode}` })}
+                                  title={copiedKey === `otp-${m.id}` ? t("common.copied") : t("msg.copyCode")}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void copyValue(`otp-${m.id}`, m.otpCode!);
+                                  }}
+                                >
+                                  {m.otpCode}
+                                  {copiedKey === `otp-${m.id}` ? <IconCheck size={12} /> : null}
+                                </button>
+                              ) : null}
+                              {m.hasAttachments ? (
+                                <span className="msg-file" title={t("msg.attachments")}>
+                                  <IconPaperclip size={11} />
+                                </span>
+                              ) : null}
+                            </div>
                           ) : null}
                         </div>
-                      ) : null}
+                      </div>
                     </div>
-
-                    <div className="byoc-msg-meta">
-                      <span className="msg-time">{formatShortTime(m.receivedAt)}</span>
-                      <button
-                        type="button"
-                        className={`icon-btn${m.starred ? " is-starred" : ""}`}
-                        aria-label={m.starred ? t("msg.unstar") : t("byocmail.starAction")}
-                        aria-pressed={m.starred}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void patchSelected(m.id, { starred: !m.starred });
-                        }}
-                      >
-                        <IconStar size={15} fill={m.starred ? "currentColor" : "none"} />
-                      </button>
-                    </div>
-                  </div>
+                  </li>
                 );
               })}
+              </ul>
 
               {nextCursor ? (
                 <div className="pager justify-center">
@@ -1921,7 +1917,7 @@ export function ByocMailbox({
                       onClick={() => clearReader(true)}
                     >
                       <IconArrowLeft size={16} />
-                      <span>{t("byocmail.backToList")}</span>
+                      <span>{t(folder === "inbox" ? "nav.inbox" : VIEW_LABEL[folder])}</span>
                     </button>
                   </div>
                 </div>
@@ -1976,7 +1972,7 @@ export function ByocMailbox({
                       onClick={() => clearReader(true)}
                     >
                       <IconArrowLeft size={16} />
-                      <span>{t("byocmail.backToList")}</span>
+                      <span>{t(folder === "inbox" ? "nav.inbox" : VIEW_LABEL[folder])}</span>
                     </button>
                   ) : null}
                 </div>
@@ -2040,14 +2036,6 @@ export function ByocMailbox({
 
                   {!isMobile ? (
                     <>
-                      <AiButton
-                        className="small"
-                        disabled={aiBusy}
-                        onClick={() => void runAiSummary(detail.id)}
-                      >
-                        <IconSparkles size={14} />
-                        <span>{aiBusy ? t("byocmail.aiSummarizing") : t("ai.summarizeBtn")}</span>
-                      </AiButton>
                       <Menu
                         ariaLabel={t("reader.compactMore")}
                         triggerClassName="icon-btn"
@@ -2075,45 +2063,42 @@ export function ByocMailbox({
                 {/* Compact Sender & Subject Header with Inline Verified Pill */}
                 <div className="reader-header">
                   <h1 className="reader-subject">{detail.subject || t("inbox.noSubject")}</h1>
-                  <div className="reader-meta">
-                    <div className="row g-10 minw-0 fill-220">
-                      <span
-                        className={`byoc-av c${avatarColorIndex(detail.sender)}`}
-                        aria-hidden="true"
-                      >
-                        {((detail.senderName || detail.sender)[0] || "M").toUpperCase()}
-                      </span>
-                      <div className="stack g-2 minw-0">
-                        <b className="t-base break-word">
-                          {detail.senderName
-                            ? `${detail.senderName} <${detail.sender}>`
-                            : detail.sender}
-                        </b>
-                        <span
-                          className="muted t-xs break-word"
-                        >
-                          → {detail.recipient}
-                        </span>
+                  {/* Same sender row as the owner reader: avatar · name <addr> ✓ · arrived-at · time. */}
+                  <div className="reader-from">
+                    <Monogram name={detail.senderName || detail.sender} large />
+                    <div className="reader-meta">
+                      <div className="reader-from-line">
+                        <b className="reader-from-name">{detail.senderName || detail.sender}</b>
+                        {detail.senderName ? <span className="addr">&lt;{detail.sender}&gt;</span> : null}
+                        {detailAuthenticated ? (
+                          <button
+                            type="button"
+                            className={`auth-inline-pill${authExpanded ? " is-open" : ""}`}
+                            aria-expanded={authExpanded}
+                            title={t("reader.verifiedTitle")}
+                            onClick={() => setAuthExpanded((v) => !v)}
+                          >
+                            <IconCheck size={11} />
+                            <span>{t("reader.verifiedShort")}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                      <div className="reader-to-line">
+                        <span>{t("msg.arrivedAt", { address: detail.recipient })}</span>
                       </div>
                     </div>
-                    <div className="row wrap g-6">
-                      {detailAuthenticated ? (
-                        <button
-                          type="button"
-                          className="auth-inline-pill"
-                          aria-expanded={authExpanded}
-                          title={t("reader.verifiedTitle")}
-                          onClick={() => setAuthExpanded((v) => !v)}
-                        >
-                          <IconShieldCheck size={13} />
-                          <span>{t("reader.verifiedShort")}</span>
-                        </button>
-                      ) : null}
-                      <span className="faint t-xs">
-                        {fullTime(detail.receivedAt)}
-                      </span>
-                    </div>
+                    <time className="reader-time">{fullTime(detail.receivedAt)}</time>
                   </div>
+                  {!isMobile && !aiSummary ? (
+                    <AiButton
+                      className="small reader-summary-btn"
+                      disabled={aiBusy}
+                      onClick={() => void runAiSummary(detail.id)}
+                    >
+                      <IconSparkles size={13} />
+                      <span>{aiBusy ? t("byocmail.aiSummarizing") : t("ai.summarizeBtn")}</span>
+                    </AiButton>
+                  ) : null}
                   {authExpanded && detailAuthenticated ? (
                     <div className="auth-inline-detail">
                       <span>SPF: {detail.authResults?.spf ?? "pass"}</span>
@@ -2557,14 +2542,15 @@ export function ByocMailbox({
                     <IconReply size={16} />
                     <span>{t("msg.reply")}</span>
                   </button>
-                  <AiButton
+                  <button
+                    type="button"
                     className="reader-mobile-dock-btn"
                     disabled={aiBusy}
                     onClick={() => void runAiSummary(detail.id)}
                   >
                     <IconSparkles size={15} />
                     <span>{aiBusy ? t("byocmail.aiSummarizing") : t("ai.summarizeBtn")}</span>
-                  </AiButton>
+                  </button>
                 </div>
               ) : null}
             </>
@@ -2585,92 +2571,6 @@ export function ByocMailbox({
       ) : null}
 
       {/* Mobile List Filter & View BottomSheet */}
-      <BottomSheet
-        open={mobileFilterOpen}
-        title={t("inbox.filterView")}
-        onClose={() => setMobileFilterOpen(false)}
-      >
-        <div className="sheet-filter-stack">
-          <div className="sheet-filter-toggles">
-            {folder === "inbox" || folder === "unread" ? (
-              <button
-                type="button"
-                className={folder === "unread" ? "tonal" : ""}
-                aria-pressed={folder === "unread"}
-                onClick={() => {
-                  setMobileFilterOpen(false);
-                  navigate(
-                    buildFolderHref("byoc", searchString, folder === "unread" ? "inbox" : "unread"),
-                  );
-                }}
-              >
-                {t("inbox.unreadOnly")}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className={threaded ? "tonal" : ""}
-              aria-pressed={threaded}
-              onClick={() => setThreaded((v) => !v)}
-            >
-              {t("inbox.threads")}
-            </button>
-          </div>
-          {counts.unread > 0 && (folder === "inbox" || folder === "unread") ? (
-            <button
-              type="button"
-              className="sheet-filter-row"
-              disabled={markingAllRead}
-              onClick={() => {
-                setMobileFilterOpen(false);
-                void handleMarkAllRead();
-              }}
-            >
-              <IconMailCheck size={16} />
-              <span>{t("inbox.markAllRead")}</span>
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="sheet-filter-row"
-            onClick={() => {
-              setMobileFilterOpen(false);
-              openAliasModal();
-            }}
-          >
-            <IconAlias size={16} />
-            <span>{t("byocmail.aliasesHeading")}</span>
-          </button>
-          {isManagedMode ? (
-            <button
-              type="button"
-              className="sheet-filter-row"
-              disabled={sendingTest}
-              onClick={() => {
-                setMobileFilterOpen(false);
-                void handleSendTest();
-              }}
-            >
-              <IconSent size={16} />
-              <span>{sendingTest ? t("byocmail.sendingTest") : t("byocmail.sendTestBtn")}</span>
-            </button>
-          ) : null}
-          {folder === "trash" && (counts.trash > 0 || items.length > 0) ? (
-            <button
-              type="button"
-              className="sheet-filter-row danger"
-              disabled={bulkBusy}
-              onClick={() => {
-                setMobileFilterOpen(false);
-                setConfirmState({ kind: "emptyTrash" });
-              }}
-            >
-              <IconTrash size={16} />
-              <span>{t("trash.emptyBtn")}</span>
-            </button>
-          ) : null}
-        </div>
-      </BottomSheet>
 
       {/* Mobile Reader More Actions BottomSheet */}
       <BottomSheet

@@ -4,6 +4,7 @@ import { copyText } from "../../lib/clipboard";
 import { relativeTime } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { useAsync } from "../../lib/useAsync";
+import { Link } from "../../lib/router";
 import { ConfirmDialog, ErrorBanner, Loading, SectionCard } from "../../components/ui";
 
 /**
@@ -141,7 +142,15 @@ export function MailAppsCard() {
   const smtpHost = setup?.smtp.host ?? "smtp.tungjp.store";
 
   return (
-    <SectionCard title={t("mapp.title")} description={t("mapp.intro")}>
+    <SectionCard
+      title={t("mapp.title")}
+      description={t("mapp.intro")}
+      actions={
+        <Link to="/settings/move" className="btn ghost small">
+          {t("mapp.wizardLink")}
+        </Link>
+      }
+    >
       <div className="stack">
         {setupQ.loading && !setup ? <Loading /> : null}
         {setupQ.error ? <ErrorBanner message={setupQ.error} /> : null}

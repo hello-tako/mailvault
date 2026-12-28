@@ -3,15 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "MailVault Temp — disposable inbox plane (standalone worker mailvault-temp, separate Cloudflare account). Managed with npm, not part of the pnpm workspace.",
+  "description": "MailVault Temp \u2014 disposable inbox API + email backend (standalone worker mailvault-temp, separate Cloudflare account). Its only UI is the Tempmail card on the MailVault landing (apps/web). Managed with npm, not part of the pnpm workspace.",
   "scripts": {
-    "build:site": "node site/build.mjs",
-    "build": "node site/build.mjs && wrangler deploy --dry-run --outdir=dist/worker",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p site/tsconfig.json",
+    "build": "wrangler deploy --dry-run --outdir=dist/worker",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:unit": "vitest run test/unit",
     "test:integration": "vitest run test/integration",
-    "dev": "node site/build.mjs && wrangler dev --config wrangler.dev.jsonc --port 8790",
+    "dev": "wrangler dev --config wrangler.dev.jsonc --port ${TEMP_PORT:-8790}",
     "e2e": "playwright test",
     "db:migrate:local": "wrangler d1 migrations apply mailvault-temp-db --local --config wrangler.dev.jsonc"
   },
@@ -20,15 +19,9 @@
     "@playwright/test": "1.65.0",
     "@types/node": "22.20.8",
     "esbuild": "0.28.2",
-    "jsdom": "25.0.1",
     "miniflare": "4.20260730.0",
     "typescript": "5.9.3",
     "vitest": "2.1.9",
     "wrangler": "4.160.0"
-  },
-  "dependencies": {
-    "dompurify": "3.5.2",
-    "postal-mime": "2.7.6",
-    "qrcode-generator": "2.0.4"
   }
 }

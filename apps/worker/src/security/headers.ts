@@ -10,6 +10,19 @@ import { appOrigin } from "../env";
  * Centralized as a builder so the same set is applied to success, error, 404 and
  * static-asset responses alike (the wrapper in index.ts runs after Hono dispatch).
  */
+/**
+ * MailVault Temp (separate Cloudflare account) serves the landing's Tempmail card: its API
+ * origin (fetch + WebSocket) and Cloudflare Turnstile (the human check on inbox creation)
+ * are the only third parties the landing document talks to. Override with TEMP_API_ORIGIN.
+ */
+const TEMP_API_ORIGIN_DEFAULT = "https://mailvault-temp.netungnguyen.workers.dev";
+const TURNSTILE = "https://challenges.cloudflare.com";
+
+function tempApiOrigin(env?: Env): string {
+  const v = (env as { TEMP_API_ORIGIN?: string } | undefined)?.TEMP_API_ORIGIN?.trim();
+  return v && /^https:\/\/[a-z0-9.-]+$/i.test(v) ? v : TEMP_API_ORIGIN_DEFAULT;
+}
+
 function isProd(env?: Env): boolean {
   return (env?.ENVIRONMENT ?? "production").toLowerCase() !== "development";
 }
@@ -17,6 +30,8 @@ function isProd(env?: Env): boolean {
 function securityHeaders(env: Env | undefined, url: string): Array<[string, string]> {
   const isHttps = new URL(url).protocol === "https:";
   const prod = isProd(env);
+  const temp = tempApiOrigin(env);
+  const tempWs = temp.replace(/^https:/, "wss:");
 
   const headers: Array<[string, string]> = [
     ["X-Content-Type-Options", "nosniff"],
@@ -34,12 +49,12 @@ function securityHeaders(env: Env | undefined, url: string): Array<[string, stri
           ? "frame-ancestors 'none'"
           : "frame-ancestors 'self' https://*.google.com https://*.aistudio.google.com https://*.googleusercontent.com",
         "form-action 'none'",
-        prod ? "script-src 'self'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+        prod ? `script-src 'self' ${TURNSTILE}` : `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${TURNSTILE}`,
         "style-src 'self' 'unsafe-inline'", // inline style attributes for the SPA
         "img-src 'self' data: blob: https:",
         "font-src 'self' data:",
-        prod ? "connect-src 'self'" : "connect-src 'self' ws: wss:",
-        "frame-src 'self' blob:", // sandboxed email iframe
+        prod ? `connect-src 'self' ${temp} ${tempWs}` : "connect-src 'self' ws: wss: http: https:",
+        `frame-src 'self' blob: ${TURNSTILE}`, // sandboxed email iframe + Turnstile widget
       ].join("; "),
     ],
   ];

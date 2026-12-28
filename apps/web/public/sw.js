@@ -134,8 +134,22 @@ const NEW_MAIL_WINDOW_MS = 15 * 60 * 1000;
  * would have started with.
  */
 const NOTE_COPY = {
-  en: { arrived: "New mail arrived", noSubject: "(no subject)", markRead: "Mark read", archive: "File" },
-  vi: { arrived: "Thư mới đã tới", noSubject: "(không có chủ đề)", markRead: "Đánh dấu đã đọc", archive: "Lưu trữ" },
+  en: {
+    arrived: "New mail arrived",
+    noSubject: "(no subject)",
+    markRead: "Mark read",
+    archive: "File",
+    approvalTitle: "An agent wants to send an email",
+    approvalBody: "Review and approve in MailVault",
+  },
+  vi: {
+    arrived: "Thư mới đã tới",
+    noSubject: "(không có chủ đề)",
+    markRead: "Đánh dấu đã đọc",
+    archive: "Lưu trữ",
+    approvalTitle: "Agent muốn gửi một thư",
+    approvalBody: "Mở MailVault để xem và duyệt",
+  },
 };
 let uiLang = null;
 
@@ -226,6 +240,40 @@ async function newMailNote() {
 }
 
 /*
+ * Agent send approvals ride the same payload-free push. When a request was filed in the last
+ * few minutes and this worker has not announced it yet, the notification is about the approval
+ * (who asked is the key's own label, never message content); otherwise it is new mail as usual.
+ */
+const APPROVAL_WINDOW_MS = 10 * 60 * 1000;
+const announcedApprovals = new Set();
+
+async function approvalNote() {
+  try {
+    const response = await fetch("/api/agent-inbox/send-requests?status=PENDING", { credentials: "same-origin", cache: "no-store" });
+    if (!response.ok) return null;
+    const body = await response.json();
+    const now = Date.now();
+    const fresh = ((body && body.items) || []).filter((r) => {
+      const at = Date.parse((r && r.createdAt) || "");
+      return r && r.id && Number.isFinite(at) && now - at <= APPROVAL_WINDOW_MS && !announcedApprovals.has(r.id);
+    });
+    if (fresh.length === 0) return null;
+    for (const r of fresh) announcedApprovals.add(r.id);
+    const copy = noteCopy();
+    const who = String(fresh[0].keyLabel || "").slice(0, 40);
+    return {
+      title: copy.approvalTitle,
+      body: (who ? who + " · " : "") + copy.approvalBody,
+      tag: "mailvault-approval",
+      renotify: true,
+      url: "/#/settings/agents",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/*
  * Ledger reminders and the daily briefing (M4) ride the same payload-free push. After a
  * ping the worker asks whether the server left a notice for it ("Spotify: trial ends
  * tomorrow", "Your morning briefing"); the text comes over the authenticated API, exactly
@@ -265,7 +313,7 @@ async function ledgerNote() {
 }
 
 async function pushNote() {
-  return (await ledgerNote()) || newMailNote();
+  return (await approvalNote()) || (await ledgerNote()) || newMailNote();
 }
 
 self.addEventListener("push", (event) => {

@@ -1,6 +1,6 @@
 import { type Env, isDev } from "../env";
 import { hex, hmac } from "../crypto";
-import { LIMITS, nextUtcMidnight, secret, utcDay } from "../config";
+import { LIMITS, allowedOrigins, nextUtcMidnight, secret, utcDay } from "../config";
 
 /** Turnstile siteverify. Fail-closed: any error means no inbox (DESIGN.md §11). */
 export async function verifyTurnstile(env: Env, token: string | null, ip: string | null): Promise<boolean> {
@@ -18,8 +18,12 @@ export async function verifyTurnstile(env: Env, token: string | null, ip: string
     if (!r.ok) return false;
     const j = (await r.json()) as { success?: boolean; hostname?: string };
     if (j.success !== true) return false;
-    // A token is only valid for the brand host it was solved on (REVIEW.md L3).
-    if (env.SITE_ORIGIN && j.hostname && j.hostname !== new URL(env.SITE_ORIGIN).hostname) return false;
+    // A token is only valid when solved on the MailVault landing (REVIEW.md L3; the card is
+    // the only UI). Hostnames come from the same allowlist as CORS.
+    if (!isDev(env)) {
+      const hosts = new Set([...allowedOrigins(env)].map((o) => new URL(o).hostname));
+      if (!j.hostname || !hosts.has(j.hostname)) return false;
+    }
     return true;
   } catch {
     return false;

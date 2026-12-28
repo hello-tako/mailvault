@@ -5,13 +5,17 @@ import { sanitizeFilename } from "../lib/filename";
 import { log, redactEmailForLog } from "../lib/logging";
 import { newTraceId } from "../lib/queue-retry";
 import { checkRateLimit, parsePositiveInt } from "../lib/rate-limit";
-import { findActiveAliasByAddress } from "../db/aliases";
+import { findActiveAliasByAddress, getAliasById } from "../db/aliases";
+import { resolveActiveNamespace } from "../agent/namespaces";
 import { getDomainById } from "../db/domains";
 import { isMessageDeletionTombstoned } from "../db/deletions";
 import { listEnabledRules } from "../db/rules";
 import { applyRules, NO_RULES, type AppliedRules } from "./rules";
 import { dispatchProgrammableRules } from "./programmable";
 import { insertMessage, findThreadRoot } from "../db/messages";
+import { applyScreenOutcome, decideScreenOutcome } from "../db/screener";
+import { applyFirewallOutcome, decideFirewall, isBurnedAddress } from "../db/alias-firewall";
+import { senderAddressOf } from "./screener";
 import type { InsertMessageInput, InsertAttachmentInput } from "../db/messages";
 import { bumpMessagesSync } from "../db/sync";
 import {
@@ -88,6 +92,12 @@ export interface IngestJob {
   envelopeTo: string;
   /** Optional correlation ID carried from the SMTP `email()` handler into queue commit logs. */
   traceId?: string;
+  /**
+   * Set for mail pulled from another mailbox by the Gmail-exit importer. Such a message was
+   * delivered (and judged) long ago somewhere else: the commit files it without running the
+   * owner's rules (a rule may forward or call a webhook) and without DSN correlation.
+   */
+  import?: true;
 }
 
 /** DKIM key lookups. Omitted in production, where the DNS-over-HTTPS resolver is used. */
@@ -97,6 +107,14 @@ export interface IngestOptions {
   resolveBimi?: boolean;
   /** Optional correlation ID supplied by the caller for structured trace logging. */
   traceId?: string;
+  /**
+   * Import mode (Gmail-exit importer, import/jobs.ts). The message is old mail copied from
+   * the user's own mailbox, not a live delivery: it keeps the source's INTERNALDATE as
+   * received_at, is exempt from the inbound flood limits and the blocked-sender list, skips
+   * DKIM/ARC/BIMI lookups (keys of years-old mail are often rotated, and a re-verification
+   * would wrongly mark it spoofed) and is never rejected by the domain's auth policy.
+   */
+  import?: { receivedAt: string };
 }
 
 const INBOUND_STAGING_LEASE_MS = 5 * 60 * 1000;
@@ -229,6 +247,14 @@ function senderDomainOf(envelopeFrom: string): string {
   return (envelopeFrom.split("@").pop() ?? "").toLowerCase();
 }
 
+async function findNamespaceAlias(db: D1Database, recipient: string) {
+  if (!recipient.includes("+")) return null;
+  const ns = await resolveActiveNamespace(db, recipient);
+  if (!ns) return null;
+  const alias = await getAliasById(db, ns.aliasId);
+  return alias && alias.status === "ACTIVE" ? alias : null;
+}
+
 /**
  * Stage one inbound message: validate the recipient, parse, judge the sender, and write
  * every R2 object. Returns the job that commits it.
@@ -245,7 +271,8 @@ export async function stageEmail(
   options: IngestOptions = {},
 ): Promise<StageResult> {
   const traceId = options.traceId ?? newTraceId("mail");
-  const receivedAt = nowIso();
+  const importing = options.import ?? null;
+  const receivedAt = importing?.receivedAt ?? nowIso();
   const recipient = normalizeLookupAddress(message.to);
   const { valid } = splitAddress(message.to);
   if (!valid || !recipient) {
@@ -254,20 +281,26 @@ export async function stageEmail(
     return { status: "rejected", result: { status: "rejected", reason: "invalid_recipient" } };
   }
 
-  const alias = await findActiveAliasByAddress(db, recipient);
+  // A CI namespace (base+tag@domain) delivers to its base alias, but only while the namespace
+  // is active: an unknown `+tag` is rejected exactly like an unknown alias.
+  const alias =
+    (await findActiveAliasByAddress(db, recipient)) ?? (await findNamespaceAlias(db, recipient));
   if (!alias) {
-    // Unknown or disabled aliases are dropped — never auto-created (section 11).
+    // Unknown or disabled aliases are dropped — never auto-created (section 11). A burned
+    // alias (Alias Firewall "Đốt & thay") is a disabled one: refused here, at SMTP, so the
+    // sender gets a bounce and nothing is stored. The reply never says it was burned.
+    const burned = await isBurnedAddress(db, recipient).catch(() => false);
     message.setReject("no mailbox for this address");
     log.info("mail_rejected", {
       traceId,
-      reason: "unknown_recipient",
+      reason: burned ? "burned_alias" : "unknown_recipient",
       recipientDomain: redactEmailForLog(recipient),
     });
     return { status: "rejected", result: { status: "rejected", reason: "unknown_recipient" } };
   }
 
   const senderDomain = senderDomainOf(message.from);
-  const blockedDomains = inboundBlockedDomains(env);
+  const blockedDomains = importing ? [] : inboundBlockedDomains(env);
   if (senderDomain && blockedDomains.includes(senderDomain)) {
     message.setReject("sender domain blocked");
     log.info("mail_rejected", { traceId, reason: "blocked_sender", aliasId: alias.id, senderDomain });
@@ -277,7 +310,7 @@ export async function stageEmail(
   // Basic inbound flood protection (fail-open on transient D1 failure so legitimate mail is never lost).
   const senderCap = parsePositiveInt(env.INBOUND_RATE_LIMIT_PER_MIN, 60, 1, 5_000);
   const aliasCap = parsePositiveInt(env.INBOUND_ALIAS_LIMIT_PER_MIN, 300, 1, 10_000);
-  if (senderDomain) {
+  if (senderDomain && !importing) {
     const senderRl = await checkRateLimit(db, {
       key: `in:sd:${alias.id}:${senderDomain}`,
       limit: senderCap,
@@ -295,11 +328,13 @@ export async function stageEmail(
       return { status: "rejected", result: { status: "rejected", reason: "rate_limited" } };
     }
   }
-  const aliasRl = await checkRateLimit(db, {
-    key: `in:alias:${alias.id}`,
-    limit: aliasCap,
-    windowSeconds: 60,
-  });
+  const aliasRl = importing
+    ? { allowed: true }
+    : await checkRateLimit(db, {
+        key: `in:alias:${alias.id}`,
+        limit: aliasCap,
+        windowSeconds: 60,
+      });
   if (!aliasRl.allowed) {
     message.setReject("temporarily rate limited; try again later");
     log.warn("mail_rejected", { traceId, reason: "rate_limited", scope: "alias", aliasId: alias.id });
@@ -423,7 +458,7 @@ export async function stageEmail(
     return { status: "rejected", result: { status: "rejected", reason: "too_many_attachments" } };
   }
 
-  const dsnReport = !degraded
+  const dsnReport = !degraded && !importing
     ? parseInboundDsn(bytes, {
         envelopeFrom: message.from,
         headerFrom,
@@ -437,19 +472,23 @@ export async function stageEmail(
   // Judged before anything is stored: a spoofed message must never reach the owner
   // looking like a verified one, and its "code"/"verify link" are what a phisher forges.
   const effectiveAuthor = authorAddress !== undefined ? authorAddress : headerFrom;
-  const { evidence: dkimEvidence, arc: preparsedArc } = await verifyDkimWithArc(bytes, {
-    resolveTxt: options.resolveTxt,
-  });
-  const verifiedArc = await verifyArcChain(bytes, effectiveAuthor, {
-    resolveTxt: options.resolveTxt,
-    trustedSealers: trustedArcSealers(env, DEFAULT_TRUSTED_ARC_SEALERS),
-    ...(preparsedArc !== undefined ? { preparsedArc } : {}),
-  });
-  const dmarcEvidence = await verifyDmarcOnAlignedDkimFail(
-    effectiveAuthor,
-    dkimEvidence,
-    { resolveTxt: options.resolveTxt },
-  );
+  const { evidence: dkimEvidence, arc: preparsedArc } = importing
+    ? { evidence: [] as Awaited<ReturnType<typeof verifyDkimWithArc>>["evidence"], arc: undefined }
+    : await verifyDkimWithArc(bytes, {
+        resolveTxt: options.resolveTxt,
+      });
+  const verifiedArc = importing
+    ? null
+    : await verifyArcChain(bytes, effectiveAuthor, {
+        resolveTxt: options.resolveTxt,
+        trustedSealers: trustedArcSealers(env, DEFAULT_TRUSTED_ARC_SEALERS),
+        ...(preparsedArc !== undefined ? { preparsedArc } : {}),
+      });
+  const dmarcEvidence = importing
+    ? []
+    : await verifyDmarcOnAlignedDkimFail(effectiveAuthor, dkimEvidence, {
+        resolveTxt: options.resolveTxt,
+      });
   const verifiedAuthEvidence = [...dkimEvidence, ...dmarcEvidence];
   const domainRow = await getDomainById(db, alias.domainId);
   const protectedDomains = domainRow ? [domainRow.name] : [];
@@ -463,14 +502,14 @@ export async function stageEmail(
     protectedDomains,
   });
   if (auth.verdict === AuthVerdict.Spoofed) {
-    if (domainRow?.authPolicy === AuthPolicy.Reject) {
+    if (domainRow?.authPolicy === AuthPolicy.Reject && !importing) {
       message.setReject("sender authentication failed");
       log.warn("mail_rejected", { reason: "unauthenticated", aliasId: alias.id });
       return { status: "rejected", result: { status: "rejected", reason: "unauthenticated" } };
     }
   }
   const bimi =
-    auth.verdict === AuthVerdict.Trusted && (bimiSelector !== null || options.resolveBimi)
+    !importing && auth.verdict === AuthVerdict.Trusted && (bimiSelector !== null || options.resolveBimi)
       ? await resolveVerifiedBimi(db, {
           verdict: auth.verdict,
           authorFrom: effectiveAuthor,
@@ -508,6 +547,7 @@ export async function stageEmail(
     envelopeFrom: message.from,
     envelopeTo: message.to,
     traceId,
+    ...(importing ? { import: true as const } : {}),
   };
   const leaseToken = newId();
   const manifestStarted = await beginInboundStaging(db, {
@@ -680,6 +720,10 @@ export async function commitIngest(
     arcSealer: staged.verifiedArc?.sealerDomain ?? null,
     bimiLogoUrl: staged.bimiLogoUrl ?? null,
     homograph: auth.homograph ?? null,
+    // An ambiguous author (null) is never screened: no key, no Screener.
+    senderKey: senderAddressOf(
+      staged.authorAddress !== undefined ? staged.authorAddress : staged.from,
+    ),
   };
 
   if (record && record.dedupeKey !== job.dedupeKey) throw new Error("ingest_message_id_conflict");
@@ -765,7 +809,7 @@ export async function commitIngest(
   if (record.status === "RULES_PENDING") {
     if (await isIngestDeletionBlocked(db, job.messageId, job.dedupeKey, job.aliasId))
       return deletedIngestDuplicate(job, env);
-    const rules = await listEnabledRules(db);
+    const rules = job.import ? [] : await listEnabledRules(db);
     if (rules.length > 0) {
       filed = applyRules(rules, {
         senderDomain: senderDomainOf(job.envelopeFrom),
@@ -793,6 +837,53 @@ export async function commitIngest(
           },
           env?.ENCRYPTION_MASTER_KEY ?? "",
         );
+      }
+    }
+    // The Screener runs in the same stage as rules and before the stage is committed, so a
+    // redelivery repeats it (the write is idempotent) and a finished message is never moved.
+    // Mail copied in by the Gmail-exit importer was judged long ago in the owner's own
+    // mailbox: it is never held as a first-time sender nor parked in an alias firewall lane.
+    if (!job.import) {
+      try {
+        const facts = {
+          threadRootId: insert.threadRootId ?? null,
+          senderKey: insert.senderKey ?? null,
+          hasCode: codes.length > 0,
+          spoofed: auth.verdict === AuthVerdict.Spoofed || auth.homograph?.suspicious === true,
+          filedByRule: filed.archive,
+        };
+        const outcome = await decideScreenOutcome(db, { ...facts, messageId: job.messageId });
+        // The Alias Firewall runs after the owner's own block (a blocked sender stays blocked)
+        // and before the first-time-sender check: a stranger writing to an alias made for
+        // someone else belongs in that alias's lane, with the leak warning.
+        let firewalled = false;
+        if (outcome !== "blocked") {
+          try {
+            const fw = await decideFirewall(db, {
+              ...facts,
+              aliasId: job.aliasId,
+              messageId: job.messageId,
+              authenticated: auth.alignedPass.dkim || auth.alignedPass.spf || auth.alignedPass.dmarc,
+            });
+            // Mail from the site the alias was made for skips the first-time-sender hold.
+            firewalled = fw === "rightful" ? outcome === "pending" : await applyFirewallOutcome(db, job.messageId, fw);
+          } catch (err) {
+            // A firewall error delivers, like a screening error: it must never hide mail.
+            log.warn("alias_firewall_failed", {
+              traceId,
+              messageId: job.messageId,
+              error: err instanceof Error ? err.message : "error",
+            });
+          }
+        }
+        if (!firewalled) await applyScreenOutcome(db, job.messageId, outcome, facts);
+      } catch (err) {
+        // Delivering is always the safe failure: a screening error must never hide mail.
+        log.warn("screener_failed", {
+          traceId,
+          messageId: job.messageId,
+          error: err instanceof Error ? err.message : "error",
+        });
       }
     }
     await commitIngestRules(db, job.messageId, filed);
@@ -837,7 +928,7 @@ export async function commitIngest(
   }
 
   let dsnFailedOutboundId: string | null = null;
-  if (staged.dsnReport && auth.verdict !== "SPOOFED") {
+  if (staged.dsnReport && auth.verdict !== "SPOOFED" && !job.import) {
     try {
       const correlated = await correlateInboundDsn(db, job.messageId, staged.dsnReport, {
         allowSuppress: true,

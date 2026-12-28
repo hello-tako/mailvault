@@ -30,6 +30,13 @@ export interface Config {
   preauthTimeoutMs: number;
   logLevel: "debug" | "info" | "warn" | "error";
   trustProxyIps: string[];
+  /** Gmail-exit importer: off unless GW_IMPORT=on (and GW_MODE=live). */
+  importEnabled: boolean;
+  importConcurrency: number;
+  importMaxPerSecond: number;
+  importPollMs: number;
+  importMaxMessageBytes: number;
+  workerId: string;
 }
 
 function int(name: string, def: number, env: NodeJS.ProcessEnv): number {
@@ -80,5 +87,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     preauthTimeoutMs: int("GW_PREAUTH_TIMEOUT_MS", 60_000, env),
     logLevel: (["debug", "info", "warn", "error"].includes(level) ? level : "info") as Config["logLevel"],
     trustProxyIps: (env.GW_TRUST_PROXY_IPS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    importEnabled: (env.GW_IMPORT ?? "off").toLowerCase() === "on",
+    importConcurrency: Math.min(4, Math.max(1, int("GW_IMPORT_CONCURRENCY", 2, env))),
+    importMaxPerSecond: Math.min(20, Math.max(1, int("GW_IMPORT_MAX_PER_SECOND", 5, env))),
+    importPollMs: Math.max(5_000, int("GW_IMPORT_POLL_MS", 15_000, env)),
+    importMaxMessageBytes: int("GW_IMPORT_MAX_MESSAGE_BYTES", 25 * 1024 * 1024, env),
+    workerId: (env.GW_WORKER_ID ?? `${(env.HOSTNAME ?? "gw").replace(/[^A-Za-z0-9._-]/g, "")}:${process.pid}`).slice(0, 60),
   };
 }

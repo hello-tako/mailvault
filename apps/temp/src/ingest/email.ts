@@ -6,6 +6,7 @@ import { verifyAddress } from "./address";
 import { mimeLite } from "./mime-lite";
 import { FLAG, classifySender } from "./sender-policy";
 import type { DeliverInput } from "../inbox/protocol";
+import { acceptedSite, noteDelivered } from "../acceptance";
 
 export type EmailOutcome =
   | "delivered"
@@ -89,6 +90,7 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env, _c
         flags,
         size: raw.byteLength,
         raw: null,
+        senderDomain,
       }
     : {
         at: Date.now(),
@@ -102,11 +104,19 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env, _c
         flags,
         size: raw.byteLength,
         raw,
+        senderDomain,
       };
 
   meter({ doReq: 1 });
   const res = await env.TEMP_INBOX.get(env.TEMP_INBOX.idFromName(check.address)).deliver(input);
   if (!res.ok) return reject(res.code === "rate_limited" ? "mailbox_full" : "no_mailbox");
   meter({ rowsWritten: res.rowsWritten, purgeReserve: res.purgeRows, mails: 1 });
+  // Sealed Inbox cost in production (DO-side wall ms of ECDH + HKDF + AES-GCM), for SETUP §CPU
+  if (res.sealedMs !== undefined) env.TEMP_EVENTS?.writeDataPoint({ blobs: ["seal_ms"], doubles: [res.sealedMs, raw.byteLength], indexes: ["seal_ms"] });
+  // Acceptance Map (T2): authenticated, non-sensitive senders only; buffered, no content.
+  if (!hidden) {
+    const site = acceptedSite(s.fromAddr, s.auth, s.spoof);
+    if (site) noteDelivered(site, check.domain, res.firstFromSender);
+  }
   return "delivered";
 }

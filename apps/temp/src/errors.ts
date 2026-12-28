@@ -3,6 +3,7 @@ export type ErrorCode =
   | "bad_request"
   | "unauthorized"
   | "forbidden"
+  | "network_blocked"
   | "turnstile_failed"
   | "not_found"
   | "extend_cap"
@@ -19,6 +20,7 @@ export const STATUS: Record<ErrorCode, number> = {
   bad_email: 400,
   unauthorized: 401,
   forbidden: 403,
+  network_blocked: 403,
   turnstile_failed: 403,
   not_found: 404,
   extend_cap: 409,
@@ -36,6 +38,11 @@ const MSG: Record<ErrorCode, Record<Lang, string>> = {
   bad_email: { vi: "Email không hợp lệ.", en: "That email address looks wrong.", ja: "メールアドレスが正しくありません。" },
   unauthorized: { vi: "Khoá hộp thư không đúng.", en: "Inbox key is missing or wrong.", ja: "受信箱のキーが正しくありません。" },
   forbidden: { vi: "Không được phép.", en: "Not allowed.", ja: "許可されていません。" },
+  network_blocked: {
+    vi: "Mạng này (máy chủ, VPN trung tâm dữ liệu) tạm thời không tạo được hộp thư. Tắt VPN hoặc dùng mạng di động nhé.",
+    en: "New inboxes can't be created from this network (servers, datacenter VPNs) right now. Turn off the VPN or use mobile data.",
+    ja: "このネットワーク（サーバー・データセンターVPN）からは現在作成できません。VPNを切るかモバイル回線をお使いください。",
+  },
   turnstile_failed: { vi: "Không xác minh được bạn là người. Thử lại nhé.", en: "We couldn't verify you're human. Please retry.", ja: "人間であることを確認できませんでした。" },
   not_found: { vi: "Không tìm thấy.", en: "Not found.", ja: "見つかりません。" },
   extend_cap: { vi: "Đã gia hạn tối đa.", en: "This inbox can't be extended further.", ja: "これ以上延長できません。" },

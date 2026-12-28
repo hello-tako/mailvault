@@ -7,6 +7,7 @@ import { useMediaQuery } from "../../lib/useMediaQuery";
 import { AiEngineCard } from "../../components/AiEngineCard";
 import { EcosystemSuiteCard } from "../../components/EcosystemSuiteCard";
 import { RulesCard } from "../../components/RulesCard";
+import { ScreenerSettingsCard } from "../../components/ScreenerSettingsCard";
 import {
   IconAlias,
   IconArrowLeft,
@@ -18,7 +19,9 @@ import {
   IconGauge,
   IconGlobe,
   IconHeartPulse,
+  IconKey,
   IconLock,
+  IconMailCheck,
   IconSearch,
   IconSparkles,
   IconSun,
@@ -35,6 +38,7 @@ import { ConsoleSecurity } from "../console/ConsoleSecurity";
 import { MailAppsCard } from "../console/MailAppsCard";
 import { ConsoleTeam } from "../console/ConsoleTeam";
 import { ComposeSettings } from "./ComposeSettings";
+import { AgentInboxSettings } from "./AgentInboxSettings";
 import {
   SETTINGS_SECTIONS,
   filterSettingsPages,
@@ -47,6 +51,9 @@ const Domains = lazy(() => import("../Domains").then((m) => ({ default: m.Domain
 const Aliases = lazy(() => import("../Aliases").then((m) => ({ default: m.Aliases })));
 const AliasDetail = lazy(() => import("../AliasDetail").then((m) => ({ default: m.AliasDetail })));
 const Contacts = lazy(() => import("../Contacts").then((m) => ({ default: m.Contacts })));
+const GmailExitWizard = lazy(() =>
+  import("../gmail-exit/GmailExitWizard").then((m) => ({ default: m.GmailExitWizard })),
+);
 
 const PAGE_ICON: Record<SettingsPageId, (p: { size?: number }) => React.ReactElement> = {
   account: IconUser,
@@ -54,11 +61,13 @@ const PAGE_ICON: Record<SettingsPageId, (p: { size?: number }) => React.ReactEle
   notifications: IconBell,
   compose: IconCompose,
   addresses: IconAlias,
+  move: IconMailCheck,
   domains: IconGlobe,
   rules: IconFilter,
   contacts: IconUsers,
   ai: IconSparkles,
   protocols: IconLock,
+  agents: IconKey,
   overview: IconGauge,
   members: IconUsers,
   billing: IconCreditCard,
@@ -240,6 +249,8 @@ function SettingsPageBody({
       return <ComposeSettings />;
     case "addresses":
       return <Aliases openNew={query.get("new") === "1"} />;
+    case "move":
+      return <GmailExitWizard />;
     case "domains":
       return controlPlaneOnly ? (
         <div className="page stack g-16">
@@ -259,6 +270,7 @@ function SettingsPageBody({
       return (
         <div className="page stack g-16">
           <PageHeader title={t("stg.rules")} />
+          <ScreenerSettingsCard />
           <RulesCard />
         </div>
       );
@@ -278,6 +290,8 @@ function SettingsPageBody({
           <EcosystemSuiteCard part="protocols" />
         </div>
       );
+    case "agents":
+      return <AgentInboxSettings />;
     case "overview":
       return <ConsoleOverview session={session} controlPlaneOnly={controlPlaneOnly} />;
     case "members":

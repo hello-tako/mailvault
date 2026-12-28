@@ -29,6 +29,31 @@ export function isForbiddenPoolDomain(domain: string): boolean {
 }
 
 /**
+ * The temp plane has no site of its own (owner decision 2026-12-28): its only UI is the
+ * Tempmail card on the MailVault landing. These are the ONLY browser origins allowed to call
+ * the API (CORS + WebSocket Origin + Turnstile hostname). They are the landing's origins,
+ * never pool domains (isForbiddenPoolDomain still rejects them for the pool). Extra origins
+ * can be added with the ALLOWED_ORIGINS var; dev/test also accept localhost.
+ */
+export const DEFAULT_ALLOWED_ORIGINS = ["https://mail.tung.codes", "https://mail.tungjp.store", "https://mail.omnipos.tech"] as const;
+/** Where any non-API request (e.g. a pool domain apex like cskh.dev) is sent with a 301. */
+export const DEFAULT_LANDING = "https://mail.tung.codes";
+
+export function allowedOrigins(env: Env): Set<string> {
+  const extra = (env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim().replace(/\/$/, ""))
+    .filter((s) => /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(s));
+  return new Set([...DEFAULT_ALLOWED_ORIGINS, ...extra]);
+}
+
+export function originAllowed(env: Env, origin: string | null): boolean {
+  if (!origin) return false;
+  if (allowedOrigins(env).has(origin)) return true;
+  return isDev(env) && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+}
+
+/**
  * RFC 2606 / 6761 reserved names. Fine for tests and the placeholder in wrangler.jsonc, but a
  * production worker never treats them as a live pool, so a forgotten placeholder cannot go
  * live (and nothing ever points at a real third-party domain by accident; REVIEW.md L4).
@@ -75,7 +100,7 @@ export function siteOrigin(env: Env, req?: Request): string {
 }
 
 export function mailvaultUrl(env: Env): string {
-  return (env.MAILVAULT_URL || "https://mailvault.example").replace(/\/$/, "");
+  return (env.MAILVAULT_URL || DEFAULT_LANDING).replace(/\/$/, "");
 }
 
 export function utcDay(now = Date.now()): string {

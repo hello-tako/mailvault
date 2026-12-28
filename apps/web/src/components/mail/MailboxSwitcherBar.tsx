@@ -383,7 +383,7 @@ export function MailboxSwitcherBar({
         className={`mbx-switch-pill${open ? " is-open" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={t("switcher.mailboxLabel")}
+        aria-label={`${activeTitle}${activeCount > 0 ? ` ${activeCount}` : ""} · ${t("switcher.mailboxLabel")}`}
         onClick={() => setOpen((v) => !v)}
       >
         {activeMailbox ? (

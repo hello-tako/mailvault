@@ -1,5 +1,38 @@
 # MailVault Temp — owner setup
 
+> ## Change of 2026-12-28 (PR "temp bets"): API + email backend only
+>
+> Owner decision: Tempmail is **a card on the MailVault landing** (`apps/web`, component
+> `src/components/temp/TempMailCard.tsx`), not a site. This worker no longer ships pages or
+> static assets. What that means for go-live, in order:
+>
+> 1. **Migrations:** apply `0003_acceptance.sql` (Acceptance Map) on `mailvault-temp-db`:
+>    `npx wrangler d1 migrations apply mailvault-temp-db --remote` (temp account, proxy unset).
+> 2. **Deploy the worker** (`npx wrangler deploy`); `npm run build` is now only a dry-run. The
+>    API host is `https://mailvault-temp.netungnguyen.workers.dev` (keep `workers_dev: true`).
+>    `cskh.dev` stays a custom-domain route but every non-API request there is a **301 to the
+>    landing** (`/abuse`, `/policy` → `#/temp-policy`). Email Routing catch-all stays as is.
+> 3. **Rate-limit bindings** `TEMP_ASN` (41004), `TEMP_DC` (41005), `TEMP_NET` (41006) are new
+>    (people-only layer). Same Free-plan caveat as the other three (fail open if refused).
+> 4. **Turnstile widget hostnames:** add `mail.tung.codes`, `mail.tungjp.store`,
+>    `mail.omnipos.tech` to the "MailVault Temp" widget (Cloudflare dash → Turnstile). The
+>    worker now accepts a token only when it was solved on one of those hosts.
+> 5. **CORS allowlist** is `DEFAULT_ALLOWED_ORIGINS` in `src/config.ts` (the three landing
+>    origins). Add a preview origin with the `ALLOWED_ORIGINS` var if needed. Pool domains are
+>    never allowed origins.
+> 6. **MAILVAULT_URL** secret = `https://mail.tung.codes` (used for the 301 and the absolute
+>    claim URL; the card itself uses the same-origin `path`). Defaults to that if unset.
+> 7. **Main MailVault deploy** (needs owner approval, not part of this temp deploy): the
+>    landing card ships with `apps/web`; the main worker's CSP now allows the temp API origin
+>    (`TEMP_API_ORIGIN`, default the workers.dev host above) for fetch/WebSocket and
+>    `https://challenges.cloudflare.com` for the Turnstile script/frame. Build-time overrides
+>    for the card: `VITE_TEMP_API`, `VITE_TEMP_SITEKEY` (defaults are the live values).
+> 8. **Pool domains** are a list: `POOL_DOMAINS` (bootstrap) or rows in D1 `domains` via
+>    `POST /admin/domains` (wins once one is active). `cskh.dev` is just the first.
+>
+> Everything below about a brand domain, the static site, `build:site`, OG cards and
+> `SITE_ORIGIN` is **obsolete** and kept only as history.
+
 > **Live since 2026-12-28:** account `a8d5bbfdd24f6b24ffc988b622216ea7` (Free), pool + brand
 > `cskh.dev` (custom domain) and `mailvault-temp.netungnguyen.workers.dev`, D1
 > `92b25798-c18e-49dd-8a35-a8c0f89315ec` (APAC, migrations 0001+0002), Turnstile site key
@@ -115,8 +148,7 @@ SITE_ORIGIN=https://<brand domain> \
 TURNSTILE_SITE_KEY=<site key> \
 MAILVAULT_URL=https://<mailvault origin> \
 CF_BEACON_TOKEN=<optional Web Analytics token> \
-npm run build:site
-npx wrangler deploy
+npx wrangler deploy   # (2026-12-28: no site build any more)
 ```
 
 (Or enable `.github/workflows/temp-deploy.yml`: add repo secrets `TEMP_CF_API_TOKEN`,
@@ -142,17 +174,6 @@ is `workflow_dispatch` only; the main CI never deploys `mailvault-temp`.)
 
 Deploy workflow (`temp-deploy.yml`, manual) uses secrets `TEMP_CF_API_TOKEN`, `TEMP_CF_ACCOUNT_ID` and
 variables `TEMP_DEPLOY_ENABLED`, `TEMP_SITE_ORIGIN`, `TEMP_TURNSTILE_SITE_KEY`, `TEMP_MAILVAULT_URL`, optional `TEMP_CF_BEACON_TOKEN`.
-
-### 7c. Open Graph cards
-
-`site/public/og/og-{vi,en,ja}.png` are committed static files. Regenerate only when the hero
-copy changes, then commit:
-
-```bash
-cd apps/temp
-npx playwright install chromium   # once
-node scripts/og.mjs
-```
 
 ## 8. Email Routing for each pool domain
 

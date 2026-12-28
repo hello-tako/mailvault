@@ -138,6 +138,18 @@ import type {
   WorkspaceInviteMemberInput,
   WorkspaceListItem,
   WorkspaceRole,
+  ScreenerDecideResult,
+  AliasFirewall,
+  AliasFirewallSummary,
+  FirewallBreachCheck,
+  FirewallBurnResult,
+  FirewallSenderDecisionResult,
+  ScreenerList,
+  ScreenerSettingsResult,
+  ScreenerUndoResult,
+  SenderDecision,
+  SenderDecisionScope,
+  SenderDecisionValue,
 } from "@mailvault/shared";
 import { grantHeaders } from "./grant";
 
@@ -310,8 +322,193 @@ export interface GatewayAuthEvent {
   client: string | null;
 }
 
+export interface GatewayActivity {
+  passwordId: string;
+  aliasAddress: string | null;
+  createdAt: string;
+  revoked: boolean;
+  imap: { ok: boolean; at: string | null; client: string | null };
+  smtp: { ok: boolean; at: string | null; client: string | null };
+  lastFailure: { outcome: string; proto: "imap" | "smtp"; at: string } | null;
+}
+export interface GatewayHealth {
+  online: boolean;
+  mode?: string | null;
+  workerApiOk?: boolean;
+  tlsDaysLeft?: number | null;
+  checkedAt: string;
+  reason: string | null;
+}
+/** Gmail-exit importer job, as the owner sees it (never the source password). */
+export interface ImportJob {
+  id: string;
+  aliasId: string;
+  aliasAddress: string | null;
+  provider: "gmail" | "imap" | string;
+  host: string;
+  port: number;
+  security: "tls" | "starttls";
+  username: string;
+  scope: "inbox" | "all";
+  sinceDate: string | null;
+  status: "queued" | "running" | "paused" | "done" | "failed" | "cancelled";
+  errorCode: string | null;
+  errorDetail: string | null;
+  total: number;
+  imported: number;
+  skippedDuplicate: number;
+  skippedLarge: number;
+  failed: number;
+  bytesImported: number;
+  maxMessages: number;
+  credentialHeld: boolean;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  folders: Array<{ folder: string; total: number; done: number }>;
+}
+export interface CreateImportInput {
+  aliasId: string;
+  provider: "gmail" | "imap";
+  host?: string;
+  port?: number;
+  username: string;
+  password: string;
+  scope: "inbox" | "all";
+  sinceDate?: string | null;
+}
+/** Agent & QA inbox (Settings › Hộp thư cho AI agent & kiểm thử). */
+export type AgentScope = "read" | "wait" | "send" | "namespaces";
+export interface AgentKey {
+  id: string;
+  label: string;
+  hint: string;
+  scopes: AgentScope[];
+  aliasIds: string[];
+  aliases: Array<{ id: string; address: string }>;
+  ratePerMin: number;
+  dailySendLimit: number;
+  createdBy: string | null;
+  createdAt: string;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+export interface AgentWebhook {
+  id: string;
+  label: string;
+  url: string;
+  secretHint: string;
+  events: string[];
+  aliasIds: string[];
+  createdAt: string;
+  disabledAt: string | null;
+  lastOkAt: string | null;
+  lastError: string | null;
+  consecutiveFailures: number;
+}
+export interface AgentNamespace {
+  id: string;
+  aliasId: string;
+  address: string;
+  tag: string;
+  label: string | null;
+  createdAt: string;
+  expiresAt: string;
+  expired: boolean;
+}
+export interface AgentSendRequest {
+  id: string;
+  keyId: string | null;
+  keyLabel: string | null;
+  aliasId: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  text: string;
+  replyToMessageId: string | null;
+  reason: string | null;
+  status: "PENDING" | "APPROVED" | "SENT" | "FAILED" | "REJECTED" | "EXPIRED" | "CANCELLED";
+  createdAt: string;
+  expiresAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  error: { code: string; message: string } | null;
+}
+export interface AgentOverview {
+  endpoints: { rest: string; mcp: string };
+  keys: AgentKey[];
+  webhooks: AgentWebhook[];
+  namespaces: AgentNamespace[];
+  pending: AgentSendRequest[];
+  recent: AgentSendRequest[];
+  quarantinedCount: number;
+  limits: { maxKeys: number; maxWebhooks: number };
+}
+export interface AgentQuarantineItem {
+  messageId: string;
+  risk: string;
+  score: number;
+  reasons: string[];
+  subject: string | null;
+  from: string | null;
+  alias: string | null;
+  receivedAt: string;
+}
+export interface MessageSafetyVerdict {
+  risk: "none" | "low" | "high";
+  score: number;
+  quarantined: boolean;
+  released: boolean;
+  reasons: string[];
+  hiddenChars: number;
+}
+
 export const api = {
+  agentOverview: () => request<AgentOverview>("/agent-inbox/overview"),
+  createAgentKey: (input: {
+    label: string;
+    scopes: AgentScope[];
+    aliasIds: string[];
+    ratePerMin?: number;
+    dailySendLimit?: number;
+    expiresInDays?: number;
+  }) => request<{ key: AgentKey; token: string }>("/agent-inbox/keys", mutation(input)),
+  revokeAgentKey: (id: string) => request<{ ok: true }>(`/agent-inbox/keys/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
+  createAgentWebhook: (input: { label: string; url: string; aliasIds: string[]; events?: string[] }) =>
+    request<{ webhook: AgentWebhook; secret: string }>("/agent-inbox/webhooks", mutation(input)),
+  setAgentWebhookEnabled: (id: string, enabled: boolean) =>
+    request<{ ok: true }>(`/agent-inbox/webhooks/${encodeURIComponent(id)}`, mutation({ enabled }, "PATCH")),
+  deleteAgentWebhook: (id: string) =>
+    request<{ ok: true }>(`/agent-inbox/webhooks/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
+  testAgentWebhook: (id: string) =>
+    request<{ result: { ok: number; retry: number; dead: number } }>(`/agent-inbox/webhooks/${encodeURIComponent(id)}/test`, mutation()),
+  approveSendRequest: (id: string) =>
+    request<{ request: AgentSendRequest }>(`/agent-inbox/send-requests/${encodeURIComponent(id)}/approve`, mutation()),
+  rejectSendRequest: (id: string) =>
+    request<{ request: AgentSendRequest }>(`/agent-inbox/send-requests/${encodeURIComponent(id)}/reject`, mutation()),
+  expireAgentNamespace: (id: string) =>
+    request<{ ok: true; trashed: number }>(`/agent-inbox/namespaces/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
+  agentQuarantine: () => request<{ items: AgentQuarantineItem[] }>("/agent-inbox/quarantine"),
+  releaseQuarantine: (messageId: string) =>
+    request<{ ok: true }>(`/agent-inbox/quarantine/${encodeURIComponent(messageId)}/release`, mutation()),
+  messageSafety: (messageId: string) =>
+    request<{ verdict: MessageSafetyVerdict | null }>(`/agent-inbox/safety/${encodeURIComponent(messageId)}`),
   health: () => request<Health>("/health"),
+  gatewayActivity: (passwordId: string) =>
+    request<{ activity: GatewayActivity }>(`/gateway/app-passwords/${encodeURIComponent(passwordId)}/activity`),
+  gatewayHealth: () => request<GatewayHealth>("/gateway/health"),
+  importStatus: () => request<{ available: boolean; reason: string | null }>("/import/status"),
+  importJobs: () => request<{ jobs: ImportJob[] }>("/import/jobs"),
+  importJob: (id: string) => request<{ job: ImportJob }>(`/import/jobs/${encodeURIComponent(id)}`),
+  createImport: (input: CreateImportInput) => request<{ job: ImportJob }>("/import/jobs", mutation(input)),
+  pauseImport: (id: string) => request<{ job: ImportJob }>(`/import/jobs/${encodeURIComponent(id)}/pause`, mutation({})),
+  resumeImport: (id: string, password?: string) =>
+    request<{ job: ImportJob }>(`/import/jobs/${encodeURIComponent(id)}/resume`, mutation(password ? { password } : {})),
+  cancelImport: (id: string) => request<{ job: ImportJob }>(`/import/jobs/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
   gatewaySetup: () => request<GatewaySetup>("/gateway/setup"),
   gatewayPasswords: (aliasId?: string) =>
     request<{ passwords: GatewayAppPassword[] }>(`/gateway/app-passwords${qs({ aliasId })}`),
@@ -806,6 +1003,43 @@ export const api = {
       mutation(undefined, "DELETE"),
     ),
   addressReuse: () => request<{ items: AddressReuse[] }>("/report/address-reuse"),
+
+  /** Screener (Sàng lọc): first-time senders waiting for a yes or a no. */
+  screener: () => request<ScreenerList>("/screener"),
+  screenerDecide: (sender: string, decision: SenderDecisionValue, scope: SenderDecisionScope = "address") =>
+    request<ScreenerDecideResult>("/screener/decide", mutation({ sender, decision, scope })),
+  screenerUndo: (target: { id: string } | { sender: string; scope?: SenderDecisionScope }) =>
+    request<ScreenerUndoResult>("/screener/undo", mutation(target)),
+  screenerDecisions: () => request<{ enabled: boolean; items: SenderDecision[] }>("/screener/decisions"),
+  screenerSetEnabled: (enabled: boolean) =>
+    request<ScreenerSettingsResult>("/screener/settings", mutation({ enabled }, "PUT")),
+
+  /** Alias Firewall (Tường lửa alias): who each alias is for, its leak lane, burn & replace. */
+  firewallSummaries: () => request<{ items: AliasFirewallSummary[] }>("/firewall/aliases"),
+  firewall: (aliasId: string) => request<AliasFirewall>(`/firewall/aliases/${encodeURIComponent(aliasId)}`),
+  firewallUpdate: (aliasId: string, patch: { enabled?: boolean; madeFor?: string | null }) =>
+    request<AliasFirewall>(`/firewall/aliases/${encodeURIComponent(aliasId)}`, mutation(patch, "PUT")),
+  firewallDecide: (aliasId: string, domain: string, decision: "allow" | "block") =>
+    request<FirewallSenderDecisionResult>(
+      `/firewall/aliases/${encodeURIComponent(aliasId)}/senders`,
+      mutation({ domain, decision }),
+    ),
+  firewallUndo: (aliasId: string, domain: string) =>
+    request<FirewallSenderDecisionResult>(
+      `/firewall/aliases/${encodeURIComponent(aliasId)}/senders/undo`,
+      mutation({ domain }),
+    ),
+  firewallRemoveSender: (aliasId: string, domain: string) =>
+    request<{ removed: boolean }>(
+      `/firewall/aliases/${encodeURIComponent(aliasId)}/senders/remove`,
+      mutation({ domain }),
+    ),
+  firewallBurn: (aliasId: string) =>
+    request<FirewallBurnResult>(`/firewall/aliases/${encodeURIComponent(aliasId)}/burn`, mutation({})),
+  firewallUnburn: (aliasId: string) =>
+    request<{ restored: boolean }>(`/firewall/aliases/${encodeURIComponent(aliasId)}/unburn`, mutation({})),
+  firewallBreaches: (aliasId: string) =>
+    request<FirewallBreachCheck>(`/firewall/aliases/${encodeURIComponent(aliasId)}/breaches`),
 
   semanticStatus: () => request<SemanticStatus>("/semantic"),
   semanticSet: (enabled: boolean) =>
