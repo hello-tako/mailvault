@@ -8,13 +8,13 @@
   "name": "mailvault-temp",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
-  // TODO(owner): account id of the NEW free account created only for tempmail.
-  "account_id": "TODO_TEMP_ACCOUNT_ID",
+  // Temp account (netungnguyen, Free) — separate from MailVault main.
+  "account_id": "a8d5bbfdd24f6b24ffc988b622216ea7",
   // Bootstrap on workers.dev is fine for a smoke test, but the per-IP daily cap (Cache API)
   // only works on a custom domain. Set to false once the brand route below is live.
   "workers_dev": true,
-  // TODO(owner): brand site domain (NOT a pool domain, NOT an owner domain), e.g. temp-brand.example
-  // "routes": [{ "pattern": "TODO_BRAND_DOMAIN", "custom_domain": true }],
+  // Brand site for now = the first pool domain (cskh.dev). Split brand/pool once more domains exist.
+  "routes": [{ "pattern": "cskh.dev", "custom_domain": true }],
   "assets": {
     "directory": "./site/dist",
     "binding": "ASSETS",
@@ -31,8 +31,8 @@
     {
       "binding": "TEMP_DB",
       "database_name": "mailvault-temp-db",
-      // TODO(owner): `npx wrangler d1 create mailvault-temp-db` on the temp account, paste the id.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // mailvault-temp-db on the temp account (APAC), created 2026-12-28.
+      "database_id": "92b25798-c18e-49dd-8a35-a8c0f89315ec",
       "migrations_dir": "migrations"
     }
   ],
@@ -50,12 +50,11 @@
   "vars": {
     "ENVIRONMENT": "production",
     // Bootstrap pool only; once D1 `domains` has an active row, D1 wins.
-    // TODO(owner): replace the placeholder with the cheap domains bought for the pool.
-    "POOL_DOMAINS": "sunbox.example",
-    // TODO(owner): https://<brand domain>
-    "SITE_ORIGIN": "https://temp.example",
-    // TODO(owner): MailVault main product origin for the claim/CTA links.
-    "MAILVAULT_URL": "https://mailvault.example",
+    // Pool: cskh.dev (only zone on the temp account so far; add more cheap domains later).
+    "POOL_DOMAINS": "cskh.dev",
+    "SITE_ORIGIN": "https://cskh.dev",
+    // MailVault main product origin (CTA/claim links only; nothing on main is touched).
+    "MAILVAULT_URL": "https://mail.tungjp.store",
     "TTL_OPTIONS": "600,3600",
     "HARD_CAP_SEC": "7200"
   }
