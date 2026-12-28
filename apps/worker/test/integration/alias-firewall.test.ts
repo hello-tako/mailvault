@@ -252,17 +252,25 @@ describe("Alias Firewall: holding strangers", () => {
     expect(await inboxIds()).toEqual(expect.arrayContaining([a.id, b.id]));
   });
 
-  it("never holds a one-time code, and learns that site for the alias", async () => {
+  it("never holds a one-time code; a signed one teaches the alias that site, an unsigned one does not", async () => {
     await arm();
     const otp = await deliver({ from: "no-reply@newsite.example", subject: "Your code", body: "Your verification code is 482913." });
     expect(otp.firewall_hold).toBeNull();
     expect(otp.screener_state).toBeNull();
-    const row = await DB.prepare(`SELECT status, source FROM alias_senders WHERE alias_id = ?1 AND domain = 'newsite.example'`)
+    // Unsigned: delivered, but anyone can write "code 123456" — nothing is learned.
+    expect(
+      await DB.prepare(`SELECT COUNT(*) AS n FROM alias_senders WHERE alias_id = ?1 AND domain = 'newsite.example'`).bind(ALIAS_ID).first("n"),
+    ).toBe(0);
+    expect((await deliver({ from: "news@newsite.example", subject: "Welcome aboard" })).firewall_hold).toBe("held");
+
+    // Signed by the site itself: learned as a sign-up, and its later mail comes straight in.
+    const signed = await deliver({ from: "auth@leaky.example", subject: "Code", body: "Your verification code is 120934.", sign: "leaky.example" });
+    expect(signed.firewall_hold).toBeNull();
+    const row = await DB.prepare(`SELECT status, source FROM alias_senders WHERE alias_id = ?1 AND domain = 'leaky.example'`)
       .bind(ALIAS_ID)
       .first();
     expect(row).toEqual({ status: "owner", source: "otp" });
-    const next = await deliver({ from: "news@newsite.example", subject: "Welcome aboard" });
-    expect(next.firewall_hold).toBeNull();
+    expect((await deliver({ from: "news@leaky.example", subject: "Welcome" })).firewall_hold).toBeNull();
   });
 
   it("lets people the owner already knows through: their own allow, contacts, people they wrote to", async () => {

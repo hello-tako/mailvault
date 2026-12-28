@@ -207,8 +207,10 @@ export async function decideFirewall(db: D1Database, f: FirewallFacts): Promise<
   }
   if (f.hasCode) {
     // A verification code is the owner signing up somewhere with this alias: never held,
-    // never trashed, and that site is rightful from now on (unless the owner blocked it).
-    if (match?.status !== "blocked") {
+    // never trashed. When the site proved who it is (aligned DKIM/SPF), it is rightful from
+    // now on (unless the owner blocked it) — a bare "code 123456" in a stranger's mail must
+    // not be a way to talk the firewall into trusting them.
+    if (f.authenticated && match?.status !== "blocked") {
       await upsertSender(db, { aliasId: f.aliasId, domain: site, status: "owner", source: "otp", authenticated: f.authenticated, force: true });
     }
     return "pass";
