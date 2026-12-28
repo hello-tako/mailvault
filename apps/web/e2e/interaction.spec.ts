@@ -30,7 +30,7 @@ test("command palette: finds a message and goes to it", async ({ page }) => {
   await expect(options.first()).toContainText("verification");
   await dialog.getByRole("option", { name: /Please enter your verification code/ }).click();
   await expect(page).toHaveURL(/#\/messages\/|open=/);
-  await expect(page.locator(".reader-subject")).toBeVisible();
+  await expect(page.locator(".rd-subject")).toBeVisible();
 });
 
 test("command palette: runs a domain action and leaves no marker behind", async ({ page }) => {

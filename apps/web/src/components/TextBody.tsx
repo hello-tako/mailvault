@@ -113,7 +113,12 @@ export function TextBody({ text }: { text: string }) {
           // Folded, not hidden: one tap brings the history back exactly as it arrived.
           return (
             <details key={i} className="quote-fold">
-              <summary>{t("msg.quotedReply", { n: block.split(/\r?\n/).length })}</summary>
+              <summary
+                aria-label={t("msg.quotedReply", { n: block.split(/\r?\n/).length })}
+                title={t("msg.quotedReply", { n: block.split(/\r?\n/).length })}
+              >
+                •••
+              </summary>
               <pre className="text-plain">{block}</pre>
             </details>
           );

@@ -493,3 +493,6 @@ scripts/ops/d1-offline-backup.mjs
 scripts/ops/d1-restore-verify.mjs
 scripts/ops/r2-manifest-backup.mjs
 tests/mailvault-v7.test.ts
+
+# Test data: raw mail sources the reader is tested on, kept byte-for-byte as senders send them
+apps/web/e2e/reader-fixtures/*.html

@@ -94,11 +94,6 @@
   background: var(--label, var(--faint));
 }
 
-.label-pill {
-  background: color-mix(in srgb, var(--label, var(--lemon)) 30%, var(--surface));
-  color: var(--text);
-}
-
 .label-pop {
   position: fixed;
   top: var(--pop-top, 0);
@@ -842,21 +837,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   margin-bottom: 6px;
 }
 
-.reader-header-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-height: 0;
-}
-
-.reader-labels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 .auth-chips {
   display: flex;
   flex-wrap: wrap;
@@ -877,16 +857,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   align-items: center;
   gap: 12px;
   min-width: 0;
-}
-
-.reader-bimi {
-  width: 46px;
-  height: 46px;
-  flex: none;
-  border: var(--line);
-  border-radius: 50%;
-  object-fit: cover;
-  background: var(--surface);
 }
 
 .reader-meta {
@@ -953,11 +923,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   gap: 8px;
   padding: 14px 16px;
   box-shadow: var(--sh-s);
-}
-
-.section-title {
-  margin: 0 0 10px;
-  font-size: var(--text-h3);
 }
 
 /* Violet AI card. */
@@ -1178,10 +1143,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   background: var(--email-paper);
 }
 
-.email-frame.is-dark {
-  background: #141414;
-}
-
 .preview-frame {
   display: block;
   width: 100%;
@@ -1218,35 +1179,7 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   overflow-wrap: anywhere;
 }
 
-.quote-fold {
-  margin: 8px 0;
-  padding: 8px 12px;
-  border-left: 4px solid var(--violet);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  background: var(--sunken);
-  color: var(--muted);
-}
-
-.quote-fold > summary {
-  cursor: pointer;
-  font-weight: 700;
-  list-style: none;
-}
-
-.quote-fold > summary::-webkit-details-marker {
-  display: none;
-}
-
 /* Attachments as cards with a file-type tile. */
-.attach-section {
-  margin-top: 18px;
-}
-
-.attach-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
-  gap: 14px;
-}
 
 .attach {
   display: flex;
@@ -1259,21 +1192,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   background: var(--surface);
   box-shadow: var(--sh-s);
   min-width: 0;
-}
-
-.attach-meta {
-  flex: 1 1 140px;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  line-height: 1.25;
-}
-
-.attach-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  width: 100%;
 }
 
 .file-ic {
@@ -2209,8 +2127,7 @@ select.prefix-input-select {
     align-items: center;
   }
 
-  .reader-from > .mono-avatar,
-  .reader-from > .reader-bimi {
+  .reader-from > .mono-avatar {
     grid-row: span 2;
   }
 

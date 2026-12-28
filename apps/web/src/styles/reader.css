@@ -1,0 +1,590 @@
+/*
+ * Reader v2 — one message, read calmly.
+ *
+ * Hairlines (1px --rule), one lemon accent (the Reply action and the AI dot), no hard
+ * shadows, sans-serif everywhere (mono only for codes). The order on screen: subject → who /
+ * when / to whom → one quiet AI line if it matters → blocked-images bar if something was
+ * blocked → the letter → its files → the panels that explain it.
+ */
+
+/* ── Head ──────────────────────────────────────────────────────── */
+.rd-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0 0 4px;
+}
+
+.rd-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+
+.rd-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: 99px;
+  color: var(--ink-2);
+  font: 500 12px var(--font-ui);
+}
+
+.rd-subject {
+  margin: 0 0 14px;
+  color: var(--ink);
+  font: 600 21px/1.3 var(--font-ui);
+  letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.rd-from {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  row-gap: 1px;
+  align-items: center;
+}
+
+.rd-from > .mono-avatar,
+.rd-from > .rd-avatar {
+  grid-row: span 2;
+  width: 36px;
+  height: 36px;
+  font-size: 13px;
+  border-width: 1px;
+  box-shadow: none;
+}
+
+.rd-avatar {
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--surface);
+}
+
+.rd-who {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  line-height: 20px;
+}
+
+.rd-name {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--ink);
+  font: 600 15px/20px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rd-verified {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.rd-addr {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--faint);
+  font: 400 13px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rd-time {
+  align-self: start;
+  color: var(--faint);
+  font: 400 13px/20px var(--font-ui);
+  white-space: nowrap;
+}
+
+.rd-to,
+[data-surface="app"] .rd-to {
+  grid-column: 2 / 4;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  min-width: 0;
+  min-height: 22px;
+  height: auto;
+  margin: 0 0 0 -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 400 13px/18px var(--font-ui);
+  text-align: left;
+  box-shadow: none;
+}
+
+[data-surface="app"] .rd-to:hover:not(:disabled) {
+  background: var(--hover);
+  box-shadow: none;
+}
+
+.rd-to-names {
+  flex: 0 1 auto;
+  min-width: 4.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rd-via {
+  flex: 0 4 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rd-to svg {
+  flex: none;
+  color: var(--faint);
+  transition: transform var(--dur-1) var(--ease-out);
+}
+
+.rd-to[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.rd-details,
+.rd-ai-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  font: 400 13px/1.45 var(--font-ui);
+}
+
+.rd-details dt,
+.rd-ai-details dt {
+  color: var(--faint);
+}
+
+.rd-details dd,
+.rd-ai-details dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.rd-faint {
+  color: var(--faint);
+}
+
+.rd-summary,
+[data-surface="app"] .rd-summary {
+  align-self: flex-start;
+  height: 26px;
+  min-height: 0;
+  margin: 10px 0 0 42px;
+  padding: 0 8px;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font: 500 12.5px var(--font-ui);
+  box-shadow: none;
+}
+
+[data-surface="app"] .rd-summary:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+  box-shadow: none;
+}
+
+/* ── AI: one quiet line, only when it matters ─────────────────── */
+.rd-ai {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font: 400 13px/1.45 var(--font-ui);
+}
+
+.rd-ai-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.rd-ai-line > svg {
+  flex: none;
+  color: var(--ink-2);
+}
+
+.rd-ai-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.rd-ai.is-risk {
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--rule));
+  border-radius: 10px;
+  background: var(--danger-tint);
+}
+
+.rd-ai.is-risk .rd-ai-text,
+.rd-ai.is-risk .rd-ai-line > svg {
+  color: var(--danger);
+}
+
+.rd-ai-more,
+[data-surface="app"] .rd-ai-more {
+  flex: none;
+  min-height: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+  font: 500 12px var(--font-ui);
+  box-shadow: none;
+}
+
+[data-surface="app"] .rd-ai-more:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+  box-shadow: none;
+}
+
+/* ── Body ──────────────────────────────────────────────────────── */
+.rd-body {
+  --reader-size: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 18px 0 0;
+  font-size: var(--reader-size);
+  line-height: 1.6;
+}
+
+.rd-imgbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--sunken);
+  color: var(--muted);
+  font: 400 13px/1.35 var(--font-ui);
+}
+
+.rd-imgbar > svg {
+  flex: none;
+  color: var(--faint);
+}
+
+.rd-imgbar-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.rd-imgbar-btn,
+[data-surface="app"] .rd-imgbar-btn {
+  flex: none;
+  min-height: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--rule-2);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 600 12.5px var(--font-ui);
+  box-shadow: none;
+}
+
+[data-surface="app"] .rd-imgbar-btn:hover:not(:disabled) {
+  background: var(--hover);
+  box-shadow: none;
+}
+
+.rd-imgbar.is-on {
+  background: transparent;
+}
+
+.rd-frame {
+  min-width: 0;
+}
+
+/* Designed mail keeps its paper in dark mode: a white sheet with a hairline, never inverted. */
+.rd-frame.is-paper {
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.rd-body .email-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color-scheme: normal;
+}
+
+/* ── Files ─────────────────────────────────────────────────────── */
+.rd-files {
+  margin: 22px 0 0;
+}
+
+.rd-files-title {
+  margin: 0 0 8px;
+  color: var(--faint);
+  font: 500 12.5px var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.rd-file-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rd-file {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.rd-file-main,
+[data-surface="app"] .rd-file-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  min-width: 0;
+  min-height: 52px;
+  height: auto;
+  padding: 8px 4px 8px 10px;
+  border: 0;
+  border-radius: 10px 0 0 10px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  box-shadow: none;
+}
+
+[data-surface="app"] .rd-file-main:hover:not(:disabled) {
+  background: var(--hover);
+  box-shadow: none;
+}
+
+.rd-file-ic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 36px;
+  border: 1px solid var(--rule-2);
+  border-radius: 6px;
+  background: var(--sunken);
+  color: var(--muted);
+  font: 600 9px var(--font-ui);
+  letter-spacing: 0.02em;
+}
+
+.rd-file-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.rd-file-name {
+  overflow: hidden;
+  font: 500 14px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rd-file-size {
+  color: var(--faint);
+  font: 400 12px var(--font-ui);
+}
+
+.rd-file-dl {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-right: 4px;
+  border-radius: 8px;
+  color: var(--ink-2);
+}
+
+.rd-file-dl:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* ── Explaining panels below the letter: quiet hairline rows ──── */
+.reader-content > .mt > .fold {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.reader-content > .mt > .fold > summary {
+  min-height: 44px;
+  padding: 10px 0;
+  color: var(--muted);
+  font: 500 13.5px var(--font-ui);
+}
+
+.reader-content > .mt > .fold > summary:hover {
+  background: transparent;
+  color: var(--ink);
+}
+
+.reader-content > .mt > .fold > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: 0;
+  border-right: 1.5px solid var(--faint);
+  border-bottom: 1.5px solid var(--faint);
+  border-radius: 0;
+  background: transparent;
+  transform: rotate(45deg) translate(-2px, -2px);
+}
+
+.reader-content > .mt > .fold[open] > summary::after {
+  content: "";
+  background: transparent;
+  transform: rotate(-135deg) translate(-2px, -2px);
+}
+
+.reader-content > .mt > .fold .fold-n {
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font: 500 12px var(--font-ui);
+}
+
+.reader-content > .mt > .fold > .fold-body {
+  padding: 0 0 12px;
+  border-top: 0;
+}
+
+/* Links in plain-text mail read as text with a hairline underline, not a lemon marker. */
+.rd-body .text-link {
+  color: var(--ink);
+  font-weight: 400;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 2px;
+}
+
+.rd-body .text-link:hover {
+  text-decoration-color: var(--ink);
+}
+
+/* ── Quoted text in plain-text mail: the same quiet "•••" as HTML mail ── */
+.quote-fold {
+  margin: 4px 0 1em;
+}
+
+.quote-fold > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 18px;
+  border: 1px solid var(--rule-2);
+  border-radius: 9px;
+  color: var(--faint);
+  font: 700 11px/1 var(--font-ui);
+  letter-spacing: 1px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.quote-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.quote-fold[open] > summary {
+  margin-bottom: 8px;
+}
+
+.quote-fold > .text-plain {
+  padding: 0 0 0 12px;
+  border: 0;
+  border-left: 2px solid var(--rule-2);
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 400 calc(var(--reader-size) - 1px) / 1.55 var(--font-ui);
+}
+
+/* Phone dock: the one lemon action, flat — no ink outline, no hard shadow. */
+.reader-dock-reply,
+[data-surface="app"] .reader-dock-reply,
+[data-surface="app"] button.primary.reader-dock-reply {
+  --btn-sh: none;
+  border: 1px solid rgb(20 20 20 / 0.12);
+  box-shadow: none;
+  font-weight: 600;
+}
+
+/* ── Phone ─────────────────────────────────────────────────────── */
+@media (max-width: 760px) {
+  .rd-subject {
+    font-size: 20px;
+  }
+
+  .rd-addr {
+    display: none;
+  }
+
+  .rd-summary {
+    margin-left: 0;
+  }
+
+  .rd-body {
+    margin-top: 16px;
+  }
+}
+
+/* The pinned dock floats over the end of the letter; the phone padding rule
+   (`.app-shell .reader-content`) out-ranks `.has-mobile-dock`, so the last fold sat under it. */
+.app-shell .reader-content.has-mobile-dock {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}

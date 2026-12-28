@@ -1,0 +1,8 @@
+[hello-tako/mailvault] CI workflow run
+
+CI: production is waiting for your review
+
+Review pending deployments: https://github.com/hello-tako/mailvault/actions/runs/52201234567
+
+You are receiving this because you are a required reviewer for this environment.
+Manage your GitHub Actions notifications: https://github.com/settings/notifications

@@ -1,31 +1,33 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { withStepUp } from "../lib/passkeys";
-import { api, ApiClientError, attachmentHref, bimiLogoHref, rawMessageHref } from "../lib/api";
+import { api, ApiClientError, attachmentHref, rawMessageHref } from "../lib/api";
 import { MQ_MOBILE } from "../lib/breakpoints";
 import { Link, navigate } from "../lib/router";
-import { theme } from "../lib/theme";
+import { useTheme } from "../lib/theme";
 import { useAsync } from "../lib/useAsync";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useSharedOutbox } from "../lib/composeDock";
 import type { Outbox } from "../lib/useOutbox";
-import { fullTime, senderName } from "../lib/format";
+import { formatBytes, fullTime, senderName } from "../lib/format";
 import { htmlHasContent } from "../lib/bodies";
 import { insightsOpen } from "../lib/insights";
 import { E2eDecryptError, decryptArmoredMessage, extractArmoredKeyId, hasArmoredPgpMessage } from "../lib/pgp";
 import { t, lang } from "../lib/i18n";
-import { MessageHtml } from "../components/MessageHtml";
+import { MessageHtml, type MessageHtmlMeta } from "../components/MessageHtml";
 import { TextBody } from "../components/TextBody";
-import { AiButton, BottomSheet, ConfirmDialog, EntitlementErrorBanner, ErrorBanner, Loading, Menu, Monogram, cssVars, type MenuItem } from "../components/ui";
-import { IconArchive, IconArrowLeft, IconChevronDown, IconChevronUp, IconClock, IconMoon, IconMoreHorizontal, IconCheck, IconReply, IconSparkles, IconStar, IconSun, IconTag, IconTrash } from "../components/Icons";
+import { AiButton, BottomSheet, ConfirmDialog, EntitlementErrorBanner, ErrorBanner, Loading, Menu, cssVars, type MenuItem } from "../components/ui";
+import { IconArchive, IconArrowLeft, IconChevronDown, IconChevronUp, IconClock, IconMoreHorizontal, IconDownload, IconImage, IconReply, IconSparkles, IconStar, IconTag, IconTrash } from "../components/Icons";
 import { AuthBanner, AuthDetail, CodeCard, LinkCard, sortCodes, sortLinks } from "../components/mail/MailInsights";
 import { Fold } from "../components/mail/Fold";
-import { AiCard, FileIcon, attachmentSizeLabel } from "../components/mail/ReaderParts";
+import { AiCard } from "../components/mail/ReaderParts";
+import { ReaderHeader } from "../components/mail/ReaderHeader";
+import { ReaderAiLine } from "../components/mail/ReaderAiLine";
 import { AttachmentPreviewModal } from "../components/mail/AttachmentPreviewModal";
 import { DeliveryReport } from "../components/mail/DeliveryReport";
 import { UnsubscribeCard, parseUnsubscribe } from "../components/mail/UnsubscribeCard";
 import { AuthVerdict, BulkMessageAction, MessageDirection, SendStatus } from "@mailvault/shared/constants";
 import type { AiGenerationOutcome, Attachment, CalendarRsvpStatus, Label, MessageAiDecision, MessageAssignment, MessageDetail as MessageDetailDto, MessageInternalNote, MessagePresenceViewer, SharedTicketPriority, SharedTicketStatus, SmartReplyOption } from "@mailvault/shared";
-import { SAFE_INLINE_IMAGE_RE, extractAddresses, readZoom, saveZoom, toLocalDatetimeMin } from "./message/helpers";
+import { extractAddresses, fileExt, readZoom, saveZoom, toLocalDatetimeMin } from "./message/helpers";
 import { ThreadEntry } from "./message/ThreadEntry";
 
 // The editor is needed only when a reply starts; the reader should not carry it.
@@ -37,6 +39,9 @@ const TRANSLATE_LANGS: ReadonlyArray<{ code: "en" | "vi" | "ja"; label: string }
   { code: "vi", label: "Tiếng Việt" },
   { code: "ja", label: "日本語" },
 ];
+
+/** The three text sizes A−/A+ step through, for plain text and unstyled HTML alike. */
+const READER_SIZES = [14, 15, 17] as const;
 
 type NoticeState = { tone: "ok" | "error"; text: string } | null;
 
@@ -118,8 +123,8 @@ export function MessageDetail({
   const isMobile = useMediaQuery(MQ_MOBILE);
   const [remoteImages, setRemoteImages] = useState(false);
   const [showText, setShowText] = useState(false);
-  const [darkCanvas, setDarkCanvas] = useState(() => theme() === "graphite");
-  const [authExpanded, setAuthExpanded] = useState(false);
+  const darkUi = useTheme().theme === "graphite";
+  const [htmlMeta, setHtmlMeta] = useState<MessageHtmlMeta | null>(null);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [entitlementErr, setEntitlementErr] = useState<unknown>(null);
   // Keyed by message id: an explicit "show anyway" must not follow the owner into the next
@@ -150,7 +155,6 @@ export function MessageDetail({
   const [translated, setTranslated] = useState<{ to: string; text: string } | null>(null);
   const [translating, setTranslating] = useState(false);
   const [headers, setHeaders] = useState<string | null>(null);
-  const [bimiBroken, setBimiBroken] = useState(false);
   const [zoom, setZoom] = useState<number>(readZoom);
   const [threadExcerpts, setThreadExcerpts] = useState<Record<string, string>>({});
   const [labelPanelOpen, setLabelPanelOpen] = useState(false);
@@ -231,7 +235,7 @@ export function MessageDetail({
     setReadLocal(null);
     setRemoteImages(false);
     setShowText(false);
-    setAuthExpanded(false);
+    setHtmlMeta(null);
     setMobileMoreOpen(false);
     setEntitlementErr(null);
     setTranslated(null);
@@ -242,7 +246,6 @@ export function MessageDetail({
     setAiSummary(null);
     setSmartReplies(null);
     setSmartReplyDraft("");
-    setBimiBroken(false);
     setLabelPanelOpen(false);
     setSnoozeOpen(false);
     setCustomSnoozeAt("");
@@ -901,39 +904,35 @@ export function MessageDetail({
             label: t(data.isSpam ? "msg.notSpam" : "msg.reportSpam"),
             onSelect: () => void toggleSpam(!data.isSpam),
           },
-          ...(isMobile && html
+          ...(html && data.textBody
             ? [
                 {
-                  id: "toggle-dark-canvas",
-                  label: t(darkCanvas ? "reader.paperMode" : "reader.darkMode"),
-                  onSelect: () => setDarkCanvas((d) => !d),
+                  id: "toggle-plain",
+                  label: t(showText ? "msg.showHtml" : "msg.showPlain"),
+                  onSelect: () => setShowText((v) => !v),
                 },
               ]
             : []),
-          ...(isMobile
-            ? [
-                {
-                  id: "zoom-out",
-                  label: `${t("msg.zoomOut")} (A−)`,
-                  disabled: zoom === 0,
-                  onSelect: () => {
-                    const next = Math.max(0, zoom - 1);
-                    setZoom(next);
-                    saveZoom(next);
-                  },
-                },
-                {
-                  id: "zoom-in",
-                  label: `${t("msg.zoomIn")} (A+)`,
-                  disabled: zoom === 2,
-                  onSelect: () => {
-                    const next = Math.min(2, zoom + 1);
-                    setZoom(next);
-                    saveZoom(next);
-                  },
-                },
-              ]
-            : []),
+          {
+            id: "zoom-out",
+            label: `${t("msg.zoomOut")} (A−)`,
+            disabled: zoom === 0,
+            onSelect: () => {
+              const next = Math.max(0, zoom - 1);
+              setZoom(next);
+              saveZoom(next);
+            },
+          },
+          {
+            id: "zoom-in",
+            label: `${t("msg.zoomIn")} (A+)`,
+            disabled: zoom === 2,
+            onSelect: () => {
+              const next = Math.min(2, zoom + 1);
+              setZoom(next);
+              saveZoom(next);
+            },
+          },
           ...(!sent
             ? TRANSLATE_LANGS.map((tl) => ({
                 id: `translate-${tl.code}`,
@@ -1210,85 +1209,13 @@ export function MessageDetail({
 
       {data && (
         <>
-          <header className="reader-header">
-            {data.labels && data.labels.length > 0 ? (
-            <div className="reader-header-top">
-              {data.labels && data.labels.length > 0 ? (
-                <div className="reader-labels">
-                  {data.labels.map((lbl) => (
-                    <span key={lbl.id} className="pill label-pill" style={cssVars({ "--label": lbl.color })}>
-                      <span className="label-dot" aria-hidden="true" />
-                      {lbl.name}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-            ) : null}
-            <h1 className="reader-subject">{data.subject || t("inbox.noSubject")}</h1>
-            <div className="reader-from">
-              {!sent &&
-              data.authVerdict === AuthVerdict.Trusted &&
-              data.bimiLogoUrl &&
-              !bimiBroken ? (
-                <img
-                  className="reader-bimi"
-                  src={bimiLogoHref(data.id)}
-                  alt={t("msg.bimiAlt")}
-                  width={44}
-                  height={44}
-                  onError={() => setBimiBroken(true)}
-                />
-              ) : (
-                <Monogram name={sent ? data.aliasAddress : senderName(data.headerFrom, data.envelopeFrom)} large />
-              )}
-              <div className="reader-meta">
-                <div className="reader-from-line">
-                  <b className="reader-from-name">
-                    {sent ? t("msg.youSent") : senderName(data.headerFrom, data.envelopeFrom)}
-                  </b>
-                  {!sent && <span className="addr">&lt;{data.envelopeFrom}&gt;</span>}
-                  {isCleanTrusted ? (
-                    <button
-                      type="button"
-                      className={`auth-inline-pill${authExpanded ? " is-open" : ""}`}
-                      aria-expanded={authExpanded}
-                      title={t("reader.verifiedTitle")}
-                      onClick={() => setAuthExpanded((v) => !v)}
-                    >
-                      <IconCheck size={11} />
-                      <span>{t("reader.verifiedShort")}</span>
-                    </button>
-                  ) : null}
-                </div>
-                <div className="reader-to-line">
-                  <span>
-                    {sent
-                      ? t("msg.sentFrom", { address: data.aliasAddress })
-                      : t("msg.arrivedAt", { address: data.aliasAddress })}
-                    {data.aliasLabel ? ` (${data.aliasLabel})` : ""}
-                  </span>
-                  {data.headerTo && (sent || data.headerTo !== data.aliasAddress) ? (
-                    <span>
-                      {t("msg.to")} <span className="addr">{data.headerTo}</span>
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-              <time className="reader-time">{fullTime(data.receivedAt)}</time>
-            </div>
-            {!sent && !isMobile && !aiSummary ? (
-              <AiButton className="small reader-summary-btn" disabled={summarizing} onClick={runSummarize}>
-                <IconSparkles size={13} />
-                <span>{summarizing ? t("common.working") : t("reader.summary")}</span>
-              </AiButton>
-            ) : null}
-            {isCleanTrusted && authExpanded ? (
-              <div className="card auth-inline-detail">
-                <AuthDetail verdict={data.authVerdict} auth={data.auth ?? null} />
-              </div>
-            ) : null}
-          </header>
+          <ReaderHeader data={data} sent={sent} verified={isCleanTrusted} />
+          {!sent && !isMobile && !aiSummary ? (
+            <AiButton className="small rd-summary" disabled={summarizing} onClick={runSummarize}>
+              <IconSparkles size={13} />
+              <span>{summarizing ? t("common.working") : t("reader.summary")}</span>
+            </AiButton>
+          ) : null}
 
           {data.parseDegraded && <div className="banner error mt">{t("msg.degraded")}</div>}
 
@@ -1603,33 +1530,9 @@ export function MessageDetail({
             </div>
           ) : null}
 
-          {(() => {
-            const dec = localDecision ?? data.aiDecision ?? null;
-            if (!dec) return null;
-            const highRisk = dec.phishingProb >= 0.45;
-            return (
-              <div className={`banner ${highRisk ? "error" : ""} mt`}>
-                <div className="row wrap g-8 items-center">
-                  <b>{t("ai.jevStripTitle")}:</b>
-                  <span className="pill accent">{dec.category.toUpperCase()}</span>
-                  <span className={`pill ${dec.urgencyLabel === "critical" || dec.urgencyLabel === "high" ? "conflict" : "neutral"}`}>
-                    {t("ai.urgency", { level: dec.urgencyLabel })}
-                  </span>
-                  <span className={`pill ${highRisk ? "error" : "ready"}`}>
-                    {t("ai.phishingRisk", { pct: Math.round(dec.phishingProb * 100) })}
-                  </span>
-                  <span className="pill neutral">
-                    {dec.needsReply
-                      ? t("ai.needsReplyYes", { pct: Math.round(dec.needsReplyProb * 100) })
-                      : t("ai.needsReplyNo")}
-                  </span>
-                  <span className="faint addr t-xs">
-                    ({dec.engine === "typesafe-jev" ? `TypeSafe ${dec.model}` : "Calibrated Fallback"})
-                  </span>
-                </div>
-              </div>
-            );
-          })()}
+          {!sent && (localDecision ?? data.aiDecision) ? (
+            <ReaderAiLine decision={(localDecision ?? data.aiDecision)!} explicit={!!localDecision} />
+          ) : null}
 
           {aiSummary ? (
             <AiCard
@@ -1779,69 +1682,33 @@ export function MessageDetail({
           )}
 
           {!hidingSecrets && (
-          <section className="mail-body mt" style={cssVars({ "--reader-size": `${[14, 15, 17][zoom] ?? 14}px` })}>
-            <div className="row spread wrap body-bar">
-              <h2>{t("msg.body")}</h2>
-              <div className="row wrap body-tools">
-                {!isMobile ? (
-                  <>
-                    <button
-                      type="button"
-                      className="small ghost"
-                      aria-label={t("msg.zoomOut")}
-                      disabled={zoom === 0}
-                      onClick={() => {
-                        const next = Math.max(0, zoom - 1);
-                        setZoom(next);
-                        saveZoom(next);
-                      }}
-                    >
-                      A−
-                    </button>
-                    <button
-                      type="button"
-                      className="small ghost"
-                      aria-label={t("msg.zoomIn")}
-                      disabled={zoom === 2}
-                      onClick={() => {
-                        const next = Math.min(2, zoom + 1);
-                        setZoom(next);
-                        saveZoom(next);
-                      }}
-                    >
-                      A+
-                    </button>
-                  </>
-                ) : null}
-                {html && !showText && !isMobile ? (
-                  <button
-                    type="button"
-                    className="small ghost"
-                    onClick={() => setDarkCanvas((d) => !d)}
-                  >
-                    {darkCanvas ? <IconSun size={13} /> : <IconMoon size={13} />}
-                    <span>{t(darkCanvas ? "reader.paperMode" : "reader.darkMode")}</span>
-                  </button>
-                ) : null}
-                {html && (
-                  <button type="button" className="small ghost" onClick={() => setShowText((s) => !s)}>
-                    {t(showText ? "msg.showHtml" : "msg.showPlain")}
-                  </button>
-                )}
-                {html && !remoteImages && (
-                  <button type="button" className="small" onClick={() => setRemoteImages(true)}>
-                    {t("msg.loadImages")}
-                  </button>
-                )}
-                {remoteImages && (
-                  <button type="button" className="small ghost" onClick={() => setRemoteImages(false)}>
-                    {t("msg.hideImages")}
-                  </button>
-                )}
+          <section
+            className="rd-body"
+            aria-label={t("reader.bodyLabel")}
+            style={cssVars({ "--reader-size": `${READER_SIZES[zoom] ?? 15}px` })}
+          >
+            {html && !showText && !remoteImages && (htmlMeta?.blockedImages ?? 0) > 0 ? (
+              <div className="rd-imgbar">
+                <IconImage size={16} />
+                <span className="rd-imgbar-text">
+                  {htmlMeta!.blockedImages === 1
+                    ? t("reader.imagesBlockedOne")
+                    : t("reader.imagesBlocked", { n: htmlMeta!.blockedImages })}
+                </span>
+                <button type="button" className="rd-imgbar-btn" onClick={() => setRemoteImages(true)}>
+                  {t("reader.showImages")}
+                </button>
               </div>
-            </div>
-
-            {remoteImages && html && <div className="banner">{t("msg.imagesWarn")}</div>}
+            ) : null}
+            {html && !showText && remoteImages ? (
+              <div className="rd-imgbar is-on">
+                <IconImage size={16} />
+                <span className="rd-imgbar-text">{t("reader.imagesOn")}</span>
+                <button type="button" className="rd-imgbar-btn" onClick={() => setRemoteImages(false)}>
+                  {t("reader.hideImagesShort")}
+                </button>
+              </div>
+            ) : null}
 
             {/* An HTML part with nothing renderable in it is a tall white box, not a message:
                 the text part answers for it, and if there is none the screen says so. */}
@@ -1852,53 +1719,61 @@ export function MessageDetail({
                 <p className="muted">{t("msg.noBody")}</p>
               )
             ) : (
-              <MessageHtml
-                html={html}
-                fontSize={[14, 15, 17][zoom] ?? 14}
-                allowRemoteImages={remoteImages}
-                darkCanvas={darkCanvas}
-              />
+              <div className={`rd-frame${htmlMeta?.designed && darkUi ? " is-paper" : ""}`}>
+                <MessageHtml
+                  html={html}
+                  fontSize={READER_SIZES[zoom] ?? 15}
+                  allowRemoteImages={remoteImages}
+                  theme={darkUi ? "dark" : "light"}
+                  onMeta={setHtmlMeta}
+                />
+              </div>
             )}
           </section>
           )}
 
           {!hidingSecrets && data.attachments.length > 0 && (
-            <section className="mt attach-section">
-              <h2 className="section-title">{t("msg.attachments")}</h2>
-              <div className="attach-grid">
+            <section className="rd-files" aria-label={t("msg.attachments")}>
+              <h2 className="rd-files-title">
+                {data.attachments.length === 1
+                  ? t("reader.attachOne", { size: formatBytes(data.attachments[0]!.size) })
+                  : t("reader.attachCount", {
+                      n: data.attachments.length,
+                      size: formatBytes(data.attachments.reduce((sum, a) => sum + a.size, 0)),
+                    })}
+              </h2>
+              <ul className="rd-file-list">
                 {data.attachments.map((a) => (
-                  <div key={a.id} className="attach">
-                    <FileIcon filename={a.filename} />
-                    <span className="attach-meta">
-                      <span className="file-name">{a.filename}</span>
-                      <span className="faint file-size">{attachmentSizeLabel(a.contentType, a.size)}</span>
-                    </span>
-                    <span className="attach-actions">
-                    {/* Authenticated same-origin download; never a public URL. */}
-                    <a className="btn small" href={attachmentHref(data.id, a.id)} rel="noreferrer">
-                      {t("msg.download")}
-                    </a>
+                  <li key={a.id} className="rd-file">
                     <button
                       type="button"
-                      className="small ghost"
+                      className="rd-file-main"
+                      aria-label={t("reader.previewFile", { name: a.filename })}
                       onClick={() => setPreviewAttachment(a)}
                     >
-                      {t("msg.preview")}
+                      <span className="rd-file-ic" aria-hidden="true">
+                        {fileExt(a.filename)}
+                      </span>
+                      <span className="rd-file-meta">
+                        <span className="rd-file-name">{a.filename}</span>
+                        <span className="rd-file-size">
+                          {fileExt(a.filename)} · {formatBytes(a.size)}
+                        </span>
+                      </span>
                     </button>
-                    {SAFE_INLINE_IMAGE_RE.test(a.contentType) ? (
-                      <a
-                        className="btn small"
-                        href={`${attachmentHref(data.id, a.id)}?inline=1`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {t("msg.viewImage")}
-                      </a>
-                    ) : null}
-                    </span>
-                  </div>
+                    {/* Authenticated same-origin download; never a public URL. */}
+                    <a
+                      className="rd-file-dl"
+                      href={attachmentHref(data.id, a.id)}
+                      rel="noreferrer"
+                      aria-label={t("reader.downloadFile", { name: a.filename })}
+                      title={t("msg.download")}
+                    >
+                      <IconDownload size={18} />
+                    </a>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </section>
           )}
 
@@ -2088,7 +1963,7 @@ export function MessageDetail({
             </div>
           ) : null}
 
-          {!sent && showAuth ? (
+          {!sent && showAuth && !isCleanTrusted ? (
             <div className="mt">
               <Fold title={t("msg.authTitle")} open={insights}>
                 <AuthDetail verdict={data.authVerdict} auth={data.auth ?? null} />
@@ -2254,9 +2129,9 @@ export function MessageDetail({
                             {itemRemoteImages ? <div className="banner">{t("msg.imagesWarn")}</div> : null}
                             <MessageHtml
                               html={fullHtml}
-                              fontSize={[14, 15, 17][zoom] ?? 14}
+                              fontSize={READER_SIZES[zoom] ?? 15}
                               allowRemoteImages={itemRemoteImages}
-                              darkCanvas={darkCanvas}
+                              theme={darkUi ? "dark" : "light"}
                             />
                           </>
                         ) : full.textBody ? (
