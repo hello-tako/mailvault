@@ -1,5 +1,11 @@
 # MailVault Temp — owner setup
 
+> **Live since 2026-12-28:** account `a8d5bbfdd24f6b24ffc988b622216ea7` (Free), pool + brand
+> `cskh.dev` (custom domain) and `mailvault-temp.netungnguyen.workers.dev`, D1
+> `92b25798-c18e-49dd-8a35-a8c0f89315ec` (APAC, migrations 0001+0002), Turnstile site key
+> `0x4AAAAAAHEykG1XqXKn26kI`, Email Routing catch-all → worker. Steps below remain the
+> reference for adding domains or rebuilding.
+
 Everything in this PR runs locally and in CI. **Nothing is deployed and no Cloudflare
 resource exists yet.** These are the exact steps the owner does once, by hand, to go live.
 Design: `DESIGN.md` §0–§23 (MailVault Temp on Workers Free).
@@ -49,7 +55,7 @@ npx wrangler whoami     # must show the temp account id, NOT the MailVault one
 | `workers_dev` | `false` once the brand route works (the per-IP daily cap needs a custom domain) |
 | `vars.POOL_DOMAINS` | comma list of the pool domains (bootstrap; D1 `domains` wins once filled) |
 | `vars.SITE_ORIGIN` | `https://<brand domain>` |
-| `vars.MAILVAULT_URL` | MailVault main product origin used by the claim / CTA links |
+| `MAILVAULT_URL` | MailVault main product origin used by the claim / CTA links. Set it as a **secret** (`wrangler secret put MAILVAULT_URL`), never in `vars`: owner domains must not appear in this file (the mode-config guard test fails). |
 
 Then create the schema (applies **both** migrations: `0001_init.sql` and
 `0002_budget_reserve.sql` — the purge reserve / D1-write / waitlist counters and the

@@ -53,8 +53,8 @@
     // Pool: cskh.dev (only zone on the temp account so far; add more cheap domains later).
     "POOL_DOMAINS": "cskh.dev",
     "SITE_ORIGIN": "https://cskh.dev",
-    // MailVault main product origin (CTA/claim links only; nothing on main is touched).
-    "MAILVAULT_URL": "https://mail.tungjp.store",
+    // MAILVAULT_URL (main product origin for the claim/CTA links) is set as a worker SECRET,
+    // not here: owner domains must never appear in this repo's temp config (mode-config guard test).
     "TTL_OPTIONS": "600,3600",
     "HARD_CAP_SEC": "7200"
   }

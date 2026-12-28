@@ -7,6 +7,21 @@ const enc = (s: string) => new TextEncoder().encode(s.replace(/\n/g, "\r\n"));
 const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
 
 describe("mime-lite", () => {
+  test("Cloudflare Email Routing: SPF verdict comes from smtp.mailfrom, not the HELO identity", () => {
+    const s = mimeLite(
+      enc(`From: Ne <someone@gmail.com>
+Subject: hi
+Authentication-Results: mx.cloudflare.net; dkim=pass header.d=gmail.com header.s=20230601 header.b=abc; dmarc=pass header.from=gmail.com policy.dmarc=none; spf=none (mx.cloudflare.net: no SPF records found for postmaster@mail-pl1-f170.google.com) smtp.helo=mail-pl1-f170.google.com; spf=pass (mx.cloudflare.net: domain of someone@gmail.com designates 209.85.214.170 as permitted sender) smtp.mailfrom=someone@gmail.com
+Content-Type: text/plain; charset=utf-8
+
+code 123456
+`),
+    );
+    expect(s.auth.spf).toBe("pass");
+    expect(s.auth.dkim).toBe("pass");
+    expect(s.auth.dmarc).toBe("pass");
+  });
+
   test("plain text with OTP in body, auth verdict, links", () => {
     const s = mimeLite(
       enc(`From: "Discord" <noreply@discord.com>

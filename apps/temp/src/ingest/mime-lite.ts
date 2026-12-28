@@ -144,6 +144,21 @@ function parseFrom(v: string | null): { addr: string | null; name: string | null
   return { addr: a ? a[1]!.toLowerCase() : null, name: null };
 }
 
+/**
+ * Cloudflare Email Routing writes two SPF results: the HELO identity first (often `none`), then
+ * the envelope sender (`smtp.mailfrom`). The mailfrom one is the SPF verdict that matters.
+ */
+function pickSpf(src: string): string | null {
+  const re = /\bspf=([a-z]+)([^;]*)/gi;
+  let firstSeen: string | null = null;
+  for (let m = re.exec(src); m; m = re.exec(src)) {
+    const v = m[1]!.toLowerCase();
+    if (/smtp\.mailfrom=/i.test(m[2]!)) return v;
+    firstSeen ??= v;
+  }
+  return firstSeen;
+}
+
 export function parseAuth(h: Headers_): AuthVerdict {
   const src = [...(h.get("authentication-results") ?? []), ...(h.get("arc-authentication-results") ?? [])].join("; ");
   const pick = (k: string) => {
@@ -151,7 +166,7 @@ export function parseAuth(h: Headers_): AuthVerdict {
     return m ? m[1]!.toLowerCase() : null;
   };
   const d = /\bheader\.d=([a-z0-9.-]+)/i.exec(src);
-  return { spf: pick("spf"), dkim: pick("dkim"), dmarc: pick("dmarc"), dkimDomain: d ? d[1]!.toLowerCase() : null };
+  return { spf: pickSpf(src) ?? pick("spf"), dkim: pick("dkim"), dmarc: pick("dmarc"), dkimDomain: d ? d[1]!.toLowerCase() : null };
 }
 
 interface TextPart {
