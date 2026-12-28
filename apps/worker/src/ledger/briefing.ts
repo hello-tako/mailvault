@@ -247,7 +247,8 @@ export async function composeBriefing(
   const since = new Date(now.getTime() - 24 * 3_600_000).toISOString();
   const visible = visibleMessageSql("m");
   const baseWhere = `m.direction = 'IN' AND m.trashed_at IS NULL AND COALESCE(m.is_spam, 0) = 0
-    AND COALESCE(m.auth_verdict, '') <> 'SPOOFED' AND ${visible}`;
+    AND COALESCE(m.auth_verdict, '') <> 'SPOOFED' AND ${visible}
+    AND (m.screener_state IS NULL OR m.screener_state <> 'pending')`;
 
   // Needs you: unread, still in the inbox, written to the owner rather than broadcast —
   // the AI flagged a reply, or it is neither a list mail, a code, nor a receipt.
