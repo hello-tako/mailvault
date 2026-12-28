@@ -181,6 +181,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+.ledger-trend {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  margin: 0;
+}
+
+.ledger-trend-cap {
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
 .ledger-bars {
   display: flex;
   align-items: flex-end;
@@ -196,6 +210,15 @@
   gap: 4px;
   width: 26px;
   height: 100%;
+}
+
+/* The track takes the height the label leaves, so --h is a true share of the tallest month. */
+.ledger-bar-track {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-end;
+  width: 100%;
+  min-height: 0;
 }
 
 .ledger-bar-fill {
@@ -300,7 +323,26 @@
 .ledger-sub-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
+}
+
+/* Row "more" trigger: a quiet 28px dot button, not a labelled pill. */
+.ledger .icon-btn.ledger-more {
+  --btn-bg: transparent;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+.ledger .icon-btn.ledger-more:hover:not(:disabled),
+.ledger .icon-btn.ledger-more[aria-expanded="true"] {
+  --btn-bg: var(--hover);
+  border-color: var(--rule);
+  color: var(--ink);
 }
 
 .ledger-cancelled {
@@ -352,10 +394,10 @@
 /* Entries */
 .ledger-entry {
   display: grid;
-  grid-template-columns: 54px minmax(0, 1fr) auto auto;
+  grid-template-columns: 44px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 12px;
-  padding: 9px 10px 9px 14px;
+  padding: 8px 8px 8px 14px;
   border-bottom: 1px solid var(--rule);
 }
 
@@ -530,6 +572,7 @@
 
 .briefing-panel-title h2 {
   margin: 0;
+  white-space: nowrap;
   font-size: var(--text-sm);
   font-weight: 700;
 }
@@ -659,6 +702,10 @@
     gap: 12px;
   }
 
+  .ledger-trend {
+    align-items: stretch;
+  }
+
   .ledger-bars {
     justify-content: space-between;
     height: 52px;
@@ -669,18 +716,19 @@
   }
 
   .ledger-sub {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px 10px;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px 8px;
   }
 
-  .ledger-sub-actions {
+  /* Only trials and charges due this week carry the text button; it gets its own line. */
+  .ledger-sub.has-cancel .ledger-sub-actions {
     grid-column: 1 / -1;
-    justify-content: flex-end;
   }
 
   .ledger-entry {
-    grid-template-columns: 44px minmax(0, 1fr) auto auto;
-    gap: 4px 10px;
+    grid-template-columns: 38px minmax(0, 1fr) auto auto;
+    gap: 4px 8px;
+    padding-right: 6px;
   }
 
   .ledger-entry .ledger-edit {
@@ -690,6 +738,26 @@
 
   .ledger-merchants li {
     grid-template-columns: minmax(0, 1fr) 48px auto 26px;
+  }
+
+  /* Phone: icon + title + actions on one line, the headline underneath. */
+  .briefing-panel-head {
+    gap: 6px 8px;
+  }
+
+  .briefing-panel-title {
+    display: contents;
+  }
+
+  .briefing-panel-head > .row {
+    margin-left: auto;
+  }
+
+  .briefing-panel-title > .briefing-panel-head-text,
+  .briefing-panel-title > .muted {
+    flex-basis: 100%;
+    order: 9;
+    font-size: var(--text-xs);
   }
 
   .briefing-sec {

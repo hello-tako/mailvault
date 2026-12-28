@@ -8,7 +8,7 @@ import type {
   LedgerSubscriptionView,
 } from "@mailvault/shared";
 import { BriefingCard } from "../components/BriefingCard";
-import { IconChevronRight, IconArrowLeft } from "../components/Icons";
+import { IconChevronRight, IconArrowLeft, IconMoreHorizontal } from "../components/Icons";
 import { cssVars, ErrorBanner, Loading, Menu, Modal } from "../components/ui";
 import { api, ApiClientError } from "../lib/api";
 import { t, useLang } from "../lib/i18n";
@@ -49,6 +49,9 @@ function shiftMonth(month: string, delta: number): string {
 
 function monthLabel(month: string, lang: string, short = false): string {
   const [y, m] = month.split("-").map(Number) as [number, number];
+  // vi-VN's short month is "Thg 7"/"tháng 7" — too wide under a 26px bar. "T7" is how
+  // Vietnamese writes it on a calendar.
+  if (short && lang === "vi") return `T${m}`;
   return new Intl.DateTimeFormat(lang === "vi" ? "vi-VN" : "en-US", {
     month: short ? "short" : "long",
     ...(short ? {} : { year: "numeric" }),
@@ -56,9 +59,42 @@ function monthLabel(month: string, lang: string, short = false): string {
 }
 
 function dayLabel(iso: string, lang: string): string {
-  return new Intl.DateTimeFormat(lang === "vi" ? "vi-VN" : "en-US", { day: "numeric", month: "short" }).format(
-    new Date(iso.length === 10 ? `${iso}T12:00:00` : iso),
-  );
+  const d = new Date(iso.length === 10 ? `${iso}T12:00:00` : iso);
+  // vi-VN's "28 thg 12" wraps in a 44px column; a bare 28/12 is how dates are written there.
+  if (lang === "vi") return `${d.getDate()}/${d.getMonth() + 1}`;
+  return new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" }).format(d);
+}
+
+/**
+ * The currency the bars and the headline figure speak: the one the mailbox pays in most
+ * often this month (entries, then live subscriptions), not the one with the biggest digits —
+ * 245.000 ₫ of one Shopee order must not outrank five yen receipts.
+ */
+export function mainCurrency(
+  entries: Pick<LedgerEntryView, "currency" | "amountMinor">[],
+  subs: Pick<LedgerSubscriptionView, "currency" | "status">[],
+  series: LedgerMonthPoint[],
+  totals: LedgerCurrencyTotal[],
+): string | null {
+  const score = new Map<string, number>();
+  const bump = (c: string | null | undefined, w: number) => {
+    if (c) score.set(c, (score.get(c) ?? 0) + w);
+  };
+  for (const e of entries) if (e.amountMinor !== null) bump(e.currency, 10);
+  for (const s of subs) if (s.status !== "cancelled") bump(s.currency, 3);
+  for (const p of series) for (const x of p.totals) if (x.amountMinor > 0) bump(x.currency, 1);
+  for (const x of totals) bump(x.currency, 0);
+  let best: string | null = null;
+  let bestN = -1;
+  for (const [c, n] of score) if (n > bestN) [best, bestN] = [c, n];
+  return best;
+}
+
+/** Trials, and charges within a week, are the rows worth a visible "I cancelled it" button. */
+export function cancelSoon(s: Pick<LedgerSubscriptionView, "status" | "dueInDays">): boolean {
+  if (s.status === "cancelled") return false;
+  if (s.status === "trial") return true;
+  return s.dueInDays !== null && s.dueInDays >= 0 && s.dueInDays <= 7;
 }
 
 function dueText(s: LedgerSubscriptionView): string | null {
@@ -140,7 +176,13 @@ export function Ledger() {
           <Loading />
         ) : data ? (
           <>
-            <Totals totals={data.totals} series={data.series} month={month} lang={lang} />
+            <Totals
+              totals={data.totals}
+              series={data.series}
+              month={month}
+              lang={lang}
+              main={mainCurrency(data.entries, data.subscriptions, data.series, data.totals)}
+            />
 
             <div className="ledger-grid">
               <section className="ledger-sec" aria-labelledby="ledger-subs">
@@ -245,13 +287,16 @@ function Totals({
   series,
   month,
   lang,
+  main,
 }: {
   totals: LedgerCurrencyTotal[];
   series: LedgerMonthPoint[];
   month: string;
   lang: string;
+  main: string | null;
 }) {
-  const main = totals[0]?.currency ?? series.flatMap((p) => p.totals)[0]?.currency ?? null;
+  // The headline figure is the main currency; the others follow, smaller, never summed.
+  const ordered = [...totals].sort((a, b) => Number(b.currency === main) - Number(a.currency === main));
   const values = series.map((p) => p.totals.find((x) => x.currency === main)?.amountMinor ?? 0);
   const max = Math.max(1, ...values);
   return (
@@ -262,7 +307,7 @@ function Totals({
           <span className="ledger-total-main">—</span>
         ) : (
           <div className="ledger-total-list">
-            {totals.map((x, i) => (
+            {ordered.map((x, i) => (
               <span key={x.currency} className={i === 0 ? "ledger-total-main" : "ledger-total-alt"} data-currency={x.currency}>
                 {money(x.amountMinor, x.currency, lang)}
               </span>
@@ -271,14 +316,19 @@ function Totals({
         )}
       </div>
       {main ? (
-        <div className="ledger-bars" aria-label={t("ledger.sixMonths", { currency: main })}>
-          {series.map((p, i) => (
-            <div key={p.month} className={`ledger-bar${p.month === month ? " is-now" : ""}`} title={money(values[i] ?? 0, main, lang)}>
-              <span className="ledger-bar-fill" style={cssVars({ "--h": `${Math.round(((values[i] ?? 0) / max) * 100)}%` })} />
-              <span className="ledger-bar-label">{monthLabel(p.month, lang, true)}</span>
-            </div>
-          ))}
-        </div>
+        <figure className="ledger-trend">
+          <figcaption className="ledger-trend-cap">{t("ledger.sixMonths", { currency: main })}</figcaption>
+          <div className="ledger-bars" role="img" aria-label={t("ledger.sixMonths", { currency: main })} data-currency={main}>
+            {series.map((p, i) => (
+              <div key={p.month} className={`ledger-bar${p.month === month ? " is-now" : ""}`} title={money(values[i] ?? 0, main, lang)}>
+                <span className="ledger-bar-track">
+                  <span className="ledger-bar-fill" style={cssVars({ "--h": `${Math.round(((values[i] ?? 0) / max) * 100)}%` })} />
+                </span>
+                <span className="ledger-bar-label">{monthLabel(p.month, lang, true)}</span>
+              </div>
+            ))}
+          </div>
+        </figure>
       ) : null}
     </section>
   );
@@ -299,7 +349,9 @@ function SubscriptionRow({
 }) {
   const due = dueText(sub);
   const soon = sub.status !== "cancelled" && sub.dueInDays !== null && sub.dueInDays >= 0 && sub.dueInDays <= 3;
+  const showCancel = Boolean(onCancel) && cancelSoon(sub);
   const items = [
+    ...(onCancel && !showCancel ? [{ id: "cancel", label: t("ledger.markCancelled"), onSelect: onCancel }] : []),
     ...(sub.lastMessageId
       ? [{ id: "open", label: t("ledger.openMail"), onSelect: () => navigate(`/messages/${encodeURIComponent(sub.lastMessageId!)}`) }]
       : []),
@@ -309,7 +361,7 @@ function SubscriptionRow({
     ...(onReactivate ? [{ id: "react", label: t("ledger.reactivate"), onSelect: () => void onReactivate() }] : []),
   ];
   return (
-    <li className={`ledger-sub${focused ? " is-focused" : ""}${sub.status === "cancelled" ? " is-cancelled" : ""}`} data-sub={sub.id}>
+    <li className={`ledger-sub${showCancel ? " has-cancel" : ""}${focused ? " is-focused" : ""}${sub.status === "cancelled" ? " is-cancelled" : ""}`} data-sub={sub.id}>
       <div className="ledger-sub-main">
         <span className="ledger-merchant">{sub.merchant}</span>
         <span className="ledger-sub-meta">
@@ -333,12 +385,12 @@ function SubscriptionRow({
         ) : null}
       </div>
       <div className="ledger-sub-actions">
-        {onCancel ? (
+        {showCancel ? (
           <button type="button" className="small" onClick={onCancel}>
             {t("ledger.cancelBtn")}
           </button>
         ) : null}
-        {items.length > 0 ? <Menu ariaLabel={t("common.more")} items={items} small /> : null}
+        {items.length > 0 ? <Menu ariaLabel={t("common.more")} items={items} label={<IconMoreHorizontal size={15} />} triggerClassName="icon-btn ledger-more" /> : null}
       </div>
     </li>
   );
@@ -479,7 +531,7 @@ function EntryRow({
           )}
         </span>
       )}
-      <Menu ariaLabel={t("common.more")} items={items} small />
+      <Menu ariaLabel={t("common.more")} items={items} label={<IconMoreHorizontal size={15} />} triggerClassName="icon-btn ledger-more" />
     </li>
   );
 }
