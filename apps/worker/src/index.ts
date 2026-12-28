@@ -12,6 +12,7 @@ import { createApp } from "./app";
 import { decorateResponse } from "./security/headers";
 import { stageEmail, commitIngest, type IngestJob } from "./mail/ingest";
 import { isPortalHost } from "./portal/link";
+import { gatewayRoute } from "./routes/gateway";
 import { consumeDeliveryEvents } from "./mail/delivery";
 import { pushToAll } from "./push";
 import { Elapsed, writeMetric } from "./lib/metrics";
@@ -45,6 +46,26 @@ import { MailboxShard } from "./storage/mailbox-shard";
 // Durable Object and Cloudflare Workflow classes must be exported from the entry module.
 export { MailboxHub, MailboxShard, MailTimerWorkflow };
 
+function gatewayOriginHost(env: Env): string | null {
+  if (!env.GATEWAY_ORIGIN) return null;
+  try {
+    return new URL(env.GATEWAY_ORIGIN).host;
+  } catch {
+    return null;
+  }
+}
+
+function notFoundPlain(env: Env, requestUrl: string): Response {
+  return decorateResponse(
+    env,
+    requestUrl,
+    new Response("Not found", {
+      status: 404,
+      headers: { "content-type": "text/plain; charset=utf-8", "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" },
+    }),
+  );
+}
+
 // One router instance per isolate is safe: Hono is stateless and env is per-request.
 const app = createApp();
 
@@ -57,6 +78,18 @@ export default {
    */
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    // The IMAP/SMTP gateway API has its own hostname with exactly one job (/gw/v1/*, signed
+    // requests only), like the portal host. Without GATEWAY_ORIGIN (local dev, tests) /gw/ is
+    // answered on any host; with it, /gw/ is answered nowhere else.
+    const gatewayHost = gatewayOriginHost(env);
+    if (gatewayHost && url.host === gatewayHost) {
+      if (!url.pathname.startsWith("/gw/")) return notFoundPlain(env, request.url);
+      return gatewayRoute.fetch(request, env, ctx);
+    }
+    if (url.pathname.startsWith("/gw/")) {
+      if (gatewayHost) return notFoundPlain(env, request.url);
+      return gatewayRoute.fetch(request, env, ctx);
+    }
     const portalOnly = isPortalHost(env, url.host);
     if (portalOnly && !url.pathname.startsWith("/c/")) {
       return decorateResponse(
@@ -264,6 +297,18 @@ export default {
       if (expiredStaged > 0) log.info("staged_attachments_swept", { expiredStaged });
     } catch (err) {
       log.warn("staged_attachments_sweep_failed", { error: err instanceof Error ? err.message : "error" });
+    }
+
+    try {
+      // Gateway housekeeping: used nonces past their window, sign-in audit older than 90 days.
+      await env.DB.batch([
+        env.DB.prepare(`DELETE FROM gateway_nonces WHERE expires_at < ?`).bind(Math.floor(Date.now() / 1000)),
+        env.DB.prepare(`DELETE FROM gateway_auth_events WHERE at < ?`).bind(
+          new Date(Date.now() - 90 * 86_400_000).toISOString(),
+        ),
+      ]);
+    } catch (err) {
+      log.warn("gateway_prune_failed", { error: err instanceof Error ? err.message : "error" });
     }
 
     try {

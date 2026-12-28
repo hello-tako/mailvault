@@ -29,3 +29,7 @@ apps/web/playwright-report/
 
 # Operational snapshots taken before DNS changes (local restore data, not source)
 .ops/
+
+# MailVault Temp (apps/temp) local e2e output
+apps/temp/test-results/
+apps/temp/playwright-report/

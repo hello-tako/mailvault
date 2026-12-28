@@ -1,0 +1,28 @@
+// Local dev / e2e only (wrangler dev). Never deployed.
+{
+  "name": "mailvault-temp-dev",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./site/dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/admin/*"],
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "durable_objects": { "bindings": [{ "name": "TEMP_INBOX", "class_name": "TempInbox" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TempInbox"] }],
+  "d1_databases": [
+    { "binding": "TEMP_DB", "database_name": "mailvault-temp-db", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": {
+    "ENVIRONMENT": "dev",
+    "POOL_DOMAINS": "sunbox.example,mailpop.test",
+    "TTL_OPTIONS": "600,3600",
+    "HARD_CAP_SEC": "7200",
+    // per-IP daily create cap is 30 in production; the local Cache API persists across e2e runs
+    "DAILY_CREATE_CAP": "1000",
+    "ADMIN_TOKEN": "dev-admin-token-for-local-only-000000"
+  }
+}

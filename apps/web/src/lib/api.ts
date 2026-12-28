@@ -281,8 +281,47 @@ function qs(params: Record<string, string | number | boolean | undefined | null>
   return s ? `?${s}` : "";
 }
 
+/** IMAP/SMTP gateway ("Thêm vào Gmail/Outlook"). */
+export interface GatewaySetup {
+  enabled: boolean;
+  imap: { host: string; port: number; security: string; altPort: number; altSecurity: string };
+  smtp: { host: string; port: number; security: string; altPort: number; altSecurity: string };
+  usernameIs: string;
+  purgeAllowed: boolean;
+}
+export interface GatewayAppPassword {
+  id: string;
+  aliasId: string;
+  aliasAddress: string | null;
+  label: string;
+  hint: string;
+  scopes: Array<"imap" | "smtp">;
+  createdAt: string;
+  lastUsedAt: string | null;
+  lastUsedIp: string | null;
+  lastUsedProto: string | null;
+  revokedAt: string | null;
+}
+export interface GatewayAuthEvent {
+  id: string;
+  at: string;
+  username: string;
+  proto: string;
+  remoteIp: string | null;
+  outcome: string;
+  client: string | null;
+}
+
 export const api = {
   health: () => request<Health>("/health"),
+  gatewaySetup: () => request<GatewaySetup>("/gateway/setup"),
+  gatewayPasswords: (aliasId?: string) =>
+    request<{ passwords: GatewayAppPassword[] }>(`/gateway/app-passwords${qs({ aliasId })}`),
+  createGatewayPassword: (input: { aliasId: string; label: string; scopes?: Array<"imap" | "smtp"> }) =>
+    request<{ password: GatewayAppPassword; secret: string; setup: GatewaySetup }>("/gateway/app-passwords", mutation(input)),
+  revokeGatewayPassword: (id: string) =>
+    request<{ ok: true }>(`/gateway/app-passwords/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
+  gatewayAudit: (limit = 20) => request<{ events: GatewayAuthEvent[] }>(`/gateway/audit${qs({ limit: String(limit) })}`),
   opsStatus: () => request<OpsStatusSnapshot>("/ops/status"),
   dashboard: () => request<DashboardStats>("/dashboard"),
 
@@ -805,6 +844,12 @@ export const api = {
       expiresAt: string;
     }>("/saas/auth/login", mutation(input)),
   saasLogout: () => request<{ ok: boolean }>("/saas/auth/logout", mutation()),
+  /** MailVault Temp claim link (`/register?src=temp&claim=…`): verifies a signed name suggestion. */
+  tempClaim: (ticket: string) =>
+    request<{ enabled: boolean; valid?: boolean; local?: string; locale?: "vi" | "en" | "ja"; expiresAt?: number }>(
+      "/saas/temp-claim",
+      mutation({ ticket }),
+    ),
   saasForgotPassword: (email: string, lang?: "en" | "vi") =>
     request<{ ok: boolean }>("/saas/auth/forgot-password", mutation(lang ? { email, lang } : { email })),
   saasResetPassword: (token: string, newPassword: string) =>
