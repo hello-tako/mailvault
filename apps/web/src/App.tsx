@@ -30,7 +30,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { NewMailToast } from "./components/NewMailToast";
 import { AppRail } from "./components/shell/AppRail";
-import { PhoneCommandBar } from "./components/shell/PhoneCommandBar";
+import { PhoneMoreSheet, PhoneTabBar, type PhoneTab } from "./components/shell/PhoneTabBar";
 import { buildByocFolders, buildOwnerFolders, railFolders } from "./components/shell/folders";
 import { Loading, Modal } from "./components/ui";
 import type { ByocFolder, ByocMailboxCounts, ByocSyncPayload } from "./pages/ByocMailbox";
@@ -131,10 +131,11 @@ function AppShell({
   shared: SharedMailState;
 }) {
   const { path, query } = useRoute();
-  const { openCompose } = useComposeDock();
+  const { openCompose, windowCount } = useComposeDock();
   const isPhone = useMediaQuery(MQ_MOBILE);
   const wide = useMediaQuery(MQ_SPLIT_PANE);
-  const [palette, setPalette] = useState<null | "dialog" | "sheet">(null);
+  const [palette, setPalette] = useState<null | "dialog" | "sheet" | "search">(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [help, setHelp] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [resendingVerify, setResendingVerify] = useState(false);
@@ -202,6 +203,7 @@ function AppShell({
 
   useEffect(() => {
     setPalette(null);
+    setMoreOpen(false);
   }, [path]);
 
   useEffect(() => {
@@ -439,12 +441,34 @@ function AppShell({
     );
   };
 
-  const readingOnPhone = isPhone && Boolean(msgMatch?.id);
+  // Below the split pane (< 900px) the rail gives way to the bottom tab bar. A message, a
+  // BYOC reader or a full-screen composer owns the whole screen (with its own back), so the
+  // bar steps aside for them, and for the onboarding wizard.
+  const tabbar = !wide;
+  const readingNarrow = !wide && (Boolean(msgMatch?.id) || (isControlPlaneOnly && Boolean(query.get("open"))));
+  const showTabbar = tabbar && !readingNarrow && !isOnboarding && windowCount === 0;
+  const inboxFolder = allFolders[0];
+  const settingsOther = isSettings && settingsPage !== "addresses" && settingsPage !== "contacts";
+  const addressesTab = isControlPlaneOnly
+    ? { to: "/settings/domains", label: t("tabbar.domains") }
+    : { to: "/settings/addresses", label: t("tabbar.addresses") };
+  const addressesActive = isControlPlaneOnly ? settingsPage === "domains" : settingsPage === "addresses";
+  const activeTab: PhoneTab = moreOpen
+    ? "more"
+    : inMail && inboxFolder?.active
+      ? "inbox"
+      : addressesActive
+        ? "addresses"
+        : inMail || isSettings
+          ? "more"
+          : null;
 
   return (
     <AccountMenuContext.Provider value={accountMenu}>
-    <div className={`app-shell${isPhone ? " is-phone" : ""}${inMail ? " is-mail" : ""}`}>
-      {!isPhone ? (
+    <div
+      className={`app-shell${isPhone ? " is-phone" : ""}${inMail ? " is-mail" : ""}${tabbar ? " has-tabbar" : ""}${showTabbar ? " tabbar-on" : ""}`}
+    >
+      {!tabbar ? (
         <AppRail
           homeHref={homeHref}
           session={session}
@@ -484,11 +508,41 @@ function AppShell({
         </main>
       </div>
 
-      {isPhone && !readingOnPhone ? (
-        <PhoneCommandBar
+      {showTabbar ? (
+        <PhoneTabBar
+          active={activeTab}
+          inboxHref={inboxFolder?.to ?? "/inbox"}
+          unread={inboxFolder?.count ?? 0}
           canCompose={canCompose}
-          onOpen={() => setPalette("sheet")}
-          onCompose={handleOpenCompose}
+          addresses={addressesTab}
+          onSearch={() => {
+            setMoreOpen(false);
+            setPalette("search");
+          }}
+          onCompose={() => {
+            setMoreOpen(false);
+            handleOpenCompose();
+          }}
+          onMore={() => {
+            setPalette(null);
+            setMoreOpen(true);
+          }}
+        />
+      ) : null}
+
+      {moreOpen && tabbar ? (
+        <PhoneMoreSheet
+          onClose={() => setMoreOpen(false)}
+          mode={isControlPlaneOnly ? "byoc" : "owner"}
+          folders={folders}
+          mailboxes={isControlPlaneOnly ? shared.byocMailboxes : shared.ownerMailboxes}
+          currentSearch={searchString}
+          currentDomain={activeDomain}
+          showContacts={!isControlPlaneOnly}
+          contactsActive={settingsPage === "contacts"}
+          settingsActive={settingsOther}
+          accountEmail={session?.user?.email}
+          onSignOut={session?.authMode === "saas-session" ? () => void handleSignOut() : undefined}
         />
       ) : null}
 
@@ -522,7 +576,8 @@ function AppShell({
 
       {palette ? (
         <CommandPalette
-          variant={palette}
+          variant={palette === "dialog" ? "dialog" : "sheet"}
+          focusSearch={palette === "search"}
           onClose={() => setPalette(null)}
           controlPlaneOnly={isControlPlaneOnly}
           ownerDomains={shared.ownerMailboxes}
