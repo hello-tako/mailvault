@@ -47,7 +47,7 @@ describe("MessageRow sender-auth content gating", () => {
     renderRow(AuthVerdict.Unverified);
 
     expect(screen.getByText("Your code is 123456")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Copy code/ })).toBeInTheDocument();
     expect(screen.queryByText(/spoofed sender/i)).not.toBeInTheDocument();
   });
 
@@ -55,7 +55,7 @@ describe("MessageRow sender-auth content gating", () => {
     renderRow(AuthVerdict.Spoofed);
 
     expect(screen.queryByText("Your code is 123456")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Copy code" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Copy code/ })).not.toBeInTheDocument();
     expect(screen.getByText(/spoofed sender/i)).toBeInTheDocument();
   });
 
@@ -63,6 +63,6 @@ describe("MessageRow sender-auth content gating", () => {
     renderRow(AuthVerdict.Trusted);
 
     expect(screen.getByText("Your code is 123456")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Copy code/ })).toBeInTheDocument();
   });
 });

@@ -1,24 +1,47 @@
 import type { Env } from "../env";
 import { HttpError, errorJson, json, pickLang } from "../errors";
-import { addressMaxAgeMs, hardCapSec, isForbiddenPoolDomain, isReservedDomain, isValidDomain, mailvaultUrl, nextUtcMidnight, secret, siteOrigin, ttlOptions, utcDay } from "../config";
+import { addressMaxAgeMs, hardCapSec, isForbiddenPoolDomain, isReservedDomain, isValidDomain, mailvaultUrl, nextUtcMidnight, originAllowed, secret, ttlOptions, utcDay } from "../config";
 import { isDev } from "../env";
-import { b64urlEncode, hex, hmac, randomInt, sha256, timingSafeEqual } from "../crypto";
+import { b64urlDecode, b64urlEncode, hex, randomInt, sha256, timingSafeEqual } from "../crypto";
 import { type ParsedToken, bearerFrom, mintToken, parseToken, replaceFrom, tokenHash } from "../token";
 import { generateAddress, verifyAddress } from "../ingest/address";
 import { WS_CLOSE, type Mode, type ServerFrame } from "../inbox/protocol";
 import { signClaimTicket } from "../claim";
 import { dailyCapHit, ipHash, rateLimit, verifyTurnstile } from "../guard/guards";
 import { getBans, getControl, getDomains, meter, pendingCounters, uniqueDomains } from "../state";
+import { networkOf } from "../guard/network";
+import { isRawP256, importSealPublic } from "../seal";
+import { parseSiteQuery } from "../ingest/site";
+import { lookupAcceptance, noteRejected } from "../acceptance";
 import { RESET_LABEL } from "../budget/mode";
 
 type Ctx = { env: Env; req: Request; url: URL; exec: ExecutionContext; lang: "vi" | "en" | "ja" };
 
 const ip = (req: Request) => req.headers.get("cf-connecting-ip");
 
-function originOk(c: Ctx): boolean {
+/**
+ * Browser origin check (strict allowlist, config.ts). A request that carries an Origin must
+ * come from the MailVault landing; a request without one (curl with a bearer token) is only
+ * accepted where `allowMissing` says so, and never for inbox creation (T1: no keyless API).
+ */
+function originOk(c: Ctx, allowMissing = true): boolean {
   const o = c.req.headers.get("origin");
-  if (!o) return true; // non-browser clients; Turnstile/bearer still apply
-  return o === siteOrigin(c.env, c.req) || o === c.url.origin;
+  if (!o) return allowMissing;
+  return originAllowed(c.env, o);
+}
+
+/** CORS headers for an allowed origin (credentials are never used: auth is a bearer token). */
+export function corsHeaders(env: Env, req: Request): Record<string, string> {
+  const o = req.headers.get("origin");
+  if (!o || !originAllowed(env, o)) return { vary: "Origin" };
+  return {
+    "access-control-allow-origin": o,
+    "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+    "access-control-allow-headers": "authorization, content-type, if-none-match, x-mv-lang",
+    "access-control-expose-headers": "etag, retry-after, x-mvt-sealed",
+    "access-control-max-age": "86400",
+    vary: "Origin",
+  };
 }
 
 /** WebSocket that carries one error frame then closes: JS can read the close code. */
@@ -64,11 +87,29 @@ interface Created {
 }
 
 /** Shared create gate (WS connect + POST /inboxes): mode, Turnstile, rate limits, bans. */
-async function createInbox(c: Ctx, turnstile: string | null, ttlParam: string | null, domainParam: string | null, replace: string | null): Promise<{ created: Created; mode: Mode }> {
+async function createInbox(c: Ctx, turnstile: string | null, ttlParam: string | null, domainParam: string | null, replace: string | null, sealParam: string | null = null): Promise<{ created: Created; mode: Mode }> {
   const { env } = c;
   const control = await getControl(env);
   if (control.killSwitch || control.mode === "RED" || control.mode === "BLACK") {
     throw new HttpError("busy", { resetAt: nextUtcMidnight() });
+  }
+  // People-only layer (T1), before Turnstile so hosting networks cost no siteverify call.
+  const net = networkOf(c.req);
+  if (net.datacenter && control.mode !== "GREEN") throw new HttpError("network_blocked");
+  if (net.asn !== null && !(await rateLimit(net.datacenter ? env.TEMP_DC : env.TEMP_ASN, `asn:${net.asn}`))) {
+    throw new HttpError(net.datacenter ? "network_blocked" : "rate_limited", { retryAfter: 60 });
+  }
+  if (net.prefix && !(await rateLimit(env.TEMP_NET, `net:${hex(await sha256(net.prefix)).slice(0, 20)}`))) throw new HttpError("rate_limited", { retryAfter: 60 });
+  // Sealed Inbox (T3): the browser's public key, validated here so the DO can trust it.
+  let sealPub: Uint8Array | null = null;
+  if (sealParam) {
+    try {
+      sealPub = b64urlDecode(sealParam);
+      if (!isRawP256(sealPub)) throw new Error("len");
+      await importSealPublic(sealPub);
+    } catch {
+      throw new HttpError("bad_request");
+    }
   }
   if (!(await verifyTurnstile(env, turnstile, ip(c.req)))) throw new HttpError("turnstile_failed");
   const iph = await ipHash(env, ip(c.req));
@@ -109,12 +150,13 @@ async function createInbox(c: Ctx, turnstile: string | null, ttlParam: string | 
       hardCapSec: Math.max(ttl, hardCapSec(env)),
       lang: c.lang,
       creator: iph,
+      sealPub,
     });
     meter({ doReq: 1 });
     if (res.ok) {
       meter({ rowsWritten: res.rowsWritten, purgeReserve: res.purgeRows, inboxes: 1 });
       c.exec.waitUntil(cap.bump());
-      env.TEMP_EVENTS?.writeDataPoint({ blobs: ["inbox_created", c.lang, String(ttl), domain, control.mode], doubles: [1], indexes: ["inbox_created"] });
+      env.TEMP_EVENTS?.writeDataPoint({ blobs: ["inbox_created", c.lang, String(ttl), domain, control.mode, sealPub ? "sealed" : "plain", String(net.asn ?? "")], doubles: [1], indexes: ["inbox_created"] });
       return {
         created: { address: gen.address, token, secret: sec, createdAt: res.createdAt, expiresAt: res.expiresAt, hardCapAt: res.hardCapAt, domains: uniqueDomains(pool.active) },
         mode: control.mode,
@@ -137,8 +179,9 @@ function forwardWs(c: Ctx, address: string, sec: Uint8Array, mode: Mode, domains
 
 async function connect(c: Ctx): Promise<Response> {
   if (c.req.headers.get("upgrade")?.toLowerCase() !== "websocket") return errorJson("bad_request", c.lang);
-  if (!originOk(c)) return wsError("forbidden", WS_CLOSE.forbidden);
   const bearer = bearerFrom(c.req);
+  // creating needs the landing's Origin (browsers always send one on a WebSocket)
+  if (!originOk(c, !!bearer)) return wsError("forbidden", WS_CLOSE.forbidden);
   if (bearer) {
     const g = await tokenGate(c, bearer);
     if (!g.ok) {
@@ -160,12 +203,12 @@ async function connect(c: Ctx): Promise<Response> {
   try {
     // The old token travels in the `replace.<token>` subprotocol, never in the URL, so it
     // cannot end up in request logs (REVIEW.md M2).
-    const { created, mode } = await createInbox(c, c.url.searchParams.get("cf"), c.url.searchParams.get("ttl"), c.url.searchParams.get("domain"), replaceFrom(c.req));
+    const { created, mode } = await createInbox(c, c.url.searchParams.get("cf"), c.url.searchParams.get("ttl"), c.url.searchParams.get("domain"), replaceFrom(c.req), c.url.searchParams.get("seal"));
     return forwardWs(c, created.address, created.secret, mode, created.domains, created.token);
   } catch (e) {
     if (e instanceof HttpError) {
       const close =
-        e.code === "busy" ? WS_CLOSE.busy : e.code === "rate_limited" ? WS_CLOSE.rateLimited : e.code === "turnstile_failed" || e.code === "forbidden" ? WS_CLOSE.forbidden : 1011;
+        e.code === "busy" ? WS_CLOSE.busy : e.code === "rate_limited" ? WS_CLOSE.rateLimited : e.code === "turnstile_failed" || e.code === "forbidden" || e.code === "network_blocked" ? WS_CLOSE.forbidden : e.code === "bad_request" ? WS_CLOSE.unauthorized : 1011;
       return wsError(e.code, close, e.extra);
     }
     throw e;
@@ -182,9 +225,15 @@ async function readJson<T>(req: Request, max = 4096): Promise<T> {
   }
 }
 
+/**
+ * REST create exists for local tests and screenshots only. Production has exactly one way to
+ * create an inbox: the landing card's WebSocket, with Turnstile and the landing's Origin (T1:
+ * no keyless public API; agents get identity-bound inboxes in MailVault instead).
+ */
 async function createRest(c: Ctx): Promise<Response> {
-  const b = await readJson<{ turnstile?: string; ttl?: number; domain?: string; replace?: string }>(c.req);
-  const { created, mode } = await createInbox(c, b.turnstile ?? null, b.ttl ? String(b.ttl) : null, b.domain ?? null, b.replace ?? null);
+  if (!isDev(c.env)) return errorJson("not_found", c.lang);
+  const b = await readJson<{ turnstile?: string; ttl?: number; domain?: string; replace?: string; seal?: string }>(c.req);
+  const { created, mode } = await createInbox(c, b.turnstile ?? null, b.ttl ? String(b.ttl) : null, b.domain ?? null, b.replace ?? null, b.seal ?? null);
   return json({ address: created.address, token: created.token, createdAt: created.createdAt, expiresAt: created.expiresAt, hardCapAt: created.hardCapAt, domains: created.domains, mode }, 201);
 }
 
@@ -216,7 +265,8 @@ async function getRaw(c: Ctx, id: number): Promise<Response> {
   if (!r.ok) return fail(r, c.lang);
   return new Response(r.raw, {
     headers: {
-      "content-type": "message/rfc822",
+      "content-type": r.sealed ? "application/octet-stream" : "message/rfc822",
+      "x-mvt-sealed": r.sealed ? "1" : "0",
       "cache-control": "private, max-age=7200, immutable",
       // never rendered by the browser at the API origin (REVIEW.md L2)
       "content-disposition": "attachment",
@@ -255,8 +305,45 @@ async function claim(c: Ctx): Promise<Response> {
   if (!r.ok) return fail(r, c.lang);
   const words = r.address.split("@")[0]!.split(".").slice(0, 2).join(".");
   const ticket = await signClaim(c.env, words, r.lang ?? c.lang);
-  c.env.TEMP_EVENTS?.writeDataPoint({ blobs: ["claim_click", c.lang], doubles: [1], indexes: ["claim_click"] });
-  return json({ url: `${mailvaultUrl(c.env)}/register?src=temp&claim=${encodeURIComponent(ticket)}` });
+  const why = c.url.searchParams.get("w") === "blocked" ? "blocked" : "keep";
+  c.env.TEMP_EVENTS?.writeDataPoint({ blobs: ["claim_click", c.lang, why], doubles: [1], indexes: ["claim_click"] });
+  // The card lives on the MailVault landing, so `path` is same-origin there; `url` is absolute.
+  const path = `/register?src=temp&w=${why}&claim=${encodeURIComponent(ticket)}`;
+  return json({ path, url: `${mailvaultUrl(c.env)}${path}` });
+}
+
+/**
+ * Acceptance Map lookup (T2): "where are you signing up?" → which pool domain recently got
+ * mail from that site. Behind an inbox token (so behind Turnstile), rate limited per inbox,
+ * aggregate counts only, active pool domains only. Not a public API by design.
+ */
+async function acceptance(c: Ctx): Promise<Response> {
+  const g = await tokenGate(c, bearerFrom(c.req));
+  if (!g.ok) throw new HttpError(g.code, g.code === "rate_limited" ? { retryAfter: 60 } : {});
+  const q = parseSiteQuery(c.url.searchParams.get("q"));
+  if (!q) return json({ q: null, sites: [] });
+  const pool = await getDomains(c.env);
+  const sites = await lookupAcceptance(c.env, q, uniqueDomains(pool.active), Date.now(), isDev(c.env) ? 0 : 60_000);
+  return json({ q: q.site ?? q.label, sites }, 200, { "cache-control": "private, max-age=60" });
+}
+
+/** "This site refused my address" (T5 + T2): one negative signal for (site, this inbox's domain). */
+const rejectedSeen = new Set<string>();
+async function rejected(c: Ctx): Promise<Response> {
+  const g = await tokenGate(c, bearerFrom(c.req));
+  if (!g.ok) throw new HttpError(g.code, g.code === "rate_limited" ? { retryAfter: 60 } : {});
+  const b = await readJson<{ site?: string }>(c.req, 512);
+  const q = parseSiteQuery(b.site);
+  if (!q?.site) return errorJson("bad_request", c.lang);
+  const domain = g.t.address.split("@")[1]!;
+  const k = `${g.t.address}|${q.site}`;
+  if (!rejectedSeen.has(k)) {
+    if (rejectedSeen.size > 5000) rejectedSeen.clear();
+    rejectedSeen.add(k);
+    noteRejected(q.site, domain);
+    meter({}); // counts toward the flush trigger; the write itself is metered at flush
+  }
+  return json({ ok: true, site: q.site }, 202);
 }
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,253}\.[a-z]{2,63}$/i;
@@ -421,13 +508,29 @@ async function admin(c: Ctx, path: string): Promise<Response> {
 // --------------------------------------------------------------------------------- router
 
 export async function handleApi(req: Request, env: Env, exec: ExecutionContext): Promise<Response> {
+  const cors = corsHeaders(env, req);
+  if (req.method === "OPTIONS") {
+    // preflight: no worker work beyond the header check, no meter event
+    return new Response(null, { status: cors["access-control-allow-origin"] ? 204 : 403, headers: cors });
+  }
+  const res = await route(req, env, exec);
+  if (res.status === 101 || res.webSocket) return res;
+  const h = new Headers(res.headers);
+  for (const [k, v] of Object.entries(cors)) h.set(k, v);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
+
+async function route(req: Request, env: Env, exec: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
   const c: Ctx = { env, req, url, exec, lang: pickLang(url.searchParams.get("lang") || req.headers.get("x-mv-lang")) };
   meter({ workerReq: 1 });
   const p = url.pathname.replace(/\/+$/, "") || "/";
   try {
     if (p.startsWith("/admin/")) return await admin(c, p);
-    if (req.method !== "GET" && req.method !== "HEAD" && !originOk(c)) return errorJson("forbidden", c.lang);
+    // Any request that carries a foreign Origin is refused; state-changing requests also need
+    // the landing's Origin unless they are bearer-authenticated (waitlist/report need it).
+    if (p !== "/api/v1/inbox/connect" && !originOk(c, true)) return errorJson("forbidden", c.lang); // connect answers on the socket
+    if (req.method !== "GET" && req.method !== "HEAD" && !bearerFrom(req) && !originOk(c, false)) return errorJson("forbidden", c.lang);
     const control = p === "/api/v1/status" || p === "/api/v1/waitlist" ? null : await getControl(env);
     if (control?.killSwitch === "off" && p !== "/api/v1/inbox/connect") return errorJson("busy", c.lang, { resetAt: nextUtcMidnight() });
     if (control?.mode === "BLACK" && !["/api/v1/inbox", "/api/v1/inbox/connect"].includes(p) && !p.startsWith("/api/v1/inbox/messages/")) {
@@ -446,6 +549,10 @@ export async function handleApi(req: Request, env: Env, exec: ExecutionContext):
         return await del(c);
       case "POST /api/v1/claim":
         return await claim(c);
+      case "GET /api/v1/acceptance":
+        return await acceptance(c);
+      case "POST /api/v1/rejected":
+        return await rejected(c);
       case "POST /api/v1/waitlist":
         return await waitlist(c);
       case "POST /api/v1/report":

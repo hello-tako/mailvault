@@ -1,16 +1,16 @@
 /**
- * Renders the design states against a local `wrangler dev` (real worker + DO + D1):
- * landing/inbox, message, expiring, expired, busy at 1440 and 390.
- *   BASE=http://127.0.0.1:8790 OUT=/path npx tsx e2e/shots.ts   (or node --experimental-strip-types)
+ * Screenshots of the Tempmail card on the MailVault landing at 1440 and 390, against local
+ * servers (see playwright.config.ts): landing band, live inbox with OTP, reader modal,
+ * "Đăng ký ở đâu?" (Acceptance Map), way out, QR hand-off.
+ *   TEMP_PORT=8790 WEB_PORT=8791 OUT=/path npx tsx e2e/shots.ts
  */
 import { chromium, type Browser, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
-import { bankMail, deliver, discordMail, notionMail } from "./mail";
+import { deliver, discordMail, notionMail } from "./mail";
 
-const BASE = process.env.BASE || "http://127.0.0.1:8790";
+const TEMP = `http://127.0.0.1:${process.env.TEMP_PORT ?? 8790}`;
+const WEB = `http://127.0.0.1:${process.env.WEB_PORT ?? 8791}`;
 const OUT = process.env.OUT || "shots";
-const ADMIN = "dev-admin-token-for-local-only-000000";
-const only = (process.env.ONLY || "").split(",").filter(Boolean);
 mkdirSync(OUT, { recursive: true });
 
 const sizes = [
@@ -18,92 +18,81 @@ const sizes = [
   { name: "390", width: 390, height: 844, mobile: true },
 ];
 
-async function page(b: Browser, s: (typeof sizes)[number]): Promise<Page> {
-  const ctx = await b.newContext({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, isMobile: s.mobile, hasTouch: s.mobile, locale: "vi-VN", timezoneId: "Asia/Ho_Chi_Minh" });
-  return ctx.newPage();
+async function open(b: Browser, s: (typeof sizes)[number], lang = "vi-VN"): Promise<{ p: Page; to: string }> {
+  const ctx = await b.newContext({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 2, isMobile: s.mobile, hasTouch: s.mobile, locale: lang, timezoneId: "Asia/Ho_Chi_Minh" });
+  await ctx.route("**/api/saas/session", (r) => r.fulfill({ json: { authenticated: false, authMode: "saas-session", saasRegistrationOpen: true } }));
+  const p = await ctx.newPage();
+  await p.goto(WEB + "/");
+  await p.getByTestId("temp-card").scrollIntoViewIfNeeded();
+  await p.getByTestId("temp-address").waitFor({ timeout: 45_000 });
+  const to = `${await p.getByTestId("temp-address").textContent()}@${await p.locator("#tm-domain").inputValue()}`;
+  return { p, to };
 }
 
-async function address(p: Page): Promise<string> {
-  await p.waitForSelector('[data-testid="address"]', { timeout: 15000 });
-  const local = await p.textContent('[data-testid="address"]');
-  const dom = await p.$eval("#dom", (el) => (el as unknown as { value: string }).value);
-  return `${local}@${dom}`;
+async function band(p: Page, file: string) {
+  await p.waitForTimeout(400);
+  await p.locator("#tempmail").screenshot({ path: `${OUT}/${file}` });
 }
-
-async function createViaRest(ttl: number): Promise<{ token: string; address: string }> {
-  const r = await fetch(`${BASE}/api/v1/inboxes`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ turnstile: "dev", ttl, lang: "vi" }) });
-  if (!r.ok) throw new Error(`create ${r.status} ${await r.text()}`);
-  return (await r.json()) as { token: string; address: string };
-}
-
-async function setMode(mode: string | null) {
-  await fetch(`${BASE}/admin/settings`, { method: "POST", headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" }, body: JSON.stringify({ mode_override: mode }) });
-}
-
-const want = (n: string) => !only.length || only.includes(n);
 
 const b = await chromium.launch();
 try {
   for (const s of sizes) {
-    if (want("landing") || want("message")) {
-      const p = await page(b, s);
-      await p.goto(`${BASE}/vi/`);
-      const to = await address(p);
-      console.log(s.name, "inbox", to, await deliver(BASE, to, discordMail(to)));
-      await p.waitForTimeout(300);
-      console.log(await deliver(BASE, to, notionMail(to)));
-      await p.waitForSelector('[data-testid="big-otp"]', { timeout: 10000 });
-      await p.waitForTimeout(2600); // toast fades
-      await p.screenshot({ path: `${OUT}/landing-${s.name}.png` });
-      await p.screenshot({ path: `${OUT}/landing-full-${s.name}.png`, fullPage: true });
-      await p.locator(".panel").screenshot({ path: `${OUT}/inbox-${s.name}.png` });
-      if (want("message")) {
-        await deliver(BASE, to, bankMail(to));
-        await p.waitForTimeout(2600);
-        await p.click(".mrow[data-id] >> nth=0"); // Notion (bank row is hidden, not clickable)
-        await p.waitForSelector('[data-testid="reader-otp"]', { timeout: 10000 });
-        await p.waitForTimeout(600);
-        await p.screenshot({ path: `${OUT}/message-${s.name}.png` });
-        await p.screenshot({ path: `${OUT}/message-full-${s.name}.png`, fullPage: true });
-      }
+    // empty card, as a visitor first sees it
+    {
+      const { p } = await open(b, s);
+      await band(p, `card-empty-${s.name}.png`);
       await p.context().close();
     }
-    if (want("expiring")) {
-      const { token, address: to } = await createViaRest(100);
-      const p = await page(b, s);
-      await p.goto(`${BASE}/vi/#t=${token}`);
-      await p.waitForSelector(".banner", { timeout: 15000 });
-      await deliver(BASE, to, notionMail(to));
-      await p.waitForSelector(".otp", { timeout: 10000 });
-      await p.click(".otp");
-      await p.waitForTimeout(2600);
-      await p.screenshot({ path: `${OUT}/expiring-${s.name}.png` });
-      await p.context().close();
+    // live inbox with a link mail and a code mail
+    const { p, to } = await open(b, s);
+    console.log(s.name, to, await deliver(TEMP, to, discordMail(to)));
+    await p.waitForTimeout(300);
+    console.log(await deliver(TEMP, to, notionMail(to)));
+    await p.getByTestId("temp-otp").first().waitFor();
+    await p.waitForTimeout(2300); // no toast
+    await band(p, `card-inbox-${s.name}.png`);
+    await p.screenshot({ path: `${OUT}/landing-viewport-${s.name}.png` });
+    // Acceptance Map
+    await p.getByRole("button", { name: "Đăng ký ở đâu?" }).click();
+    await p.locator("#tm-where").fill("Discord");
+    await p.getByRole("button", { name: "Kiểm tra" }).click();
+    await p.getByTestId("temp-where").getByText("discord.com", { exact: false }).waitFor();
+    await p.getByTestId("temp-card").screenshot({ path: `${OUT}/card-where-${s.name}.png` });
+    await p.getByRole("button", { name: "Đăng ký ở đâu?" }).click();
+    // QR (desktop only)
+    if (!s.mobile) {
+      await p.getByRole("button", { name: "Mở trên điện thoại" }).click();
+      await p.getByTestId("temp-qr").locator("svg").waitFor();
+      await p.getByTestId("temp-card").screenshot({ path: `${OUT}/card-qr-${s.name}.png` });
+      await p.getByRole("button", { name: "Mở trên điện thoại" }).click();
     }
-    if (want("expired")) {
-      const { token, address: to } = await createViaRest(5);
-      const p = await page(b, s);
-      await p.goto(`${BASE}/vi/#t=${token}`);
-      await p.waitForSelector('[data-testid="address"]', { timeout: 15000 });
-      await deliver(BASE, to, discordMail(to));
-      await p.waitForSelector(".stamp", { timeout: 15000 });
-      await p.waitForTimeout(2600);
-      await p.screenshot({ path: `${OUT}/expired-${s.name}.png` });
-      await p.context().close();
-    }
-    if (want("busy")) {
-      await setMode("RED");
-      const p = await page(b, s);
-      await p.goto(`${BASE}/vi/`);
-      await p.waitForSelector(".clock", { timeout: 15000 });
-      await p.waitForTimeout(400);
-      await p.screenshot({ path: `${OUT}/busy-${s.name}.png` });
-      await p.context().close();
-      await setMode(null);
-    }
+    // way out
+    await p.getByRole("button", { name: "Trang web từ chối địa chỉ?" }).click();
+    await p.getByTestId("temp-wayout").waitFor();
+    await p.getByTestId("temp-card").screenshot({ path: `${OUT}/card-wayout-${s.name}.png` });
+    await p.getByRole("button", { name: "Trang web từ chối địa chỉ?" }).click();
+    // reader modal
+    await p.locator(".tm-row").first().click();
+    await p.locator(".tm-frame").waitFor({ timeout: 15_000 });
+    await p.waitForTimeout(500);
+    await p.screenshot({ path: `${OUT}/reader-${s.name}.png` });
+    await p.context().close();
+  }
+  // full landing page (where the band sits) + EN / JA card
+  {
+    const { p } = await open(b, sizes[0]!);
+    await p.screenshot({ path: `${OUT}/landing-full-1440.png`, fullPage: true });
+    await p.context().close();
+  }
+  for (const [lc, tag] of [["en-US", "en"], ["ja-JP", "ja"]] as const) {
+    const { p } = await open(b, sizes[0]!, lc);
+    await p.evaluate(() => localStorage.setItem("mailvault-lang", "en"));
+    await p.reload();
+    await p.getByTestId("temp-card").scrollIntoViewIfNeeded();
+    await p.getByTestId("temp-address").waitFor({ timeout: 45_000 });
+    await band(p, `card-${tag}-1440.png`);
+    await p.context().close();
   }
 } finally {
-  await setMode(null);
   await b.close();
 }
-console.log("shots done →", OUT);
