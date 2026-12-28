@@ -520,7 +520,7 @@ export async function reportProgress(db: D1Database, jobId: string, owner: strin
       db
         .prepare(
           `INSERT INTO import_job_folders (job_id, folder, uidvalidity, last_uid, total, done, updated_at)
-             VALUES (?1, ?2, ?3, 0, ?4, 0, ?5)
+             VALUES (?1, ?2, COALESCE(?3, 0), 0, COALESCE(?4, 0), 0, ?5)
            ON CONFLICT (job_id, folder) DO UPDATE SET
              last_uid = CASE WHEN ?3 IS NOT NULL AND import_job_folders.uidvalidity <> ?3 THEN 0 ELSE import_job_folders.last_uid END,
              done = CASE WHEN ?3 IS NOT NULL AND import_job_folders.uidvalidity <> ?3 THEN 0 ELSE import_job_folders.done END,
