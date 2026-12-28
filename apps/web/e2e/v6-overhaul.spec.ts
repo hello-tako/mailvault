@@ -352,8 +352,8 @@ test("phone: 1-tap mailbox switcher sheet works and reader body begins above the
 
   // Open a message and assert the slim mobile reader puts email content cleanly above the fold.
   await page.locator(".msg").first().click();
-  await expect(page.locator(".mail-body, .email-frame").first()).toBeVisible();
-  const bodyBox = await page.locator(".mail-body, .email-frame").first().boundingBox();
+  await expect(page.locator(".rd-body, .email-frame").first()).toBeVisible();
+  const bodyBox = await page.locator(".rd-body, .email-frame").first().boundingBox();
   expect(bodyBox, "message body must be measurable on mobile").toBeTruthy();
   expect(bodyBox!.y, "message body must start in upper half of phone viewport").toBeLessThan(430);
 

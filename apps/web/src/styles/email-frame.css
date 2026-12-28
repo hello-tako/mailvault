@@ -1,0 +1,203 @@
+/*
+ * The stylesheet INSIDE the sandboxed message frame (lib/emailFrame.ts inlines it into the
+ * frame's srcdoc via `?raw`; it is not part of the app bundle's CSS). Colours and the text
+ * size come in as custom properties on <html>, so one sheet serves paper, dark and the
+ * three A−/A+ sizes.
+ *
+ * `html.mv-adapt` is "simple" mail in dark mode: it takes the theme's colours. Designed
+ * mail never gets that class — it keeps the paper and colours it was designed with.
+ */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  margin: 0;
+  padding: 0;
+  background: var(--mv-paper);
+  color-scheme: light;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html.mv-adapt {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--mv-paper);
+  color: var(--mv-ink);
+  font:
+    400 var(--mv-size) / 1.6 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    Inter,
+    "Noto Sans",
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  overflow-wrap: break-word;
+  overflow-x: hidden;
+}
+
+#mv-root {
+  display: flow-root;
+  transform-origin: 0 0;
+}
+
+#mv-root.is-simple {
+  padding: 2px 0 8px;
+}
+
+#mv-root.is-scaled {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+html[dir="rtl"] #mv-root {
+  transform-origin: 100% 0;
+}
+
+html[dir="rtl"] #mv-root.is-scaled {
+  left: auto;
+  right: 0;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+p {
+  margin: 0 0 1em;
+}
+
+p:last-child {
+  margin-bottom: 0;
+}
+
+a {
+  color: var(--mv-link);
+}
+
+pre {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+pre,
+code,
+kbd,
+samp {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+
+blockquote {
+  margin: 8px 0;
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--mv-rule);
+  color: var(--mv-muted);
+}
+
+table {
+  border-collapse: collapse;
+}
+
+td,
+th {
+  overflow-wrap: break-word;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid var(--mv-rule);
+}
+
+/* A remote image the owner has not allowed: the same footprint, quietly hatched. */
+.mv-ph {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  min-width: 24px;
+  min-height: 24px;
+  overflow: hidden;
+  vertical-align: middle;
+  border-radius: 4px;
+  background: repeating-linear-gradient(135deg, #f1ede4 0 6px, #e9e3d7 6px 12px);
+}
+
+.mv-ph-alt {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  overflow: hidden;
+  color: #7a7264;
+  font:
+    500 12px/1.2 -apple-system,
+    "Segoe UI",
+    sans-serif;
+  text-align: center;
+}
+
+/* A grid of figures scrolls sideways on its own instead of shrinking the whole letter. */
+.mv-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+details.mv-quote {
+  margin: 10px 0 0;
+}
+
+details.mv-quote > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 18px;
+  border: 1px solid var(--mv-rule);
+  border-radius: 9px;
+  color: var(--mv-muted);
+  font:
+    700 11px/1 -apple-system,
+    "Segoe UI",
+    sans-serif;
+  letter-spacing: 1px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+details.mv-quote > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.mv-quote[open] > summary {
+  margin-bottom: 8px;
+}
+
+html.mv-adapt #mv-root * {
+  color: inherit !important;
+  background-color: transparent !important;
+  border-color: var(--mv-rule) !important;
+}
+
+html.mv-adapt #mv-root a {
+  color: var(--mv-link) !important;
+}
+
+html.mv-adapt #mv-root blockquote {
+  color: var(--mv-muted) !important;
+}

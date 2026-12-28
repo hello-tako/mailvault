@@ -39,3 +39,9 @@ export function extractAddresses(raw: string | null | undefined): string[] {
   }
   return out;
 }
+
+/** "Bao-cao.PDF" → "PDF": the file type the way people name it, never a MIME string. */
+export function fileExt(filename: string): string {
+  const m = /\.([a-z0-9]{1,5})$/i.exec(filename.trim());
+  return m ? m[1]!.toUpperCase() : "FILE";
+}

@@ -31,7 +31,7 @@ test("a code is never folded and never below the body", async ({ page }) => {
   // painting a blank frame.
   await page.goto(`/#/messages/${CODED}`);
   const code = await page.locator(".code-card").boundingBox();
-  const body = await page.locator(".mail-body").boundingBox();
+  const body = await page.locator(".rd-body").boundingBox();
   expect(code && body, "code and body must be measurable").toBeTruthy();
   expect(code!.y, "the code is above the body it belongs to").toBeLessThan(body!.y);
   await expect(page.locator(".code-card .code")).toContainText("55905149");

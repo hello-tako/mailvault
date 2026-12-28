@@ -178,6 +178,42 @@ function sanitizeImgSrcset(value: string, allowRemote: boolean): string | null {
   return candidates.length > 0 ? candidates.join(", ") : null;
 }
 
+
+/**
+ * Reader hints. Two constant attributes the sanitizer itself writes (the email can never
+ * supply them: every other `data-*` is dropped), so the web reader can fold quoted history
+ * and show a placeholder where a remote image was blocked, without trusting any class name
+ * or attribute from the message.
+ *
+ * - `data-mv-quote="1"`: quoted history (Gmail/Yahoo/Thunderbird/Proton quote wrappers,
+ *   Apple Mail `<blockquote type="cite">`); `"after"`: Outlook's reply header — it and every
+ *   sibling after it are the quoted original.
+ * - `data-mv-blocked="1"`: an `<img>` whose remote source was withheld.
+ */
+const QUOTE_CLASS = /(?:^|\s)(?:x_)?(?:gmail_quote|yahoo_quoted|moz-cite-prefix|protonmail_quote|gmail_extra)(?:\s|$)/i;
+const QUOTE_AFTER_ID = /^(?:x_)?(?:divRplyFwdMsg|appendonsend|OLK_SRC_BODY_SECTION)$/i;
+const REMOTE_SRC = /^\s*(?:https?:)?\/\//i;
+
+function readerHints(
+  tag: string,
+  attrs: Iterable<{ name: string; value: string | null }>,
+  srcKept: boolean,
+): string[] {
+  const out: string[] = [];
+  let quote: string | null = null;
+  let blocked = false;
+  for (const { name, value } of attrs) {
+    const v = value ?? "";
+    if (name === "class" && QUOTE_CLASS.test(v)) quote ??= "1";
+    else if (name === "type" && tag === "blockquote" && v.trim().toLowerCase() === "cite") quote ??= "1";
+    else if (name === "id" && QUOTE_AFTER_ID.test(v.trim())) quote = "after";
+    else if (name === "src" && tag === "img" && !srcKept && REMOTE_SRC.test(decodeNumericAndBasicEntities(v))) blocked = true;
+  }
+  if (quote) out.push(`data-mv-quote=${quote}`);
+  if (blocked) out.push("data-mv-blocked=1");
+  return out;
+}
+
 function filterAttributes(
   tag: string,
   raw: string,
@@ -188,6 +224,7 @@ function filterAttributes(
   const kept: string[] = [];
   const isAnchor = tag === "a";
   let isFragmentHref = false;
+  let srcKept = false;
   for (const { name, value } of attrs) {
     if (name.startsWith("on")) continue;
     if (name === "style") {
@@ -215,7 +252,10 @@ function filterAttributes(
     }
     if (name === "src" && tag === "img") {
       const src = value ? sanitizeImgSrc(value, allowRemoteImages, keepCidImages) : null;
-      if (src) kept.push(`src="${escapeAttr(src)}"`);
+      if (src) {
+        srcKept = true;
+        kept.push(`src="${escapeAttr(src)}"`);
+      }
       continue;
     }
     if (name === "srcset" && tag === "img") {
@@ -231,6 +271,10 @@ function filterAttributes(
   }
   if (isAnchor && !isFragmentHref) {
     kept.push('target="_blank"', 'rel="noopener noreferrer nofollow"');
+  }
+  for (const hint of readerHints(tag, attrs, srcKept)) {
+    const [n, v] = hint.split("=");
+    kept.push(`${n}="${v}"`);
   }
   return kept.length ? " " + kept.join(" ") : "";
 }
@@ -256,7 +300,7 @@ export function sanitizeEmailHtml(input: string, opts: SanitizeOptions = {}): st
   const maxChars = opts.maxChars ?? 500_000;
   if (!input) return "";
 
-  let html = input.replace(/<!--[\s\S]*?-->/g, "");
+  let html = input.replace(/<!--[\s\S]*?-->/g, "").replace(/<![a-z][^>]*>|<\?[^>]*\?>/gi, "");
   html = html
     .replace(DROP_MSO_XML_BLOCKS, "")
     .replace(DROP_WITH_CONTENT, "")
@@ -372,6 +416,7 @@ export async function sanitizeEmailHtmlAsync(
         const snapshot = [...el.attributes];
         const isAnchor = tag === "a";
         let isFragmentHref = false;
+        let srcKept = false;
 
         for (const [rawName, value] of snapshot) {
           const name = rawName.toLowerCase();
@@ -397,8 +442,10 @@ export async function sanitizeEmailHtmlAsync(
           }
           if (name === "src" && tag === "img") {
             const src = sanitizeImgSrc(value, allowRemote, keepCid);
-            if (src) el.setAttribute("src", src);
-            else el.removeAttribute(rawName);
+            if (src) {
+              srcKept = true;
+              el.setAttribute("src", src);
+            } else el.removeAttribute(rawName);
             continue;
           }
           if (name === "srcset" && tag === "img") {
@@ -419,6 +466,15 @@ export async function sanitizeEmailHtmlAsync(
         if (isAnchor && !isFragmentHref) {
           el.setAttribute("target", "_blank");
           el.setAttribute("rel", "noopener noreferrer nofollow");
+        }
+        const hints = readerHints(
+          tag,
+          snapshot.map(([n, v]) => ({ name: n.toLowerCase(), value: v })),
+          srcKept,
+        );
+        for (const hint of hints) {
+          const [n, v] = hint.split("=");
+          if (n && v) el.setAttribute(n, v);
         }
       },
     });

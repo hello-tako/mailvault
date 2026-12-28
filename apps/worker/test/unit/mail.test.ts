@@ -168,6 +168,26 @@ describe("email HTML sanitization (section 19)", () => {
     expect(out).toContain("&amp; done");
     expect(out).not.toContain("&amp;#");
   });
+  it("drops a doctype instead of printing it as text", () => {
+    const out = sanitizeEmailHtml("<!DOCTYPE html><html><body><p>Hi</p></body></html>");
+    expect(out).not.toMatch(/doctype/i);
+    expect(out).toContain("<p>Hi</p>");
+  });
+  it("marks blocked remote images and quoted history for the reader", () => {
+    const out = sanitizeEmailHtml(
+      '<img src="https://cdn.example/logo.png" width="120" alt="Logo"><img src="data:image/png;base64,iVBORw0KGgo=">' +
+        '<div class="gmail_quote"><blockquote type="cite">old</blockquote></div><div id="divRplyFwdMsg">From: x</div>',
+    );
+    expect(out).toContain('alt="Logo" data-mv-blocked="1"');
+    expect(out.match(/data-mv-blocked/g)?.length).toBe(1);
+    expect(out).toContain('<div data-mv-quote="1"><blockquote data-mv-quote="1">old</blockquote></div>');
+    expect(out).toContain('<div data-mv-quote="after">');
+    // Once the owner allows images nothing is blocked, and a sender cannot forge the hints.
+    expect(sanitizeEmailHtml('<img src="https://cdn.example/a.png">', { allowRemoteImages: true })).not.toContain(
+      "data-mv-blocked",
+    );
+    expect(sanitizeEmailHtml('<p data-mv-quote="1" data-mv-blocked="1">x</p>')).toBe("<p>x</p>");
+  });
   it("still neutralises markup smuggled as text", () => {
     const out = sanitizeEmailHtml("a &lt;b&gt; c <b>bold</b> & d");
     expect(out).toContain("&lt;b&gt;");

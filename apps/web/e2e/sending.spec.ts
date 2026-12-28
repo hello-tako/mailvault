@@ -110,9 +110,10 @@ test("desktop: a composed message carries a file, and the vault keeps its copy",
   await expect(row.locator(".msg-file")).toContainText("1");
 
   const pane = page.locator(".inbox-pane-reader");
-  const download = pane.locator(".attach a");
-  await expect(pane.locator(".attach")).toContainText(filename);
-  await expect(pane.locator(".attach")).toContainText("text/plain");
+  const download = pane.locator(".rd-file a");
+  await expect(pane.locator(".rd-file")).toContainText(filename);
+  // The type reads the way people name it, never as a MIME string.
+  await expect(pane.locator(".rd-file")).toContainText("TXT");
 
   // Read the stored copy back through the same authenticated route that serves received files.
   const href = await download.getAttribute("href");

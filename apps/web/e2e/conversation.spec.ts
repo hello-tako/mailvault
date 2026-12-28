@@ -50,7 +50,7 @@ test("a reply carries the message it answers, quoted", async ({ page }) => {
 test("the `r` key answers what is on screen", async ({ page }) => {
   await page.goto(`/#/messages/${COMMUNITY}`);
   // The list's own title is an h1 too; wait for the message itself before typing.
-  await expect(page.locator(".reader-subject")).toBeVisible();
+  await expect(page.locator(".rd-subject")).toBeVisible();
   await page.keyboard.press("r");
   await expect(page.getByRole("dialog", { name: "Reply" })).toBeVisible();
 });

@@ -2448,7 +2448,7 @@ export function ByocMailbox({
                         <MessageHtml
                           html={detail.htmlBody}
                           allowRemoteImages={allowRemoteImages}
-                          darkCanvas={darkCanvas}
+                          theme={darkCanvas ? "dark" : "light"}
                         />
                       ) : (
                         <pre className="text-body m-0 pre-wrap">

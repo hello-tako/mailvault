@@ -659,3 +659,21 @@ export function IconChevronUp(p: IconProps) {
     </Icon>
   );
 }
+
+export function IconImage(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+      <circle cx="9" cy="10" r="1.6" />
+      <path d="m20.5 15.5-5-5-9.5 9" />
+    </Icon>
+  );
+}
+
+export function IconDownload(p: IconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+    </Icon>
+  );
+}

@@ -1,0 +1,17 @@
+Thanks Ken, Thursday 10:00 JST works for me. I'll bring the updated rack diagram.
+
+Best,
+Tung
+
+On Mon, Dec 28, 2026 at 11:02 AM Ken Watanabe <ken@hosting.example> wrote:
+> Hi Tung,
+>
+> We can schedule the datacenter walkthrough for Thursday 10:00 JST or
+> Friday 15:00 JST. Please let me know which one suits you.
+>
+> Also, please send the final list of devices you plan to install so we can
+> prepare the power budget in advance.
+>
+> Regards,
+> Ken Watanabe
+> Hosting Operations
