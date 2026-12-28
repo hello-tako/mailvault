@@ -147,3 +147,24 @@ describe("briefing settings and schedule", () => {
     expect(formatMoney(1549, "USD", "en")).toBe("$15.49");
   });
 });
+
+describe("extractLedger — regressions from the demo mailbox", () => {
+  it("a Shopee 'being delivered' mail is a delivery, not an unpriced order", () => {
+    const r = x("Đơn hàng #241228XK9P đang được giao", "Mã vận đơn: SPXVN0428812391\nDự kiến giao 30/12/2026", '"Shopee" <info@mail.shopee.vn>')!;
+    expect(r).toMatchObject({ kind: "shipping", trackingRef: "SPXVN0428812391", nextChargeAt: "2026-12-30", needsAi: false });
+  });
+
+  it("a monthly invoice is a subscription", () => {
+    const r = x("Your Cloudflare invoice is available", "Invoice IN-48213-2026\nAmount paid: $5.00\nWorkers Paid — monthly", '"Cloudflare" <noreply@notify.cloudflare.com>')!;
+    expect(r).toMatchObject({ kind: "subscription", period: "monthly", amountMinor: 500, nextChargeAt: "2027-01-28" });
+  });
+});
+
+describe("briefing day format", () => {
+  it("writes short dates the way each language does", async () => {
+    const { shortDay } = await import("../../src/ledger/briefing");
+    expect(shortDay("2026-12-30", "vi")).toBe("30/12");
+    expect(shortDay("2026-12-30", "ja")).toBe("12月30日");
+    expect(shortDay("2026-12-30", "en")).toBe("Dec 30");
+  });
+});

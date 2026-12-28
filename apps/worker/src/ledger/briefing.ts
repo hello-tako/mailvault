@@ -204,6 +204,17 @@ export function formatMoney(amountMinor: number, currency: string, lang: Briefin
   }
 }
 
+/** 2026-12-30 → "30/12" (vi), "12月30日" (ja), "Dec 30" (en). */
+export function shortDay(day: string, lang: BriefingLang): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(day);
+  if (!m) return day;
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (lang === "vi") return `${d}/${mo}`;
+  if (lang === "ja") return `${mo}月${d}日`;
+  return `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][mo - 1]} ${d}`;
+}
+
 function senderName(from: string | null): string {
   const raw = (from ?? "").trim();
   const m = /^\s*"?([^"<]*?)"?\s*</.exec(raw);
@@ -264,6 +275,8 @@ export async function composeBriefing(
          FROM messages m
         WHERE ${baseWhere} AND m.received_at >= ?1
           AND m.extracted_codes_json IS NOT NULL AND m.extracted_codes_json <> '[]'
+          -- An order number is not a sign-in code: money mail is the ledger's, not this list's.
+          AND NOT EXISTS (SELECT 1 FROM ledger_entries le WHERE le.message_id = m.id)
         ORDER BY m.is_read ASC, m.received_at DESC
         LIMIT 20`,
     )
@@ -333,7 +346,7 @@ export async function composeBriefing(
       messageId: r.message_id,
       title: r.merchant,
       detail: joinParts(
-        [r.eta ? c.eta(r.eta) : "", r.tracking_ref ? `${c.tracking} ${r.tracking_ref}` : "", r.eta || r.tracking_ref ? "" : (r.subject ?? "").slice(0, 80)],
+        [r.eta ? c.eta(shortDay(r.eta, lang)) : "", r.tracking_ref ? `${c.tracking} ${r.tracking_ref}` : "", r.eta || r.tracking_ref ? "" : (r.subject ?? "").slice(0, 80)],
         " · ",
       ),
     })),

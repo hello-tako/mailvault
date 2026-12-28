@@ -357,7 +357,7 @@ const RX = {
     /subscription|membership|your plan|monthly plan|annual plan|gói (?:đăng ký|thành viên|cước)|thuê bao|サブスク|定期購入|会員(?:登録|費)|月額|年額/i,
   refund: /\brefund(?:ed)?\b|hoàn tiền|đã hoàn|返金/i,
   shipping:
-    /\bshipped\b|has shipped|out for delivery|on (?:its|the) way|delivered\b|tracking number|đang giao|đã giao|giao hàng|đang vận chuyển|mã vận đơn|発送(?:しました|完了|のお知らせ)|配達(?:予定|完了)|お届け(?:予定)?|追跡番号/i,
+    /\bshipped\b|has shipped|out for delivery|on (?:its|the) way|delivered\b|tracking number|đang giao|đang được giao|đã giao|đã được giao|giao thành công|giao hàng|đang vận chuyển|mã vận đơn|発送(?:しました|完了|のお知らせ)|配達(?:予定|完了)|お届け(?:予定)?|追跡番号/i,
   order:
     /order (?:confirmation|confirmed|#|number|placed|received)|your order|thanks for your order|đơn hàng|đặt hàng thành công|xác nhận đơn|ご注文(?:の確認|ありがとう|内容)|注文(?:確認|内容|番号)|ご購入/i,
   receipt:
@@ -559,7 +559,8 @@ export function extractLedger(input: LedgerExtractInput): LedgerExtraction | nul
   else if (has("trial", subject)) kind = "trial";
   else if (has("renewal", subject)) kind = "renewal";
   else if (has("shipping", subject)) kind = "shipping";
-  else if (has("receipt", subject)) kind = has("subscription", all) || has("renewal", body) ? "subscription" : "receipt";
+  else if (has("receipt", subject))
+    kind = has("subscription", all) || has("renewal", body) || detectPeriod(all) ? "subscription" : "receipt";
   else if (has("order", subject)) kind = "order";
   else if (has("subscription", subject) && (has("receipt", body) || has("renewal", body))) kind = "subscription";
   else if (has("trial", body) && has("subscription", all)) {
