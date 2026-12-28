@@ -375,9 +375,9 @@ const PERIOD: Array<[LedgerPeriod, RegExp]> = [
 ];
 
 const ORDER_REF =
-  /(?:order|đơn hàng|mã đơn|注文番号|ご注文番号|受付番号|invoice|hóa đơn số|請求書番号)\s*(?:#|no\.?|number|số|id|:|：)?\s*[:：#]?\s*([A-Z0-9][A-Z0-9-]{4,30})/i;
+  /(?:order|đơn hàng|mã đơn|注文番号|ご注文番号|受付番号|invoice|hóa đơn số|請求書番号)\s*(?:#|no\.?|number|số|id|:|：)?\s*[:：#]?\s*((?=[A-Z-]*\d)[A-Z0-9][A-Z0-9-]{4,30})/i;
 const TRACKING_REF =
-  /(?:tracking (?:number|no\.?|#)|mã vận đơn|追跡番号|お問い合わせ(?:伝票)?番号|伝票番号)\s*[:：#]?\s*([A-Z0-9][A-Z0-9-]{7,30})/i;
+  /(?:tracking (?:number|no\.?|#)|mã vận đơn|追跡番号|お問い合わせ(?:伝票)?番号|伝票番号)\s*[:：#]?\s*((?=[A-Z-]*\d)[A-Z0-9][A-Z0-9-]{7,30})/i;
 
 function detectPeriod(text: string): LedgerPeriod | null {
   for (const [p, re] of PERIOD) if (re.test(text)) return p;
