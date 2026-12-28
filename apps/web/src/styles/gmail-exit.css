@@ -67,7 +67,7 @@
 .gx-langs {
   display: inline-flex;
   gap: 0;
-  margin-bottom: 22px;
+  margin: 0 14px 22px 0;
   border: 1px solid var(--border-soft);
   border-radius: 999px;
   overflow: hidden;
@@ -383,10 +383,27 @@
   border-bottom: 1px solid var(--border-soft);
 }
 .gx-faq summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
   padding: 12px 0;
   cursor: pointer;
   font-weight: 600;
-  list-style-position: outside;
+  list-style: none;
+}
+.gx-faq summary::-webkit-details-marker {
+  display: none;
+}
+.gx-faq summary::after {
+  content: "+";
+  flex: none;
+  color: var(--muted);
+  font-weight: 400;
+  transition: transform 0.15s ease;
+}
+.gx-faq details[open] summary::after {
+  transform: rotate(45deg);
 }
 .gx-faq details p {
   margin: 0 0 14px;
@@ -452,8 +469,9 @@
 
 /* ---- Wizard ---------------------------------------------------------------------------- */
 .gx-stepper {
+  container-type: inline-size;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 0;
   margin: 4px 0 16px;
   padding: 0;
@@ -491,6 +509,11 @@
 .gx-stepper button:disabled {
   opacity: 0.55;
 }
+.gx-stepper-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .gx-stepper-n {
   display: grid;
   place-items: center;
@@ -513,8 +536,26 @@
 .gx-stepper li.is-done button {
   color: var(--text);
 }
+.gx-stepper ~ .banner {
+  margin-bottom: 12px;
+}
 .gx-panel {
+  container-type: inline-size;
   min-height: 180px;
+}
+/* The wizard lives in a Settings pane, so it adapts to the pane, not the window: five
+   labelled steps need ~860px; below that only the current step keeps its label. */
+@container (max-width: 860px) {
+  .gx-stepper button {
+    justify-content: center;
+    padding: 0 6px;
+  }
+  .gx-stepper li:not(.is-current) .gx-stepper-label {
+    display: none;
+  }
+  .gx-stepper li.is-current {
+    flex: 3 1 0;
+  }
 }
 .gx-choices {
   display: grid;
@@ -549,6 +590,11 @@
   gap: 16px;
   align-items: start;
 }
+@container (max-width: 860px) {
+  .gx-app-grid {
+    grid-template-columns: 1fr;
+  }
+}
 .gx-howto {
   display: grid;
   gap: 8px;
@@ -581,6 +627,9 @@
   border-bottom: 1px solid var(--border-soft);
   font-size: 13px;
 }
+.gx-vals > .gx-val:last-child {
+  border-bottom: 0;
+}
 .gx-val-k {
   color: var(--muted);
   font-size: 12px;
@@ -608,6 +657,7 @@
   font-weight: 600;
 }
 .gx-health .gx-dot {
+  margin-left: 3px;
   background: var(--faint);
   box-shadow: none;
 }
@@ -774,19 +824,6 @@
 }
 
 @media (max-width: 760px) {
-  .gx-stepper button {
-    justify-content: center;
-    padding: 0 6px;
-  }
-  .gx-stepper button span:last-child {
-    display: none;
-  }
-  .gx-stepper li.is-current button span:last-child {
-    display: inline;
-  }
-  .gx-stepper li.is-current {
-    flex: 2 1 0;
-  }
   .gx-app-grid,
   .gx-imp-grid {
     grid-template-columns: 1fr;

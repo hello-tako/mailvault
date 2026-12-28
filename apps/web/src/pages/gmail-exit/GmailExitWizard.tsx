@@ -117,7 +117,7 @@ export function GmailExitWizard() {
                 <span className="gx-stepper-n" aria-hidden="true">
                   {i < idx ? "✓" : i + 1}
                 </span>
-                <span>{stepLabels[s]}</span>
+                <span className="gx-stepper-label">{stepLabels[s]}</span>
               </button>
             </li>
           ))}
