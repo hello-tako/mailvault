@@ -307,3 +307,34 @@ describe("fetch interception boundaries", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("ledger and briefing notices (M4)", () => {
+  type Ledger = {
+    ledgerNote: () => Promise<{ title: string; body: string; url: string; tag: string } | null>;
+    pushNote: () => Promise<{ title: string; url: string }>;
+  };
+  const ledgerApi = () => api() as unknown as Ledger;
+
+  it("shows the server's notice when one is waiting, and only ever links inside the app", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      Response.json({ notice: { kind: "trial", title: "Spotify: trial ends tomorrow", body: "Open to review", url: "/#/ledger?sub=s1" } }),
+    ) as unknown as typeof fetch;
+    expect(await ledgerApi().ledgerNote()).toMatchObject({
+      title: "Spotify: trial ends tomorrow",
+      url: "/#/ledger?sub=s1",
+      tag: "mailvault-ledger",
+    });
+    globalThis.fetch = vi.fn(async () =>
+      Response.json({ notice: { kind: "briefing", title: "Briefing", body: "", url: "https://evil.example/" } }),
+    ) as unknown as typeof fetch;
+    expect(await ledgerApi().ledgerNote()).toMatchObject({ url: "/#/ledger", tag: "mailvault-briefing" });
+  });
+
+  it("falls back to the new-mail note when there is no notice or the call fails", async () => {
+    globalThis.fetch = vi.fn(async () => Response.json({ notice: null })) as unknown as typeof fetch;
+    expect(await ledgerApi().ledgerNote()).toBeNull();
+    globalThis.fetch = vi.fn(async () => new Response("no", { status: 401 })) as unknown as typeof fetch;
+    expect(await ledgerApi().ledgerNote()).toBeNull();
+    expect((await ledgerApi().pushNote()).url).toBe("/#/inbox");
+  });
+});

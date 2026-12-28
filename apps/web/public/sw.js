@@ -5,7 +5,7 @@
  * second, unaccessed copy of private mail. Navigations are network-first and fall back
  * to the cached shell only when offline.
  */
-const CACHE = "mailvault-shell-v9";
+const CACHE = "mailvault-shell-v10";
 const SHELL_URLS = ["/", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -273,9 +273,52 @@ async function approvalNote() {
   }
 }
 
+/*
+ * Ledger reminders and the daily briefing (M4) ride the same payload-free push. After a
+ * ping the worker asks whether the server left a notice for it ("Spotify: trial ends
+ * tomorrow", "Your morning briefing"); the text comes over the authenticated API, exactly
+ * like the new-mail lookup. No notice means it was new mail.
+ */
+async function ledgerNote() {
+  let response;
+  try {
+    response = await fetch("/api/notices/take", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "content-type": "application/json", "x-mailvault": "1" },
+      body: "{}",
+    });
+  } catch {
+    return null;
+  }
+  if (!response.ok) return null;
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    return null;
+  }
+  const n = body && body.notice;
+  if (!n || typeof n.title !== "string" || typeof n.url !== "string") return null;
+  // Only in-app routes: a notice can never send the device somewhere else.
+  const url = n.url.startsWith("/#/") ? n.url : "/#/ledger";
+  return {
+    title: n.title.slice(0, 120),
+    body: String(n.body || "").slice(0, 240),
+    tag: "mailvault-" + (n.kind === "briefing" ? "briefing" : "ledger"),
+    renotify: true,
+    url,
+  };
+}
+
+async function pushNote() {
+  return (await approvalNote()) || (await ledgerNote()) || newMailNote();
+}
+
 self.addEventListener("push", (event) => {
   event.waitUntil(
-    approvalNote().then((approval) => approval || newMailNote()).then((note) => {
+    pushNote().then((note) => {
       const copy = noteCopy();
       return self.registration.showNotification(note.title, {
         ...(note.messageId
@@ -350,4 +393,4 @@ self.addEventListener("notificationclick", (event) => {
  * inside the real worker): the runtime never reads this. The push path cannot be driven
  * from a page, and these decisions are the security-relevant part of it.
  */
-self.__mailvaultNotify = { newMailNote, pickNewMail, senderLabel, safeSubject, genericNote, setNoteLang, noteCopy };
+self.__mailvaultNotify = { newMailNote, ledgerNote, pushNote, pickNewMail, senderLabel, safeSubject, genericNote, setNoteLang, noteCopy };

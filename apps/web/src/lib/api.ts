@@ -1,4 +1,9 @@
 import type {
+  BriefingDigest,
+  BriefingSettings,
+  LedgerOverview,
+  LedgerSubscriptionStatus,
+  LedgerSubscriptionView,
   AddressReuse,
   AiConfigStatus,
   AiGenerationOutcome,
@@ -1498,6 +1503,27 @@ export const api = {
     }>(`/sync/delta${qs({ sinceSeq, limit })}`),
   listThreads: (limit = 50, offset = 0) =>
     request<Paginated<ThreadSummary>>(`/threads${qs({ limit, offset })}`),
+  // M4 — receipts & subscriptions ledger + daily briefing.
+  ledger: (month?: string) =>
+    request<LedgerOverview>(`/ledger${qs({ month, tz: String(-new Date().getTimezoneOffset()) })}`),
+  ledgerEntryPatch: (
+    id: string,
+    patch: { dismiss?: true; amountMinor?: number | null; currency?: string | null; merchant?: string },
+  ) => request<{ ok: boolean }>(`/ledger/entries/${encodeURIComponent(id)}`, mutation(patch, "PATCH")),
+  ledgerSubscriptionStatus: (id: string, status: LedgerSubscriptionStatus) =>
+    request<LedgerSubscriptionView>(`/ledger/subscriptions/${encodeURIComponent(id)}`, mutation({ status }, "PATCH")),
+  ledgerCancel: (id: string, burnAlias: boolean) =>
+    request<{ subscription: LedgerSubscriptionView; aliasBurned: boolean; sharedWith: number }>(
+      `/ledger/subscriptions/${encodeURIComponent(id)}/cancel`,
+      mutation({ burnAlias, tz: -new Date().getTimezoneOffset() }),
+    ),
+  briefing: () => request<{ settings: BriefingSettings; digest: BriefingDigest | null }>("/briefing"),
+  briefingGenerate: () =>
+    request<{ settings: BriefingSettings; digest: BriefingDigest }>("/briefing/generate", mutation({})),
+  briefingSeen: () => request<{ ok: boolean }>("/briefing/seen", mutation({})),
+  briefingSettings: () => request<BriefingSettings>("/briefing/settings"),
+  briefingSettingsSave: (input: BriefingSettings) =>
+    request<BriefingSettings>("/briefing/settings", mutation(input, "PUT")),
 };
 
 /** What the server says about its own ability to send, and today's budget. */
