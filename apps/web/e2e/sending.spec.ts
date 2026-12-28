@@ -153,7 +153,7 @@ test("phone: the compose sheet fits the viewport and its fields stay thumb-sized
   page,
 }) => {
   await page.goto("/#/inbox");
-  await page.locator(".phone-cmdbar-compose").click();
+  await page.locator(".tabbar [data-tab=compose]").click();
   const dialog = page.getByRole("dialog", { name: "New message" });
   await expect(dialog).toBeVisible();
 

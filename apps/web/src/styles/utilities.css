@@ -72,11 +72,6 @@
   opacity: 0.72;
 }
 
-.ellipsis {
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .fill-160 {
   flex: 1 1 160px;
   min-width: 0;
@@ -235,10 +230,6 @@
   max-height: 70dvh;
 }
 
-.maxw-120 {
-  max-width: 120px;
-}
-
 .maxw-160 {
   max-width: 160px;
 }
@@ -387,10 +378,6 @@
   margin-top: 8px;
 }
 
-.mt-9 {
-  margin-top: 9px;
-}
-
 .mt-10 {
   margin-top: 10px;
 }
@@ -421,10 +408,6 @@
 
 .ov-auto {
   overflow: auto;
-}
-
-.ov-hidden {
-  overflow: hidden;
 }
 
 .p-10 {

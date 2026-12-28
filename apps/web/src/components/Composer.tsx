@@ -1593,21 +1593,21 @@ export function Composer({
           ) : (
             <span />
           )}
-          <div className="row-end">
-            <button type="button" onClick={onClose}>
+          <div className="row-end composer-actions">
+            <button type="button" className="ghost" onClick={onClose}>
               {t("common.cancel")}
             </button>
-            <button
-              type="submit"
-              className="send"
-              disabled={!canSend || busy || sendableAliases.length === 0}
-              aria-busy={busy}
-            >
-              {t(busy ? "composer.sending" : "composer.send")}
-              <IconSent size={15} />
-            </button>
-            {!isByoc ? (
-              <>
+            {!isByoc && delaySec === -1 ? (
+              <input className="pt-4 pb-4 pl-6 pr-6 composer-schedule"
+                id={scheduleId}
+                type="datetime-local"
+                aria-label={t("composer.scheduleAtLabel")}
+                value={customSendAt}
+                onChange={(e) => setCustomSendAt(e.target.value)}
+              />
+            ) : null}
+            <div className={`send-group${isByoc ? " is-solo" : ""}`}>
+              {!isByoc ? (
                 <select className="w-auto"
                   id={delayId}
                   aria-label={t("composer.sendDelay")}
@@ -1621,17 +1621,17 @@ export function Composer({
                   <option value={3600}>{t("composer.delay1h")}</option>
                   <option value={-1}>{t("composer.delayCustom")}</option>
                 </select>
-                {delaySec === -1 ? (
-                  <input className="pt-4 pb-4 pl-6 pr-6"
-                    id={scheduleId}
-                    type="datetime-local"
-                    aria-label={t("composer.scheduleAtLabel")}
-                    value={customSendAt}
-                    onChange={(e) => setCustomSendAt(e.target.value)}
-                  />
-                ) : null}
-              </>
-            ) : null}
+              ) : null}
+              <button
+                type="submit"
+                className="primary send"
+                disabled={!canSend || busy || sendableAliases.length === 0}
+                aria-busy={busy}
+              >
+                {t(busy ? "composer.sending" : "composer.send")}
+                <IconSent size={15} />
+              </button>
+            </div>
           </div>
         </div>
       </form>
