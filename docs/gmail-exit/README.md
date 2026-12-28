@@ -1,9 +1,10 @@
 # Gmail-exit — "Rời Gmail trong 2 phút"
 
-Gmail stops fetching outside mail over POP (and drops Gmailify on Gmail web) in January 2027, but
-keeps "Send mail as" over SMTP, and the Gmail phone app still adds outside IMAP accounts
-(source: https://support.google.com/mail/answer/17101213). Everyone who gathers a custom-domain
-mailbox into Gmail by POP silently stops receiving mail. Gmail-exit turns that into a two-minute move
+Gmail stops fetching outside mail over POP (and drops Gmailify on Gmail web) in January 2027; new
+setups have been closed since January 2026. It keeps "Send mail as" over SMTP (confirmed in Google's
+16 Dec 2026 update), and the Gmail phone app still adds outside IMAP accounts (source:
+https://support.google.com/mail/answer/17101213, checked 28 Dec 2026). Everyone who gathers a
+custom-domain mailbox into Gmail on the web by POP stops receiving that mail there. Gmail-exit turns that into a two-minute move
 to MailVault, on top of the IMAP/SMTP gateway that is already live (imap.tungjp.store:993 /
 smtp.tungjp.store:465, PR #56).
 
