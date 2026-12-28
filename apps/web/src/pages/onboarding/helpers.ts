@@ -163,3 +163,33 @@ export function extractAccessKey(
 }
 
 export const REQUIRED_CAPS = new Set(["account", "zones", "d1", "workers", "dns", "email_routing"]);
+
+/** sessionStorage key written by the register page for a verified MailVault Temp claim ticket. */
+export const TEMP_CLAIM_KEY = "mailvault-temp-claim";
+
+/**
+ * Suggested primary local part from a verified MailVault Temp claim (`/register?src=temp&claim=…`).
+ * Returns null when nothing is stored, the value is malformed, or the ticket expired more than a day
+ * ago (the ticket itself lives 15 min, but sign-up + email verification can take longer; the name was
+ * already verified server-side, so a stale value is only a stale suggestion).
+ * Only a suggestion: the user can still edit the field.
+ */
+export function readTempClaimLocal(storage: Pick<Storage, "getItem"> | null | undefined, now = Date.now()): string | null {
+  if (!storage) return null;
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(TEMP_CLAIM_KEY);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as { local?: unknown; expiresAt?: unknown };
+    if (typeof v.local !== "string") return null;
+    if (typeof v.expiresAt === "number" && v.expiresAt + 86_400_000 < now) return null;
+    const clean = v.local.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "").slice(0, 64);
+    return clean || null;
+  } catch {
+    return null;
+  }
+}

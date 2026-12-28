@@ -33,6 +33,7 @@ import { ConsoleBilling } from "../console/ConsoleBilling";
 import { ConsoleByoc } from "../console/ConsoleByoc";
 import { ConsoleOverview } from "../console/ConsoleOverview";
 import { ConsoleSecurity } from "../console/ConsoleSecurity";
+import { MailAppsCard } from "../console/MailAppsCard";
 import { ConsoleTeam } from "../console/ConsoleTeam";
 import { ComposeSettings } from "./ComposeSettings";
 import {
@@ -223,7 +224,14 @@ function SettingsPageBody({
   switch (id) {
     case "account":
       return (
-        <ConsoleSecurity session={session} controlPlaneOnly={controlPlaneOnly} onSessionRefresh={onSessionRefresh} />
+        <>
+          <ConsoleSecurity session={session} controlPlaneOnly={controlPlaneOnly} onSessionRefresh={onSessionRefresh} />
+          {!controlPlaneOnly ? (
+            <div className="page page--flush stack g-16">
+              <MailAppsCard />
+            </div>
+          ) : null}
+        </>
       );
     case "appearance":
       return <AppearanceSettings controlPlaneOnly={controlPlaneOnly} />;

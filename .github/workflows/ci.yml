@@ -23,7 +23,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -69,6 +69,69 @@ jobs:
         # Started here rather than through `pnpm test:e2e` because that script also
         # rebuilds the SPA, and the bundle built above is the one under test.
         run: npx playwright test --reporter=line
+
+      # --- MailVault Temp (apps/temp): standalone npm project, separate Cloudflare account.
+      # Verified here; never deployed by this workflow (see the deploy job below and
+      # apps/temp/test/unit/mode-config.test.ts, which fails if it ever is).
+      - name: Temp — install (npm)
+        if: success() || failure()
+        working-directory: apps/temp
+        run: npm ci
+
+      - name: Temp — typecheck
+        if: success() || failure()
+        working-directory: apps/temp
+        run: npm run typecheck
+
+      - name: Temp — unit + integration (workerd)
+        if: success() || failure()
+        working-directory: apps/temp
+        run: npm test
+
+      - name: Temp — site build + worker dry-run
+        if: success() || failure()
+        working-directory: apps/temp
+        run: npm run build
+
+      - name: Temp — Playwright smoke (1440 + 390)
+        if: success() || failure()
+        working-directory: apps/temp
+        env:
+          CI: "true"
+          WRANGLER_SEND_METRICS: "false"
+        run: npx playwright install chromium && npx playwright test --reporter=line
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: temp-playwright-traces
+          path: apps/temp/test-results
+          retention-days: 5
+
+      # --- IMAP/SMTP gateway (apps/mail-gateway): standalone npm project that runs on a VPS.
+      # Verified here (unit + an end-to-end run against `wrangler dev` with real IMAP/SMTP
+      # clients); never deployed by this workflow — scripts/deploy-gateway.sh does that.
+      - name: Gateway — install (npm)
+        if: success() || failure()
+        working-directory: apps/mail-gateway
+        run: npm ci --no-audit --no-fund
+
+      - name: Gateway — dependency audit
+        if: success() || failure()
+        working-directory: apps/mail-gateway
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Gateway — typecheck + unit tests
+        if: success() || failure()
+        working-directory: apps/mail-gateway
+        run: npm test
+
+      - name: Gateway — end-to-end (wrangler dev worker + imapflow + nodemailer)
+        if: success() || failure()
+        working-directory: apps/mail-gateway
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: npm run test:integration
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

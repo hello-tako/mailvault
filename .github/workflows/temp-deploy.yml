@@ -1,0 +1,48 @@
+name: Temp deploy (manual)
+
+# MailVault Temp lives on a SEPARATE free Cloudflare account. This workflow only runs when
+# the owner starts it by hand AND has set repository variable TEMP_DEPLOY_ENABLED=true.
+# It uses its own secrets (TEMP_CF_*) and never touches the main MailVault deploy.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-mailvault-temp
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: vars.TEMP_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: temp-production
+    defaults:
+      run:
+        working-directory: apps/temp
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run typecheck && npm test
+      - name: Build static site
+        env:
+          SITE_ORIGIN: ${{ vars.TEMP_SITE_ORIGIN }}
+          TURNSTILE_SITE_KEY: ${{ vars.TEMP_TURNSTILE_SITE_KEY }}
+          MAILVAULT_URL: ${{ vars.TEMP_MAILVAULT_URL }}
+          CF_BEACON_TOKEN: ${{ vars.TEMP_CF_BEACON_TOKEN }}
+        run: npm run build:site
+      - name: Apply D1 migrations (temp account)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.TEMP_CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.TEMP_CF_ACCOUNT_ID }}
+        run: npx wrangler d1 migrations apply mailvault-temp-db --remote
+      - name: Deploy mailvault-temp (temp account)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.TEMP_CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.TEMP_CF_ACCOUNT_ID }}
+        run: npx wrangler deploy

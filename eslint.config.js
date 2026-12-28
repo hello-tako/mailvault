@@ -12,6 +12,8 @@ export default tseslint.config(
       "**/coverage/**",
       "**/*.d.ts",
       "apps/web/public/**",
+      // standalone npm project with its own strict tsc + tests (see apps/temp/package.json)
+      "apps/temp/**",
     ],
   },
   js.configs.recommended,
