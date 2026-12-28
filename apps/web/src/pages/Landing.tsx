@@ -3,6 +3,7 @@ import { lang, t } from "../lib/i18n";
 import { Link } from "../lib/router";
 import { DomainBadge } from "../components/ui";
 import { PublicFooter, PublicNav } from "../components/PublicNav";
+import { TempMailSection } from "../components/temp/TempMailCard";
 import {
   IconCheck,
   IconCheckCircle,
@@ -728,6 +729,9 @@ export function Landing({ authenticated = false }: { authenticated?: boolean }) 
             </div>
           </div>
         </section>
+
+        {/* Tempmail card: the temp plane's only UI, here to pull traffic (owner, 2026-12-28). */}
+        <TempMailSection />
 
         {/* Ink marquee band. */}
         <div className="mkt-marquee" aria-label={t("mkt.highlights")}>

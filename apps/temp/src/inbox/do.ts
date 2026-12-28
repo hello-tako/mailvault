@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { b64Encode, b64urlDecode } from "../crypto";
+import { type SealedHead, importSealPublic, sealer } from "../seal";
 import { verifySecret } from "../token";
 import type { Env } from "../env";
 import type { ErrorCode } from "../errors";
@@ -24,7 +25,8 @@ export const SCHEMA = [
     address TEXT NOT NULL, domain TEXT NOT NULL,
     token_hash BLOB NOT NULL, tier TEXT NOT NULL DEFAULT 'anon',
     created_at INTEGER NOT NULL, hard_cap_at INTEGER NOT NULL, ttl INTEGER NOT NULL,
-    lang TEXT, creator TEXT
+    lang TEXT, creator TEXT,
+    seal_pub BLOB
   )`,
   `CREATE TABLE IF NOT EXISTS msg (
     id INTEGER PRIMARY KEY,
@@ -33,7 +35,7 @@ export const SCHEMA = [
     otp TEXT, otp_conf REAL, links TEXT, auth TEXT,
     flags INTEGER NOT NULL DEFAULT 0,
     size INTEGER NOT NULL,
-    raw BLOB
+    raw BLOB, head BLOB
   )`,
 ];
 
@@ -45,6 +47,8 @@ interface Meta {
   hardCapAt: number;
   ttl: number;
   lang: string | null;
+  /** inbox public key (Sealed Inbox, T3); null for an unsealed inbox */
+  sealPub: Uint8Array | null;
 }
 
 export type Fail = { ok: false; code: ErrorCode };
@@ -63,6 +67,8 @@ export interface InitArgs {
   hardCapSec: number;
   lang: string;
   creator: string | null;
+  /** raw P-256 public key (already validated by the worker) → sealed inbox */
+  sealPub?: Uint8Array | null;
   now?: number;
 }
 
@@ -79,6 +85,7 @@ type MsgRow = {
   auth: string | null;
   flags: number;
   size: number;
+  head?: ArrayBuffer | null;
 };
 
 function parseAuth(s: string | null): Summary["auth"] {
@@ -105,15 +112,19 @@ export function rowToSummary(r: MsgRow): Summary {
     hidden,
     spoof: !!(r.flags & FLAG.spoof),
     needsClientParse: !!(r.flags & FLAG.needsClientParse),
+    ...(r.head ? { sealed: b64Encode(new Uint8Array(r.head)) } : {}),
   };
 }
 
 const MSG_COLS = "id, received_at, from_addr, from_name, subject, preview, otp, otp_conf, links, auth, flags, size";
 
+
 export class TempInbox extends DurableObject<Env> {
   private sql: SqlStorage;
   private meta: Meta | null | undefined; // undefined = not loaded yet
   private hasMsg: boolean | undefined; // msg table exists (created on first delivery)
+  private hasHead: boolean | undefined; // msg table has the sealed `head` column
+  private sealKey: Promise<CryptoKey> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -126,9 +137,10 @@ export class TempInbox extends DurableObject<Env> {
     if (this.meta !== undefined) return this.meta;
     const t = this.sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='inbox'").toArray();
     if (!t.length) return (this.meta = null);
+    // SELECT * so inboxes created before the seal_pub column existed still load
     const row = this.sql
-      .exec<{ address: string; domain: string; token_hash: ArrayBuffer; created_at: number; hard_cap_at: number; ttl: number; lang: string | null }>(
-        "SELECT address, domain, token_hash, created_at, hard_cap_at, ttl, lang FROM inbox WHERE id = 1",
+      .exec<{ address: string; domain: string; token_hash: ArrayBuffer; created_at: number; hard_cap_at: number; ttl: number; lang: string | null; seal_pub?: ArrayBuffer | null }>(
+        "SELECT * FROM inbox WHERE id = 1",
       )
       .toArray()[0];
     if (!row) return (this.meta = null);
@@ -140,6 +152,7 @@ export class TempInbox extends DurableObject<Env> {
       hardCapAt: row.hard_cap_at,
       ttl: row.ttl,
       lang: row.lang,
+      sealPub: row.seal_pub ? new Uint8Array(row.seal_pub) : null,
     };
     return this.meta;
   }
@@ -167,8 +180,16 @@ export class TempInbox extends DurableObject<Env> {
   }
 
   private msgTable(): boolean {
-    if (this.hasMsg === undefined) this.hasMsg = this.sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='msg'").toArray().length > 0;
+    if (this.hasMsg === undefined) {
+      const t = this.sql.exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type='table' AND name='msg'").toArray()[0];
+      this.hasMsg = !!t;
+      this.hasHead = !!t && /\bhead\b/.test(t.sql);
+    }
     return this.hasMsg;
+  }
+
+  private cols(): string {
+    return this.msgTable() && this.hasHead ? `${MSG_COLS}, head` : MSG_COLS;
   }
 
   async init(a: InitArgs): Promise<{ ok: true; createdAt: number; expiresAt: number; hardCapAt: number; rowsWritten: number; purgeRows: number } | Fail> {
@@ -182,7 +203,7 @@ export class TempInbox extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(expiresAt);
     const schemaRows = this.sql.exec(SCHEMA[0]!).rowsWritten;
     const cur = this.sql.exec(
-      "INSERT INTO inbox (id, address, domain, token_hash, created_at, hard_cap_at, ttl, lang, creator) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO inbox (id, address, domain, token_hash, created_at, hard_cap_at, ttl, lang, creator, seal_pub) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       a.address,
       a.domain,
       a.tokenHash,
@@ -191,14 +212,15 @@ export class TempInbox extends DurableObject<Env> {
       a.ttlSec,
       a.lang,
       a.creator,
+      a.sealPub ?? null,
     );
-    this.meta = { address: a.address, domain: a.domain, tokenHash: a.tokenHash, createdAt: now, hardCapAt, ttl: a.ttlSec, lang: a.lang };
+    this.meta = { address: a.address, domain: a.domain, tokenHash: a.tokenHash, createdAt: now, hardCapAt, ttl: a.ttlSec, lang: a.lang, sealPub: a.sealPub ?? null };
     return { ok: true, createdAt: now, expiresAt, hardCapAt, rowsWritten: schemaRows + cur.rowsWritten + 1, purgeRows: PURGE_ROWS.inbox };
   }
 
   private summaries(): Summary[] {
     if (!this.msgTable()) return [];
-    return this.sql.exec<MsgRow>(`SELECT ${MSG_COLS} FROM msg ORDER BY id DESC`).toArray().map(rowToSummary);
+    return this.sql.exec<MsgRow>(`SELECT ${this.cols()} FROM msg ORDER BY id DESC`).toArray().map(rowToSummary);
   }
 
   /** WebSocket attach: the worker has already authenticated create; resume is verified here. */
@@ -231,6 +253,7 @@ export class TempInbox extends DurableObject<Env> {
       domains: (req.headers.get("x-mvt-domains") || "").split(",").filter(Boolean),
       messages: this.summaries(),
       extendsLeft: this.extendsLeft(st.meta, st.expiresAt, mode),
+      sealed: !!st.meta.sealPub,
     };
     server.send(JSON.stringify(hello));
     return new Response(null, { status: 101, webSocket: client, headers });
@@ -247,38 +270,70 @@ export class TempInbox extends DurableObject<Env> {
     }
   }
 
-  async deliver(m: DeliverInput): Promise<{ ok: true; id: number; rowsWritten: number; purgeRows: number } | Fail> {
+  private sealPublic(meta: Meta): Promise<CryptoKey> {
+    this.sealKey ??= importSealPublic(meta.sealPub!);
+    return this.sealKey;
+  }
+
+  /**
+   * Stores one message. A sealed inbox (T3) encrypts the summary (`head`) and the raw MIME
+   * before anything is written: what lands in SQLite for it is the
+   * sender's domain, the auth verdict, size, flags and ciphertext. Row writes are identical to
+   * an unsealed message (same single INSERT).
+   */
+  async deliver(m: DeliverInput): Promise<{ ok: true; id: number; rowsWritten: number; purgeRows: number; firstFromSender: boolean; sealedMs?: number } | Fail> {
     const st = await this.live();
     if ("ok" in st) return { ok: false, code: st.code === "inbox_expired" ? "not_found" : st.code };
     let schemaRows = 0;
     if (!this.msgTable()) {
       schemaRows = this.sql.exec(SCHEMA[1]!).rowsWritten;
       this.hasMsg = true;
+      this.hasHead = true;
     }
     const agg = this.sql.exec<{ c: number; s: number }>("SELECT count(*) AS c, coalesce(sum(size), 0) AS s FROM msg").one();
     if (agg.c >= LIMITS.maxMessages || agg.s + m.size > LIMITS.maxTotalRaw) return { ok: false, code: "rate_limited" };
+    const firstFromSender = !m.senderDomain || this.sql.exec("SELECT 1 FROM msg WHERE from_addr LIKE ? LIMIT 1", `%@${m.senderDomain}`).toArray().length === 0;
     const auth = `spf=${m.auth.spf ?? ""};dkim=${m.auth.dkim ?? ""};dmarc=${m.auth.dmarc ?? ""}`;
-    const cur = this.sql.exec(
-      "INSERT INTO msg (received_at, from_addr, from_name, subject, preview, otp, otp_conf, links, auth, flags, size, raw) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    const meta = st.meta;
+    const hiddenSender = !!(m.flags & (FLAG.hiddenBank | FLAG.hiddenGov));
+    const sealed = !!meta.sealPub && this.hasHead === true && !hiddenSender;
+    let row: { fromAddr: string | null; fromName: string | null; subject: string; preview: string; otp: DeliverInput["otp"]; links: DeliverInput["links"]; raw: Uint8Array | null; head: Uint8Array | null };
+    let sealedMs: number | undefined;
+    if (sealed) {
+      const t0 = performance.now();
+      const sl = await sealer(await this.sealPublic(meta), meta.address);
+      const head: SealedHead = { fromName: m.fromName, fromAddr: m.fromAddr, subject: m.subject, preview: m.preview, otp: m.otp, links: m.links };
+      const enc = new TextEncoder();
+      const headCt = await sl.seal("head", enc.encode(JSON.stringify(head)));
+      const rawCt = m.raw ? await sl.seal("raw", m.raw) : null;
+      sealedMs = performance.now() - t0;
+      row = { fromAddr: m.senderDomain ? `@${m.senderDomain}` : null, fromName: null, subject: "", preview: "", otp: null, links: [], raw: rawCt, head: headCt };
+    } else {
+      row = { fromAddr: m.fromAddr, fromName: m.fromName, subject: m.subject, preview: m.preview, otp: m.otp, links: m.links, raw: m.raw, head: null };
+    }
+    const insertCols = this.hasHead ? "received_at, from_addr, from_name, subject, preview, otp, otp_conf, links, auth, flags, size, raw, head" : "received_at, from_addr, from_name, subject, preview, otp, otp_conf, links, auth, flags, size, raw";
+    const vals: (string | number | null | Uint8Array)[] = [
       m.at,
-      m.fromAddr,
-      m.fromName,
-      m.subject,
-      m.preview,
-      m.otp?.code ?? null,
-      m.otp?.conf ?? null,
-      m.links.length ? JSON.stringify(m.links) : null,
+      row.fromAddr,
+      row.fromName,
+      row.subject,
+      row.preview,
+      row.otp?.code ?? null,
+      row.otp?.conf ?? null,
+      row.links.length ? JSON.stringify(row.links) : null,
       auth,
       m.flags,
       m.size,
-      m.raw,
-    );
+      row.raw,
+    ];
+    if (this.hasHead) vals.push(row.head);
+    const cur = this.sql.exec(`INSERT INTO msg (${insertCols}) VALUES (${vals.map(() => "?").join(", ")})`, ...vals);
     const id = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
-    const row = this.sql.exec<MsgRow>(`SELECT ${MSG_COLS} FROM msg WHERE id = ?`, id).one();
-    const summary = rowToSummary(row);
-    if (m.raw && m.size <= LIMITS.wsRawBytes) summary.raw = b64Encode(m.raw);
+    const stored = this.sql.exec<MsgRow>(`SELECT ${this.cols()} FROM msg WHERE id = ?`, id).one();
+    const summary = rowToSummary(stored);
+    if (row.raw && row.raw.byteLength <= LIMITS.wsRawBytes + 256) summary.raw = b64Encode(row.raw);
     this.broadcast({ t: "mail", m: summary });
-    return { ok: true, id, rowsWritten: schemaRows + cur.rowsWritten, purgeRows: PURGE_ROWS.msg + (schemaRows ? PURGE_ROWS.msgTable : 0) };
+    return { ok: true, id, rowsWritten: schemaRows + cur.rowsWritten, purgeRows: PURGE_ROWS.msg + (schemaRows ? PURGE_ROWS.msgTable : 0), firstFromSender, sealedMs };
   }
 
   async list(secret: Uint8Array, mode: Mode = "GREEN") {
@@ -297,13 +352,13 @@ export class TempInbox extends DurableObject<Env> {
     };
   }
 
-  async raw(secret: Uint8Array, id: number): Promise<{ ok: true; raw: ArrayBuffer } | Fail> {
+  async raw(secret: Uint8Array, id: number): Promise<{ ok: true; raw: ArrayBuffer; sealed: boolean } | Fail> {
     const st = await this.live(secret);
     if ("ok" in st) return st;
     if (!this.msgTable()) return { ok: false, code: "not_found" };
     const r = this.sql.exec<{ raw: ArrayBuffer | null }>("SELECT raw FROM msg WHERE id = ?", id).toArray()[0];
     if (!r || !r.raw) return { ok: false, code: "not_found" };
-    return { ok: true, raw: r.raw };
+    return { ok: true, raw: r.raw, sealed: !!st.meta.sealPub };
   }
 
   async extend(secret: Uint8Array, mode: Mode = "GREEN"): Promise<{ ok: true; expiresAt: number; extendsLeft: number; rowsWritten: number } | Fail> {
@@ -345,6 +400,8 @@ export class TempInbox extends DurableObject<Env> {
     await this.ctx.storage.deleteAll();
     this.meta = null;
     this.hasMsg = undefined;
+    this.hasHead = undefined;
+    this.sealKey = null;
   }
 
   /**

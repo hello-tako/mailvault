@@ -1,6 +1,7 @@
 import { type Env, isDev } from "./env";
 import { isForbiddenPoolDomain, isReservedDomain, isValidDomain, utcDay } from "./config";
 import type { Mode } from "./inbox/protocol";
+import { flushAcceptance } from "./acceptance";
 
 /**
  * Per-isolate caches over the D1 control plane. Reads are bounded:
@@ -137,6 +138,8 @@ export async function maybeFlush(env: Env, force = false, now = Date.now()): Pro
   pending = { ...ZERO };
   events = 0;
   lastFlush = now;
+  // Acceptance Map counts ride the same flush; D1 reports the rows they wrote (T2).
+  c.d1Writes += await flushAcceptance(env);
   try {
     env.TEMP_EVENTS?.writeDataPoint({
       blobs: ["budget"],

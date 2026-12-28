@@ -14,8 +14,10 @@ export interface Summary {
   hidden: "bank" | "gov" | null;
   spoof: boolean;
   needsClientParse: boolean;
-  /** base64 raw, only on live `mail` frames when size ≤ 256 KB */
+  /** base64 raw, only on live `mail` frames when size ≤ 256 KB (sealed: the raw envelope) */
   raw?: string;
+  /** Sealed Inbox: base64 `head` envelope; subject/preview/from/otp/links are empty server-side */
+  sealed?: string;
 }
 
 export interface Hello {
@@ -29,6 +31,8 @@ export interface Hello {
   domains: string[];
   messages: Summary[];
   extendsLeft: number;
+  /** true when this inbox stores ciphertext only (T3) */
+  sealed?: boolean;
 }
 
 export type ServerFrame =
@@ -54,4 +58,6 @@ export interface DeliverInput {
   flags: number;
   size: number;
   raw: Uint8Array | null;
+  /** lower-cased domain of the From address, for "first mail from this sender" (Acceptance Map) */
+  senderDomain?: string;
 }

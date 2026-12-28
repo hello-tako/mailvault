@@ -29,13 +29,6 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run typecheck && npm test
-      - name: Build static site
-        env:
-          SITE_ORIGIN: ${{ vars.TEMP_SITE_ORIGIN }}
-          TURNSTILE_SITE_KEY: ${{ vars.TEMP_TURNSTILE_SITE_KEY }}
-          MAILVAULT_URL: ${{ vars.TEMP_MAILVAULT_URL }}
-          CF_BEACON_TOKEN: ${{ vars.TEMP_CF_BEACON_TOKEN }}
-        run: npm run build:site
       - name: Apply D1 migrations (temp account)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.TEMP_CF_API_TOKEN }}

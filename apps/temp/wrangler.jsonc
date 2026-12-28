@@ -10,19 +10,18 @@
   "compatibility_date": "2026-11-01",
   // Temp account (netungnguyen, Free) — separate from MailVault main.
   "account_id": "a8d5bbfdd24f6b24ffc988b622216ea7",
-  // Bootstrap on workers.dev is fine for a smoke test, but the per-IP daily cap (Cache API)
-  // only works on a custom domain. Set to false once the brand route below is live.
+  // API + email backend only (owner decision 2026-12-28): no site, no static assets. The
+  // only UI is the Tempmail card on the MailVault landing, which calls this API cross-origin
+  // (CORS allowlist in src/config.ts).
+  // API host: workers.dev for now (mailvault-temp.netungnguyen.workers.dev). An api.<pool>
+  // custom domain can be added later; the per-IP daily cap (Cache API) needs one.
   "workers_dev": true,
-  // Brand site for now = the first pool domain (cskh.dev). Split brand/pool once more domains exist.
-  "routes": [{ "pattern": "cskh.dev", "custom_domain": true }],
-  "assets": {
-    "directory": "./site/dist",
-    "binding": "ASSETS",
-    // Only these paths run the worker; every page, script and font is a free static asset.
-    "run_worker_first": ["/api/*", "/admin/*"],
-    "html_handling": "auto-trailing-slash",
-    "not_found_handling": "404-page"
-  },
+  // A pool domain apex (cskh.dev) is NOT a site: the worker answers it with a 301 to the
+  // MailVault landing (www too). Email Routing catch-all on every pool domain stays → email().
+  "routes": [
+    { "pattern": "cskh.dev", "custom_domain": true },
+    { "pattern": "www.cskh.dev", "custom_domain": true }
+  ],
   "durable_objects": {
     "bindings": [{ "name": "TEMP_INBOX", "class_name": "TempInbox" }]
   },
@@ -42,23 +41,27 @@
   "ratelimits": [
     { "name": "TEMP_CREATE", "namespace_id": "41001", "simple": { "limit": 5, "period": 60 } },
     { "name": "TEMP_API", "namespace_id": "41002", "simple": { "limit": 60, "period": 60 } },
-    { "name": "TEMP_MAIL", "namespace_id": "41003", "simple": { "limit": 12, "period": 60 } }
+    { "name": "TEMP_MAIL", "namespace_id": "41003", "simple": { "limit": 12, "period": 60 } },
+    // People-only layer (T1): creates per residential ASN, per hosting ASN, per /24·/48 prefix
+    { "name": "TEMP_ASN", "namespace_id": "41004", "simple": { "limit": 60, "period": 60 } },
+    { "name": "TEMP_DC", "namespace_id": "41005", "simple": { "limit": 6, "period": 60 } },
+    { "name": "TEMP_NET", "namespace_id": "41006", "simple": { "limit": 10, "period": 60 } }
   ],
   // One cron (Free allows 5 per account): budget mode + retention.
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true, "head_sampling_rate": 0.05 },
   "vars": {
     "ENVIRONMENT": "production",
-    // Bootstrap pool only; once D1 `domains` has an active row, D1 wins.
-    // Pool: cskh.dev (only zone on the temp account so far; add more cheap domains later).
+    // Pool domains, comma list. Bootstrap only: once D1 `domains` has an active row, D1 wins
+    // (POST /admin/domains). cskh.dev is just the first of many; never a site, never a brand.
     "POOL_DOMAINS": "cskh.dev",
-    "SITE_ORIGIN": "https://cskh.dev",
-    // MAILVAULT_URL (main product origin for the claim/CTA links) is set as a worker SECRET,
-    // not here: owner domains must never appear in this repo's temp config (mode-config guard test).
+    // MAILVAULT_URL (landing origin for the 301 and the claim link) defaults to the landing in
+    // src/config.ts; owner domains must never appear in this file (mode-config guard test).
     "TTL_OPTIONS": "600,3600",
     "HARD_CAP_SEC": "7200"
   }
   // Secrets (wrangler secret put …): ADDR_KEY, IP_SALT, CLAIM_SECRET, ADMIN_TOKEN,
-  // TURNSTILE_SECRET, optional CF_ANALYTICS_TOKEN + CF_ACCOUNT_ID. See SETUP.md.
+  // TURNSTILE_SECRET (widget hostnames = the landing origins), optional CF_ANALYTICS_TOKEN +
+  // CF_ACCOUNT_ID, optional ALLOWED_ORIGINS (extra CORS origins). See SETUP.md.
   // Deliberately NO "send_email" binding: the temp plane never sends mail.
 }
