@@ -67,6 +67,11 @@
   padding: 16px 20px 32px;
 }
 
+.ledger-body.is-stale > :not(.briefing-panel):not(.banner) {
+  opacity: 0.55;
+  transition: opacity var(--dur-2, 160ms);
+}
+
 .ledger-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
@@ -575,6 +580,27 @@
   white-space: nowrap;
   font-size: var(--text-sm);
   font-weight: 700;
+}
+
+.briefing-retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.briefing-error {
+  margin: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--rule);
+  color: var(--danger, #c2410c);
+  font-size: var(--text-xs);
 }
 
 .briefing-panel-head-text {

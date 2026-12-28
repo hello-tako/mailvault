@@ -470,11 +470,22 @@
   font-weight: 700;
 }
 
-.switch-input {
+/* `.switch` qualifies the selector so the global `input:disabled { opacity: .6 }` can never
+   outrank it: that rule once drew the real checkbox on top of the label while disabled. */
+.switch .switch-input {
   position: absolute;
   opacity: 0;
   width: 1px;
   height: 1px;
+  pointer-events: none;
+}
+
+.switch:has(.switch-input:disabled) {
+  cursor: not-allowed;
+}
+
+.switch-input:disabled + .switch-track {
+  opacity: 0.5;
 }
 
 .switch-track {

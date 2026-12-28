@@ -1760,6 +1760,8 @@ export const vi: Record<string, string> = {
   "brief.settings": "Cài đặt",
   "brief.regenerate": "Viết lại",
   "brief.writeNow": "Viết ngay",
+  "brief.loadFail": "Không tải được bản tin.",
+  "brief.genFail": "Chưa viết được bản tin. Thử lại sau một phút.",
   "brief.settingsTitle": "Bản tin hằng ngày",
   "brief.settingsIntro": "Mỗi sáng: việc cần bạn, mã vừa tới, đơn đang giao và tiền sắp bị trừ. Viết từ thư của bạn ngay trên máy chủ này — không thư nào bị gửi ra ngoài.",
   "brief.enabled": "Viết bản tin mỗi ngày",

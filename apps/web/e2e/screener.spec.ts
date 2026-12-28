@@ -156,3 +156,39 @@ test("z takes the last decision back, and every button says whose mail it decide
   await expect(page.locator(".toast")).toHaveCount(0);
   await expect(cards).toHaveCount(2);
 });
+
+test("a failed load says so with Try again inside the banner, and Try again recovers", async ({ page }) => {
+  let failNext = true;
+  await page.route(/\/api\/screener$/, (route) => {
+    if (route.request().method() !== "GET" || !failNext) return route.continue();
+    return route.fulfill({ status: 500, contentType: "application/json", body: '{"error":{"code":"internal","message":"Screener unavailable"}}' });
+  });
+  await page.goto("/#/inbox?tab=screener");
+  await page.reload(); // the beforeEach visit already holds a good copy in memory
+  const banner = page.locator(".scr-error [role=alert]");
+  await expect(banner).toContainText("Screener unavailable");
+  const retry = banner.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  // The button sits inside the viewport, not pushed past the right edge.
+  const box = (await retry.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  failNext = false;
+  await retry.click();
+  await expect(page.locator(".scr-card")).toHaveCount(2);
+  await expect(banner).toHaveCount(0);
+});
+
+test("the Screener switch stays usable when the decision list fails, and never shows its checkbox", async ({ page }) => {
+  await page.route(/\/api\/screener\/decisions/, (route) =>
+    route.fulfill({ status: 500, contentType: "application/json", body: '{"error":{"code":"internal","message":"Decisions unavailable"}}' }),
+  );
+  await page.goto("/#/settings/rules");
+  const toggle = page.getByRole("switch", { name: /Screen first-time senders/ });
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeEnabled();
+  // The real checkbox is visually hidden in every state (a global :disabled rule once showed it).
+  await expect(toggle).toHaveCSS("opacity", "0");
+  const card = page.locator(".card").filter({ hasText: "Your decisions" });
+  await expect(card.getByRole("alert")).toContainText("Decisions unavailable");
+  await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+});

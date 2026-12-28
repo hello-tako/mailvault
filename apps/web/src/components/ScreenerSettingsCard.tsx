@@ -78,7 +78,9 @@ export function ScreenerSettingsCard() {
         {problem ? <ErrorBanner message={problem} /> : null}
         <Switch
           checked={enabled}
-          disabled={busy || !decisions.data}
+          // Either answer knows whether the Screener is on; waiting for one that failed would
+          // leave the switch dead until a reload.
+          disabled={busy || (!decisions.data && !waiting.data)}
           onChange={(next) => void toggle(next)}
           label={t("scr.toggle")}
           hint={t("scr.offNote")}
@@ -94,7 +96,9 @@ export function ScreenerSettingsCard() {
       </SectionCard>
 
       <SectionCard title={t("scr.decisionsTitle")}>
-        {decisions.error ? <ErrorBanner message={decisions.error} /> : null}
+        {decisions.error ? (
+          <ErrorBanner message={decisions.error} onRetry={decisions.reload} retrying={decisions.loading} />
+        ) : null}
         {notice ? (
           <p className="scr-notice" role="status">
             {notice}

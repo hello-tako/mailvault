@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { BriefingDigest, BriefingSection, BriefingSettings } from "@mailvault/shared";
-import { api } from "../lib/api";
+import { api, ApiClientError } from "../lib/api";
 import { t } from "../lib/i18n";
 import { Link, navigate } from "../lib/router";
 import { IconChevronDown, IconChevronUp, IconSun } from "./Icons";
@@ -19,6 +19,12 @@ export function BriefingCard({ variant, forceOpen = false }: { variant: "strip" 
   const [open, setOpen] = useState(forceOpen || variant === "panel");
   const [busy, setBusy] = useState(false);
   const [hidden, setHidden] = useState(false);
+  // Why the panel has nothing to show: the briefing could not be read, or writing one failed.
+  // Without these the panel claimed "today's briefing arrives at 07:30" after a failed load
+  // and "Write it now" did nothing visible when the server refused.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -28,23 +34,27 @@ export function BriefingCard({ variant, forceOpen = false }: { variant: "strip" 
         if (!live) return;
         setDigest(r.digest);
         setSettings(r.settings);
+        setLoadFailed(false);
       })
-      .catch(() => undefined)
+      .catch(() => live && setLoadFailed(true))
       .finally(() => live && setLoaded(true));
     return () => {
       live = false;
     };
-  }, []);
+  }, [attempt]);
 
   const generate = useCallback(async () => {
     setBusy(true);
+    setGenError(null);
     try {
       const r = await api.briefingGenerate();
       setDigest(r.digest);
       setSettings(r.settings);
+      setLoadFailed(false);
       setOpen(true);
-    } catch {
-      /* the panel keeps its previous state */
+    } catch (e) {
+      // The panel keeps its previous digest and says why nothing new appeared.
+      setGenError(e instanceof ApiClientError ? e.message : t("brief.genFail"));
     } finally {
       setBusy(false);
     }
@@ -92,6 +102,13 @@ export function BriefingCard({ variant, forceOpen = false }: { variant: "strip" 
             <span className="briefing-panel-head-text" lang={digest.lang}>
               {digest.headline}
             </span>
+          ) : loaded && loadFailed ? (
+            <span className="muted" role="alert">
+              {t("brief.loadFail")}{" "}
+              <button type="button" className="briefing-retry" onClick={() => setAttempt((n) => n + 1)}>
+                {t("common.retry")}
+              </button>
+            </span>
           ) : loaded ? (
             <span className="muted">
               {settings?.enabled === false
@@ -109,6 +126,11 @@ export function BriefingCard({ variant, forceOpen = false }: { variant: "strip" 
           </button>
         </div>
       </header>
+      {genError ? (
+        <p className="briefing-error" role="alert">
+          {genError}
+        </p>
+      ) : null}
       {digest && open ? <BriefingSections digest={digest} /> : null}
     </section>
   );
