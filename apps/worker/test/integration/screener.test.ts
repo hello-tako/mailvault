@@ -7,6 +7,8 @@ import worker from "../../src/index";
 import { ingestEmail } from "../../src/mail/ingest";
 import { listMessages, messageCounters } from "../../src/db/messages";
 import { applyScreenOutcome, listScreener, releaseHeldFrom } from "../../src/db/screener";
+import { aliasStats, listAliases } from "../../src/db/aliases";
+import { getDashboardStats } from "../../src/db/dashboard";
 import { getTestBindings, type TestBindings } from "./_mf";
 
 let bindings: TestBindings;
@@ -230,6 +232,38 @@ describe("Screener: who is held", () => {
     await api("/api/screener/settings", { method: "PUT", body: { enabled: true } });
     expect((await deliver({ from: "y@another.example", subject: "again" })).screener_state).toBeNull();
     expect((await deliver({ from: "z@brand-new.example", subject: "new" })).screener_state).toBe("pending");
+  });
+});
+
+describe("Screener: badges count only mail the owner can open", () => {
+  it("held mail is not an unread badge on the alias, its stats, or the dashboard until allowed", async () => {
+    await deliver({ from: "New Shop <hello@newshop.example>", subject: "Welcome!" });
+    await deliver({ from: "New Shop <hello@newshop.example>", subject: "Again" });
+
+    const [alias] = await listAliases(DB, undefined, "all");
+    expect(alias!.unreadCount).toBe(0);
+    expect((await aliasStats(DB, alias!.id)).unread).toBe(0);
+    const dash = await getDashboardStats(DB);
+    expect(dash.unreadMessages).toBe(0);
+    expect(dash.mailboxes.find((mb) => mb.name === "screener.example")?.unread).toBe(0);
+
+    const res = await api("/api/screener/decide", {
+      method: "POST",
+      body: { sender: "hello@newshop.example", decision: "allow" },
+    });
+    expect(res.status).toBe(200);
+    const [after] = await listAliases(DB, undefined, "all");
+    expect(after!.unreadCount).toBe(2);
+    expect((await aliasStats(DB, after!.id)).unread).toBe(2);
+    expect((await getDashboardStats(DB)).unreadMessages).toBe(2);
+  });
+
+  it("trashed unread mail no longer counts on the alias badge", async () => {
+    await DB.prepare(`UPDATE screener_settings SET enabled = 0`).run();
+    const m = await deliver({ from: "someone@else.example", subject: "hi" });
+    expect((await listAliases(DB, undefined, "all"))[0]!.unreadCount).toBe(1);
+    await DB.prepare(`UPDATE messages SET trashed_at = 'x' WHERE id = ?1`).bind(m.id).run();
+    expect((await listAliases(DB, undefined, "all"))[0]!.unreadCount).toBe(0);
   });
 });
 

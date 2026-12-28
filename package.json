@@ -17,6 +17,7 @@
     "check:css": "node scripts/check-css-contract.mjs",
     "lint:fix": "node ./node_modules/eslint/bin/eslint.js . --fix",
     "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "typecheck": "node ./apps/web/node_modules/typescript/bin/tsc -p packages/shared/tsconfig.json --noEmit && node ./apps/web/node_modules/typescript/bin/tsc -p apps/web/tsconfig.json --noEmit && node ./apps/worker/node_modules/typescript/bin/tsc -p apps/worker/tsconfig.json --noEmit && node ./apps/worker/node_modules/typescript/bin/tsc -p apps/sovereign-worker/tsconfig.json --noEmit",
     "test": "node --test tests/*.test.mjs",
     "ops:verify": "node scripts/ops/commercial-ops.mjs health",
