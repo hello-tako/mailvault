@@ -23,7 +23,7 @@ function CodeChip({ code }: { code: string }) {
       type="button"
       className={`msg-code mono ${copied ? "is-copied" : ""}`}
       title={copied ? t("common.copied") : t("msg.copyCode")}
-      aria-label={t("msg.copyCode")}
+      aria-label={`${code} · ${t("msg.copyCode")}`}
       onClick={async (e) => {
         e.preventDefault();
         e.stopPropagation();

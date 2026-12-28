@@ -193,7 +193,7 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
               <p>{copy.compareSubtitle}</p>
             </div>
 
-            <div className="table-wrap mkt-compare-wrap">
+            <div className="table-wrap mkt-compare-wrap" role="region" aria-label={copy.compareTitle} tabIndex={0}>
               <table className="mkt-compare-table">
                 <thead>
                   <tr>
@@ -263,7 +263,7 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
                     {plans.map((p) => (
                       <td key={p.tier} className={p.tier === "PRO" ? "mkt-compare-pop" : ""}>
                         {p.byocFleetAutoUpdate ? (
-                          <span className="mkt-compare-check" aria-label={t("status.ready")}>
+                          <span className="mkt-compare-check" role="img" aria-label={t("status.ready")}>
                             <IconCheck size={15} />
                           </span>
                         ) : (
@@ -279,7 +279,7 @@ export function Pricing({ authenticated = false }: { authenticated?: boolean }) 
                     {plans.map((p) => (
                       <td key={p.tier} className={p.tier === "PRO" ? "mkt-compare-pop" : ""}>
                         {p.sharedInbox ? (
-                          <span className="mkt-compare-check" aria-label={t("status.ready")}>
+                          <span className="mkt-compare-check" role="img" aria-label={t("status.ready")}>
                             <IconCheck size={15} />
                           </span>
                         ) : (

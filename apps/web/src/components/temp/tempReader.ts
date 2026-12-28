@@ -1,12 +1,12 @@
 /**
- * Lazy chunk: full MIME parse + sanitising in the browser (DESIGN.md §4). Loaded only
- * when a message is opened, so the initial JS stays small.
+ * Tempmail card reader (moved from the retired temp site): full MIME parse + sanitising in
+ * the browser, loaded lazily only when a message is opened so the landing stays small. For a
+ * sealed inbox the raw bytes arrive here already decrypted with the browser-held key.
  * HTML is sanitised with DOMPurify and rendered in <iframe sandbox srcdoc> with no
  * allow-scripts / allow-same-origin, under a CSP that blocks remote images by default.
  */
 import PostalMime from "postal-mime";
 import DOMPurify from "dompurify";
-import { extractOtpLite } from "./otp-lite";
 
 export interface Parsed {
   srcdoc: string;
@@ -96,5 +96,11 @@ export async function parseMessage(raw: Uint8Array, showImages: boolean): Promis
       /* skip */
     }
   }
-  return { srcdoc, blockedImages, attachments, otp: extractOtpLite(`${email.subject || ""}\n${plain.slice(0, 16_000)}`), links };
+  return { srcdoc, blockedImages, attachments, otp: fallbackOtp(`${email.subject || ""}\n${plain.slice(0, 16_000)}`), links };
+}
+
+/** Last-resort code when the server summary had none: a lone 4–8 digit group near a code word. */
+export function fallbackOtp(text: string): string | null {
+  const m = /(?:code|mã|otp|pin|コード|認証|verification)[^0-9]{0,40}(\d{4,8})\b/i.exec(text.replace(/\s+/g, " "));
+  return m ? m[1]! : null;
 }

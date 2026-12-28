@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 
 // jsdom gives import.meta.url an http form, so resolve from the workspace root instead.
 const tokensCss = readFileSync(resolve(process.cwd(), "src/styles/tokens.css"), "utf8");
-const mailCss = readFileSync(resolve(process.cwd(), "src/styles/mail.css"), "utf8");
+const componentsCss = readFileSync(resolve(process.cwd(), "src/styles/components.css"), "utf8");
 
 function extractVars(body: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -167,13 +167,16 @@ describe("colour tokens stay readable (WCAG AA)", () => {
     }
   });
 
-  it("BYOC avatar fills (.byoc-av.c0..c5) all clear 4.6:1 against their ink", () => {
+  // BYOC rows no longer paint their own .byoc-av fills: both mail modes use the shared
+  // monogram, whose hue classes must stay wired to the measured --mbx-N-bg tokens.
+  it("row avatar hues (.mbx-c0..c9) use the --mbx-N-bg fills and clear 4.6:1 against ink", () => {
     const ink = resolveHex(paper, "--on-fill");
-    for (let i = 0; i <= 5; i += 1) {
-      const m = new RegExp(`\\.byoc-av\\.c${i}\\s*\\{[^}]*background:\\s*(#[0-9a-fA-F]{6})`).exec(mailCss);
-      expect(m, `mail.css is missing .byoc-av.c${i} hex background`).toBeTruthy();
-      const hex = m![1] as string;
-      expect(ratio(hex, ink), `.byoc-av.c${i} (${hex}) vs ink ${ink}`).toBeGreaterThanOrEqual(4.6);
+    for (let i = 0; i <= 9; i += 1) {
+      const m = new RegExp(`\\.mbx-c${i}\\s*\\{\\s*--hue:\\s*var\\((--[\\w-]+)\\)`).exec(componentsCss);
+      expect(m, `components.css is missing .mbx-c${i} { --hue: var(...) }`).toBeTruthy();
+      expect(m![1]).toBe(`--mbx-${i}-bg`);
+      const hex = resolveHex(paper, `--mbx-${i}-bg`);
+      expect(ratio(hex, ink), `.mbx-c${i} (${hex}) vs ink ${ink}`).toBeGreaterThanOrEqual(4.6);
     }
   });
 });
