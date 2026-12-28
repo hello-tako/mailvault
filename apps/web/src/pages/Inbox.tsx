@@ -21,6 +21,7 @@ import { MsgItem } from "../components/MessageRow";
 import { BulkBar } from "../components/mail/BulkBar";
 import { InboxToolbar } from "../components/mail/InboxToolbar";
 import { MailboxSwitcherBar } from "../components/mail/MailboxSwitcherBar";
+import { ScreenerView } from "../components/mail/ScreenerView";
 import type { NormalizedMailboxItem } from "../lib/mail-adapter";
 import { BulkMessageAction } from "@mailvault/shared/constants";
 import type { InboxCategoryTab, MessageCounters, MessageSummary, SaasSessionView } from "@mailvault/shared";
@@ -264,6 +265,13 @@ export function Inbox({
   );
   const counters = isScoped || !hasGlobalCounters ? scopedCounters : globalCounters;
   const { data: labelsData, reload: reloadLabels } = useAsync(() => api.listLabels(), []);
+  // The Screener is mailbox-wide (not per address): one list, refreshed on new mail.
+  const {
+    data: screenerData,
+    error: screenerError,
+    loading: screenerLoading,
+    reload: reloadScreener,
+  } = useAsync(() => api.screener(), [], { live: true });
   const syncCounters = useCallback(() => {
     if (isScoped || !hasGlobalCounters) reloadScopedCounters();
     window.dispatchEvent(new Event("mailvault:counters-changed"));
@@ -365,6 +373,11 @@ export function Inbox({
   // Tabs split the inbox itself; a search, a category or a label filter shows everything it found.
   // `?tab=all` is the unsplit inbox: every message, for links and checks that count them all.
   const tabsApply = route.get("tab") !== "all" && view === "all" && !search && category === null && labelId === null;
+  const screenerMode = tabsApply && tab === "screener";
+  // First-time senders plus the Alias Firewall's lanes (each alias a stranger wrote to).
+  const screenerSenders = (screenerData?.totalSenders ?? 0) + (screenerData?.leaks?.length ?? 0);
+  // The tab is there while the Screener is on, or while anyone is still waiting in it.
+  const showScreenerTab = Boolean(screenerData && (screenerData.enabled || screenerSenders > 0)) || tab === "screener";
   const items = useMemo(
     () => (tabsApply ? baseItems.filter((m) => matchesInboxTab(m, tab)) : baseItems),
     [baseItems, tabsApply, tab],
@@ -378,7 +391,7 @@ export function Inbox({
     return sp.toString();
   }, [route]);
   const autoOpenId =
-    wide && !routeOpenId && closedListKey !== listKey && items.length > 0 ? items[0]!.id : null;
+    wide && !screenerMode && !routeOpenId && closedListKey !== listKey && items.length > 0 ? items[0]!.id : null;
   const openId = wide ? (routeOpenId ?? autoOpenId) : null;
   const openIsAuto = Boolean(openId) && openId === autoOpenId;
   const orderedIds = useMemo(() => items.map((m) => m.id), [items]);
@@ -683,6 +696,15 @@ export function Inbox({
   const hasPrev = cursorMode ? pages.length > 1 : offset > 0;
   const hasNext = cursorMode ? !!data?.nextCursor : data ? offset + PAGE < total : false;
 
+  const stepNewer = () => {
+    if (cursorMode) setPages(pages.slice(0, -1));
+    else setOffset(Math.max(0, offset - PAGE));
+  };
+  const stepOlder = () => {
+    if (!cursorMode) setOffset(offset + PAGE);
+    else if (data?.nextCursor) setPages([...pages, { cursor: data.nextCursor, shown: page.shown + (data?.items.length ?? items.length) }]);
+  };
+
   const scope = aliasId || domainId || search || view !== "all" || category !== null || labelId !== null;
   const scoped = !!(aliasId || domainId);
   const activeLabel = (labelsData?.items ?? []).find((l) => l.id === labelId) ?? null;
@@ -928,7 +950,24 @@ export function Inbox({
     });
   };
 
-  const list = (
+  const screenerChanged = () => {
+    reloadScreener();
+    reload();
+    syncCounters();
+  };
+
+  const list = screenerMode ? (
+    <ScreenerView
+      data={screenerData}
+      loading={screenerLoading}
+      error={screenerError}
+      wide={wide}
+      openId={openId}
+      onOpen={(id) => openMessage(id)}
+      onChanged={screenerChanged}
+      onRetry={reloadScreener}
+    />
+  ) : (
     <>
       {loading && !data && !canUseLocalFallback && <SkeletonList rows={6} />}
 
@@ -1033,7 +1072,7 @@ export function Inbox({
                 </Fragment>
               ))}
             </ul>
-            {tabsApply && tab === "important" && !hasNext ? (
+            {tabsApply && tab === "important" && !hasNext && !hasPrev ? (
               <div className="list-end">
                 <IconCheck size={14} />
                 <span>{t("inbox.doneImportant")}</span>
@@ -1046,40 +1085,47 @@ export function Inbox({
               </div>
             ) : null}
           </div>
-          {hasPrev || hasNext ? (
-          <div className="pager">
-            <span className="faint t-sm">
-              {t("inbox.showing", {
-                from: cursorMode ? page.shown + 1 : offset + 1,
-                to: cursorMode ? page.shown + items.length : Math.min(offset + PAGE, total),
-                total,
-              })}
-            </span>
-            <div className="row">
-              <button
-                type="button"
-                className="small"
-                disabled={!hasPrev}
-                onClick={() =>
-                  cursorMode ? setPages(pages.slice(0, -1)) : setOffset(Math.max(0, offset - PAGE))
-                }
-              >
-                {t("inbox.newer")}
-              </button>
-              <button
-                type="button"
-                className="small"
-                disabled={!hasNext}
-                onClick={() => {
-                  if (!cursorMode) setOffset(offset + PAGE);
-                  else if (data?.nextCursor)
-                    setPages([...pages, { cursor: data.nextCursor, shown: page.shown + items.length }]);
-                }}
-              >
-                {t("inbox.older")}
-              </button>
+          {/*
+            The tabs split the page the server sent (newest PAGE messages), so the server's total
+            (every message in the inbox) says nothing about a tab. A tab shows its own count and
+            only the steps that lead somewhere: no "1–50 / 2070" under five important messages.
+          */}
+          {tabsApply ? (
+            hasPrev || hasNext ? (
+              <div className="pager pager--tab" data-testid="pager">
+                <span className="faint t-sm">{t("inbox.tabCount", { n: items.length })}</span>
+                <div className="row">
+                  {hasPrev ? (
+                    <button type="button" className="small ghost" onClick={stepNewer}>
+                      {t("inbox.newerPage")}
+                    </button>
+                  ) : null}
+                  {hasNext ? (
+                    <button type="button" className="small ghost" onClick={stepOlder}>
+                      {t("inbox.olderPage")}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null
+          ) : hasPrev || hasNext ? (
+            <div className="pager" data-testid="pager">
+              <span className="faint t-sm">
+                {t("inbox.showing", {
+                  from: cursorMode ? page.shown + 1 : offset + 1,
+                  to: cursorMode ? page.shown + items.length : Math.min(offset + PAGE, total),
+                  total,
+                })}
+              </span>
+              <div className="row">
+                <button type="button" className="small" disabled={!hasPrev} onClick={stepNewer}>
+                  {t("inbox.newer")}
+                </button>
+                <button type="button" className="small" disabled={!hasNext} onClick={stepOlder}>
+                  {t("inbox.older")}
+                </button>
+              </div>
             </div>
-          </div>
           ) : null}
         </>
       )}
@@ -1138,9 +1184,9 @@ export function Inbox({
     </div>
   ) : view === "all" && !search ? (
     <div className="list-tabs" role="tablist" aria-label={t("tabs.label")}>
-      {INBOX_TABS.map((key) => {
+      {INBOX_TABS.filter((key) => key !== "screener" || showScreenerTab).map((key) => {
         const active = tabsApply && tab === key;
-        const n = tabCounts[key].unread;
+        const n = key === "screener" ? screenerSenders : tabCounts[key].unread;
         return (
           <button
             key={key}
@@ -1389,12 +1435,14 @@ export function Inbox({
                   onDeleted={() => {
                     reload();
                     syncCounters();
+                    if (screenerMode) reloadScreener();
                   }}
                   onTrashed={(trashedId) => {
                     setUndoTrashIds([trashedId]);
                     setUndoToastNotice(null);
                     reload();
                     syncCounters();
+                    if (screenerMode) reloadScreener();
                   }}
                 />
               </Suspense>

@@ -15,6 +15,7 @@ import {
   formatAppPassword,
   listAppPasswords,
   listAuthEvents,
+  passwordActivity,
   revokeAppPassword,
 } from "../gateway/app-passwords";
 import { actorOf, readJson } from "./_helpers";
@@ -62,6 +63,44 @@ export const gatewayAdminRoute = new Hono<AppEnv>()
       { password: record, secret: formatAppPassword(password), setup: gatewaySetup(c.env) },
       201,
     );
+  })
+
+  // Setup wizard: "did my mail app sign in yet?" — polled every few seconds while the user
+  // types the settings in, answered from the gateway's sign-in audit trail.
+  .get("/api/gateway/app-passwords/:id/activity", async (c) => {
+    const activity = await passwordActivity(c.env.DB, c.req.param("id"));
+    if (!activity) throw notFound("App password not found");
+    return c.json({ activity });
+  })
+
+  // Is the gateway itself reachable from the internet? Reads its public status JSON (the same
+  // https://imap.<host>/health the VPS serves to anyone); never sends a credential.
+  .get("/api/gateway/health", async (c) => {
+    const setup = gatewaySetup(c.env);
+    const checkedAt = new Date().toISOString();
+    try {
+      const res = await fetch(`https://${setup.imap.host}/health`, {
+        signal: AbortSignal.timeout(4000),
+        headers: { accept: "application/json" },
+      });
+      if (!res.ok) return c.json({ online: false, checkedAt, reason: `http_${res.status}` });
+      const body = (await res.json()) as {
+        status?: string;
+        mode?: string;
+        workerApi?: { ok?: boolean };
+        tls?: { daysLeft?: number };
+      };
+      return c.json({
+        online: body.status === "ok" && body.mode === "live",
+        mode: body.mode ?? null,
+        workerApiOk: Boolean(body.workerApi?.ok),
+        tlsDaysLeft: typeof body.tls?.daysLeft === "number" ? body.tls.daysLeft : null,
+        checkedAt,
+        reason: null,
+      });
+    } catch (err) {
+      return c.json({ online: false, checkedAt, reason: err instanceof Error ? err.name : "error" });
+    }
   })
 
   .delete("/api/gateway/app-passwords/:id", async (c) => {

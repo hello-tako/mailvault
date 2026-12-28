@@ -297,6 +297,7 @@
   --rail-w: 56px;
   --list-w: 420px;
   --phone-bar-h: 72px;
+  --tabbar-h: 58px;
 }
 
 [data-theme="graphite"][data-surface="app"] {

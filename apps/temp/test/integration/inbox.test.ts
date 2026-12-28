@@ -98,8 +98,10 @@ describe("TempInbox end to end (workerd via Miniflare)", () => {
     expect(n).toBe(12); // 11 × +10 min fits under the 2 h hard cap from a 10 min start
 
     const claim = await api(mf, "/api/v1/claim", { method: "POST", token, body: {} });
-    const cj = (await claim.json()) as { url: string };
-    expect(cj.url).toMatch(/^https:\/\/mailvault\.example\/register\?src=temp&claim=/);
+    const cj = (await claim.json()) as { url: string; path: string };
+    // the card is on the MailVault landing: `path` is same-origin there, `url` absolute
+    expect(cj.path).toMatch(/^\/register\?src=temp&w=keep&claim=/);
+    expect(cj.url).toBe(`https://mailvault.example${cj.path}`);
 
     expect((await api(mf, "/api/v1/inbox", { method: "DELETE", token })).status).toBe(204);
     expect((await api(mf, "/api/v1/inbox", { token })).status).toBe(410);

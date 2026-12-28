@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   Alias,
   ByocAliasCount,
@@ -21,6 +21,8 @@ import {
   type NormalizedMailboxItem,
 } from "./lib/mail-adapter";
 import { currentPath, matchRoute, navigate, useRoute } from "./lib/router";
+import { AccountMenuContext } from "./components/shell/AccountMenu";
+import { GO_PREFIX_MS, SHORTCUT_GROUPS, goShortcutTarget } from "./components/shell/shortcuts";
 import { useTheme } from "./lib/theme";
 import { useMediaQuery } from "./lib/useMediaQuery";
 import { VaultMark } from "./components/Icons";
@@ -28,7 +30,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { NewMailToast } from "./components/NewMailToast";
 import { AppRail } from "./components/shell/AppRail";
-import { PhoneCommandBar } from "./components/shell/PhoneCommandBar";
+import { PhoneMoreSheet, PhoneTabBar, type PhoneTab } from "./components/shell/PhoneTabBar";
 import { buildByocFolders, buildOwnerFolders, railFolders } from "./components/shell/folders";
 import { Loading, Modal } from "./components/ui";
 import type { ByocFolder, ByocMailboxCounts, ByocSyncPayload } from "./pages/ByocMailbox";
@@ -44,6 +46,8 @@ const AuthPortal = lazy(() =>
 );
 const Landing = lazy(() => import("./pages/Landing").then((m) => ({ default: m.Landing })));
 const Pricing = lazy(() => import("./pages/Pricing").then((m) => ({ default: m.Pricing })));
+const TempPolicy = lazy(() => import("./components/temp/TempPolicy").then((m) => ({ default: m.TempPolicy })));
+const GmailExit = lazy(() => import("./pages/GmailExit").then((m) => ({ default: m.GmailExit })));
 const Inbox = lazy(() => import("./pages/Inbox").then((m) => ({ default: m.Inbox })));
 const Onboarding = lazy(() =>
   import("./pages/Onboarding").then((m) => ({ default: m.Onboarding })),
@@ -67,24 +71,6 @@ const AUTH_ROUTES = new Set([
   "/accept-invite",
 ]);
 
-const SHORTCUTS: Array<[string, string]> = [
-  ["⌘K", "help.palette"],
-  ["⌘ ,", "nav.settings"],
-  ["/", "help.search"],
-  ["j / k", "help.move"],
-  ["c", "help.compose"],
-  ["r", "help.reply"],
-  ["a", "msg.replyAll"],
-  ["f", "help.forward"],
-  ["e", "reader.done"],
-  ["h", "reader.snooze"],
-  ["l", "reader.label"],
-  ["#", "reader.delete"],
-  ["x", "help.select"],
-  ["s", "help.star"],
-  ["u", "help.unread"],
-  ["?", "help.help"],
-];
 
 const EMPTY_BYOC_COUNTS: ByocMailboxCounts = {
   inbox: 0,
@@ -147,10 +133,11 @@ function AppShell({
   shared: SharedMailState;
 }) {
   const { path, query } = useRoute();
-  const { openCompose } = useComposeDock();
+  const { openCompose, windowCount } = useComposeDock();
   const isPhone = useMediaQuery(MQ_MOBILE);
   const wide = useMediaQuery(MQ_SPLIT_PANE);
-  const [palette, setPalette] = useState<null | "dialog" | "sheet">(null);
+  const [palette, setPalette] = useState<null | "dialog" | "sheet" | "search">(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [help, setHelp] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [resendingVerify, setResendingVerify] = useState(false);
@@ -218,12 +205,50 @@ function AppShell({
 
   useEffect(() => {
     setPalette(null);
+    setMoreOpen(false);
   }, [path]);
 
   useEffect(() => {
     if (isControlPlaneOnly) return;
     return connectLive().stop;
   }, [isControlPlaneOnly]);
+
+  // Go-to shortcuts (g i, g s, g t, g a, g ,). Capture phase, so the second key never also
+  // reaches the list's own single-key shortcuts (s would star, a would reply-all).
+  const goScope = useRef({ mode: "owner" as "owner" | "byoc", search: "" });
+  goScope.current = { mode: isControlPlaneOnly ? "byoc" : "owner", search: searchString };
+  useEffect(() => {
+    let pendingAt = 0;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        pendingAt = 0;
+        return;
+      }
+      if (isTypingTarget(document.activeElement)) return;
+      if (document.querySelector(".palette, .modal, [role='dialog']")) {
+        pendingAt = 0;
+        return;
+      }
+      if (pendingAt && Date.now() - pendingAt <= GO_PREFIX_MS) {
+        pendingAt = 0;
+        const href = goShortcutTarget(e.key, goScope.current.mode, goScope.current.search);
+        if (href) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          navigate(href);
+        }
+        return;
+      }
+      pendingAt = 0;
+      if (e.key === "g" && !e.shiftKey) {
+        pendingAt = Date.now();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -354,6 +379,20 @@ function AppShell({
       ]
     : [];
 
+  const accountMenu = useMemo(
+    () =>
+      session?.user
+        ? {
+            name: session.user.displayName || session.user.email,
+            email: session.user.email,
+            avatarUrl: session.user.avatarUrl,
+            items: accountMenuItems,
+          }
+        : null,
+    // accountMenuItems is rebuilt each render; the user and the sign-out state are what change it.
+    [session?.user, signingOut],
+  );
+
   const renderMainContent = () => {
     if (isOnboarding) return <Onboarding onComplete={onSessionRefresh} />;
     if (isSettings) {
@@ -404,11 +443,34 @@ function AppShell({
     );
   };
 
-  const readingOnPhone = isPhone && Boolean(msgMatch?.id);
+  // Below the split pane (< 900px) the rail gives way to the bottom tab bar. A message, a
+  // BYOC reader or a full-screen composer owns the whole screen (with its own back), so the
+  // bar steps aside for them, and for the onboarding wizard.
+  const tabbar = !wide;
+  const readingNarrow = !wide && (Boolean(msgMatch?.id) || (isControlPlaneOnly && Boolean(query.get("open"))));
+  const showTabbar = tabbar && !readingNarrow && !isOnboarding && windowCount === 0;
+  const inboxFolder = allFolders[0];
+  const settingsOther = isSettings && settingsPage !== "addresses" && settingsPage !== "contacts";
+  const addressesTab = isControlPlaneOnly
+    ? { to: "/settings/domains", label: t("tabbar.domains") }
+    : { to: "/settings/addresses", label: t("tabbar.addresses") };
+  const addressesActive = isControlPlaneOnly ? settingsPage === "domains" : settingsPage === "addresses";
+  const activeTab: PhoneTab = moreOpen
+    ? "more"
+    : inMail && inboxFolder?.active
+      ? "inbox"
+      : addressesActive
+        ? "addresses"
+        : inMail || isSettings
+          ? "more"
+          : null;
 
   return (
-    <div className={`app-shell${isPhone ? " is-phone" : ""}${inMail ? " is-mail" : ""}`}>
-      {!isPhone ? (
+    <AccountMenuContext.Provider value={accountMenu}>
+    <div
+      className={`app-shell${isPhone ? " is-phone" : ""}${inMail ? " is-mail" : ""}${tabbar ? " has-tabbar" : ""}${showTabbar ? " tabbar-on" : ""}`}
+    >
+      {!tabbar ? (
         <AppRail
           homeHref={homeHref}
           session={session}
@@ -448,30 +510,76 @@ function AppShell({
         </main>
       </div>
 
-      {isPhone && !readingOnPhone ? (
-        <PhoneCommandBar
+      {showTabbar ? (
+        <PhoneTabBar
+          active={activeTab}
+          inboxHref={inboxFolder?.to ?? "/inbox"}
+          unread={inboxFolder?.count ?? 0}
           canCompose={canCompose}
-          onOpen={() => setPalette("sheet")}
-          onCompose={handleOpenCompose}
+          addresses={addressesTab}
+          onSearch={() => {
+            setMoreOpen(false);
+            setPalette("search");
+          }}
+          onCompose={() => {
+            setMoreOpen(false);
+            handleOpenCompose();
+          }}
+          onMore={() => {
+            setPalette(null);
+            setMoreOpen(true);
+          }}
+        />
+      ) : null}
+
+      {moreOpen && tabbar ? (
+        <PhoneMoreSheet
+          onClose={() => setMoreOpen(false)}
+          mode={isControlPlaneOnly ? "byoc" : "owner"}
+          folders={folders}
+          mailboxes={isControlPlaneOnly ? shared.byocMailboxes : shared.ownerMailboxes}
+          currentSearch={searchString}
+          currentDomain={activeDomain}
+          showContacts={!isControlPlaneOnly}
+          contactsActive={settingsPage === "contacts"}
+          settingsActive={settingsOther}
+          accountEmail={session?.user?.email}
+          onSignOut={session?.authMode === "saas-session" ? () => void handleSignOut() : undefined}
         />
       ) : null}
 
       {help ? (
         <Modal title={t("help.title")} onClose={() => setHelp(false)}>
-          <ul className="help-list">
-            {SHORTCUTS.map(([keys, label]) => (
-              <li key={keys}>
-                <kbd>{keys}</kbd>
-                <span>{t(label)}</span>
-              </li>
+          <div className="help-groups">
+            {SHORTCUT_GROUPS.map((group) => (
+              <section key={group.title} aria-label={t(group.title)}>
+                <h3 className="help-group-title">{t(group.title)}</h3>
+                <ul className="help-list">
+                  {group.keys.map(([keys, label]) => (
+                    <li key={keys}>
+                      <span className="help-keys">
+                        {keys.split(" ").map((k, i) =>
+                          k === "/" && keys.includes(" / ") ? (
+                            <span key={i} className="help-or">/</span>
+                          ) : (
+                            <kbd key={i}>{k}</kbd>
+                          ),
+                        )}
+                      </span>
+                      <span>{t(label)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ))}
-          </ul>
+          </div>
         </Modal>
       ) : null}
 
       {palette ? (
         <CommandPalette
-          variant={palette}
+          variant={palette === "dialog" ? "dialog" : "sheet"}
+          focusSearch={palette === "search"}
           onClose={() => setPalette(null)}
           controlPlaneOnly={isControlPlaneOnly}
           ownerDomains={shared.ownerMailboxes}
@@ -486,6 +594,7 @@ function AppShell({
       ) : null}
       {!isControlPlaneOnly ? <NewMailToast /> : null}
     </div>
+    </AccountMenuContext.Provider>
   );
 }
 
@@ -835,6 +944,24 @@ export function App() {
     return (
       <Suspense fallback={splash}>
         <Pricing authenticated={Boolean(session?.authenticated)} />
+      </Suspense>
+    );
+  }
+
+  // Tempmail responsible-use policy (the temp plane has no site; its /abuse 301s here)
+  if (path === "/temp-policy") {
+    return (
+      <Suspense fallback={splash}>
+        <TempPolicy authenticated={Boolean(session?.authenticated)} />
+      </Suspense>
+    );
+  }
+
+  // Public "Rời Gmail trong 2 phút" landing (VI/EN/JA), before and after login.
+  if (path === "/gmail-exit") {
+    return (
+      <Suspense fallback={splash}>
+        <GmailExit authenticated={Boolean(session?.authenticated)} />
       </Suspense>
     );
   }

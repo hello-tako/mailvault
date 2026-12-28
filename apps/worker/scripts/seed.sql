@@ -115,3 +115,81 @@ DELETE FROM messages_fts WHERE message_id IN
 INSERT INTO messages_fts (message_id, subject, preview, sender)
   SELECT id, COALESCE(subject,''), COALESCE(preview,''), COALESCE(header_from,'')
   FROM messages WHERE id LIKE '00000000-0000-4000-8000-0000000000m%';
+
+-- The Screener (Sàng lọc): two first-time senders waiting for a yes or a no. `screener_state`
+-- = 'pending' keeps them out of the inbox and its counts; the Screener tab shows one card per
+-- sender. Ids use the `s` suffix so the `m%` FTS refresh above leaves them alone.
+INSERT OR REPLACE INTO messages
+  (id, domain_id, alias_id, provider_message_id, dedupe_key, envelope_from, envelope_to,
+   header_from, header_to, subject, preview, received_at, raw_size, raw_r2_key, parsed_r2_key,
+   has_attachments, attachment_count, is_read, extracted_codes_json, verification_links_json,
+   created_at, auth_verdict, auth_json, sender_key, screener_state)
+VALUES
+  ('00000000-0000-4000-8000-0000000000s1', '00000000-0000-4000-8000-000000000demo',
+   '00000000-0000-4000-8000-00000000al01', 'scr-1@atelier-k.example', 'seed-dedupe-s1', 'linh@atelier-k.example',
+   'github-x9f2@demo.example', '"Linh Phạm" <linh@atelier-k.example>', 'github-x9f2@demo.example',
+   'Bản vẽ khung máy CNC – rev.3', 'Anh Tùng ơi, em gửi lại bản rev.3 của khung máy, đã sửa 4 lỗ bắt vít M8 ở tấm đế.',
+   '2026-09-20T01:12:00.000Z', 4210, 'seed/raw/s1.eml', NULL, 0, 0, 0, '[]', '[]',
+   '2026-09-20T01:12:00.000Z', 'UNVERIFIED', NULL, 'linh@atelier-k.example', 'pending'),
+  ('00000000-0000-4000-8000-0000000000s2', '00000000-0000-4000-8000-000000000demo',
+   '00000000-0000-4000-8000-00000000al01', 'scr-2@atelier-k.example', 'seed-dedupe-s2', 'linh@atelier-k.example',
+   'github-x9f2@demo.example', '"Linh Phạm" <linh@atelier-k.example>', 'github-x9f2@demo.example',
+   'Danh sách vật tư (BOM) thép tấm SS400', 'Em đính kèm danh sách vật tư, thép tấm SS400 dày 12 mm, tổng khoảng 38 kg.',
+   '2026-09-20T00:40:00.000Z', 3880, 'seed/raw/s2.eml', NULL, 0, 0, 1, '[]', '[]',
+   '2026-09-20T00:40:00.000Z', 'UNVERIFIED', NULL, 'linh@atelier-k.example', 'pending'),
+  ('00000000-0000-4000-8000-0000000000s3', '00000000-0000-4000-8000-000000000demo',
+   '00000000-0000-4000-8000-00000000al02', 'scr-3@tokyo-gear.example', 'seed-dedupe-s3', 'sales@tokyo-gear.example',
+   'news-d7k2q1@demo.example', 'Tokyo Gear Supply <sales@tokyo-gear.example>', 'news-d7k2q1@demo.example',
+   '見積書の件（治具 x 4）', 'お世話になっております。先日の治具4点の見積書をお送りします。',
+   '2026-09-19T22:05:00.000Z', 2950, 'seed/raw/s3.eml', NULL, 0, 0, 0, '[]', '[]',
+   '2026-09-19T22:05:00.000Z', 'UNVERIFIED', NULL, 'sales@tokyo-gear.example', 'pending');
+
+DELETE FROM messages_fts WHERE message_id IN
+  ('00000000-0000-4000-8000-0000000000s1','00000000-0000-4000-8000-0000000000s2',
+   '00000000-0000-4000-8000-0000000000s3');
+INSERT INTO messages_fts (message_id, subject, preview, sender)
+  SELECT id, COALESCE(subject,''), COALESCE(preview,''), COALESCE(header_from,'')
+  FROM messages WHERE id LIKE '00000000-0000-4000-8000-0000000000s%';
+
+-- Alias Firewall (Tường lửa alias): an alias made for shopee.vn that a stranger started
+-- writing to. Its firewall is armed with shopee.vn as the rightful sender; the stranger's
+-- mail is held in that alias's lane in the Screener (`screener_state` = 'pending' +
+-- `firewall_hold` = 'held'), so it is out of the inbox, its counts and the IMAP gateway.
+-- Ids use the `f` suffix so the FTS refreshes above leave them alone.
+INSERT OR REPLACE INTO aliases
+  (id, domain_id, local_part, address, label, status, created_at, updated_at)
+VALUES
+  ('00000000-0000-4000-8000-00000000al04', '00000000-0000-4000-8000-000000000demo',
+   'shopee-q7m2xk', 'shopee-q7m2xk@demo.example', 'Shopee', 'ACTIVE',
+   '2026-08-02T08:00:00.000Z', '2026-08-02T08:00:00.000Z');
+
+INSERT OR REPLACE INTO alias_firewall (alias_id, enabled, made_for, learn_until, burned_at, replaced_by, replaces, updated_at)
+VALUES ('00000000-0000-4000-8000-00000000al04', 1, 'shopee.vn', '2026-08-05T08:00:00.000Z', NULL, NULL, NULL,
+        '2026-08-05T08:00:00.000Z');
+
+DELETE FROM alias_senders WHERE alias_id = '00000000-0000-4000-8000-00000000al04';
+INSERT INTO alias_senders (id, alias_id, domain, status, source, authenticated, message_count, first_seen_at, last_seen_at)
+VALUES
+  ('00000000-0000-4000-8000-0000000fws01', '00000000-0000-4000-8000-00000000al04', 'shopee.vn', 'owner', 'declared', 1, 14,
+   '2026-08-02T08:10:00.000Z', '2026-09-19T03:00:00.000Z'),
+  ('00000000-0000-4000-8000-0000000fws02', '00000000-0000-4000-8000-00000000al04', 'deal-hunter.example', 'foreign', 'seen', 1, 2,
+   '2026-09-19T22:30:00.000Z', '2026-09-20T00:20:00.000Z');
+
+INSERT OR REPLACE INTO messages
+  (id, domain_id, alias_id, provider_message_id, dedupe_key, envelope_from, envelope_to,
+   header_from, header_to, subject, preview, received_at, raw_size, raw_r2_key, parsed_r2_key,
+   has_attachments, attachment_count, is_read, extracted_codes_json, verification_links_json,
+   created_at, auth_verdict, auth_json, sender_key, screener_state, firewall_hold)
+VALUES
+  ('00000000-0000-4000-8000-0000000000f1', '00000000-0000-4000-8000-000000000demo',
+   '00000000-0000-4000-8000-00000000al04', 'fw-1@deal-hunter.example', 'seed-dedupe-f1', 'bounce@mail.deal-hunter.example',
+   'shopee-q7m2xk@demo.example', 'Deal Hunter VN <promo@deal-hunter.example>', 'shopee-q7m2xk@demo.example',
+   'Flash sale 12.12 — giảm tới 90%', 'Chào bạn, chỉ hôm nay: tai nghe, ốp lưng, sạc nhanh giảm tới 90%. Mua ngay kẻo lỡ!',
+   '2026-09-20T00:20:00.000Z', 3120, 'seed/raw/f1.eml', NULL, 0, 0, 0, '[]', '[]',
+   '2026-09-20T00:20:00.000Z', 'TRUSTED', NULL, 'promo@deal-hunter.example', 'pending', 'held'),
+  ('00000000-0000-4000-8000-0000000000f2', '00000000-0000-4000-8000-000000000demo',
+   '00000000-0000-4000-8000-00000000al04', 'fw-2@deal-hunter.example', 'seed-dedupe-f2', 'bounce@mail.deal-hunter.example',
+   'shopee-q7m2xk@demo.example', 'Deal Hunter VN <promo@deal-hunter.example>', 'shopee-q7m2xk@demo.example',
+   'Bạn có 1 voucher 200k chưa dùng', 'Voucher của bạn sắp hết hạn. Đăng nhập để nhận ngay ưu đãi dành riêng cho bạn.',
+   '2026-09-19T22:30:00.000Z', 2980, 'seed/raw/f2.eml', NULL, 0, 0, 1, '[]', '[]',
+   '2026-09-19T22:30:00.000Z', 'TRUSTED', NULL, 'promo@deal-hunter.example', 'pending', 'held');

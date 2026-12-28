@@ -4,6 +4,7 @@
  */
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { SearchNode } from "./imap/search.js";
+import { StopJob, type ClaimedJob, type ImportApi, type ImportResult } from "./importer/runner.js";
 
 export interface Identity {
   aliasId: string;
@@ -130,6 +131,59 @@ export class WorkerApi {
       throw new ApiError(res.status, err?.code ?? `HTTP_${res.status}`, err?.message ?? text.slice(0, 200));
     }
     return body as T;
+  }
+
+  // ---- Gmail-exit importer (src/importer). A 409 STOP means paused/cancelled/lease lost.
+
+  private async importCall<T>(path: string, opts: { json?: unknown; raw?: Buffer; query?: URLSearchParams; timeoutMs?: number }): Promise<T> {
+    const res = await this.request("POST", path, opts);
+    if (res.status === 409) {
+      const body = (await res.json().catch(() => ({}))) as { error?: { code?: string }; status?: string };
+      if (body.error?.code === "STOP") throw new StopJob(body.status ?? "stopped");
+      throw new ApiError(409, body.error?.code ?? "CONFLICT", "conflict");
+    }
+    return this.json<T>(res);
+  }
+
+  async importClaim(worker: string, maxConcurrent: number): Promise<ClaimedJob | null> {
+    return (await this.importCall<{ job: ClaimedJob | null }>("/gw/v1/import/claim", { json: { worker, maxConcurrent } })).job;
+  }
+
+  async importProgress(p: Parameters<ImportApi["progress"]>[0]): Promise<void> {
+    await this.importCall("/gw/v1/import/progress", { json: p });
+  }
+
+  async importKnown(jobId: string, worker: string, messageIds: string[]): Promise<string[]> {
+    return (await this.importCall<{ known: string[] }>("/gw/v1/import/known", { json: { jobId, worker, messageIds } })).known;
+  }
+
+  async importMessage(
+    jobId: string,
+    worker: string,
+    pos: { folder: string; uid: number; flags: string[]; internalDate: string | null; archive: boolean },
+    raw: Buffer,
+  ): Promise<ImportResult> {
+    const query = new URLSearchParams({ jobId, worker, folder: pos.folder, uid: String(pos.uid) });
+    if (pos.flags.length) query.set("flags", pos.flags.join(","));
+    if (pos.internalDate) query.set("internalDate", pos.internalDate);
+    if (pos.archive) query.set("archive", "1");
+    return (await this.importCall<{ result: ImportResult }>("/gw/v1/import/message", { raw, query, timeoutMs: 90_000 })).result;
+  }
+
+  async importFinish(jobId: string, worker: string, outcome: "done" | "failed" | "retry", errorCode?: string, errorDetail?: string): Promise<void> {
+    await this.importCall("/gw/v1/import/finish", {
+      json: { jobId, worker, outcome, ...(errorCode ? { errorCode } : {}), ...(errorDetail ? { errorDetail: errorDetail.slice(0, 300) } : {}) },
+    });
+  }
+
+  /** The runner's view of these calls. */
+  importApi(): ImportApi {
+    return {
+      progress: (p) => this.importProgress(p),
+      known: (j, w, ids) => this.importKnown(j, w, ids),
+      message: (j, w, pos, raw) => this.importMessage(j, w, pos, raw),
+      finish: (j, w, o, c, d) => this.importFinish(j, w, o, c, d),
+    };
   }
 
   async health(): Promise<{ ok: boolean; version: string; seq: number; purge: boolean }> {

@@ -17,6 +17,7 @@ export type SettingsPageId =
   | "notifications"
   | "compose"
   | "addresses"
+  | "move"
   | "domains"
   | "rules"
   | "contacts"
@@ -60,6 +61,7 @@ export const SETTINGS_PAGES: SettingsPageDef[] = [
   { id: "notifications", section: "personal", label: "stg.notifications", visible: ownerMailbox },
   { id: "compose", section: "personal", label: "stg.compose", visible: ownerMailbox },
   { id: "addresses", section: "mail", label: "stg.addresses", visible: ownerMailbox },
+  { id: "move", section: "mail", label: "stg.move", visible: ownerMailbox },
   { id: "domains", section: "mail", label: "stg.domains", visible: always },
   { id: "rules", section: "mail", label: "stg.rules", visible: ownerMailbox },
   { id: "contacts", section: "mail", label: "stg.contacts", visible: ownerMailbox },

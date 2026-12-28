@@ -17,6 +17,8 @@ import { pushRoute } from "./routes/push";
 import { liveRoute } from "./routes/live";
 import { securityRoute } from "./routes/security";
 import { rulesRoute } from "./routes/rules";
+import { screenerRoute } from "./routes/screener";
+import { aliasFirewallRoute } from "./routes/alias-firewall";
 import { semanticRoute } from "./routes/semantic";
 import { notificationsRoute } from "./routes/notifications";
 import { draftsRoute } from "./routes/drafts";
@@ -42,6 +44,7 @@ import { webhooksRoute } from "./routes/webhooks";
 import { opsRoute } from "./routes/ops";
 import { tempClaimRoute } from "./routes/temp-claim";
 import { gatewayAdminRoute } from "./routes/gateway-admin";
+import { importAdminRoute } from "./routes/import-admin";
 import { agentAdminRoute } from "./routes/agent-admin";
 
 const PUBLIC_API_PATHS = new Set([
@@ -210,6 +213,8 @@ export function createApp(): Hono<AppEnv> {
   app.route("/", liveRoute);
   app.route("/", securityRoute);
   app.route("/", rulesRoute);
+  app.route("/", screenerRoute);
+  app.route("/", aliasFirewallRoute);
   app.route("/", notificationsRoute);
   app.route("/", draftsRoute);
   app.route("/", contactsRoute);
@@ -233,6 +238,7 @@ export function createApp(): Hono<AppEnv> {
   app.route("/", opsRoute);
   app.route("/", tempClaimRoute);
   app.route("/", gatewayAdminRoute);
+  app.route("/", importAdminRoute);
   app.route("/", agentAdminRoute);
 
   return app;

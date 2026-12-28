@@ -45,6 +45,7 @@ import {
   type OutboundJob,
 } from "../db/outbound";
 import { failAllRecipients, recordRecipients } from "../db/recipients";
+import { releaseHeldFrom } from "../db/screener";
 import type { MessageRow } from "../db/rows";
 import {
   buildAttachmentKey,
@@ -555,6 +556,8 @@ export async function sendOutbound(
     // back, so a message whose recipients never answer still shows who it was addressed to.
     await recordRecipients(db, storedId, lists);
     await bumpMessagesSync(db, [storedId], "upsert").catch(() => undefined);
+    // Writing to someone answers the Screener's question about them; never fails a send.
+    await releaseHeldFrom(db, [...lists.to, ...lists.cc, ...lists.bcc]).catch(() => undefined);
 
     let response: { messageId: string } | { error: Error };
     const extraHeaders = replyHeaders(inReplyTo, references);

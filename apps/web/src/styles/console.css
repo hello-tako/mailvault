@@ -64,17 +64,6 @@
   max-width: 360px;
 }
 
-.list-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 10px 16px;
-  border-bottom: var(--line);
-  background: var(--surface-2);
-}
-
 .count {
   font: 700 var(--text-xs) var(--mono);
   color: var(--muted);
@@ -393,8 +382,8 @@
   gap: 16px;
 }
 
-.domain-board > .list-head {
-  /* The mail list header shares this class name (shell.css); keep the board's own box. */
+/* The domains board's select-all bar. Its own class: `.list-head` is the mail list header. */
+.board-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -560,9 +549,9 @@
   flex: none;
   min-height: 34px;
   padding: 5px 13px;
+  --btn-bg: transparent;
   border-color: transparent;
   border-radius: var(--radius-pill);
-  background: transparent;
   box-shadow: none;
 }
 
