@@ -5,7 +5,8 @@ import { sanitizeFilename } from "../lib/filename";
 import { log, redactEmailForLog } from "../lib/logging";
 import { newTraceId } from "../lib/queue-retry";
 import { checkRateLimit, parsePositiveInt } from "../lib/rate-limit";
-import { findActiveAliasByAddress } from "../db/aliases";
+import { findActiveAliasByAddress, getAliasById } from "../db/aliases";
+import { resolveActiveNamespace } from "../agent/namespaces";
 import { getDomainById } from "../db/domains";
 import { isMessageDeletionTombstoned } from "../db/deletions";
 import { listEnabledRules } from "../db/rules";
@@ -245,6 +246,14 @@ function senderDomainOf(envelopeFrom: string): string {
   return (envelopeFrom.split("@").pop() ?? "").toLowerCase();
 }
 
+async function findNamespaceAlias(db: D1Database, recipient: string) {
+  if (!recipient.includes("+")) return null;
+  const ns = await resolveActiveNamespace(db, recipient);
+  if (!ns) return null;
+  const alias = await getAliasById(db, ns.aliasId);
+  return alias && alias.status === "ACTIVE" ? alias : null;
+}
+
 /**
  * Stage one inbound message: validate the recipient, parse, judge the sender, and write
  * every R2 object. Returns the job that commits it.
@@ -271,7 +280,10 @@ export async function stageEmail(
     return { status: "rejected", result: { status: "rejected", reason: "invalid_recipient" } };
   }
 
-  const alias = await findActiveAliasByAddress(db, recipient);
+  // A CI namespace (base+tag@domain) delivers to its base alias, but only while the namespace
+  // is active: an unknown `+tag` is rejected exactly like an unknown alias.
+  const alias =
+    (await findActiveAliasByAddress(db, recipient)) ?? (await findNamespaceAlias(db, recipient));
   if (!alias) {
     // Unknown or disabled aliases are dropped — never auto-created (section 11). A burned
     // alias (Alias Firewall "Đốt & thay") is a disabled one: refused here, at SMTP, so the

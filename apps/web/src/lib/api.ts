@@ -374,8 +374,124 @@ export interface CreateImportInput {
   scope: "inbox" | "all";
   sinceDate?: string | null;
 }
+/** Agent & QA inbox (Settings › Hộp thư cho AI agent & kiểm thử). */
+export type AgentScope = "read" | "wait" | "send" | "namespaces";
+export interface AgentKey {
+  id: string;
+  label: string;
+  hint: string;
+  scopes: AgentScope[];
+  aliasIds: string[];
+  aliases: Array<{ id: string; address: string }>;
+  ratePerMin: number;
+  dailySendLimit: number;
+  createdBy: string | null;
+  createdAt: string;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+export interface AgentWebhook {
+  id: string;
+  label: string;
+  url: string;
+  secretHint: string;
+  events: string[];
+  aliasIds: string[];
+  createdAt: string;
+  disabledAt: string | null;
+  lastOkAt: string | null;
+  lastError: string | null;
+  consecutiveFailures: number;
+}
+export interface AgentNamespace {
+  id: string;
+  aliasId: string;
+  address: string;
+  tag: string;
+  label: string | null;
+  createdAt: string;
+  expiresAt: string;
+  expired: boolean;
+}
+export interface AgentSendRequest {
+  id: string;
+  keyId: string | null;
+  keyLabel: string | null;
+  aliasId: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  text: string;
+  replyToMessageId: string | null;
+  reason: string | null;
+  status: "PENDING" | "APPROVED" | "SENT" | "FAILED" | "REJECTED" | "EXPIRED" | "CANCELLED";
+  createdAt: string;
+  expiresAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  error: { code: string; message: string } | null;
+}
+export interface AgentOverview {
+  endpoints: { rest: string; mcp: string };
+  keys: AgentKey[];
+  webhooks: AgentWebhook[];
+  namespaces: AgentNamespace[];
+  pending: AgentSendRequest[];
+  recent: AgentSendRequest[];
+  quarantinedCount: number;
+  limits: { maxKeys: number; maxWebhooks: number };
+}
+export interface AgentQuarantineItem {
+  messageId: string;
+  risk: string;
+  score: number;
+  reasons: string[];
+  subject: string | null;
+  from: string | null;
+  alias: string | null;
+  receivedAt: string;
+}
+export interface MessageSafetyVerdict {
+  risk: "none" | "low" | "high";
+  score: number;
+  quarantined: boolean;
+  released: boolean;
+  reasons: string[];
+  hiddenChars: number;
+}
 
 export const api = {
+  agentOverview: () => request<AgentOverview>("/agent-inbox/overview"),
+  createAgentKey: (input: {
+    label: string;
+    scopes: AgentScope[];
+    aliasIds: string[];
+    ratePerMin?: number;
+    dailySendLimit?: number;
+    expiresInDays?: number;
+  }) => request<{ key: AgentKey; token: string }>("/agent-inbox/keys", mutation(input)),
+  revokeAgentKey: (id: string) => request<{ ok: true }>(`/agent-inbox/keys/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
+  createAgentWebhook: (input: { label: string; url: string; aliasIds: string[]; events?: string[] }) =>
+    request<{ webhook: AgentWebhook; secret: string }>("/agent-inbox/webhooks", mutation(input)),
+  setAgentWebhookEnabled: (id: string, enabled: boolean) =>
+    request<{ ok: true }>(`/agent-inbox/webhooks/${encodeURIComponent(id)}`, mutation({ enabled }, "PATCH")),
+  deleteAgentWebhook: (id: string) =>
+    request<{ ok: true }>(`/agent-inbox/webhooks/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
+  testAgentWebhook: (id: string) =>
+    request<{ result: { ok: number; retry: number; dead: number } }>(`/agent-inbox/webhooks/${encodeURIComponent(id)}/test`, mutation()),
+  approveSendRequest: (id: string) =>
+    request<{ request: AgentSendRequest }>(`/agent-inbox/send-requests/${encodeURIComponent(id)}/approve`, mutation()),
+  rejectSendRequest: (id: string) =>
+    request<{ request: AgentSendRequest }>(`/agent-inbox/send-requests/${encodeURIComponent(id)}/reject`, mutation()),
+  expireAgentNamespace: (id: string) =>
+    request<{ ok: true; trashed: number }>(`/agent-inbox/namespaces/${encodeURIComponent(id)}`, mutation(undefined, "DELETE")),
+  agentQuarantine: () => request<{ items: AgentQuarantineItem[] }>("/agent-inbox/quarantine"),
+  releaseQuarantine: (messageId: string) =>
+    request<{ ok: true }>(`/agent-inbox/quarantine/${encodeURIComponent(messageId)}/release`, mutation()),
+  messageSafety: (messageId: string) =>
+    request<{ verdict: MessageSafetyVerdict | null }>(`/agent-inbox/safety/${encodeURIComponent(messageId)}`),
   health: () => request<Health>("/health"),
   gatewayActivity: (passwordId: string) =>
     request<{ activity: GatewayActivity }>(`/gateway/app-passwords/${encodeURIComponent(passwordId)}/activity`),

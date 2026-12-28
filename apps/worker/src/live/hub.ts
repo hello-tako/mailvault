@@ -52,8 +52,36 @@ export class MailboxHub implements DurableObject {
       return new Response("ok", { status: 200 });
     }
 
+    // Agent long-poll: hold the request until mail is committed (`/agent-notify`) or `ms`
+    // passes. In memory only — the caller re-queries D1 either way, so losing a waiter to an
+    // eviction costs latency, never a message.
+    if (url.pathname === "/agent-wait") {
+      const ms = Math.min(Math.max(Number(url.searchParams.get("ms")) || 0, 50), 30_000);
+      const woke = await new Promise<boolean>((resolve) => {
+        const entry = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+        const timer = setTimeout(() => {
+          this.agentWaiters.delete(entry);
+          resolve(false);
+        }, ms);
+        this.agentWaiters.add(entry);
+      });
+      return Response.json({ woke });
+    }
+
+    if (url.pathname === "/agent-notify") {
+      const waiters = [...this.agentWaiters];
+      this.agentWaiters.clear();
+      for (const wake of waiters) wake();
+      return Response.json({ woke: waiters.length });
+    }
+
     return new Response("not found", { status: 404 });
   }
+
+  private readonly agentWaiters = new Set<() => void>();
 
   /** The client pings to keep proxies from idling the socket out; reply so it can tell a
    *  dead connection from a quiet one. Durable Objects Hibernation invokes `webSocketMessage`
