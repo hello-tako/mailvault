@@ -37,52 +37,6 @@
   scrollbar-width: thin;
 }
 
-.inbox-bar-left,
-.inbox-bar-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.inbox-bar-left {
-  flex: 1 1 180px;
-}
-
-.inbox-bar-right {
-  flex: 0 1 auto;
-  flex-wrap: wrap;
-  margin-left: auto;
-}
-
-.inbox-bar-count {
-  font: 700 var(--text-xs) var(--mono);
-  color: var(--muted);
-}
-
-.inbox-filter-btn {
-  position: relative;
-  flex-shrink: 0;
-  width: 40px;
-  padding: 0;
-}
-
-.inbox-filter-btn.is-active {
-  --btn-bg: var(--lemon);
-  --btn-fg: var(--on-fill);
-}
-
-.inbox-filter-dot {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  width: 10px;
-  height: 10px;
-  border: 1.5px solid var(--border);
-  border-radius: 50%;
-  background: var(--coral);
-}
-
 .sheet-filter-stack {
   display: flex;
   flex-direction: column;
@@ -790,21 +744,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   font: 800 var(--text-2xs) var(--font-ui);
   letter-spacing: 0.04em;
   text-transform: uppercase;
-}
-
-.msg-domain-chip {
-  display: inline-flex;
-  align-items: center;
-  max-width: 140px;
-  overflow: hidden;
-  padding: 1px 8px;
-  border: var(--line-thin);
-  border-radius: var(--radius-pill);
-  background: var(--hue, var(--sky));
-  color: var(--on-fill);
-  font: 700 var(--text-2xs) var(--mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .msg-code {
@@ -1602,7 +1541,7 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   padding-bottom: calc(var(--mobile-nav-h) + 110px);
 }
 
-/* ── Compose dock: sheets with lemon headers ───────────────────── */
+/* ── Compose dock: quiet sheets — a hairline header, the lemon is the Send button ── */
 .compose-dock {
   position: fixed;
   right: 24px;
@@ -1656,25 +1595,32 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 54px;
-  padding: 8px 10px 8px 16px;
+  min-height: 46px;
+  padding: 6px 8px 6px 16px;
   border-bottom: var(--line);
   border-radius: 14px 14px 0 0;
-  background: var(--lemon);
-  color: var(--on-fill);
+  background: var(--surface);
+  color: var(--text);
 }
 
 .compose-win-head button.ghost {
-  --btn-fg: var(--on-fill);
+  --btn-fg: var(--text);
 }
 
 .compose-win-head .row button.ghost {
-  width: 32px;
-  min-height: 32px;
+  width: 30px;
+  min-height: 30px;
   padding: 0;
-  border-color: var(--on-fill);
-  background: var(--card);
-  box-shadow: 2px 2px 0 #141414;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+.compose-win-head .row button.ghost:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--hover);
+  color: var(--text);
 }
 
 .compose-win-title {
@@ -1688,7 +1634,7 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
-  font: 800 var(--text-lg) var(--font-display);
+  font: 700 var(--text-md) var(--font-ui);
 }
 
 .compose-win-title:hover:not(:disabled) {
@@ -1861,11 +1807,44 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   width: auto;
 }
 
-.composer-foot button.send {
-  min-height: 46px;
-  padding: 10px 20px;
-  font-size: var(--text-md);
-  --btn-sh: var(--sh);
+.composer-actions {
+  align-items: center;
+}
+
+/* Delay picker and Send are one control: the picker sits flush against the lemon button,
+   so "when" reads as part of "send", and the button stays the only filled thing here. */
+.send-group {
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.send-group > select,
+[data-surface="app"] .send-group > select {
+  width: auto;
+  min-height: 38px;
+  height: auto;
+  max-width: 150px;
+  border-right: 0;
+  border-radius: 7px 0 0 7px;
+  background-color: var(--surface);
+  font-size: var(--text-sm);
+}
+
+.send-group > button.send,
+[data-surface="app"] .send-group > button.send {
+  min-height: 38px;
+  padding: 7px 16px;
+  border-radius: 0 7px 7px 0;
+  font-size: var(--text-sm);
+}
+
+.send-group.is-solo > button.send,
+[data-surface="app"] .send-group.is-solo > button.send {
+  border-radius: 7px;
+}
+
+.composer-schedule {
+  width: auto;
 }
 
 .code-well {
@@ -1903,156 +1882,7 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   background: var(--paper);
 }
 
-.byoc-list-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: var(--z-sticky);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: var(--line);
-  background: var(--paper);
-}
-
-.byoc-msg-row {
-  position: relative;
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px;
-  width: 100%;
-  padding: 12px 14px 12px 16px;
-  border-bottom: 1.5px solid var(--border-soft);
-}
-
-.byoc-msg-row:hover {
-  background: var(--surface-2);
-}
-
-.byoc-msg-row.is-unread::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 12px;
-  bottom: 12px;
-  width: 5px;
-  border-radius: 0 4px 4px 0;
-  background: var(--coral);
-}
-
-.byoc-msg-row.is-selected,
-.byoc-msg-row.is-active {
-  margin: 6px 8px;
-  width: auto;
-  border: var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--sh);
-}
-
-.byoc-msg-body-col {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.byoc-msg-open {
-  display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
-  gap: 10px;
-  width: 100%;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  font-weight: inherit;
-  text-align: left;
-  justify-content: stretch;
-  white-space: normal;
-}
-
-.byoc-msg-open:hover:not(:disabled) {
-  transform: none;
-  box-shadow: none;
-}
-
-.byoc-av {
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  border: var(--line);
-  border-radius: 50%;
-  background: var(--hue, var(--sky));
-  color: var(--on-fill);
-  font: 800 14px var(--font-display);
-}
-
 /* Avatar hues: light pop fills, ink text (contrast.test.ts measures each vs ink). */
-.byoc-av.c0 { background: #ffe14d; }
-.byoc-av.c1 { background: #5be0a6; }
-.byoc-av.c2 { background: #b69cff; }
-.byoc-av.c3 { background: #7cc8ff; }
-.byoc-av.c4 { background: #ff9ec7; }
-.byoc-av.c5 { background: #ffb86b; }
-
-.byoc-msg-main {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.byoc-msg-head-line,
-.byoc-msg-subj-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.byoc-msg-sender,
-.byoc-msg-subj {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.byoc-msg-sender {
-  flex: 1;
-}
-
-.byoc-msg-row.is-unread .byoc-msg-sender,
-.byoc-msg-row.is-unread .byoc-msg-subj {
-  font-weight: 800;
-}
-
-.byoc-msg-prev {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-sm);
-  color: var(--muted);
-}
-
-.byoc-msg-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 4px;
-}
-
-.byoc-msg-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
 
 .byoc-reader-pane {
   min-height: 0;
@@ -2295,15 +2125,6 @@ select.prefix-input-select {
 
 @media (max-width: 819px) {
 
-  .inbox-bar-left {
-    flex: 1 1 0;
-  }
-
-  .inbox-bar-right {
-    flex: none;
-    flex-wrap: nowrap;
-  }
-
   .msg.is-active {
     margin: 0;
     border-radius: 0;
@@ -2350,8 +2171,14 @@ select.prefix-input-select {
     border-bottom: 0;
   }
 
-  .composer-foot select {
-    width: 100%;
+  .composer-actions {
+    flex: 1;
+    justify-content: flex-end;
+  }
+
+  .composer-foot .send-group > select {
+    width: auto;
+    flex: 1;
   }
 
   /* iOS zooms any focused control under 16px; the compose sheet keeps every field at 16. */
@@ -2432,6 +2259,11 @@ select.prefix-input-select {
   .pager {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .pager.pager--tab {
+    flex-direction: row;
+    align-items: center;
   }
 
   .color-swatch {

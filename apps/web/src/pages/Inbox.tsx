@@ -683,6 +683,15 @@ export function Inbox({
   const hasPrev = cursorMode ? pages.length > 1 : offset > 0;
   const hasNext = cursorMode ? !!data?.nextCursor : data ? offset + PAGE < total : false;
 
+  const stepNewer = () => {
+    if (cursorMode) setPages(pages.slice(0, -1));
+    else setOffset(Math.max(0, offset - PAGE));
+  };
+  const stepOlder = () => {
+    if (!cursorMode) setOffset(offset + PAGE);
+    else if (data?.nextCursor) setPages([...pages, { cursor: data.nextCursor, shown: page.shown + (data?.items.length ?? items.length) }]);
+  };
+
   const scope = aliasId || domainId || search || view !== "all" || category !== null || labelId !== null;
   const scoped = !!(aliasId || domainId);
   const activeLabel = (labelsData?.items ?? []).find((l) => l.id === labelId) ?? null;
@@ -1033,7 +1042,7 @@ export function Inbox({
                 </Fragment>
               ))}
             </ul>
-            {tabsApply && tab === "important" && !hasNext ? (
+            {tabsApply && tab === "important" && !hasNext && !hasPrev ? (
               <div className="list-end">
                 <IconCheck size={14} />
                 <span>{t("inbox.doneImportant")}</span>
@@ -1046,40 +1055,47 @@ export function Inbox({
               </div>
             ) : null}
           </div>
-          {hasPrev || hasNext ? (
-          <div className="pager">
-            <span className="faint t-sm">
-              {t("inbox.showing", {
-                from: cursorMode ? page.shown + 1 : offset + 1,
-                to: cursorMode ? page.shown + items.length : Math.min(offset + PAGE, total),
-                total,
-              })}
-            </span>
-            <div className="row">
-              <button
-                type="button"
-                className="small"
-                disabled={!hasPrev}
-                onClick={() =>
-                  cursorMode ? setPages(pages.slice(0, -1)) : setOffset(Math.max(0, offset - PAGE))
-                }
-              >
-                {t("inbox.newer")}
-              </button>
-              <button
-                type="button"
-                className="small"
-                disabled={!hasNext}
-                onClick={() => {
-                  if (!cursorMode) setOffset(offset + PAGE);
-                  else if (data?.nextCursor)
-                    setPages([...pages, { cursor: data.nextCursor, shown: page.shown + items.length }]);
-                }}
-              >
-                {t("inbox.older")}
-              </button>
+          {/*
+            The tabs split the page the server sent (newest PAGE messages), so the server's total
+            (every message in the inbox) says nothing about a tab. A tab shows its own count and
+            only the steps that lead somewhere: no "1–50 / 2070" under five important messages.
+          */}
+          {tabsApply ? (
+            hasPrev || hasNext ? (
+              <div className="pager pager--tab" data-testid="pager">
+                <span className="faint t-sm">{t("inbox.tabCount", { n: items.length })}</span>
+                <div className="row">
+                  {hasPrev ? (
+                    <button type="button" className="small ghost" onClick={stepNewer}>
+                      {t("inbox.newerPage")}
+                    </button>
+                  ) : null}
+                  {hasNext ? (
+                    <button type="button" className="small ghost" onClick={stepOlder}>
+                      {t("inbox.olderPage")}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null
+          ) : hasPrev || hasNext ? (
+            <div className="pager" data-testid="pager">
+              <span className="faint t-sm">
+                {t("inbox.showing", {
+                  from: cursorMode ? page.shown + 1 : offset + 1,
+                  to: cursorMode ? page.shown + items.length : Math.min(offset + PAGE, total),
+                  total,
+                })}
+              </span>
+              <div className="row">
+                <button type="button" className="small" disabled={!hasPrev} onClick={stepNewer}>
+                  {t("inbox.newer")}
+                </button>
+                <button type="button" className="small" disabled={!hasNext} onClick={stepOlder}>
+                  {t("inbox.older")}
+                </button>
+              </div>
             </div>
-          </div>
           ) : null}
         </>
       )}

@@ -3,6 +3,7 @@ import { t } from "../../lib/i18n";
 import type { View } from "../../lib/mailviews";
 import { IconCheck, IconMailCheck, IconMoreHorizontal, IconSearch } from "../Icons";
 import { BottomSheet } from "../ui";
+import { PhoneAccountAvatar } from "../shell/AccountMenu";
 
 /**
  * The list's one header (Layout A): the folder's name with the search that filters it,
@@ -30,6 +31,9 @@ export function InboxToolbar({
   mobileLabelsContent,
   chips,
   tabs,
+  actions,
+  extraOptions,
+  threadedByDefault = true,
 }: {
   title: string;
   search: string;
@@ -50,11 +54,17 @@ export function InboxToolbar({
   mobileLabelsContent?: ReactNode;
   chips?: ReactNode;
   tabs?: ReactNode;
+  /** Icon actions that sit beside "list options" (refresh, empty trash …). */
+  actions?: ReactNode;
+  /** Extra rows at the end of the list options sheet; `close` dismisses the sheet. */
+  extraOptions?: (close: () => void) => ReactNode;
+  /** Whether threads are this list's resting state (the options dot marks a departure from it). */
+  threadedByDefault?: boolean;
 }) {
   const [optionsOpen, setOptionsOpen] = useState(false);
 
   const canToggleUnread = view === "all" || view === "unread";
-  const hasSecondaryFilter = view === "unread" || !threaded || hasActiveFilters;
+  const hasSecondaryFilter = view === "unread" || threaded !== threadedByDefault || hasActiveFilters;
 
   return (
     <div className="list-head">
@@ -90,6 +100,7 @@ export function InboxToolbar({
             <kbd aria-hidden="true">/</kbd>
           )}
         </form>
+        <PhoneAccountAvatar />
       </div>
 
       <div className="list-head-meta">
@@ -99,7 +110,8 @@ export function InboxToolbar({
         ) : null}
         {chips}
         <span className="list-head-spacer" />
-        <span className="list-head-labels">{labelsMenu}</span>
+        {labelsMenu ? <span className="list-head-labels">{labelsMenu}</span> : null}
+        {actions}
         <button
           type="button"
           className={`icon-btn list-options-btn${hasSecondaryFilter ? " is-active" : ""}`}
@@ -183,6 +195,8 @@ export function InboxToolbar({
                 <span>{t("inbox.clearFilters")}</span>
               </button>
             ) : null}
+
+            {extraOptions ? extraOptions(() => setOptionsOpen(false)) : null}
           </div>
 
           {mobileLabelsContent ? (
