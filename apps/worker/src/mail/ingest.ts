@@ -52,6 +52,7 @@ import { correlateInboundDsn, parseInboundDsn, type InboundDsnReport } from "./d
 import { verifyDkimWithArc, verifyDmarcOnAlignedDkimFail, type TxtResolver } from "./dkim";
 import { AuthPolicy, AuthVerdict, type ArcAssessment, type MessageAuth } from "@mailvault/shared";
 import { extractOtp } from "./otp";
+import { recordLedgerFromIngest } from "../ledger/ingest-hook";
 import { extractLinks } from "./links";
 import { buildPreview, stripHtmlToText } from "./preview";
 import { normalizeLookupAddress, splitAddress } from "./normalize";
@@ -912,6 +913,19 @@ export async function commitIngest(
   }
 
   await markInboundStagingCommitted(db, job.messageId);
+
+  // Receipts, renewals, trials, deliveries (M4). Never from a forged sender, never fatal.
+  if (auth.verdict !== "SPOOFED" && !staged.dsnReport) {
+    await recordLedgerFromIngest(db, {
+      messageId: job.messageId,
+      aliasId: job.aliasId,
+      receivedAt: staged.receivedAt,
+      subject: staged.subject,
+      text: staged.text,
+      html: staged.html,
+      from: staged.from,
+    });
+  }
 
   let dsnFailedOutboundId: string | null = null;
   if (staged.dsnReport && auth.verdict !== "SPOOFED" && !job.import) {

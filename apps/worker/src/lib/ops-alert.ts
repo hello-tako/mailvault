@@ -81,7 +81,7 @@ export function nextAlertState(prev: AlertState | null, nowMs: number): { state:
 }
 
 /** An address the alert can leave from: the first active alias of a sending-enabled domain. */
-async function alertSender(db: D1Database): Promise<{ address: string; via: string | null } | null> {
+export async function alertSender(db: D1Database): Promise<{ address: string; via: string | null } | null> {
   const row = await db
     .prepare(
       `SELECT a.address AS address, d.sending_via AS via

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { BriefingSettingsCard } from "../components/BriefingSettingsCard";
 import { api, ApiClientError } from "../lib/api";
 import { disablePush, enablePush, pushState, type PushState } from "../lib/push";
 import { LANGS, lang, languageName, setLang, t, type Lang } from "../lib/i18n";
@@ -285,6 +286,7 @@ export function NotificationSettings() {
     <div className="page page--narrow stack g-16">
       <PageHeader title={t("stg.notifications")} lede={t("stg.notificationsDesc")} />
       <NotificationsCard />
+      <BriefingSettingsCard />
     </div>
   );
 }

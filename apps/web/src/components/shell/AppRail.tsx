@@ -6,6 +6,7 @@ import {
   IconCommand,
   IconCompose,
   IconGear,
+  IconReceipt,
   IconUsers,
   VaultMark,
 } from "../Icons";
@@ -37,6 +38,7 @@ export function AppRail({
   showManage,
   addressesActive,
   contactsActive,
+  ledgerActive = false,
   settingsActive,
   accountMenuItems,
   onCompose,
@@ -49,6 +51,7 @@ export function AppRail({
   showManage: boolean;
   addressesActive: boolean;
   contactsActive: boolean;
+  ledgerActive?: boolean;
   settingsActive: boolean;
   accountMenuItems: MenuItem[];
   onCompose: () => void;
@@ -115,6 +118,15 @@ export function AppRail({
               className={`app-rail-btn${contactsActive ? " is-active" : ""}`}
             >
               <IconUsers size={18} />
+            </Link>
+            <Link
+              to="/ledger"
+              title={t("ledger.title")}
+              aria-label={t("ledger.title")}
+              aria-current={ledgerActive ? "page" : undefined}
+              className={`app-rail-btn${ledgerActive ? " is-active" : ""}`}
+            >
+              <IconReceipt size={18} />
             </Link>
           </div>
         </>
