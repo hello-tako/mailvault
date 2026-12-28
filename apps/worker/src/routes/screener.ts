@@ -5,6 +5,7 @@ import {
   ScreenerSettingsInputSchema,
   SenderDecisionScopeSchema,
   type ScreenerDecideResult,
+  type ScreenerList,
   type ScreenerSettingsResult,
   type ScreenerUndoResult,
 } from "@mailvault/shared";
@@ -26,6 +27,7 @@ import {
   senderDomainOfAddress,
 } from "../mail/screener";
 import { actorOf, readJson } from "./_helpers";
+import { listLeakLanes } from "../db/alias-firewall";
 
 const UndoInputSchema = z.union([
   z.object({ id: z.string().min(1).max(64) }),
@@ -52,7 +54,12 @@ function decisionValue(raw: string, scope: "address" | "domain"): string {
  * them. Every decision is reversible; a block moves mail to Trash, never deletes it.
  */
 export const screenerRoute = new Hono<AppEnv>()
-  .get("/api/screener", async (c) => c.json(await listScreener(c.env.DB)))
+  .get("/api/screener", async (c) => {
+    // First-time senders, plus the Alias Firewall's lanes (strangers writing to an alias
+    // made for someone else), in one list so the Screener tab shows both.
+    const [list, leaks] = await Promise.all([listScreener(c.env.DB), listLeakLanes(c.env.DB)]);
+    return c.json({ ...list, leaks: leaks.lanes, leakHeld: leaks.totalHeld } satisfies ScreenerList);
+  })
 
   .post("/api/screener/decide", async (c) => {
     const body = await readJson(c, ScreenerDecideInputSchema);
