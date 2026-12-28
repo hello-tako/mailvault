@@ -26,7 +26,7 @@ describe("cf-infra IaC planner (dry-run & idempotency)", () => {
       vars: { SAAS_PUBLIC_HOSTS: string };
     };
     expect(real.name).toBe("mail-vault");
-    expect(real.vars.SAAS_PUBLIC_HOSTS).toBe("mail.tung.codes");
+    expect(real.vars.SAAS_PUBLIC_HOSTS).toBe("mail.tung.codes,mail.tungjp.store,mail.omnipos.tech");
   });
 
   it("extracts desired state with DLQs ordered before primary queues and all local migrations", () => {

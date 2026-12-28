@@ -42,7 +42,7 @@
     "CF_ACCOUNT_ID": "ef250a88911fd24073cb73d1c07e0218",
     "MAIL_WORKER_NAME": "mail-vault",
     "APP_ORIGIN": "https://mail.tungjp.store,https://mail.omnipos.tech,https://mail.tung.codes",
-    "SAAS_PUBLIC_HOSTS": "mail.tung.codes",
+    "SAAS_PUBLIC_HOSTS": "mail.tung.codes,mail.tungjp.store,mail.omnipos.tech",
     "AUTH_EMAIL_FROM": "noreply@send.tung.codes",
     "DODO_PAYMENTS_ENV": "live",
     "DODO_PRODUCT_PRO": "pdt_0NuDiN8lh7whX9kxPp6uk",

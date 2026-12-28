@@ -11,10 +11,45 @@
 import { Opener, importInboxPrivate, newInboxKey, packPrivate, unpackPrivate, type SealedHead } from "../../lib/tempSeal";
 import type { TempLang } from "./tempStrings";
 
-export const TEMP_API = String(import.meta.env.VITE_TEMP_API ?? "https://mailvault-temp.netungnguyen.workers.dev").replace(/\/$/, "");
-/** Turnstile site key of the temp account; empty = local dev (sends the dev token). */
+const LIVE_TEMP_API = "https://mailvault-temp.netungnguyen.workers.dev";
+const LIVE_TEMP_SITEKEY = "0x4AAAAAAHEykG1XqXKn26kI";
+
+function isLoopback(host: string): boolean {
+  const h = host.toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h === "::1" || h.endsWith(".localhost");
+}
+function pageHost(): string {
+  try {
+    return typeof window === "undefined" ? "localhost" : window.location.hostname;
+  } catch {
+    return "localhost";
+  }
+}
+
+/**
+ * Temp API base. The e2e build points it at a loopback worker; a bundle like that must never
+ * talk to loopback once it is served from a real host (prod incident 2026-12-28: CI shipped the
+ * e2e build and every visitor's card tried ws://127.0.0.1:8790). Off loopback → live API.
+ */
+export function resolveTempApi(configured: string | undefined, host: string = pageHost()): string {
+  const raw = String(configured ?? LIVE_TEMP_API).trim().replace(/\/$/, "") || LIVE_TEMP_API;
+  if (isLoopback(host)) return raw;
+  try {
+    const u = new URL(raw);
+    return isLoopback(u.hostname) || u.protocol !== "https:" ? LIVE_TEMP_API : raw;
+  } catch {
+    return LIVE_TEMP_API;
+  }
+}
+/** Turnstile site key of the temp account; empty = local dev (sends the dev token) — loopback pages only. */
+export function resolveTempSitekey(configured: string | undefined, host: string = pageHost()): string {
+  const key = String(configured ?? LIVE_TEMP_SITEKEY).trim();
+  return key || isLoopback(host) ? key : LIVE_TEMP_SITEKEY;
+}
+
+export const TEMP_API = resolveTempApi(import.meta.env.VITE_TEMP_API as string | undefined);
 export function tempSitekey(): string {
-  return String(import.meta.env.VITE_TEMP_SITEKEY ?? "0x4AAAAAAHEykG1XqXKn26kI");
+  return resolveTempSitekey(import.meta.env.VITE_TEMP_SITEKEY as string | undefined);
 }
 const STORE_KEY = "mvt.card.v1";
 

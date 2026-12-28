@@ -5,6 +5,20 @@
 .tm-band {
   padding: clamp(36px, 5vw, 64px) 0;
   border-top: 1px solid var(--rule);
+  /* the marketing nav is sticky (~73px): anything that scrolls the band into view
+     (hand-off, #tempmail, focus) must land below it, badge included */
+  scroll-margin-top: 96px;
+}
+
+.tm-band .tm-eyebrow,
+.tm-band h2 {
+  scroll-margin-top: 96px;
+}
+
+@media (max-width: 720px) {
+  .tm-band {
+    padding-top: 44px;
+  }
 }
 
 .tm-band-grid {
