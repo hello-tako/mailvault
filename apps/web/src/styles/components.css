@@ -82,12 +82,6 @@ button.primary:hover:not(:disabled),
   --btn-bg: var(--primary-press);
 }
 
-button.cta,
-.btn.cta {
-  --btn-bg: var(--coral);
-  --btn-fg: var(--on-fill);
-}
-
 button.btn-ai,
 .btn.btn-ai,
 .btn-ai {

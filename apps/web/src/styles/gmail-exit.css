@@ -34,20 +34,6 @@
 }
 
 /* ---- Landing band ---------------------------------------------------------------------- */
-.gx-band {
-  border-top: 1px solid var(--border-soft);
-  border-bottom: 1px solid var(--border-soft);
-  background: var(--surface);
-}
-.gx-band-inner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-  padding-top: 10px;
-  padding-bottom: 10px;
-  font-size: 14px;
-}
 
 /* ---- Public page ----------------------------------------------------------------------- */
 .gx-wrap {
