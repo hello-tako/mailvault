@@ -80,6 +80,11 @@ async function runEnsureSchema(db: D1Database): Promise<void> {
 
   const currentVersion = Number.parseInt(String(verRow?.value ?? "0"), 10) || 0;
   if (currentVersion >= SCHEMA_VERSION) {
+    // A database stamped v4 can still hold mail the search index never saw: the v4
+    // backfill used to run only on the <4 upgrade, after the stamp, so a failed or
+    // interrupted backfill (or mail written by an older bundle mid-rollout) was never
+    // indexed and body search silently missed it. The backfill is now its own step.
+    await backfillSearchIndex(db);
     schemaReady = true;
     return;
   }
@@ -259,19 +264,93 @@ async function runEnsureSchema(db: D1Database): Promise<void> {
       .bind(String(SCHEMA_VERSION)),
   ]);
 
-  // Idempotent v4 FTS5 backfill when upgrading an existing mailbox database.
-  if (currentVersion < 4 && existingTables.has("byoc_messages")) {
-    await db
-      .prepare(
-        `INSERT INTO byoc_messages_fts (message_id, subject, preview, sender, recipient, text_body)
-         SELECT id, COALESCE(subject, ''), COALESCE(preview, ''), COALESCE(sender, ''), COALESCE(recipient, ''), COALESCE(text_body, '')
-           FROM byoc_messages
-          WHERE id NOT IN (SELECT message_id FROM byoc_messages_fts)`,
-      )
-      .run();
-  }
+  // v4 FTS5 backfill for rows that predate the index (idempotent, bounded, resumable).
+  await backfillSearchIndex(db);
 
   schemaReady = true;
+}
+
+/** byoc_meta key recording that every message written before it has an FTS row. */
+export const FTS_BACKFILL_META_KEY = "fts_backfill_v4";
+/** Rows indexed per statement; small enough to stay well inside a D1 statement's limits. */
+export const FTS_BACKFILL_CHUNK = 500;
+/** Chunks one isolate runs before serving; the rest resumes on the next cold start. */
+export const FTS_BACKFILL_MAX_CHUNKS = 8;
+
+/**
+ * Index every message that has no row in byoc_messages_fts.
+ *
+ * Safe to run any number of times: each chunk inserts only ids the index does not hold,
+ * so a rerun (or two isolates racing) never duplicates a row that was already there —
+ * and a duplicate from a true race is harmless, because search reads the index through
+ * `id IN (SELECT message_id ...)`. Work is bounded per call: at most MAX_CHUNKS chunks,
+ * then the request goes on and the next isolate continues. Completion is recorded in
+ * byoc_meta only after a chunk comes back short, so an interrupted run is retried.
+ * Never throws: a failing backfill must not take the mailbox down with it.
+ */
+export async function backfillSearchIndex(
+  db: D1Database,
+  opts: { chunk?: number; maxChunks?: number } = {},
+): Promise<{ indexed: number; complete: boolean }> {
+  const chunk = Math.max(1, Math.floor(opts.chunk ?? FTS_BACKFILL_CHUNK));
+  const maxChunks = Math.max(1, Math.floor(opts.maxChunks ?? FTS_BACKFILL_MAX_CHUNKS));
+  let indexed = 0;
+  try {
+    const done = await db
+      .prepare("SELECT value FROM byoc_meta WHERE key = ?1 LIMIT 1")
+      .bind(FTS_BACKFILL_META_KEY)
+      .first<{ value?: string }>();
+    if (done?.value === "done") return { indexed: 0, complete: true };
+
+    const hasMessages = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'byoc_messages' LIMIT 1")
+      .first<{ name?: string }>();
+    if (hasMessages?.name) {
+      for (let i = 0; i < maxChunks; i += 1) {
+        // Pick the ids first: FTS5 counts its shadow-table writes in `meta.changes`, so the
+        // insert's own change count cannot say how many messages it indexed.
+        const pending = await db
+          .prepare(
+            `SELECT id FROM byoc_messages
+              WHERE id NOT IN (SELECT message_id FROM byoc_messages_fts WHERE message_id IS NOT NULL)
+              ORDER BY received_at DESC
+              LIMIT ?1`,
+          )
+          .bind(chunk)
+          .all<{ id?: string }>();
+        const ids = (pending.results ?? []).map((r) => r.id).filter((id): id is string => typeof id === "string");
+        if (ids.length > 0) {
+          await db
+            .prepare(
+              `INSERT INTO byoc_messages_fts (message_id, subject, preview, sender, recipient, text_body)
+               SELECT id, COALESCE(subject, ''), COALESCE(preview, ''), COALESCE(sender, ''), COALESCE(recipient, ''), COALESCE(text_body, '')
+                 FROM byoc_messages
+                WHERE id IN (SELECT value FROM json_each(?1))
+                  AND id NOT IN (SELECT message_id FROM byoc_messages_fts WHERE message_id IS NOT NULL)`,
+            )
+            .bind(JSON.stringify(ids))
+            .run();
+          indexed += ids.length;
+        }
+        if (ids.length < chunk) {
+          await db
+            .prepare("INSERT OR REPLACE INTO byoc_meta (key, value) VALUES (?1, 'done')")
+            .bind(FTS_BACKFILL_META_KEY)
+            .run();
+          return { indexed, complete: true };
+        }
+      }
+      return { indexed, complete: false };
+    }
+    await db
+      .prepare("INSERT OR REPLACE INTO byoc_meta (key, value) VALUES (?1, 'done')")
+      .bind(FTS_BACKFILL_META_KEY)
+      .run();
+    return { indexed, complete: true };
+  } catch (err) {
+    console.warn("byoc fts backfill deferred", err instanceof Error ? err.message : String(err));
+    return { indexed, complete: false };
+  }
 }
 
 export async function ensureSchema(db: D1Database): Promise<void> {

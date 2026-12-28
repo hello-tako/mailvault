@@ -61,7 +61,7 @@ export function PublicNav({ authenticated = false }: { authenticated?: boolean }
           <button
             type="button"
             className="ghost small mkt-util-btn btn-hide-sm"
-            aria-label={t("set.langLabel")}
+            aria-label={`${currentLang === "vi" ? "EN" : "VI"} · ${t("set.langLabel")}`}
             onClick={() => setLang(currentLang === "vi" ? "en" : "vi")}
           >
             <IconGlobe size={15} />

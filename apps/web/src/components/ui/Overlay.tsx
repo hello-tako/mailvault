@@ -29,8 +29,12 @@ function useDialogFocusTrap(
 
     const raf = requestAnimationFrame(() => {
       const nodes = focusables();
-      const firstField = nodes.find((n) => n.tagName !== "BUTTON") ?? nodes[0];
-      (firstField ?? dialogRef.current)?.focus({ preventScroll: true });
+      // A form field gets focus straight away. A dialog with nothing to type into (the
+      // keyboard sheet, a confirm) focuses itself: the screen reader still announces it, Tab
+      // reaches its buttons, and the close ✕ no longer opens wearing a focus ring.
+      const firstField = nodes.find((n) => n.tagName !== "BUTTON");
+      const target = firstField ?? (dialogRef.current?.hasAttribute("tabindex") ? dialogRef.current : nodes[0]);
+      target?.focus({ preventScroll: true });
     });
 
     const onKey = (e: KeyboardEvent) => {
@@ -113,12 +117,15 @@ export function BottomSheet({
   subtitle,
   onClose,
   children,
+  className,
 }: {
   open?: boolean;
   title: string;
   subtitle?: string;
   onClose: () => void;
   children: React.ReactNode;
+  /** Extra class on the panel (e.g. a quiet variant). */
+  className?: string;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   useDialogFocusTrap(panelRef, open, onClose);
@@ -130,7 +137,7 @@ export function BottomSheet({
       <div
         ref={panelRef}
         tabIndex={-1}
-        className="sheet-panel"
+        className={className ? `sheet-panel ${className}` : "sheet-panel"}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -204,7 +211,7 @@ export function Menu({
       if (!pop || !trigger) return;
       const rect = trigger.getBoundingClientRect();
       const popWidth = Math.max(pop.offsetWidth || 196, 196);
-      const bars = Array.from(document.querySelectorAll<HTMLElement>(".phone-cmdbar, .reader-mobile-dock"));
+      const bars = Array.from(document.querySelectorAll<HTMLElement>(".tabbar, .reader-mobile-dock"));
       const bar = bars
         .map((el) => el.getBoundingClientRect())
         .find((r) => r.height > 0 && r.top > window.innerHeight / 2 && r.bottom >= window.innerHeight - 1);

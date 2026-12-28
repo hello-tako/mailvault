@@ -606,7 +606,7 @@ export function Domains() {
             />
           ) : (
             <div className="domain-board">
-              <div className="list-head">
+              <div className="board-head">
                 <label className="row g-10 cursor-pointer m-0">
                   <input className="w-auto minh-0"
                     type="checkbox"

@@ -237,7 +237,7 @@ export function ConsoleTeam({ session }: { session: SaasSessionView | null }) {
         ) : (members.data?.items?.length ?? 0) === 0 ? (
           <EmptyState art="alias" title={t("cloud.noMembers")} />
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap" role="region" aria-label={t("stg.members")} tabIndex={0}>
             <table>
               <thead>
                 <tr>

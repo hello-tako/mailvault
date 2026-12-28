@@ -39,7 +39,7 @@ async function popoverFits(menu: Locator, where: string) {
   const probe = await menu.evaluate((el) => {
     const r = el.getBoundingClientRect();
     const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    const bar = document.querySelector<HTMLElement>(".phone-cmdbar, .reader-mobile-dock")?.getBoundingClientRect();
+    const bar = document.querySelector<HTMLElement>(".tabbar, .reader-mobile-dock")?.getBoundingClientRect();
     return {
       top: r.top,
       bottom: r.bottom,
@@ -103,33 +103,38 @@ test("phone: every screen fits the viewport, is labelled, and screenshots clean 
   }
 });
 
-test("phone: navigation is one bottom command bar with thumb-sized targets @mobile", async ({ page }) => {
+test("phone: navigation is one bottom tab bar with thumb-sized targets @mobile", async ({ page }) => {
   await page.goto("/#/inbox");
-  // Layout A: no tab bar — one "search or type a command" field and the compose button.
-  const bar = page.locator(".phone-cmdbar");
+  // One bottom bar: Inbox · Search · Compose · Addresses · More. No separate search pill or FAB.
+  const bar = page.getByRole("navigation", { name: "Mobile navigation" });
   await expect(bar).toBeVisible();
+  await expect(page.locator(".tabbar")).toHaveCount(1);
+  await expect(page.locator(".app-rail")).toHaveCount(0);
   const box = await bar.boundingBox();
   const viewport = page.viewportSize();
-  expect(box && viewport, "command bar and viewport must be measurable").toBeTruthy();
+  expect(box && viewport, "tab bar and viewport must be measurable").toBeTruthy();
   expect(box!.y + box!.height).toBeGreaterThanOrEqual(viewport!.height - 2);
-  expect(box!.y).toBeGreaterThan(viewport!.height * 0.6);
+  expect(box!.y).toBeGreaterThan(viewport!.height * 0.8);
 
-  for (const target of await bar.getByRole("button").all()) {
-    const h = (await target.boundingBox())?.height ?? 0;
-    expect(h, "bar targets stay ≥40px").toBeGreaterThanOrEqual(40);
+  for (const target of await bar.locator(".tabbar-item").all()) {
+    const b = (await target.boundingBox())!;
+    expect(b.height, "bar targets stay ≥44px tall").toBeGreaterThanOrEqual(44);
+    expect(b.width, "bar targets stay ≥44px wide").toBeGreaterThanOrEqual(44);
   }
   await expect(bar.getByRole("button", { name: "Compose" })).toBeVisible();
+  await expect(bar.getByRole("link", { name: /^Inbox/ })).toHaveAttribute("aria-current", "page");
 
-  // The field opens the sheet that is the phone's navigation: folders, addresses, Settings.
-  await bar.locator(".phone-cmdbar-field").click();
+  // Search opens the command sheet with its field ready to type.
+  await bar.getByRole("button", { name: "Search" }).click();
   const sheet = page.getByRole("dialog", { name: "Search and commands" });
   await expect(sheet).toBeVisible();
+  await expect(sheet.locator("input").first()).toBeFocused();
   await expect(sheet.getByRole("option", { name: /^Settings/ }).first()).toBeVisible();
 });
 
 test("phone: text controls are 16px so iOS never zooms on focus @mobile", async ({ page }) => {
   await page.goto("/#/inbox");
-  await page.locator(".phone-cmdbar-field").click();
+  await page.locator(".tabbar [data-tab=search]").click();
   const input = page.getByRole("dialog", { name: "Search and commands" }).getByRole("combobox").or(
     page.getByRole("dialog", { name: "Search and commands" }).locator("input"),
   ).first();
@@ -159,8 +164,8 @@ test("phone: the inbox is a card list, searchable, and never shows a forged code
   expect(rowHeight, "a phone row stays compact under 140px").toBeLessThan(140);
 
   // Search on a phone is the command bar: type, and Enter searches all mail.
-  await page.locator(".phone-cmdbar-field").click();
-  // The sheet opens without throwing the keyboard up; a tap on its field starts typing.
+  await page.locator(".tabbar [data-tab=search]").click();
+  // The Search tab opens the sheet with its field focused; a tap on it keeps typing there.
   await page.getByRole("dialog", { name: "Search and commands" }).locator("input").first().tap();
   await page.keyboard.type("digest");
   await page.keyboard.press("Enter");
@@ -410,7 +415,7 @@ test("phone: the More menu inside an engaged row still clears the tab bar @mobil
   }, lift);
   const room = await trigger.evaluate((el) => {
     const r = el.getBoundingClientRect();
-    const bar = document.querySelector<HTMLElement>(".phone-cmdbar, .reader-mobile-dock")?.getBoundingClientRect();
+    const bar = document.querySelector<HTMLElement>(".tabbar, .reader-mobile-dock")?.getBoundingClientRect();
     return {
       toViewport: Math.round(window.innerHeight - r.bottom),
       toBar: Math.round((bar?.top ?? window.innerHeight) - r.bottom),
