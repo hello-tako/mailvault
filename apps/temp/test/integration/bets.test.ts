@@ -84,6 +84,15 @@ describe("T1 people-only: CORS allowlist, no keyless create, landing redirect", 
       expect(vi.headers.get("location")).toBe("https://landing.example/");
       const abuse = await prod.dispatchFetch("https://pool-one.com/abuse", { redirect: "manual" });
       expect(abuse.headers.get("location")).toBe("https://landing.example/#/temp-policy");
+      // /health is the one non-API path that answers itself: 200 JSON, no redirect, no Origin needed.
+      for (const path of ["/health", "/api/health"]) {
+        const h = await prod.dispatchFetch(`https://pool-one.com${path}`, { redirect: "manual" });
+        expect(h.status).toBe(200);
+        expect(h.headers.get("content-type")).toMatch(/application\/json/);
+        expect(await h.json()).toEqual({ ok: true, service: "mailvault-temp", environment: "production" });
+      }
+      const post = await prod.dispatchFetch("https://pool-one.com/health", { method: "POST", redirect: "manual" });
+      expect(post.status).toBe(405);
     } finally {
       await prod.dispose();
     }
