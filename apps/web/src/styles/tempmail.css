@@ -3,79 +3,62 @@
    Status uses tints and text colour, never blocks of colour. */
 
 .tm-band {
-  padding: clamp(36px, 5vw, 64px) 0;
-  border-top: 1px solid var(--rule);
-  /* the marketing nav is sticky (~73px): anything that scrolls the band into view
+  padding: 0 0 clamp(56px, 7vw, 88px);
+  /* the marketing nav is sticky: anything that scrolls the band into view
      (hand-off, #tempmail, focus) must land below it, badge included */
   scroll-margin-top: 96px;
 }
 
-.tm-band .tm-eyebrow,
 .tm-band h2 {
   scroll-margin-top: 96px;
 }
 
-@media (max-width: 720px) {
-  .tm-band {
-    padding-top: 44px;
-  }
-}
-
-.tm-band-grid {
+.tm-band-col {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 480px);
-  gap: clamp(24px, 4vw, 64px);
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 0 20px;
 }
 
-.tm-copy h2 {
-  margin: 10px 0 0;
-  font: 800 clamp(24px, 1.4vw + 14px, 34px) / 1.12 var(--font-display);
-  letter-spacing: -0.01em;
+.tm-band-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px;
 }
 
-.tm-hl {
-  background: linear-gradient(transparent 58%, var(--lemon) 58%);
-}
-
-.tm-copy p {
-  max-width: 520px;
-  margin: 14px 0 0;
-  font-size: var(--text-lg);
-  color: var(--muted);
+.tm-band-head h2 {
+  margin: 0;
+  font: 600 var(--text-md) / 1.35 var(--font-ui);
+  letter-spacing: -0.005em;
 }
 
 .tm-eyebrow {
-  display: inline-block;
-  padding: 3px 10px;
-  border: 1px solid var(--rule);
-  border-radius: 999px;
-  font: 600 var(--text-xs) / 1.4 var(--font-ui);
-  letter-spacing: 0.02em;
-  color: var(--muted);
+  flex: none;
+  font: 500 var(--text-sm) / 1.35 var(--font-ui);
+  color: var(--faint);
 }
 
-.tm-ticks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  margin: 16px 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.tm-ticks li::before {
-  content: "✓ ";
-  color: var(--ok);
+.tm-band-foot {
+  margin: 2px 0 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--faint);
+  text-align: center;
 }
 
 .tm-policy {
-  display: inline-block;
-  margin-top: 16px;
-  font-size: var(--text-sm);
+  font-weight: 500;
   color: var(--muted);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--rule);
 }
 
 /* card */
@@ -188,8 +171,12 @@
   color: inherit;
   font: inherit;
   appearance: none;
-  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position: right 5px center, right 1px center;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    right 5px center,
+    right 1px center;
   background-size: 4px 4px;
   background-repeat: no-repeat;
   cursor: pointer;
@@ -680,12 +667,6 @@
   color: var(--muted);
 }
 
-@media (max-width: 900px) {
-  .tm-band-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 @media (max-width: 560px) {
   .tm-card {
     padding: 12px;
@@ -697,10 +678,6 @@
 
   .tm-addr-text {
     font-size: var(--text-sm);
-  }
-
-  .tm-copy p {
-    font-size: var(--text-md);
   }
 }
 

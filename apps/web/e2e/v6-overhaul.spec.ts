@@ -6,7 +6,7 @@ import { resetSeededMail } from "./fixtures";
  *  - Desktop scope pill + 56px app rail preserve filters across folder/domain switches.
  *  - Mobile 1-tap Mailbox Switcher BottomSheet + above-the-fold mobile reader layout.
  *  - BYOC multi-domain switching, Command Palette (⌘K), and contextual 402 EntitlementErrorBanner.
- *  - Public Vault Atelier Landing showcases (zero opaque-white .webp, interactive domain filtering).
+ *  - Public landing v2: one column, one primary action, temp card, no offset shadows, no .webp.
  */
 
 test("desktop: scope pill preserves domain scope across folder switches", async ({ page }) => {
@@ -43,7 +43,7 @@ test("desktop: scope pill preserves domain scope across folder switches", async 
   expect(railBox!.width).toBeLessThanOrEqual(80);
 });
 
-test("desktop: public Vault Atelier landing renders interactive showcase without opaque .webp assets", async ({
+test("desktop: public landing is one calm column with one primary action and the temp card", async ({
   page,
 }) => {
   await page.route("**/api/saas/session", (route) =>
@@ -64,15 +64,24 @@ test("desktop: public Vault Atelier landing renders interactive showcase without
   );
 
   await page.goto("/#/");
-  await expect(page.locator(".mkt-stage")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.locator('img[src*=".webp"]')).toHaveCount(0);
 
-  // Interactive domain filter pills in the hero live workspace preview.
-  const omniPill = page.locator(".mkt-stage-domains button", { hasText: "omnipos.tech" });
-  await expect(omniPill).toBeVisible();
-  await omniPill.click();
-  await expect(omniPill).toHaveClass(/is-active/);
-  await expect(page.locator(".mkt-stage-list .mkt-msg-row")).toHaveCount(1);
+  // One primary action in the hero, pointing at registration.
+  const heroCta = page.locator(".lp-hero .lp-btn");
+  await expect(heroCta).toHaveCount(1);
+  await expect(heroCta).toHaveAttribute("href", /register/);
+
+  // The tempmail card sits under the hero; six feature rows; four plans in the strip.
+  await expect(page.getByTestId("temp-card")).toBeVisible();
+  await expect(page.locator(".lp-feats li")).toHaveCount(6);
+  await expect(page.locator(".lp-price")).toHaveCount(4);
+
+  // Calm skin: no offset shadows on the landing's own blocks.
+  const shadows = await page
+    .locator(".lp-btn, .lp-price, .lp-feats li, .tm-card")
+    .evaluateAll((els) => els.map((el) => getComputedStyle(el).boxShadow));
+  for (const s of shadows) expect(s).toBe("none");
 
   const { scrollWidth, clientWidth } = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,

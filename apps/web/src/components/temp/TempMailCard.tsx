@@ -543,23 +543,18 @@ export function TempMailSection() {
   const T = (k: TempKey) => tt(l, k);
   return (
     <section className="tm-band" id="tempmail" aria-labelledby="tm-title">
-      <div className="mkt-container tm-band-grid">
-        <div className="tm-copy">
+      <div className="tm-band-col">
+        <div className="tm-band-head">
+          <h2 id="tm-title">{T("title")}</h2>
           <span className="tm-eyebrow">{T("eyebrow")}</span>
-          <h2 id="tm-title">
-            {T("title")} <span className="tm-hl">{T("titleHl")}</span>
-          </h2>
-          <p>{T("lead")}</p>
-          <ul className="tm-ticks">
-            <li>{T("tick1")}</li>
-            <li>{T("tick2")}</li>
-            <li>{T("tick3")}</li>
-          </ul>
-          <a className="tm-policy" href="#/temp-policy">
-            {T("policy")} →
-          </a>
         </div>
         <TempMailCard lang={l} />
+        <p className="tm-band-foot">
+          {T("tick1")} · {T("tick3")} ·{" "}
+          <a className="tm-policy" href="#/temp-policy">
+            {T("policy")}
+          </a>
+        </p>
       </div>
     </section>
   );

@@ -1,0 +1,398 @@
+/*
+ * Landing v2 — "Letter". One calm column on neutral paper, ink text, ONE lemon accent
+ * (the primary action and one highlight), 1px hairlines, no offset shadows, two fonts
+ * (Bricolage for headings, Inter for everything else). Scoped to `.lp` so the app's
+ * neo-pop primitives elsewhere are untouched.
+ */
+
+.lp {
+  --lp-paper: #fffdf6;
+  --lp-surface: #ffffff;
+  --lp-ink: #141414;
+  --lp-muted: #5a574f;
+  --lp-faint: #77736a;
+  --lp-rule: #ebe6d8;
+  --lp-lemon: #ffe14d;
+  --lp-nav: rgb(255 253 246 / 0.9);
+
+  /* the tempmail card and nav read the app tokens: re-point them at the calm palette */
+  --paper: var(--lp-paper);
+  --surface: var(--lp-surface);
+  --text: var(--lp-ink);
+  --muted: var(--lp-muted);
+  --faint: var(--lp-faint);
+  --rule: var(--lp-rule);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  background: var(--lp-paper);
+  background-image: none;
+  color: var(--lp-ink);
+  font-family: var(--font-ui);
+}
+
+[data-theme="graphite"] .lp {
+  --lp-paper: #141413;
+  --lp-surface: #1b1b19;
+  --lp-ink: #f2efe6;
+  --lp-muted: #b0ab9f;
+  --lp-faint: #8f8a80;
+  --lp-rule: #2d2c28;
+  --lp-nav: rgb(20 20 19 / 0.88);
+}
+
+/* ── Shared column & type ───────────────────────────────────────── */
+.lp-col {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+.lp h1,
+.lp h2 {
+  font-family: var(--font-display);
+  font-weight: 650;
+  color: var(--lp-ink);
+}
+
+/* ── Hero ───────────────────────────────────────────────────────── */
+.lp-hero {
+  padding: clamp(64px, 9vw, 120px) 0 clamp(48px, 6vw, 72px);
+  text-align: center;
+}
+
+.lp-hero h1 {
+  max-width: 13ch;
+  margin: 0 auto;
+  font-size: clamp(40px, 5.4vw, 72px);
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.lp-mark {
+  background: linear-gradient(transparent 64%, var(--lp-lemon) 64%);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* Light text over a lemon band loses contrast: on graphite the mark is a thin underline. */
+[data-theme="graphite"] .lp-mark {
+  background: none;
+  text-decoration: underline;
+  text-decoration-color: var(--lp-lemon);
+  text-decoration-thickness: 0.09em;
+  text-underline-offset: 0.14em;
+  text-decoration-skip-ink: none;
+}
+
+.lp-lead {
+  max-width: 34em;
+  margin: 24px auto 0;
+  font-size: clamp(16px, 0.4vw + 15px, 18px);
+  line-height: 1.6;
+  color: var(--lp-muted);
+  text-wrap: pretty;
+}
+
+.lp-hero-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin-top: 34px;
+}
+
+.lp-fine {
+  font-size: var(--text-sm);
+  color: var(--lp-faint);
+}
+
+/* ── The one button ─────────────────────────────────────────────── */
+.lp .lp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  padding: 0 24px;
+  border-radius: 999px;
+  background: var(--lp-lemon);
+  color: #141414;
+  font: 600 15px / 1 var(--font-ui);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 120ms ease-out;
+}
+
+.lp .lp-btn:hover {
+  background: #f7d83a;
+  text-decoration: none;
+}
+
+.lp .lp-btn:focus-visible,
+.lp .lp-text-link:focus-visible,
+.lp .lp-feat-link:focus-visible {
+  outline: 2px solid var(--lp-ink);
+  outline-offset: 3px;
+}
+
+.lp .lp-text-link {
+  color: var(--lp-ink);
+  font-weight: 500;
+  font-size: var(--text-md);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--lp-rule);
+}
+
+.lp .lp-text-link:hover {
+  text-decoration-color: var(--lp-ink);
+}
+
+/* ── Sections ───────────────────────────────────────────────────── */
+.lp-sec {
+  padding: clamp(56px, 7vw, 88px) 0;
+  border-top: 1px solid var(--lp-rule);
+}
+
+.lp-sec h2 {
+  margin: 0;
+  font-size: clamp(26px, 1.2vw + 20px, 32px);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+}
+
+.lp-sub {
+  margin: 8px 0 32px;
+  font-size: var(--text-md);
+  color: var(--lp-muted);
+}
+
+/* ── Feature rows ───────────────────────────────────────────────── */
+.lp-feats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 56px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lp-feats li {
+  padding: 18px 0;
+  border-top: 1px solid var(--lp-rule);
+}
+
+.lp-feats b {
+  display: block;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--lp-ink);
+}
+
+.lp-feats span {
+  display: block;
+  margin-top: 2px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--lp-muted);
+}
+
+.lp .lp-feat-link {
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: none;
+}
+
+.lp .lp-feat-link:hover b {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+/* ── Pricing strip ──────────────────────────────────────────────── */
+.lp-prices {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--lp-rule);
+  border-bottom: 1px solid var(--lp-rule);
+}
+
+.lp-price {
+  min-width: 0;
+  padding: 22px 0 22px 22px;
+  border-left: 1px solid var(--lp-rule);
+}
+
+.lp-price:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.lp-price-amt {
+  display: block;
+  font: 650 clamp(24px, 1vw + 18px, 30px) / 1.05 var(--font-display);
+  letter-spacing: -0.02em;
+  color: var(--lp-ink);
+  white-space: nowrap;
+}
+
+.lp-price-amt small {
+  margin-left: 1px;
+  font: 500 var(--text-sm) / 1 var(--font-ui);
+  letter-spacing: 0;
+  color: var(--lp-faint);
+}
+
+.lp-price-note {
+  display: block;
+  margin-top: 8px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--lp-muted);
+}
+
+.lp-price-note em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--lp-ink);
+}
+
+.lp-after {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 22px;
+  margin-top: 28px;
+}
+
+/* ── Nav & footer: same markup as the other public pages, calm skin here ── */
+.lp .mkt-nav {
+  border-bottom: 1px solid var(--lp-rule);
+  background: var(--lp-nav);
+  -webkit-backdrop-filter: saturate(1.4) blur(10px);
+  backdrop-filter: saturate(1.4) blur(10px);
+}
+
+.lp .mkt-nav-inner {
+  max-width: 1040px;
+  min-height: 60px;
+  padding-block: 0;
+}
+
+.lp .mkt-brand {
+  font-size: 17px;
+}
+
+.lp .mkt-links a,
+.lp .mkt-links a.active {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--lp-muted);
+  font-weight: 500;
+}
+
+.lp .mkt-links a:hover,
+.lp .mkt-links a.active {
+  color: var(--lp-ink);
+}
+
+.lp .mkt-nav .btn,
+.lp .mkt-nav button {
+  min-height: 36px;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--lp-muted);
+  font-weight: 500;
+  transform: none;
+}
+
+.lp .mkt-nav .btn:hover,
+.lp .mkt-nav button:hover {
+  box-shadow: none;
+  transform: none;
+  color: var(--lp-ink);
+}
+
+.lp .mkt-nav .btn.primary {
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--lp-lemon);
+  color: #141414;
+  font-weight: 600;
+}
+
+.lp .mkt-nav .btn.primary:hover {
+  background: #f7d83a;
+  color: #141414;
+}
+
+.lp .mkt-mobile-drawer {
+  border-top: 1px solid var(--lp-rule);
+  background: var(--lp-paper);
+  box-shadow: none;
+}
+
+.lp .mkt-mobile-drawer > a {
+  border: 0;
+  box-shadow: none;
+}
+
+.lp .mkt-footer {
+  border-top: 1px solid var(--lp-rule);
+  background: var(--lp-paper);
+  color: var(--lp-faint);
+}
+
+.lp .mkt-footer-inner {
+  max-width: 1040px;
+}
+
+.lp .mkt-footer-brand b {
+  color: var(--lp-ink);
+}
+
+/* the mono "BYOC" pill is noise on the landing */
+.lp .mkt-footer-tag {
+  display: none;
+}
+
+.lp .mkt-footer-links a {
+  color: var(--lp-muted);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.lp .mkt-footer-links a:hover {
+  color: var(--lp-ink);
+}
+
+/* ── Phone ──────────────────────────────────────────────────────── */
+@media (max-width: 760px) {
+  .lp-feats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lp-prices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lp-price,
+  .lp-price:first-child {
+    padding: 18px 0;
+    border-left: 0;
+  }
+
+  .lp-price:nth-child(even) {
+    padding-left: 18px;
+    border-left: 1px solid var(--lp-rule);
+  }
+
+  .lp-price:nth-child(n + 3) {
+    border-top: 1px solid var(--lp-rule);
+  }
+}
