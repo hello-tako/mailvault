@@ -74,6 +74,23 @@ export interface Env {
    * is. Unset falls back to the request's origin, which is what local development wants.
    */
   PORTAL_ORIGIN?: string;
+  /**
+   * IMAP/SMTP gateway (apps/mail-gateway on a VPS). GATEWAY_ORIGIN is the hostname that serves
+   * only /gw/v1/* — no Cloudflare Access in front of it, every request HMAC-signed with
+   * GATEWAY_SHARED_SECRET (or _NEXT during a rotation). Unset secret = gateway API disabled.
+   */
+  GATEWAY_ORIGIN?: string;
+  GATEWAY_SHARED_SECRET?: string;
+  GATEWAY_SHARED_SECRET_NEXT?: string;
+  /** Optional keyed-hash pepper for app passwords (rotating it invalidates every password). */
+  GATEWAY_PASSWORD_PEPPER?: string;
+  /** Optional comma list of client IPs (the VPS) allowed to call the gateway API. */
+  GATEWAY_ALLOWED_IPS?: string;
+  /** "true" lets IMAP EXPUNGE in Trash delete permanently; default false (web + passkey only). */
+  GATEWAY_ALLOW_PURGE?: string;
+  /** Hostnames shown on the setup page. */
+  GATEWAY_IMAP_HOST?: string;
+  GATEWAY_SMTP_HOST?: string;
   DEV_AUTH_BYPASS?: string;
   /**
    * Name of the queue that Email Sending delivery events land on, since one Worker consumes

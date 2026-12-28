@@ -41,6 +41,7 @@ import { suppressionsRoute } from "./routes/suppressions";
 import { webhooksRoute } from "./routes/webhooks";
 import { opsRoute } from "./routes/ops";
 import { tempClaimRoute } from "./routes/temp-claim";
+import { gatewayAdminRoute } from "./routes/gateway-admin";
 
 const PUBLIC_API_PATHS = new Set([
   "/api/health",
@@ -230,6 +231,7 @@ export function createApp(): Hono<AppEnv> {
   app.route("/", webhooksRoute);
   app.route("/", opsRoute);
   app.route("/", tempClaimRoute);
+  app.route("/", gatewayAdminRoute);
 
   return app;
 }

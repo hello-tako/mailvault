@@ -13,7 +13,12 @@
   "routes": [
     { "pattern": "mail.tungjp.store", "custom_domain": true },
     { "pattern": "mail.omnipos.tech", "custom_domain": true },
-    { "pattern": "mail.tung.codes", "custom_domain": true }
+    { "pattern": "mail.tung.codes", "custom_domain": true },
+    // IMAP/SMTP gateway API host (docs/imap-gateway/SPEC.md §11). Must be listed: wrangler deploys
+    // custom domains with replace_state=true, so a custom domain missing here is DETACHED on the
+    // next deploy. No Cloudflare Access in front of it — the Worker answers only /gw/v1/* here,
+    // signed and IP-allowlisted.
+    { "pattern": "mvgw.tungjp.store", "custom_domain": true }
     // The portal hostname `code.tungjp.store` is deliberately NOT listed: this login cannot see the
     // `tungjp.store` zone, so wrangler can neither create nor keep a route for it. It is attached
     // through the API — see DEPLOYMENT.md, "The customer code portal".
@@ -46,6 +51,14 @@
     // The origin printed in a customer's code link: a hostname with no Access in front of it.
     // See DEPLOYMENT.md, "The customer code portal".
     "PORTAL_ORIGIN": "https://code.tungjp.store",
+    // IMAP/SMTP gateway API (apps/mail-gateway on the GreenCloud VPS). Served ONLY on this host,
+    // which must be attached as a Worker custom domain with NO Cloudflare Access app in front of
+    // it (see docs/imap-gateway/SPEC.md §11). Inert until the GATEWAY_SHARED_SECRET secret is set.
+    "GATEWAY_ORIGIN": "https://mvgw.tungjp.store",
+    "GATEWAY_IMAP_HOST": "imap.tungjp.store",
+    "GATEWAY_SMTP_HOST": "smtp.tungjp.store",
+    // Defense in depth on top of the HMAC signature: only the VPS may call /gw/v1/*.
+    "GATEWAY_ALLOWED_IPS": "103.199.19.144,2404:fbc0:0:21ba::a",
     "CF_ACCESS_TEAM_DOMAIN": "https://little-bar-8ffa.cloudflareaccess.com",
     "CF_ACCESS_AUD": "61f4423b34844e1a86c2b4680a77549acab6026bb3a0ed78af75d78ff00d10b4",
     "MAX_MESSAGE_BYTES": "20971520",
