@@ -22,6 +22,7 @@ export type SettingsPageId =
   | "contacts"
   | "ai"
   | "protocols"
+  | "agents"
   | "overview"
   | "members"
   | "billing"
@@ -64,6 +65,7 @@ export const SETTINGS_PAGES: SettingsPageDef[] = [
   { id: "contacts", section: "mail", label: "stg.contacts", visible: ownerMailbox },
   { id: "ai", section: "aisec", label: "stg.ai", visible: always },
   { id: "protocols", section: "aisec", label: "stg.protocols", visible: ownerMailbox },
+  { id: "agents", section: "aisec", label: "stg.agents", visible: ownerMailbox },
   { id: "overview", section: "workspace", label: "stg.overview", visible: always },
   { id: "members", section: "workspace", label: "stg.members", visible: always },
   { id: "billing", section: "workspace", label: "stg.billing", visible: always },

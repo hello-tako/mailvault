@@ -18,6 +18,7 @@ import {
   IconGauge,
   IconGlobe,
   IconHeartPulse,
+  IconKey,
   IconLock,
   IconSearch,
   IconSparkles,
@@ -35,6 +36,7 @@ import { ConsoleSecurity } from "../console/ConsoleSecurity";
 import { MailAppsCard } from "../console/MailAppsCard";
 import { ConsoleTeam } from "../console/ConsoleTeam";
 import { ComposeSettings } from "./ComposeSettings";
+import { AgentInboxSettings } from "./AgentInboxSettings";
 import {
   SETTINGS_SECTIONS,
   filterSettingsPages,
@@ -59,6 +61,7 @@ const PAGE_ICON: Record<SettingsPageId, (p: { size?: number }) => React.ReactEle
   contacts: IconUsers,
   ai: IconSparkles,
   protocols: IconLock,
+  agents: IconKey,
   overview: IconGauge,
   members: IconUsers,
   billing: IconCreditCard,
@@ -278,6 +281,8 @@ function SettingsPageBody({
           <EcosystemSuiteCard part="protocols" />
         </div>
       );
+    case "agents":
+      return <AgentInboxSettings />;
     case "overview":
       return <ConsoleOverview session={session} controlPlaneOnly={controlPlaneOnly} />;
     case "members":

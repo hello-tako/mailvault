@@ -1292,6 +1292,8 @@ export function MessageDetail({
 
           {data.parseDegraded && <div className="banner error mt">{t("msg.degraded")}</div>}
 
+          <AgentSafetyBanner messageId={data.id} />
+
           {data.trashedAt ? (
             <div className="banner mt row spread wrap g-8">
               <span>{t("msg.trashBanner")}</span>
@@ -2514,6 +2516,21 @@ export function MessageDetail({
           </button>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Prompt-injection quarantine, shown to the owner too: the same verdict the agent API acts on.
+ * Silent when there is no verdict, the feature is unavailable, or the mail was released.
+ */
+function AgentSafetyBanner({ messageId }: { messageId: string }) {
+  const { data } = useAsync(() => Promise.resolve().then(() => api.messageSafety(messageId)), [messageId]);
+  const v = data?.verdict;
+  if (!v || !v.quarantined) return null;
+  return (
+    <div className="banner error mt" role="note">
+      <strong>{t("msg.safety.title")}</strong> — {t("msg.safety.body", { hidden: v.hiddenChars > 0 ? t("msg.safety.hidden") : "" })}
     </div>
   );
 }
