@@ -5,7 +5,7 @@ import { CreateJmapTokenInputSchema } from "@mailvault/shared";
 import type { AppEnv } from "../app-env";
 import { isDataPlaneOwner, verifyAccessIdentity, type Actor } from "../auth";
 import { allowedEmails, devAuthBypassEnabled } from "../env";
-import { ensureWorkspaceForActor } from "../db/saas";
+import { ensureWorkspaceForActor, isVerifiedWorkspaceMember } from "../db/saas";
 import { AppError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors";
 import { log } from "../lib/logging";
 import {
@@ -74,6 +74,9 @@ async function resolveJmapPrincipal(
     // Fail closed immediately on an invalid/revoked JMAP Bearer token: NEVER fall back to
     // browser cookies, because app.ts exempted JMAP Bearer requests from CSRF checks.
     if (!bearer) throw unauthorized("Invalid or revoked JMAP Bearer token.");
+    if (!(await isVerifiedWorkspaceMember(c.env.DB, bearer.workspaceId, bearer.ownerEmail))) {
+      throw forbidden("This JMAP token's account is unverified or no longer has access.");
+    }
     const allow = allowedEmails(c.env);
     const ownerActor: Actor =
       devAuthBypassEnabled(c.env) &&
@@ -214,6 +217,9 @@ export const jmapRoute = new Hono<AppEnv>()
   .post("/api/jmap/tokens", async (c) => {
     const actor = actorOf(c);
     const ws = await ensureWorkspaceForActor(c.env.DB, actor);
+    if (!(await isVerifiedWorkspaceMember(c.env.DB, ws.id, actor.email))) {
+      throw forbidden("Verify your email address before creating a JMAP token.");
+    }
     const input = await readJson(c, CreateJmapTokenInputSchema);
     const created = await createJmapToken(c.env.DB, ws.id, actor.email, input);
     log.info("jmap_token_created", { workspaceId: ws.id, tokenId: created.summary.id });

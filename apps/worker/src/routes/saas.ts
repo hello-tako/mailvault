@@ -47,6 +47,7 @@ import {
   authenticateSaasUser,
   changeUserPassword,
   consumeAuthToken,
+  findAuthTokenUser,
   countSaasUsers,
   createAuthToken,
   createSaasSession,
@@ -67,7 +68,7 @@ import {
   switchUserSessionWorkspace,
   updateWorkspaceMemberRole,
 } from "../db/saas";
-import { cloudflareOAuthConfigured, googleOAuthConfigured, isPublicSaasRequest } from "../env";
+import { allowedEmails, cloudflareOAuthConfigured, googleOAuthConfigured, isPublicSaasRequest } from "../env";
 import { AppError, badRequest, forbidden, notFound, rateLimited } from "../lib/errors";
 import { log } from "../lib/logging";
 import { checkRateLimit, clientIpFromHeaders, rateLimitHeaders } from "../lib/rate-limit";
@@ -169,6 +170,22 @@ function registrationAllowedForRequest(
   if (isPublicSaasRequest(env, requestUrl)) return true;
   const accessProtected = Boolean(env.CF_ACCESS_AUD?.trim() && env.CF_ACCESS_TEAM_DOMAIN?.trim());
   return !accessProtected && userCount === 0;
+}
+
+async function dispatchVerification(
+  c: Context<AppEnv>,
+  user: { id: string; email: string; displayName: string | null },
+  lang?: string,
+): Promise<boolean> {
+  const verifyTok = await createAuthToken(c.env.DB, user.id, "verify_email", 24 * 60, true);
+  if (!verifyTok || !c.env.EMAIL) return false;
+  const origin = resolveAllowedAppOrigin(c.env, c.req.url);
+  return sendVerificationEmail(c.env, {
+    to: user.email,
+    displayName: user.displayName,
+    verifyUrl: `${origin}/#/verify-email?token=${encodeURIComponent(verifyTok.token)}`,
+    lang: resolveEmailLang({ lang, acceptLanguage: c.req.header("accept-language") }),
+  });
 }
 
 const AUTH_JSON_CAP = 64 * 1024;
@@ -523,22 +540,7 @@ export const saasRoute = new Hono<AppEnv>()
       ipHint: c.req.header("cf-connecting-ip"),
     });
 
-    let verificationEmailSent = false;
-    const verifyTok = await createAuthToken(c.env.DB, user.id, "verify_email", 24 * 60, true);
-    if (verifyTok && c.env.EMAIL) {
-      const origin = resolveAllowedAppOrigin(c.env, c.req.url);
-      const verifyUrl = `${origin}/#/verify-email?token=${encodeURIComponent(verifyTok.token)}`;
-      const lang = resolveEmailLang({
-        lang: body.lang,
-        acceptLanguage: c.req.header("accept-language"),
-      });
-      verificationEmailSent = await sendVerificationEmail(c.env, {
-        to: user.email,
-        displayName: user.displayName,
-        verifyUrl,
-        lang,
-      });
-    }
+    const verificationEmailSent = await dispatchVerification(c, user, body.lang);
 
     c.header("Set-Cookie", buildSessionCookie(c.req.url, session.token, 14 * 86_400));
     log.info("saas_user_registered", {
@@ -598,6 +600,13 @@ export const saasRoute = new Hono<AppEnv>()
   .post("/api/saas/auth/verify-email", async (c) => {
     await enforceAuthRateLimit(c, `auth:verify:ip:${clientIpFromHeaders(c.req.raw.headers)}`, 15);
     const body = await readJson(c, SaasVerifyEmailInputSchema, AUTH_JSON_CAP);
+    const pending = await findAuthTokenUser(c.env.DB, body.token, "verify_email");
+    if (pending && allowedEmails(c.env).includes(pending.email)) {
+      const signedIn = await verifyAccessIdentity(c.env, c.req.raw);
+      if (signedIn?.userId !== pending.userId) {
+        throw forbidden("Sign in to this account first, then open the verification link again.");
+      }
+    }
     const userId = await consumeAuthToken(c.env.DB, body.token, "verify_email");
     if (!userId) {
       throw badRequest("Verification link is invalid or has expired.");
@@ -915,6 +924,7 @@ export const saasRoute = new Hono<AppEnv>()
       ipHint: c.req.header("cf-connecting-ip"),
     });
     c.header("Set-Cookie", buildSessionCookie(c.req.url, session.token, 14 * 86_400));
+    if (outcome.createdAccount) await dispatchVerification(c, outcome.user);
     log.info("saas_invitation_accepted", {
       workspaceId: outcome.workspaceId,
       userId: outcome.user.id,

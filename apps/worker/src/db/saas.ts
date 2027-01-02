@@ -650,7 +650,7 @@ export async function acceptWorkspaceInvitation(
   db: D1Database,
   rawToken: string,
   opts: { authenticatedUserId?: string; password?: string; displayName?: string },
-): Promise<{ user: SaasUserRecord; workspaceId: string; role: WorkspaceRole }> {
+): Promise<{ user: SaasUserRecord; workspaceId: string; role: WorkspaceRole; createdAccount: boolean }> {
   const tokenHash = await sha256HexToken(rawToken.trim());
   const now = nowIso();
   const inv = await db
@@ -685,6 +685,7 @@ export async function acceptWorkspaceInvitation(
       created_at: string;
     }>();
 
+  const createdAccount = !userRow;
   if (userRow) {
     if (opts.authenticatedUserId && opts.authenticatedUserId !== userRow.id) {
       throw forbidden("This invitation belongs to a different email address.");
@@ -701,8 +702,8 @@ export async function acceptWorkspaceInvitation(
     const displayName = opts.displayName?.trim() || inv.display_name || inv.email.split("@")[0] || "Member";
     await db
       .prepare(
-        `INSERT INTO users (id, email, display_name, password_hash, password_salt, has_password, email_verified_at, status, created_at, updated_at, last_login_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, 'ACTIVE', ?6, ?6, ?6)`,
+        `INSERT INTO users (id, email, display_name, password_hash, password_salt, has_password, status, created_at, updated_at, last_login_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 1, 'ACTIVE', ?6, ?6, ?6)`,
       )
       .bind(userId, inv.email, displayName, hash, salt, now)
       .run();
@@ -711,7 +712,7 @@ export async function acceptWorkspaceInvitation(
       email: inv.email,
       display_name: displayName,
       status: "ACTIVE",
-      email_verified_at: now,
+      email_verified_at: null,
       has_password: 1,
       created_at: now,
     };
@@ -749,6 +750,7 @@ export async function acceptWorkspaceInvitation(
     },
     workspaceId: inv.workspace_id,
     role: inv.role,
+    createdAccount,
   };
 }
 
@@ -785,6 +787,30 @@ export async function updateWorkspaceMemberRole(
     .run();
 }
 
+/**
+ * Whether `email` still belongs to the workspace and is a proven address: verified by link or
+ * Google, or signed in through Cloudflare Access (which is what creates a SELF_HOSTED workspace).
+ */
+export async function isVerifiedWorkspaceMember(
+  db: D1Database,
+  workspaceId: string,
+  email: string,
+): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT 1 AS ok
+         FROM users u
+         JOIN workspace_members m ON m.user_id = u.id
+         JOIN workspaces w ON w.id = m.workspace_id
+        WHERE u.email = ?1 AND w.id = ?2 AND u.status = 'ACTIVE'
+          AND (u.email_verified_at IS NOT NULL OR (w.mode = 'SELF_HOSTED' AND w.owner_user_id = u.id))
+        LIMIT 1`,
+    )
+    .bind(email.toLowerCase(), workspaceId)
+    .first<{ ok: number }>();
+  return Boolean(row);
+}
+
 export async function removeWorkspaceMember(
   db: D1Database,
   workspaceId: string,
@@ -817,6 +843,13 @@ export async function removeWorkspaceMember(
       .prepare(
         `UPDATE user_sessions SET revoked_at = ?3
           WHERE workspace_id = ?1 AND user_id = ?2 AND revoked_at IS NULL`,
+      )
+      .bind(workspaceId, targetUserId, now),
+    db
+      .prepare(
+        `UPDATE jmap_tokens SET revoked_at = ?3
+          WHERE workspace_id = ?1 AND revoked_at IS NULL
+            AND owner_email = (SELECT email FROM users WHERE id = ?2)`,
       )
       .bind(workspaceId, targetUserId, now),
   ]);
@@ -902,6 +935,23 @@ export async function createAuthToken(
       .bind(newId(), userId, purpose, tokenHash, expiresAt, now),
   ]);
   return { token: rawToken, expiresAt };
+}
+
+/** Reads whose token this is without consuming it. */
+export async function findAuthTokenUser(
+  db: D1Database,
+  rawToken: string,
+  purpose: AuthTokenPurpose,
+): Promise<{ userId: string; email: string } | null> {
+  const row = await db
+    .prepare(
+      `SELECT u.id, u.email FROM auth_tokens t JOIN users u ON u.id = t.user_id
+        WHERE t.token_hash = ?1 AND t.purpose = ?2 AND t.used_at IS NULL AND t.expires_at > ?3
+        LIMIT 1`,
+    )
+    .bind(await sha256HexToken(rawToken.trim()), purpose, nowIso())
+    .first<{ id: string; email: string }>();
+  return row ? { userId: row.id, email: row.email.toLowerCase() } : null;
 }
 
 /** Atomically consume an unexpired single-use token and return its userId. */
